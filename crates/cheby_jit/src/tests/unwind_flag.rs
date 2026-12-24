@@ -8,7 +8,6 @@
 //! catch point, and leaves nothing of the entry's domain alive. Run with
 //! `CHEBY_RT_POISON=1` for freed objects to be poisoned (D-458).
 
-use cheby_mir::{CType, ForeignSig};
 use cheby_runtime::ConstEvalLimits;
 use cheby_runtime::abi::PanicKind as RtPanicKind;
 
@@ -414,35 +413,34 @@ fn unwind_flag_through_a_stack_overflow_of_a_large_frame() {
     assert_unwound(&jit, &outcome, RtPanicKind::StackOverflow);
 }
 
-/// `cb$tramp$1` as `closure::trampolines` lowers it: the call consumes
+/// `cb$tramp$2` as `closure::trampolines` lowers it: the call consumes
 /// the closure, which code generation dups at the entry (D-526).
-fn trampoline_1() -> Function {
+fn trampoline_2() -> Function {
     function(
-        FnKey::Trampoline(1),
+        FnKey::Trampoline(2),
         Abi::C,
-        &[Repr::Value, Repr::Value],
+        &[Repr::Value, Repr::Value, Repr::Value],
         &[Repr::Value],
         Repr::Value,
         straight(
             vec![assign(
-                2,
+                3,
                 Rvalue::Call {
                     callee: Callee::Indirect(local(0)),
-                    args: vec![op(1)],
+                    args: vec![op(1), op(2)],
                 },
             )],
-            2,
+            3,
         ),
         &[],
     )
 }
 
-/// A trampoline: `map::upsert` calls the closure through `cb$tramp$1`
-/// (D-526), and the closure panics. The trampoline returns 0 with the flag
-/// set, the kernel's guard passes the unwinding on (D-697), and `f`'s pad
-/// drops the map and the closure:
-/// `f() { m = map::new(); k = alloc closure(code); one = box 1;
-/// r = map::upsert(m, one, k); drop k; drop m; return r }`.
+/// A trampoline: `==` calls the `equal` hook of a type through
+/// `cb$tramp$2` (D-526, D-342), and the hook panics. The trampoline returns
+/// 0 with the flag set, the helper's guard passes the unwinding on (D-697),
+/// and `f`'s pad drops the two values:
+/// `f() { a = H(Nil); b = H(Nil); r = equal(a, b); drop b; drop a; return r }`.
 #[test]
 #[cfg_attr(
     windows,
@@ -450,58 +448,76 @@ fn trampoline_1() -> Function {
 )]
 fn unwind_flag_through_a_trampoline() {
     let mut p = Prog::default();
-    let owner = def(1, 0);
-    let key = FnKey::Closure { owner, index: 0 };
-    // `update(self, old) { panic "boom" }`.
-    p.functions.push(function(
-        key,
-        Abi::Cheby,
+    // `equal(a, b) { panic "boom" }`, and its value, the hook.
+    let equal = p.item(
+        20,
+        "equal",
         &[Repr::Value, Repr::Value],
         &[],
-        Repr::Value,
         vec![block(Vec::new(), boom())],
         &BOOM,
+    );
+    p.functions.push(function(
+        FnKey::ValueShim(equal),
+        Abi::Cheby,
+        &[Repr::Value, Repr::Value, Repr::Value],
+        &[],
+        Repr::Value,
+        vec![block(
+            vec![Stmt::Drop(local(0))],
+            Terminator::TailCall {
+                callee: Callee::Direct(equal),
+                args: vec![op(1), op(2)],
+            },
+        )],
+        &[],
     ));
-    p.functions.push(trampoline_1());
-    let foreign = |symbol: &str, params: usize, args: Vec<Operand>| Rvalue::CallForeign {
-        symbol: symbol.into(),
-        sig: ForeignSig {
-            params: vec![CType::Ptr; params],
-            ret: CType::Ptr,
-        },
-        args,
-        blocking: false,
+    p.functions.push(trampoline_2());
+    let (hooked, ctor) = (def(1, 700), def(1, 701));
+    p.layouts = vec![LayoutDesc {
+        hooks: Some([equal; 3]),
+        ..records::ctor_layout("app", hooked, ctor, "H", 0, 1)
+    }];
+    p.names.push(name(hooked, "app", "R"));
+    p.names.push(name(ctor, "app", "H"));
+    let value = |dst| {
+        assign(
+            dst,
+            Rvalue::Alloc {
+                layout: LayoutRef::Ctor(ctor),
+                fields: vec![Operand::Const(Const::Nil)],
+            },
+        )
     };
     let f = p.item(
         0,
         "f",
         &[],
-        &[Repr::Value, Repr::Value, Repr::Value, Repr::Value],
+        &[Repr::Value, Repr::Value, Repr::Bool, Repr::Value],
         straight(
             vec![
-                assign(0, foreign("cheby_map_new", 0, Vec::new())),
-                assign(
-                    1,
-                    Rvalue::Alloc {
-                        layout: LayoutRef::Closure(0),
-                        fields: vec![Operand::Const(Const::Code(key))],
-                    },
-                ),
+                value(0),
+                value(1),
                 assign(
                     2,
-                    Rvalue::Box {
-                        value: Operand::Const(Const::Int(1)),
-                        from: Repr::Int,
+                    Rvalue::CallRuntime {
+                        func: RuntimeFn::Equal,
+                        args: vec![op(0), op(1), Operand::Const(Const::Str(StrId::from_u32(0)))],
                     },
                 ),
-                assign(3, foreign("cheby_map_upsert", 3, vec![op(0), op(2), op(1)])),
-                Stmt::Drop(local(2)),
                 Stmt::Drop(local(1)),
                 Stmt::Drop(local(0)),
+                assign(
+                    3,
+                    Rvalue::Box {
+                        value: op(2),
+                        from: Repr::Bool,
+                    },
+                ),
             ],
             3,
         ),
-        &[],
+        &[LOC],
     );
     let target = p.call(f, Vec::new());
     let jit = compile_flag(p);

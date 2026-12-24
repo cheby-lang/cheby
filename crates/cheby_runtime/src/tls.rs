@@ -462,9 +462,8 @@ mod tests {
 
     /// D-686: no module but this one declares or accesses a thread-local.
     /// Test-only code is exempt (see [`is_test_file`] and
-    /// [`non_test_part`]): today `hamt/tests.rs`,
-    /// `alloc/temporaries_tests.rs` and the test modules of `consteval.rs`
-    /// and `entry.rs` declare thread-locals, and `sched/deadlock_models.rs`
+    /// [`non_test_part`]): today `alloc/temporaries_tests.rs` and the test
+    /// modules of `consteval.rs` and `entry.rs` declare thread-locals, and `sched/deadlock_models.rs`
     /// calls `loom`'s `UnsafeCell::with(|_| ())`, which the scan's text
     /// match cannot tell from a thread-local's access.
     #[test]
@@ -525,7 +524,6 @@ mod tests {
                 "alloc/temporaries_tests.rs",
                 "consteval.rs",
                 "entry.rs",
-                "hamt/tests.rs",
                 "sched/deadlock_models.rs"
             ]
         );

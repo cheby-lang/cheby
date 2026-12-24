@@ -2,7 +2,7 @@
 //! against `BTreeMap`/`BTreeSet` (testing.md §3, plan §6) with `Int`,
 //! `String` and tuple keys and forced collisions, the multi-version state
 //! machine, seeds (plan §4.3.5), order-independent equality and hashing,
-//! `upsert` through a trampoline, deep freeing, and the costs of
+//! `map::upsert`'s steps, deep freeing, and the costs of
 //! `docs/stdlib/map.md`.
 //!
 //! Tests run with poisoning on (every `cfg(test)` build), and each one
@@ -35,9 +35,7 @@ use super::{collection_of, for_each_entry, rebuild_with_seed, reseed_in_place, s
 use crate::abi::{self, Word, layout as ids};
 use crate::alloc::{self, Domain, live};
 use crate::ctx::ExecCtx;
-use crate::entry::{
-    self, Callbacks, ConstEvalLimits, EntryConfig, EntryMode, EntryOutcome, run_entry,
-};
+use crate::entry::{self, ConstEvalLimits, EntryConfig, EntryMode, EntryOutcome, run_entry};
 use crate::generic;
 use crate::object::{self, to_u64, write_field};
 use crate::string::{new_string, to_rust_string};
@@ -173,6 +171,37 @@ fn as_wrapper(m: Word, call: impl FnOnce(Word) -> Word) -> Word {
     result
 }
 
+/// `map::from_list` of a borrowed list of pairs, owned: an insert each, as
+/// `std/map.cheby` has it.
+fn map_from(pairs: Word) -> Word {
+    // SAFETY: a live list of live pairs, borrowed.
+    unsafe { crate::list::iter(pairs) }.fold(cheby_map_new(), |m, pair| {
+        // SAFETY: as above.
+        let parts = unsafe { values::read_tuple(pair) };
+        // SAFETY: live borrowed arguments.
+        as_wrapper(m, |m| unsafe { cheby_map_insert(m, parts[0], parts[1]) })
+    })
+}
+
+/// `set::from_list` of a borrowed list, as [`map_from`].
+fn set_from(items: Word) -> Word {
+    // SAFETY: a live list, borrowed.
+    unsafe { crate::list::iter(items) }.fold(cheby_set_new(), |s, item| {
+        // SAFETY: live borrowed arguments.
+        as_wrapper(s, |s| unsafe { cheby_set_insert(s, item) })
+    })
+}
+
+/// `map::has_key` of a borrowed map and key: whether `map::get` finds it.
+fn has_key(m: Word, key: Word) -> bool {
+    // SAFETY: live borrowed arguments.
+    let found = unsafe { cheby_map_get(m, key) };
+    // SAFETY: a live `Option`.
+    let is_some = unsafe { values::read_option(found) }.is_some();
+    drop_word(found);
+    is_some
+}
+
 /// A map from model entries, built under `seed`, owned.
 fn map_of(seed: u64, model: &BTreeMap<Key, i64>) -> Word {
     ops::build(
@@ -291,7 +320,6 @@ fn check_map(m: Word, model: &BTreeMap<Key, i64>) {
             let inner = values::read_option(got).expect("a present key");
             assert_eq!(value(inner), *v, "get({k:?})");
             drop_word(got);
-            assert!(cheby_map_has_key(m, key));
             drop_word(key);
         }
         let mut seen = Vec::new();
@@ -380,7 +408,6 @@ fn check_absent(m: Word, key: &Key) {
     unsafe {
         let got = cheby_map_get(m, word);
         assert_eq!(values::read_option(got), None, "{key:?} should be absent");
-        assert!(!cheby_map_has_key(m, word));
     }
     drop_word(word);
 }
@@ -405,8 +432,8 @@ fn empty_collections_are_static_and_seedless() {
             assert_eq!(size(m), 0);
             // Lists of nothing are the static empty list.
             let empty = crate::list::from_iter([]);
-            assert_eq!(cheby_map_from_list(empty), m);
-            assert_eq!(cheby_set_from_list(empty), s);
+            assert_eq!(map_from(empty), m);
+            assert_eq!(set_from(empty), s);
             assert_eq!(cheby_map_keys(m), empty);
         }
         drop_word(m);
@@ -428,7 +455,7 @@ fn every_map_kernel_on_small_maps() {
                 values::tuple(&[new_string("apple"), elem(2)]),
                 values::tuple(&[new_string("pear"), elem(3)]),
             ]);
-            let fruit = cheby_map_from_list(pairs);
+            let fruit = map_from(pairs);
             drop_word(pairs);
             let model: BTreeMap<Key, i64> =
                 [(Key::Str("apple".into()), 2), (Key::Str("pear".into()), 3)].into();
@@ -516,7 +543,7 @@ fn every_set_kernel_on_small_sets() {
         // SAFETY: as above.
         unsafe {
             let items = crate::list::from_iter([3, 1, 3, 2].map(|n| abi::tag_int(n).unwrap()));
-            let digits = cheby_set_from_list(items);
+            let digits = set_from(items);
             drop_word(items);
             let model: BTreeSet<Key> = [1, 2, 3].map(Key::Int).into();
             check_set(digits, &model);
@@ -694,7 +721,7 @@ fn bulk(family: usize, n: i64, mask: u64) {
             // SAFETY: live borrowed arguments.
             unsafe {
                 let pairs = cheby_map_to_list(m);
-                let again = cheby_map_from_list(pairs);
+                let again = map_from(pairs);
                 drop_word(pairs);
                 assert_eq!(generic::equal(m, again), Ok(true));
                 drop_word(again);
@@ -716,7 +743,7 @@ fn bulk(family: usize, n: i64, mask: u64) {
             // SAFETY: live borrowed arguments.
             let s = unsafe {
                 let listed = cheby_map_keys(m);
-                as_wrapper(listed, |listed| cheby_set_from_list(listed))
+                as_wrapper(listed, set_from)
             };
             check_set(s, &keys);
             drop_word(s);
@@ -845,12 +872,9 @@ fn apply_map(m: Word, model: &mut BTreeMap<Key, i64>, op: &Op) -> Word {
             let next = model.get(k).map_or(v, |old| old + v);
             model.insert(k.clone(), next);
             let calls = Cell::new(0);
-            let result = as_wrapper(m, |m| {
-                ops::upsert(root(m, Collection::Map), key, |previous| {
-                    calls.set(calls.get() + 1);
-                    bump(previous, v)
-                })
-                .word()
+            let result = upsert_in_steps(m, key, false, |previous| {
+                calls.set(calls.get() + 1);
+                bump(previous, v)
             });
             assert_eq!(calls.get(), 1, "upsert calls its update once");
             result
@@ -1406,14 +1430,14 @@ unsafe extern "C" fn seeds_entry(_: *mut ExecCtx) -> u64 {
     // SAFETY (every kernel call): live borrowed arguments.
     // SAFETY: as above.
     unsafe {
-        let a = cheby_map_from_list(pairs);
+        let a = map_from(pairs);
         fail(&mut failed, 0, seed_of(a) == Some(0xA));
         let one = cheby_map_insert(cheby_map_new(), values::int_word(1), values::int_word(1));
         fail(&mut failed, 1, seed_of(one) == Some(0xA));
         let set = cheby_set_insert(cheby_set_new(), values::int_word(1));
         fail(&mut failed, 2, seed_of(set) == Some(0xA));
         entry::with_seed(0xB, || {
-            let b = cheby_map_from_list(pairs);
+            let b = map_from(pairs);
             fail(&mut failed, 3, seed_of(b) == Some(0xB));
             let got = cheby_map_get(a, values::int_word(150));
             fail(
@@ -1426,11 +1450,7 @@ unsafe extern "C" fn seeds_entry(_: *mut ExecCtx) -> u64 {
             let extended = cheby_map_insert(a, values::int_word(1_000), values::int_word(0));
             drop_word(a);
             fail(&mut failed, 5, seed_of(extended) == Some(0xA));
-            fail(
-                &mut failed,
-                6,
-                cheby_map_has_key(extended, values::int_word(1_000)),
-            );
+            fail(&mut failed, 6, has_key(extended, values::int_word(1_000)));
             fail(&mut failed, 7, generic::equal(a, b) == Ok(true));
             fail(&mut failed, 8, generic::hash(a) == generic::hash(b));
             fail(&mut failed, 9, generic::equal(extended, b) == Ok(false));
@@ -1459,122 +1479,6 @@ fn new_maps_take_the_current_entry_seed() {
     assert_eq!(config.domain.live_objects(), 0);
 }
 
-thread_local! {
-    /// How often the test trampoline ran on this (entry) thread.
-    static CALLS: Cell<u64> = const { Cell::new(0) };
-}
-
-/// The trampoline of one-argument closures for the upsert tests: the
-/// closure's first capture is the tagged step. `Some(n)` of an `Int`
-/// gives `n + step`; `Some(list)` pushes `step` onto the list (in place
-/// when the list is unique); `None` gives `step`.
-unsafe extern "C" fn tramp1(_: *mut ExecCtx, closure: u64, arg: u64) -> u64 {
-    CALLS.with(|calls| calls.set(calls.get() + 1));
-    // SAFETY: closures built by `closure` with one capture; the argument
-    // is an owned `Option`.
-    unsafe {
-        let step = object::read_field(object::word_to_ptr(closure), 16);
-        match values::read_option(arg) {
-            None => {
-                drop_word(arg);
-                step
-            }
-            Some(inner) => {
-                dup_word(inner);
-                drop_word(arg);
-                if abi::is_tagged_int(inner) {
-                    values::int_word(abi::untag_int(inner) + abi::untag_int(step))
-                } else {
-                    crate::list::cheby_rt_list_push(std::ptr::null_mut(), inner, step)
-                }
-            }
-        }
-    }
-}
-
-/// An entry exercising `cheby_map_upsert`: counting words, a call per
-/// upsert, in place on a unique map, the stored value moved (so a unique
-/// list inside is pushed in place), and a shared map left alone.
-unsafe extern "C" fn upsert_entry(_: *mut ExecCtx) -> u64 {
-    let mut failed = 0;
-    let bump = closure(&[abi::tag_int(1).unwrap()]);
-    // SAFETY (every kernel call): live borrowed arguments.
-    // SAFETY: as above.
-    unsafe {
-        let mut counts = cheby_map_new();
-        for word in ["b", "a", "b"] {
-            let key = new_string(word);
-            counts = as_wrapper(counts, |m| cheby_map_upsert(m, key, bump));
-            drop_word(key);
-        }
-        fail(&mut failed, 0, CALLS.with(Cell::get) == 3);
-        let pairs = crate::list::from_iter([
-            values::tuple(&[new_string("a"), values::int_word(1)]),
-            values::tuple(&[new_string("b"), values::int_word(2)]),
-        ]);
-        let expected = as_wrapper(pairs, |pairs| cheby_map_from_list(pairs));
-        fail(&mut failed, 1, generic::equal(counts, expected) == Ok(true));
-        drop_word(expected);
-        // In place: the same root comes back for a unique map.
-        let key = new_string("a");
-        let same = as_wrapper(counts, |m| cheby_map_upsert(m, key, bump));
-        fail(&mut failed, 2, same == counts);
-        // Shared: a new map; the old one keeps its value.
-        dup_word(same);
-        let other = as_wrapper(same, |m| cheby_map_upsert(m, key, bump));
-        fail(&mut failed, 3, other != same);
-        let old = cheby_map_get(same, key);
-        let new = cheby_map_get(other, key);
-        fail(
-            &mut failed,
-            4,
-            values::read_option(old).map(|w| values::word_to_i64(w)) == Some(2),
-        );
-        fail(
-            &mut failed,
-            5,
-            values::read_option(new).map(|w| values::word_to_i64(w)) == Some(3),
-        );
-        for word in [old, new, other, same, key] {
-            drop_word(word);
-        }
-        // Map<String, List<Int>>: the list under a key is moved to the
-        // closure, so a unique list grows in place.
-        let push = closure(&[abi::tag_int(7).unwrap()]);
-        let key = new_string("xs");
-        let list = crate::list::from_iter([abi::tag_int(1).unwrap()]);
-        let lists = cheby_map_insert(cheby_map_new(), key, list);
-        drop_word(list);
-        let lists = as_wrapper(lists, |m| cheby_map_upsert(m, key, push));
-        let got = cheby_map_get(lists, key);
-        let stored = values::read_option(got).unwrap_or(0);
-        fail(&mut failed, 6, stored == list);
-        fail(&mut failed, 7, crate::list::length(stored) == 2);
-        for word in [got, lists, key, push] {
-            drop_word(word);
-        }
-    }
-    drop_word(bump);
-    failed
-}
-
-#[test]
-fn upsert_calls_its_closure_through_the_entry_trampoline() {
-    let config = EntryConfig {
-        domain: Domain::new(),
-        callbacks: Callbacks {
-            t1: Some(tramp1),
-            ..Callbacks::default()
-        },
-        ..EntryConfig::new(EntryMode::Test)
-    };
-    // SAFETY: a test thunk with the `EntryFn` ABI and a trampoline with its
-    // declared ABI.
-    let outcome = unsafe { run_entry(upsert_entry, &config) }.unwrap();
-    assert_eq!(outcome, EntryOutcome::Returned(0), "failed checks (bits)");
-    assert_eq!(config.domain.live_objects(), 0);
-}
-
 // ---------------------------------------------------------------------
 // Registration and costs
 
@@ -1583,7 +1487,7 @@ fn kernels_are_registered_with_their_std_symbols() {
     let mut out = Vec::new();
     super::kernels(&mut out);
     let names: BTreeSet<&str> = out.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names.len(), 22);
+    assert_eq!(names.len(), 18);
     for module in ["map", "set"] {
         let source = std::fs::read_to_string(format!(
             "{}/../../std/{module}.cheby",
@@ -1593,7 +1497,9 @@ fn kernels_are_registered_with_their_std_symbols() {
         for line in source.lines() {
             if let Some(rest) = line.strip_prefix("@external(native, \"") {
                 let symbol = rest.split('"').next().unwrap();
-                assert!(names.contains(symbol), "{symbol} is not registered");
+                // `map::upsert` is an intrinsic: no kernel.
+                let known = names.contains(symbol) || abi::sym::INTRINSICS.contains(&symbol);
+                assert!(known, "{symbol} is not registered");
             }
         }
     }
@@ -1613,7 +1519,7 @@ fn cost_lookups_allocate_nothing_and_updates_copy_one_path() {
         // SAFETY: live borrowed arguments.
         unsafe {
             for i in (0..n).step_by(97) {
-                assert!(cheby_map_has_key(m, abi::tag_int(i).unwrap()));
+                assert!(has_key(m, abi::tag_int(i).unwrap()));
             }
             assert_eq!(live(), before, "lookups allocate nothing");
             // A shared insertion copies the root and one path (at most 14
@@ -1966,8 +1872,7 @@ fn measure() {
         let insert_unique = per(t, n);
         let t = Instant::now();
         for i in 0..n {
-            // SAFETY: as above.
-            assert!(unsafe { cheby_map_has_key(m, abi::tag_int(i).unwrap()) });
+            assert!(has_key(m, abi::tag_int(i).unwrap()));
         }
         let lookup = per(t, n);
         let rounds = n.min(100_000);

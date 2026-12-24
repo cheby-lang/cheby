@@ -46,7 +46,6 @@ const check = (x, model, make, next) => {
       const i = next(400);
       const found = map.get(x, make(i));
       assert.equal(found.t === 0 ? found.f0 : undefined, model.get(i));
-      assert.equal(map.has_key(x, make(i)), model.has(i));
     }
   }
 };
@@ -149,19 +148,19 @@ test("a map around new handles owns them", () => {
 test("the first of equal keys stays, with the last value", () => {
   const a = new $T2(1, 2);
   const b = new $T2(1, 2);
-  const x = map.from_list($listOf([new $T2(a, "a"), new $T2(b, "b")]));
+  const x = $mapOf([[a, "a"], [b, "b"]]);
   assert.equal(map.size(x), 1);
   assert.equal($listToArray(map.keys(x))[0], a);
   assert.equal(map.get(x, b).f0, "b");
   assert.equal($listToArray(map.keys(map.insert(x, b, "c")))[0], a);
-  const s = set.from_list($listOf([a, b]));
+  const s = $setOf([a, b]);
   assert.equal(set.insert(s, b), s);
   assert.equal(set.sys_get(s, b).f0, a);
   assert.equal(set.sys_get(s, 1).t, 1);
 });
 
 test("sets", () => {
-  const s = set.from_list($listOf([3, 1, 3, 2]));
+  const s = $setOf([3, 1, 3, 2]);
   assert.equal(set.size(s), 3);
   assert.equal(set.contains(s, 3), true);
   assert.equal(set.contains(set.remove(s, 3), 3), false);
@@ -246,7 +245,7 @@ test("the update of an upsert may use maps, the same one as well", () => {
     assert.equal(map.get(x, i).f0, i + (i % 5));
   }
   assert.equal(map.size(x), 500);
-  assert.equal(map.has_key(x, 1000), false);
+  assert.equal(map.get(x, 1000).t, 1);
 });
 
 test("100,000 entries are built, updated and read in little time", () => {

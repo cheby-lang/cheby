@@ -12,9 +12,8 @@ use crate::bytes::kernels::{
     cheby_bytes_from_string, cheby_bytes_get, cheby_bytes_index_of, cheby_bytes_length,
 };
 use crate::hamt::{
-    cheby_map_get, cheby_map_has_key, cheby_map_insert, cheby_map_is_empty, cheby_map_new,
-    cheby_map_size, cheby_set_contains, cheby_set_insert, cheby_set_is_empty, cheby_set_new,
-    cheby_set_size,
+    cheby_map_get, cheby_map_insert, cheby_map_is_empty, cheby_map_new, cheby_map_size,
+    cheby_set_contains, cheby_set_insert, cheby_set_is_empty, cheby_set_new, cheby_set_size,
 };
 use crate::list::{cheby_list_get, cheby_list_length};
 use crate::string::{new_string, to_rust_string};
@@ -196,15 +195,6 @@ fn probes() -> Vec<Probe> {
             call: |a| {
                 // SAFETY: the probe's own live arguments, borrowed.
                 Out::Word(unsafe { cheby_map_get(arg(a, 0), arg(a, 1)) })
-            },
-        },
-        Probe {
-            symbol: "cheby_map_has_key",
-            args: || vec![map_of(&[("k", "v")]), text("k")],
-            call: |a| {
-                // SAFETY: the probe's own live arguments, borrowed.
-                assert!(unsafe { cheby_map_has_key(arg(a, 0), arg(a, 1)) });
-                Out::Scalar
             },
         },
         Probe {

@@ -508,22 +508,24 @@ mod mark_shared_tests {
         ptr_to_word(obj)
     }
 
-    /// `map::from_list` of owned pairs.
+    /// The map of owned pairs.
     fn map_of(pairs: Vec<(Word, Word)>) -> Word {
-        let pairs = list(pairs.into_iter().map(|(k, v)| tuple(&[k, v])).collect());
-        // SAFETY: the kernel borrows its list.
-        let map = unsafe { crate::hamt::cheby_map_from_list(pairs) };
-        release([pairs]);
-        map
+        let entries = pairs.into_iter().map(|(k, v)| (k, Some(v)));
+        crate::hamt::from_entries(
+            crate::hamt::Collection::Map,
+            crate::entry::current_seed(),
+            entries,
+        )
     }
 
-    /// `set::from_list` of owned items.
+    /// The set of owned items.
     fn set_of(items: Vec<Word>) -> Word {
-        let items = list(items);
-        // SAFETY: the kernel borrows its list.
-        let set = unsafe { crate::hamt::cheby_set_from_list(items) };
-        release([items]);
-        set
+        let entries = items.into_iter().map(|item| (item, None));
+        crate::hamt::from_entries(
+            crate::hamt::Collection::Set,
+            crate::entry::current_seed(),
+            entries,
+        )
     }
 
     /// One value holding an object of every layout kind, with the handle

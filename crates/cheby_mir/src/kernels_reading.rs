@@ -28,7 +28,6 @@ pub const READING_KERNELS: &[(&str, &str, &str)] = &[
     ("std::list", "get", "cheby_list_get"),
     ("std::list", "length", "cheby_list_length"),
     ("std::map", "get", "cheby_map_get"),
-    ("std::map", "has_key", "cheby_map_has_key"),
     ("std::map", "is_empty", "cheby_map_is_empty"),
     ("std::map", "size", "cheby_map_size"),
     ("std::set", "contains", "cheby_set_contains"),

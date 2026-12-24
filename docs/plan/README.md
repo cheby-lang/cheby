@@ -1036,6 +1036,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3113 | The benchmark group `kernels` |
 | D-3114 | A list that the runtime builds is filled leaf by leaf |
 | D-3115 | The kernels that only std's tests called are gone |
+| D-3116 | `take`, `drop`, `split_at`, `has_key` and the two `from_list` are Cheby over their kernels |
+| D-3117 | `map::upsert` is an intrinsic, and no native kernel of std calls a closure |
 
 ## Open questions
 

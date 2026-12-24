@@ -421,8 +421,9 @@ pub unsafe extern "C" fn cheby_list_set(xs: u64, index: i64, item: u64) -> u64 {
     })
 }
 
-/// `list::slice`, clamped (D-298). O(1), or O(log n) in place at count
-/// one, where it releases the elements it cuts (D-894).
+/// `list::slice`, clamped (D-298), which `list::take`, `list::drop` and
+/// `list::split_at` are written over (D-3116). O(1), or O(log n) in place at
+/// count one, where it releases the elements it cuts (D-894).
 ///
 /// # Safety
 ///
@@ -434,62 +435,6 @@ pub unsafe extern "C" fn cheby_list_slice(xs: u64, start: i64, end: i64) -> u64 
         let xs = unsafe { root(xs) };
         let len = ops::len(xs);
         slice_kernel(xs, ops::clamp(start, len), ops::clamp(end, len))
-    })
-}
-
-/// `list::take`, clamped (D-298). As `list::slice`.
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_take(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        slice_kernel(xs, 0, ops::clamp(count, ops::len(xs)))
-    })
-}
-
-/// `list::drop`, clamped (D-298). As `list::slice`.
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_drop(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        let len = ops::len(xs);
-        slice_kernel(xs, ops::clamp(count, len), len)
-    })
-}
-
-/// `list::split_at`, clamped (D-298): the tuple `(take, drop)`. O(1). At
-/// count one the back half reuses the list's root, so a split allocates
-/// the front's root and the tuple; it cuts nothing, since each element is
-/// in one half (D-894).
-///
-/// # Safety
-///
-/// `xs` is a live list.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_list_split_at(xs: u64, count: i64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let xs = unsafe { root(xs) };
-        let len = ops::len(xs);
-        let count = ops::clamp(count, len);
-        // The front first: it shares the tree, which the back's in-place
-        // cut must then keep whole.
-        let front = DropOnUnwind::new([ops::slice(xs, 0, count).word()]);
-        let back = DropOnUnwind::new([slice_kernel(xs, count, len)]);
-        let ([front_word], [back_word]) = (front.words(), back.words());
-        let pair = values::tuple(&[front_word, back_word]);
-        front.disarm();
-        back.disarm();
-        pair
     })
 }
 
@@ -608,16 +553,13 @@ impl Table {
     clippy::as_conversions,
     reason = "taking the address of a function needs an `as` cast"
 )]
-pub(super) fn all() -> [(&'static str, *const u8); 9] {
+pub(super) fn all() -> [(&'static str, *const u8); 6] {
     [
         ("cheby_list_length", cheby_list_length as *const u8),
         ("cheby_list_get", cheby_list_get as *const u8),
         ("cheby_list_append", cheby_list_append as *const u8),
         ("cheby_list_set", cheby_list_set as *const u8),
         ("cheby_list_slice", cheby_list_slice as *const u8),
-        ("cheby_list_take", cheby_list_take as *const u8),
-        ("cheby_list_drop", cheby_list_drop as *const u8),
-        ("cheby_list_split_at", cheby_list_split_at as *const u8),
         ("cheby_list_unique", cheby_list_unique as *const u8),
     ]
 }

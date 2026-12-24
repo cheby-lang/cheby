@@ -11,6 +11,6 @@
   "34:29 parameter `bold: `",
   "40:15 parameter `text: `",
   "40:23 parameter `_width: `",
-  "42:22 parameter `count: `",
+  "42:22 parameter `amount: `",
   "42:24 type `: List<Int>`"
 ]

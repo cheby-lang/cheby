@@ -1,7 +1,7 @@
 //! Calling Cheby closures from kernels (D-526, kernel-reentry).
 //!
-//! Kernels take no `ctx` (D-453). A kernel that must call a closure, such
-//! as `map::upsert` or a caller of `@std_hooks` (D-484), calls [`call`],
+//! Kernels take no `ctx` (D-453). A kernel that must call a closure, which
+//! only the callers of `@std_hooks` do (D-484, D-3117), calls [`call`],
 //! which reaches the closure through the running entry's trampoline of the
 //! right arity (`cb$tramp$<n>`, C ABI: `u64 (ctx*, u64 closure, u64 a0,
 //! …)`) with the entry's context.
@@ -11,8 +11,7 @@
 //! `ChebyUnwind` marker, so the kernel's own frames unwind with their
 //! `Drop`s to the kernel's guard, which hands the unwinding back to
 //! generated code by the return flag (D-697, D-733). A kernel must not
-//! hold an owned word across the call without a drop guard (`map::upsert`
-//! has one).
+//! hold an owned word across the call without a drop guard.
 //!
 //! While the closure runs, nothing pins the fiber to its worker: if the
 //! closure parks or yields, the fiber resumes on whichever worker takes it,
@@ -28,7 +27,6 @@
 //! (D-2696), so a new one is read against this rule before it lands.
 
 use crate::abi::Word;
-use crate::ctx::ExecCtx;
 use crate::entry;
 use crate::panic::fatal;
 use crate::unwind::raise::rethrow_if_unwinding;
@@ -53,20 +51,7 @@ pub const MAX_ARITY: usize = 4;
 pub unsafe fn call(closure: Word, args: &[Word]) -> Word {
     // One current-fiber lookup: the trampolines come from its control
     // block (D-686, GATE1-1).
-    // SAFETY: forwarded from the caller.
-    unsafe { call_in(entry::current_ctx(), closure, args) }
-}
-
-/// [`call`] with the running fiber's control block, which a kernel that
-/// has looked it up already passes, so the call needs no lookup of its own.
-///
-/// # Safety
-///
-/// As for [`call`], and `ctx` is what [`entry::current_ctx`] returns on
-/// this thread at the call.
-#[must_use]
-pub(crate) unsafe fn call_in(ctx: Option<*mut ExecCtx>, closure: Word, args: &[Word]) -> Word {
-    let Some(ctx) = ctx else {
+    let Some(ctx) = entry::current_ctx() else {
         fatal(format_args!(
             "a kernel called a closure outside of any entry"
         ));
@@ -115,6 +100,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use crate::ctx::ExecCtx;
     use crate::entry::{Callbacks, EntryConfig, EntryMode, EntryOutcome, run_entry};
     use crate::generic::tests::closure;
     use crate::rc;
@@ -175,7 +161,7 @@ mod tests {
         u64::try_from(total).unwrap_or(0)
     }
 
-    /// Every caller of [`call`] and [`call_in`] outside this module, by
+    /// Every caller of [`call`] outside this module, by
     /// file and number of calls, read against the module's rule: it keeps
     /// nothing of its thread across the call, so its frames may resume on
     /// another worker (D-2652, D-2696). A new caller is read the same way
@@ -187,11 +173,7 @@ mod tests {
     ///   (`alloc::scratch::Owner::Fiber`), layouts as `&'static`
     ///   references, the hash seed as a value read before the walk, and the
     ///   caller's guard reads the running fiber again when it catches.
-    /// - `hamt/kernels.rs`: `map::upsert` used as a value. It allocates
-    ///   the `Some` through the fiber's control block before the call,
-    ///   keeps the map's path as pointers into the map's own nodes, and
-    ///   allocates nothing through `ctx` after it.
-    pub(crate) const AUDITED: &[(&str, usize)] = &[("generic/hooks.rs", 3), ("hamt/kernels.rs", 1)];
+    pub(crate) const AUDITED: &[(&str, usize)] = &[("generic/hooks.rs", 3)];
 
     /// Every `.rs` file under `dir`, sorted.
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -237,10 +219,7 @@ mod tests {
                 .lines()
                 .map(str::trim_start)
                 .filter(|line| !line.starts_with("//"))
-                .map(|line| {
-                    line.matches("callback::call(").count()
-                        + line.matches("callback::call_in(").count()
-                })
+                .map(|line| line.matches("callback::call(").count())
                 .sum::<usize>();
             if calls > 0 {
                 found.push((relative, calls));

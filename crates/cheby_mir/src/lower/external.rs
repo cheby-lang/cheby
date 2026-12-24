@@ -410,7 +410,8 @@ const DIRECT_MODULES: [&str; 16] = [
 /// wrapper, when `def` is bound to a plain kernel: a std function whose
 /// interface carries the binding (`FnSig::kernel`: an
 /// `@external(native, …)` without `@std_context` or `@blocking`), of
-/// one of [`DIRECT_MODULES`], whose symbol is no intrinsic (D-693) and
+/// one of [`DIRECT_MODULES`], whose symbol is no intrinsic (D-693) but
+/// `map::upsert`'s, whose steps a call makes itself (`upsert.rs`), and
 /// whose type parameters have no bounds. Every other function, a
 /// package's `@external` included (D-940), is called through its slot.
 /// Only the interface is read (D-246).
@@ -433,7 +434,7 @@ pub(super) fn direct_kernel(def: DefId, defs: &Defs<'_>) -> Result<Option<Box<st
 #[must_use]
 pub fn kernel_called<'a>(sig: &'a FnSig, info: &ModuleInfo) -> Option<&'a str> {
     let symbol = sig.kernel.as_deref()?;
-    if Intrinsic::from_symbol(symbol).is_some()
+    if Intrinsic::from_symbol(symbol).is_some_and(|i| i != Intrinsic::MapUpsert)
         || sig.generics.params.iter().any(|p| !p.bounds.is_empty())
     {
         return None;

@@ -147,19 +147,16 @@ mod tests {
     use super::{ANY_ORDER, ORDERED};
 
     /// The kernels of the two modules whose result is the same in any order.
-    const PLAIN: [&str; 18] = [
+    const PLAIN: [&str; 15] = [
         "std::map::new",
-        "std::map::from_list",
         "std::map::size",
         "std::map::is_empty",
         "std::map::get",
-        "std::map::has_key",
         "std::map::insert",
         "std::map::remove",
         "std::map::pop",
         "std::map::upsert",
         "std::set::new",
-        "std::set::from_list",
         "std::set::size",
         "std::set::is_empty",
         "std::set::contains",

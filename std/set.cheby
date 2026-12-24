@@ -35,9 +35,9 @@ pub fn new<T>() -> Set<T>
 /// assert set::size(digits) == 3
 /// assert set::to_sorted_list(digits) == [1, 2, 3]
 /// ```
-@external(native, "cheby_set_from_list")
-@external(js, "./set.mjs", "from_list")
-pub fn from_list<T>(items: List<T>) -> Set<T>
+pub fn from_list<T>(items: List<T>) -> Set<T> {
+  list::fold(items, new(), insert)
+}
 
 // Size
 
@@ -407,4 +407,15 @@ test "sum adds in sorted order" {
   // Sorted, the 1.0 is lost against -1.0e16. An order that added the two
   // large values first would keep it and give 1.0.
   assert sum(from_list([1.0, -1.0e16, 1.0e16]), 0.0) == 0.0
+}
+
+test "from_list keeps the first of equal elements" {
+  let zero = from_list([0.0, -0.0])
+  assert "{zero:?}" == "set::from_list([0.0])"
+  let negative = from_list([-0.0, 0.0])
+  assert "{negative:?}" == "set::from_list([-0.0])"
+  let items = list::map(list::range(0, 1_500), fn(i) { i * 7 % 1_000 })
+  let built = from_list(items)
+  assert size(built) == 1_000
+  assert to_sorted_list(built) == list::range(0, 1_000)
 }
