@@ -1038,6 +1038,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3115 | The kernels that only std's tests called are gone |
 | D-3116 | `take`, `drop`, `split_at`, `has_key` and the two `from_list` are Cheby over their kernels |
 | D-3117 | `map::upsert` is an intrinsic, and no native kernel of std calls a closure |
+| D-3118 | `map::pop` stays a kernel, for its one lookup |
+| D-3119 | `is_empty` and `set::contains` stay kernels |
+| D-3120 | The kernels of `std::string` stay |
+| D-3121 | A loop over bytes or code points stays a kernel without a benchmark of its own |
+| D-3122 | The integers of `std::bytes` stay kernels |
+| D-3123 | The moves cost no first use, and the kernel review is closed |
 
 ## Open questions
 
