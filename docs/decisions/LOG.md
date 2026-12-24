@@ -5804,7 +5804,7 @@ The order of evaluation, form by form (D-3074):
 
 What the rules cost: `cheby verify` writes the same lines as before for the 109 programs that the tests and the examples had, and the 24 pairs of std stay proved. The lines of a function that calls itself stop counting only while one of its own clauses is not proved.
 
-What the generator finds on the commit before this session, from seed 1: D-3070 for tail calls and for calls modulo cons, and D-3074, in the first package after 4 seconds, D-3073 after 6 seconds, and D-3076 after 65 seconds. All 26 packages of the first 100 seconds differ.
+What the generator finds on the commit before this session, from seed 1: D-3070 for tail calls and for calls modulo cons, and D-3074, in the first package after 6 seconds, D-3073 after 7 seconds, and D-3076 after 65 seconds. All 28 packages of the first 100 seconds differ. With the changes of this session, 25 minutes from seed 5000 found nothing: 678 packages with 23,730 functions and 22,389 proved lines, which printed 225,654 values and 162,162 panics.
 
 Open:
 

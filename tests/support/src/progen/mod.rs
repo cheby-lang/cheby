@@ -60,7 +60,7 @@ mod effects;
 mod eval;
 mod generator;
 mod model;
-mod source;
+pub(crate) mod source;
 mod targets;
 
 use std::path::Path;
