@@ -339,7 +339,9 @@ fn aot_001_hello_world_record_unchanged() {
         // The table of inlined scopes made the header 128 bytes and each
         // call-site entry 24 (D-2607): 24 bytes more.
         // Version 5 keeps each function's debug info (D-2645): 12 bytes more.
-        assert_eq!(sizes["hello_world"], (4472, 0x2b33_a7a3_ba50_716a));
+        // Version 6 keeps the debug info of all functions as one run of
+        // bytes (D-3103): 8 bytes less.
+        assert_eq!(sizes["hello_world"], (4464, 0xa845_cd02_ebb0_4917));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");

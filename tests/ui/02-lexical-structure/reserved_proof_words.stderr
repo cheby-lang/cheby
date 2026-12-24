@@ -28,5 +28,5 @@ error[E0007]: `forall` is a reserved word
 11 |   let forall = 4
    |       ^^^^^^ reserved, cannot be used as a name
    |
-   = help: this word is reserved for contracts and proofs
+   = help: Cheby has no quantifiers; call a function on every value, such as `list::all(items, fn(item) { item > 0 })`
 
