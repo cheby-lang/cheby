@@ -1030,6 +1030,12 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3107 | A release build lowers together what it can, and hashes an import once |
 | D-3108 | Std's first use compiles its records without loading them |
 | D-3109 | The budgets after the fixes, and what is left of the first use's growth |
+| D-3130 | A link for Windows takes seven libraries of Microsoft |
+| D-3131 | Microsoft's packages come from nuget.org and Visual Studio, pinned in a list |
+| D-3132 | Microsoft's libraries are fetched into `v1/windows/`, checked before they are read |
+| D-3133 | The licence prompt, `CHEBY_MICROSOFT_LICENSE=accept` and the record of the acceptance |
+| D-3134 | Microsoft's libraries are kept in lower case, and a link names each |
+| D-3135 | `cargo xtask windows-libs` makes the list, once a person has accepted the terms |
 
 ## Open questions
 

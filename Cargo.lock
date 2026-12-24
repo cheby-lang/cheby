@@ -361,6 +361,7 @@ dependencies = [
  "cheby_syntax",
  "cheby_types",
  "libc",
+ "miniz_oxide",
  "object",
  "pulldown-cmark",
  "rayon",

@@ -67,6 +67,9 @@ loom = "0.7"
 lsp-server = "0.10"
 lsp-types = "0.97"
 memchr = "2.8.3"
+# Unpacks the zip files that Microsoft's libraries for Windows come in
+# (D-3131); `object` and `flate2` already lock it.
+miniz_oxide = "0.9.1"
 mio = { version = "1", features = ["os-poll"] }
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # The JS parser and minifier of `--bundle` and `--minify` (D-2257). Their

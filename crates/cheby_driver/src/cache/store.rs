@@ -72,6 +72,10 @@ pub(crate) const LINKER_DIR: &str = cheby_link::linker::CACHE_DIR;
 /// version, platform and sum (D-2707). Trimming never enters it, as
 /// `runtime/`.
 pub(crate) const SOLVER_DIR: &str = "solver";
+/// Where Microsoft's libraries for Windows are kept, one directory per
+/// platform and pinned set (D-3132). Trimming never enters it, as
+/// `runtime/`.
+pub(crate) const WINDOWS_DIR: &str = "windows";
 
 /// A read touches an entry older than this (D-961).
 const TOUCH_AFTER: Duration = Duration::from_hours(1);

@@ -25,7 +25,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use cheby_driver::fetch::{Origin, WorkDir, download, run_tool};
 
 /// The version of Z3 that this `cheby` pins (D-2539, D-2704). The mirror's
 /// release is `z3-<version>`, and `cargo xtask z3` builds the same one.
@@ -38,6 +39,9 @@ pub(crate) const Z3_VAR: &str = "CHEBY_Z3";
 /// The sums of the mirror's assets that this `cheby` accepts, in the form
 /// of `SHA256SUMS` (D-2540, D-2705).
 pub(crate) const SUMS: &str = include_str!("z3.sha256");
+
+/// The command that messages name.
+const BY: &str = "cheby verify";
 
 /// The query of [`check`]: the solver's version, then a fact and its
 /// negation, which must be `unsat`, with a fixed seed and a limit on steps
@@ -129,6 +133,12 @@ impl SolverError {
     }
 }
 
+impl From<cheby_driver::Error> for SolverError {
+    fn from(error: cheby_driver::Error) -> Self {
+        Self::new(error.message())
+    }
+}
+
 /// The help of an error that only another solver gets past.
 fn named_help() -> String {
     format!("set {Z3_VAR} to the absolute path of a `z3` {Z3_VERSION} executable")
@@ -216,29 +226,11 @@ fn fetch(
     sum: &str,
     dir: &Path,
 ) -> Result<(), SolverError> {
-    fs::create_dir_all(mirror.dir).map_err(|e| {
-        SolverError::new(format!(
-            "cannot create `{}` to fetch the solver: {e}",
-            mirror.dir.display()
-        ))
-    })?;
-    let work = WorkDir::new(mirror.dir)?;
+    let work = WorkDir::new(mirror.dir, "the solver")?;
     let releases = mirror.releases.trim_end_matches('/');
     let url = format!("{releases}/download/z3-{Z3_VERSION}/{asset}");
-    let archive = work.path.join(asset);
-    let mut curl = Command::new("curl");
-    curl.args([
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--retry",
-        "2",
-    ])
-    .arg("--output")
-    .arg(&archive)
-    .arg(&url);
-    run_tool(curl, "curl", &format!("download `{url}`"))?;
+    let archive = work.path().join(asset);
+    download(&url, &archive, Origin::Anywhere, BY)?;
     let bytes = fs::read(&archive)
         .map_err(|e| SolverError::new(format!("cannot read `{}`: {e}", archive.display())))?;
     if sha256(&bytes)? != sum {
@@ -250,20 +242,20 @@ fn fetch(
     // `tar` runs in the work directory with relative names: GNU tar reads
     // `D:\…` as a remote host's file.
     let mut tar = Command::new("tar");
-    tar.current_dir(&work.path)
+    tar.current_dir(work.path())
         .arg("-xzf")
         .arg(asset)
         .arg("-C")
         .arg("unpacked");
-    fs::create_dir(work.path.join("unpacked")).map_err(|e| {
+    fs::create_dir(work.path().join("unpacked")).map_err(|e| {
         SolverError::new(format!(
             "cannot create a directory in `{}`: {e}",
-            work.path.display()
+            work.path().display()
         ))
     })?;
-    run_tool(tar, "tar", &format!("unpack `{asset}`"))?;
+    run_tool(tar, "tar", &format!("unpack `{asset}`"), BY)?;
     let top = work
-        .path
+        .path()
         .join("unpacked")
         .join(format!("z3-{Z3_VERSION}-{platform}"));
     let executable = top.join(executable_name());
@@ -407,56 +399,6 @@ fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
 fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
     cheby_pkg::sha256_hex(bytes)
         .map_err(|e| SolverError::new(format!("cannot compute the solver's SHA-256: {e}")))
-}
-
-/// Runs `command`, `name` in messages; a missing program and a failure
-/// are tool errors that say what it was doing.
-fn run_tool(mut command: Command, name: &str, doing: &str) -> Result<Output, SolverError> {
-    let output = command.stdin(Stdio::null()).output().map_err(|e| {
-        SolverError::new(if e.kind() == std::io::ErrorKind::NotFound {
-            format!("`cheby verify` needs `{name}` on `PATH` to {doing}")
-        } else {
-            format!("cannot run `{name}` to {doing}: {e}")
-        })
-    })?;
-    if output.status.success() {
-        Ok(output)
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        Err(SolverError::new(if stderr.is_empty() {
-            format!("cannot {doing}: `{name}` failed ({})", output.status)
-        } else {
-            format!("cannot {doing}: {stderr}")
-        }))
-    }
-}
-
-/// A new directory under `v1/solver/`, so the final rename stays on one
-/// file system, deleted on drop.
-struct WorkDir {
-    path: PathBuf,
-}
-
-impl WorkDir {
-    fn new(parent: &Path) -> Result<Self, SolverError> {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(".fetch-{}-{n}", std::process::id()));
-        fs::create_dir(&path).map_err(|e| {
-            SolverError::new(format!(
-                "cannot create `{}` to fetch the solver: {e}",
-                path.display()
-            ))
-        })?;
-        Ok(Self { path })
-    }
-}
-
-impl Drop for WorkDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
 }
 
 #[cfg(all(test, unix))]
