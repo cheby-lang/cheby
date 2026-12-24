@@ -997,6 +997,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3081 | F24: the guide's test proves its contracts and changes the bodies |
 | D-3082 | F24: the guide shows an interface and JSON |
 | D-3083 | F24: the spec and E0091 say when a proof reads a callee's body |
+| D-3084 | F15: a clause written as in another language gets the clause to write |
 
 ## Open questions
 

@@ -9,16 +9,17 @@
 
 use cheby_diag::{Diagnostic, TextRange, codes};
 
+use super::clauses::{Bound, TypePlace, after_clause, bound_condition, where_after_type};
 use super::exprs::{expr, string_lit};
 use super::stmts::{block, line_body, message};
 use super::types::{bound_list, type_};
 use super::{List, attrs, comma_list, name};
 use crate::SyntaxKind::{
     self, ALIAS_DECL, AS_KW, AT, COLON, COLON2, CONST_DECL, CONST_KW, DECREASES_CLAUSE,
-    DECREASES_KW, ENSURES_CLAUSE, ENSURES_KW, EOF, EQ, ERROR, EXPOSED_KW, FAT_ARROW, FN_DECL,
-    FN_KW, IDENT_PAT, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY,
-    INTERFACE_DECL, INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, L_BRACE, L_PAREN, LOWER_IDENT,
-    LT, MODULE_PATH, NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_PAREN,
+    DECREASES_KW, ENSURES_CLAUSE, ENSURES_KW, EOF, EQ, ERROR, EXPOSED_KW, FN_DECL, FN_KW,
+    IDENT_PAT, IMPORT_DECL, IMPORT_ITEM, IMPORT_KW, IMPORT_LIST, INTERFACE_BODY, INTERFACE_DECL,
+    INTERFACE_FN, INTERFACE_KW, INVARIANT_CLAUSE, INVARIANT_KW, L_BRACE, L_PAREN, LOWER_IDENT, LT,
+    MODULE_PATH, NEWLINE, PARAM, PARAM_LIST, POS_FIELD_LIST, PRIV_KW, PUB_KW, R_BRACE, R_PAREN,
     RAW_STRING, RECORD_FIELD, RECORD_FIELD_LIST, REFINEMENT, RENAME, REQUIRES_CLAUSE, REQUIRES_KW,
     RET_TYPE, STRING_START, TEST_DECL, TEST_KW, THIN_ARROW, TYPE_DECL, TYPE_KW, TYPE_PARAM,
     TYPE_PARAM_LIST, UPPER_IDENT, VARIANT, VARIANT_LIST, VISIBILITY, WHERE_KW,
@@ -157,6 +158,9 @@ pub(super) fn fn_rest(p: &mut Parser<'_>) {
     if p.at(THIN_ARROW) {
         ret_type(p);
     }
+    if where_after_type(p, TypePlace::Result) && p.nth_at(1, L_BRACE) {
+        p.eat(NEWLINE);
+    }
     if p.at(L_BRACE) {
         block(p);
         return;
@@ -167,6 +171,8 @@ pub(super) fn fn_rest(p: &mut Parser<'_>) {
     // After clauses, the body starts a line of its own (D-2549).
     if p.at(NEWLINE) && p.nth_at(1, L_BRACE) {
         p.bump(NEWLINE);
+        block(p);
+    } else if p.at(L_BRACE) && p.at_line_start() {
         block(p);
     } else if p.at(L_BRACE) {
         let diag = Diagnostic::new(
@@ -212,7 +218,9 @@ fn contracts(p: &mut Parser<'_>, host: Host) -> bool {
     let mut any = false;
     let mut invariants = 0_usize;
     while at_clause(p) {
-        if !p.eat(NEWLINE) {
+        // The `,` of an error continues its line, so no line break is
+        // left before the next one (D-3084).
+        if !p.eat(NEWLINE) && !p.at_line_start() {
             // D-2582: a clause on the line of the signature, of the type's
             // `}` or of the clause before it.
             let diag = Diagnostic::new(
@@ -224,6 +232,7 @@ fn contracts(p: &mut Parser<'_>, host: Host) -> bool {
             p.report(diag);
         }
         clause(p, host, &mut invariants);
+        after_clause(p);
         any = true;
     }
     any
@@ -251,16 +260,13 @@ fn clause(p: &mut Parser<'_>, host: Host, invariants: &mut usize) {
             expr(p);
             DECREASES_CLAUSE
         }
+        ENSURES_KW => {
+            bound_condition(p, Bound::Ensures);
+            ENSURES_CLAUSE
+        }
         _ => {
-            pattern(p);
-            if p.expect(FAT_ARROW) {
-                expr(p);
-            }
-            if keyword == ENSURES_KW {
-                ENSURES_CLAUSE
-            } else {
-                INVARIANT_CLAUSE
-            }
+            bound_condition(p, Bound::Invariant);
+            INVARIANT_CLAUSE
         }
     };
     let message_range = p.at(AS_KW).then(|| p.current_range());
@@ -374,6 +380,7 @@ pub(super) fn param_list(p: &mut Parser<'_>) {
         pattern(p);
         if p.eat(COLON) {
             type_(p);
+            where_after_type(p, TypePlace::Param);
         }
         m.complete(p, PARAM);
     });
@@ -430,10 +437,7 @@ fn refinements(p: &mut Parser<'_>, host: Host) {
         let range = p.current_range();
         let m = p.start();
         p.bump(WHERE_KW);
-        pattern(p);
-        if p.expect(FAT_ARROW) {
-            expr(p);
-        }
+        bound_condition(p, Bound::Where);
         if p.at(AS_KW) {
             message(p);
         }
@@ -491,11 +495,15 @@ fn variant_list(p: &mut Parser<'_>) {
     let list = List {
         open: L_BRACE,
         kind: VARIANT_LIST,
-        first: TokenSet::new(&[UPPER_IDENT, AT]),
+        first: TokenSet::new(&[UPPER_IDENT, AT]).union(CLAUSE_KEYWORDS),
         what: "a variant",
         non_empty: true,
     };
     comma_list(p, &list, |p| {
+        if p.at_ts(CLAUSE_KEYWORDS) {
+            clauses_inside(p, list.what);
+            return;
+        }
         if p.at(AT) {
             member_attrs(p, "a variant");
             if !p.at(UPPER_IDENT) {
@@ -519,6 +527,7 @@ fn variant_list(p: &mut Parser<'_>) {
             record_field_list(p);
         }
         m.complete(p, VARIANT);
+        clauses_after_member(p, list.what);
     });
 }
 
@@ -528,11 +537,15 @@ fn record_field_list(p: &mut Parser<'_>) {
     let list = List {
         open: L_BRACE,
         kind: RECORD_FIELD_LIST,
-        first: TokenSet::new(&[LOWER_IDENT, AT]),
+        first: TokenSet::new(&[LOWER_IDENT, AT]).union(CLAUSE_KEYWORDS),
         what: "a field",
         non_empty: false,
     };
     comma_list(p, &list, |p| {
+        if p.at_ts(CLAUSE_KEYWORDS) {
+            clauses_inside(p, list.what);
+            return;
+        }
         if p.at(AT) {
             member_attrs(p, "a record field");
             if !p.at(LOWER_IDENT) {
@@ -543,9 +556,54 @@ fn record_field_list(p: &mut Parser<'_>) {
         p.bump(LOWER_IDENT);
         if p.expect(COLON) || p.at_ts(TYPE_FIRST) {
             type_(p);
+            where_after_type(p, TypePlace::Field);
         }
         m.complete(p, RECORD_FIELD);
+        clauses_after_member(p, list.what);
     });
+}
+
+/// The clauses on the lines after a member that has no `,`, inside the
+/// braces of a type. A keyword before a `:` is meant as a field's name.
+fn clauses_after_member(p: &mut Parser<'_>, what: &str) {
+    if p.at(NEWLINE) && CLAUSE_KEYWORDS.contains(p.nth(1)) && !p.nth_at(2, COLON) {
+        p.bump(NEWLINE);
+        clauses_inside(p, what);
+    }
+}
+
+/// Clauses inside the braces of a type, where a member belongs: one error
+/// each, in an `ERROR` node, up to the `}` (D-3084). A keyword before a
+/// `:` is meant as the name of a member, `what`.
+fn clauses_inside(p: &mut Parser<'_>, what: &str) {
+    if p.nth_at(1, COLON) {
+        p.expected(what);
+        p.bump_error();
+        p.bump(COLON);
+        if p.at_ts(TYPE_FIRST) {
+            type_(p);
+        }
+        return;
+    }
+    let mut invariants = 0_usize;
+    while p.at_ts(CLAUSE_KEYWORDS) {
+        let m = p.start();
+        if invariants == 0 && p.at(INVARIANT_KW) {
+            let diag = Diagnostic::new(
+                codes::SYNTAX_ERROR,
+                "an invariant stands after the `}` of its type",
+            )
+            .with_primary(p.current_span(), "")
+            .with_help("move it to a line of its own after the `}`");
+            p.report(diag);
+        }
+        clause(p, Host::TypeBody, &mut invariants);
+        m.complete(p, ERROR);
+        // The clause ends its line, which here needs no `,`.
+        if p.at(NEWLINE) && (p.nth_at(1, R_BRACE) || CLAUSE_KEYWORDS.contains(p.nth(1))) {
+            p.bump(NEWLINE);
+        }
+    }
 }
 
 /// `const name: Type = expr`. A missing type is left to validation (E0020).
@@ -613,6 +671,7 @@ fn interface_fn(p: &mut Parser<'_>) {
     if p.at(THIN_ARROW) {
         ret_type(p);
     }
+    where_after_type(p, TypePlace::Result);
     contracts(p, Host::InterfaceFn);
     m.complete(p, INTERFACE_FN);
 }
@@ -637,6 +696,7 @@ fn interface_params(p: &mut Parser<'_>) {
             name.complete(p, IDENT_PAT);
             if p.expect(COLON) || p.at_ts(TYPE_FIRST) {
                 type_(p);
+                where_after_type(p, TypePlace::Param);
             }
         } else {
             let start = p.current_range().start();

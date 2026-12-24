@@ -1,0 +1,33 @@
+error[E0013]: an invariant stands after the `}` of its type
+  --> tests/ui/04-declarations/contracts/invariant_inside_type.cheby:11:3
+   |
+11 |   invariant account => account.balance >= 0
+   |   ^^^^^^^^^
+   |
+   = help: move it to a line of its own after the `}`
+
+error[E0013]: an invariant stands after the `}` of its type
+  --> tests/ui/04-declarations/contracts/invariant_inside_type.cheby:17:3
+   |
+17 |   invariant range => range.low <= range.high
+   |   ^^^^^^^^^
+   |
+   = help: move it to a line of its own after the `}`
+
+error[E0013]: an invariant stands after the `}` of its type
+  --> tests/ui/04-declarations/contracts/invariant_inside_type.cheby:23:3
+   |
+23 |   invariant shape => shape != Square(0),
+   |   ^^^^^^^^^
+   |
+   = help: move it to a line of its own after the `}`
+
+error[E0013]: a type declaration takes only an invariant
+  --> tests/ui/04-declarations/contracts/invariant_inside_type.cheby:28:3
+   |
+28 |   requires count >= 0
+   |   ^^^^^^^^
+   |
+   = note: `requires`, `ensures` and `decreases` clauses belong to functions (D-2328, D-2335)
+   = help: state what holds for every value as `invariant <pattern> => <condition>`
+

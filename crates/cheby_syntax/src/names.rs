@@ -45,9 +45,10 @@ pub fn reserved_word_help(word: &str) -> Option<String> {
             "this word is reserved for future use".to_owned()
         }
         // D-2338: kept for later additions to contracts and proofs.
-        "pure" | "ghost" | "lemma" | "forall" => {
-            "this word is reserved for contracts and proofs".to_owned()
-        }
+        "forall" => "Cheby has no quantifiers; call a function on every value, such as \
+             `list::all(items, fn(item) { item > 0 })`"
+            .to_owned(),
+        "pure" | "ghost" | "lemma" => "this word is reserved for contracts and proofs".to_owned(),
         _ => return None,
     };
     Some(help)

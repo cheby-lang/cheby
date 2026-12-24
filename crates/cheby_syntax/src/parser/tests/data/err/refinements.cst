@@ -163,8 +163,9 @@ SOURCE_FILE@0..299
     REFINEMENT@204..211
       WHERE_KW@204..209 "where"
       WHITESPACE@209..210 " "
-      IDENT_PAT@210..211
-        LOWER_IDENT@210..211 "a"
+      PATH_EXPR@210..211
+        PATH@210..211
+          LOWER_IDENT@210..211 "a"
   NEWLINE@211..212 "\n"
   NEWLINE@212..213 "\n"
   FN_DECL@213..240
@@ -275,13 +276,13 @@ error[E0013]: only a type alias has a `where` condition
    = note: a type declaration states what holds for every value as its invariant (D-2335, D-2521)
    = help: write `invariant <pattern> => <condition>` on the line after the type's `}`
 
-error[E0014]: unexpected line break
-  --> err/refinements.cheby:13:27
+error[E0013]: a `where` condition names the value before it
+  --> err/refinements.cheby:13:26
    |
 13 | type Missing = Int where a
-   |                           ^ expected `=>`
+   |                          ^
    |
-   = note: a line continues only inside `(`, `[` or type `<…>`, after an operator, `,`, `=`, `=>`, `->` or `<-`, or before a line starting with `|>`, `&&` or `||`
+   = help: name the value first, as in `where n => n >= 0`
 
 error[E0013]: expected a line break after the item, found `where`
   --> err/refinements.cheby:15:29

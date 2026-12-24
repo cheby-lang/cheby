@@ -1,0 +1,40 @@
+error[E0013]: a condition cannot hold a `=>`
+ --> tests/ui/04-declarations/contracts/implication.cheby:8:18
+  |
+8 |   requires n > 0 => n % 2 == 0
+  |                  ^^
+  |
+  = help: write "if a then b" as `!a || b`, or as a `case`
+
+error[E0013]: a condition cannot hold a `=>`
+ --> tests/ui/04-declarations/contracts/implication.cheby:9:27
+  |
+9 |   ensures result => n > 0 => result > 0
+  |                           ^^
+  |
+  = help: write "if a then b" as `!a || b`, or as a `case`
+
+error[E0013]: expected an expression, found `>`
+  --> tests/ui/04-declarations/contracts/implication.cheby:15:20
+   |
+15 |   requires n > 0 ==> n % 3 == 0
+   |                    ^
+   |
+   = help: write "if a then b" as `!a || b`, or as a `case`
+
+error[E0013]: expected a line break after the item, found identifier
+  --> tests/ui/04-declarations/contracts/implication.cheby:21:19
+   |
+21 |   requires forall item in items => item > 0
+   |                   ^^^^
+   |
+   = help: Cheby has no quantifiers; call a function on every value, such as `list::all(items, fn(item) { item > 0 })`
+
+error[E0013]: expected a line break after the item, found identifier
+  --> tests/ui/04-declarations/contracts/implication.cheby:27:19
+   |
+27 |   requires exists item in items => item > 0
+   |                   ^^^^
+   |
+   = help: Cheby has no quantifiers; call a function on every value, such as `list::any(items, fn(item) { item > 0 })`
+

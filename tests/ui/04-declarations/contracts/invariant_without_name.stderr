@@ -1,0 +1,8 @@
+error[E0013]: an invariant names the value before its condition
+ --> tests/ui/04-declarations/contracts/invariant_without_name.cheby:9:13
+  |
+9 |   invariant balance >= 0
+  |             ^^^^^^^^^^^^
+  |
+  = help: name the value first, as in `invariant value => value.size >= 0`
+

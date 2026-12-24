@@ -1,0 +1,28 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! A contract clause ends its line, with no `,` after it (§4.2.2). A message
+//! stands after `as`, and two conditions are joined with `&&`.
+
+fn half(n: Int) -> Int
+  requires n % 2 == 0,
+  ensures result => result * 2 == n,
+{
+  n / 2
+}
+
+fn quarter(n: Int) -> Int
+  requires n % 4 == 0, "four parts"
+{
+  n / 4
+}
+
+fn sum(a: Int, b: Int) -> Int
+  requires a > 0, b > 0
+{
+  a + b
+}
+
+fn main() {
+  assert sum(half(4), quarter(4)) == 3
+}

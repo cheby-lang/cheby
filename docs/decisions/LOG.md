@@ -5785,3 +5785,15 @@ Open:
 - An insertion into a sorted list whose order is a recursive predicate runs into the time limit of 60 seconds, not the limit of steps, and the note calls it a fault of the solver.
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §13.2 and §13.14.1. `docs/diagnostics/E0091.md`. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-24: M6 wave 9, F15c
+
+Goal: the defects that F24 met are mended: three messages on contracts, what is known of the rest of a list, and the sorted insertion that ends on the time guard. The user delegated the choices.
+
+- **D-3084 A clause that is written as in another language gets the clause to write**: `ensures result >= 0`, `invariant x >= 0` and `where x >= 0` say that the clause names its value first, and show it with the reader's own condition where that is certain, as in `ensures result => result >= 0`. A `,` after a clause says that clauses stand on lines of their own. A `=>` or `==>` inside a condition says to write `!a || b`, and `forall` and `exists` name `list::all` and `list::any`. A clause inside a type's braces says to move it after the `}`. `where` after the type of a field, a parameter or a result says which clause states it there. `old` and `result` say that Cheby has neither, and what stands for them. Each is one error, the clause is parsed on, and nothing else is reported for the same mistake. The parser accepts nothing that it rejected before. Why: these are the first things that a newcomer writes, and the errors named a missing `=>` or an unclosed `{` instead. Rejected: accepting `result` or the comma, which would be a second way to write the same. Extends D-2582, D-2674.
+
+Open:
+
+- None so far.
+
+Plan: the decision table of `docs/plan/README.md`. No new diagnostic code. Tree-sitter: no change.
