@@ -1,0 +1,98 @@
+//! A call whose promise these arguments make false does not return. That is no
+//! contradiction of the contract, and what follows the call is not proved from
+//! it (D-3095).
+// unproved: app::zero ensures #1
+// unproved: app::through_a_bound ensures #1
+// unproved: app::contradicts ensures #1
+// proved: app::one ensures #1
+// proved: app::guarded ensures #1
+// reported: error[E0091]: the call of `above_zero` cannot return here
+// reported: error[E0091]: the call of `size` cannot return here
+// reported: error[E0093]: what `never` promises cannot hold here
+// not reported: what `above_zero` promises
+// not reported: what `size` promises
+// run: zero()
+// run: contradicts()
+// run: one() + guarded(2) + guarded(-2)
+// run: through_a_bound(Small)
+
+import std::io
+
+import app::other::{Size, Small}
+import app::other
+
+fn zero() -> Int
+  ensures r => r == 7
+{
+  let _ = other::above_zero(0)
+  8
+}
+
+fn contradicts() -> Int
+  ensures r => r == 7
+{
+  let _ = other::never(1)
+  8
+}
+
+fn through_a_bound<T: Size>(x: T) -> Int
+  ensures r => r == 7
+{
+  let _ = Size::size(x, 0)
+  8
+}
+
+fn one() -> Int
+  ensures r => r == 7
+{
+  let _ = other::above_zero(1)
+  7
+}
+
+fn guarded(n: Int) -> Int
+  ensures r => r > 0
+{
+  case n > 0 {
+    True => {
+      let _ = other::above_zero(n)
+      n
+    }
+    False => 1
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: other
+//! Not verified: its contracts are assumed.
+
+pub fn above_zero(n: Int) -> Int
+  ensures _r => n > 0
+{
+  case n > 0 {
+    True => n
+    False => panic as "not above zero"
+  }
+}
+
+pub fn never(n: Int) -> Int
+  ensures _r => n > 0 && n < 0
+{
+  n
+}
+
+pub interface Size {
+  fn size(x: Self, n: Int) -> Int
+    ensures _r => n > 0
+}
+
+pub type Small {
+  Small,
+}
+
+pub fn size(x: Small, n: Int) -> Int {
+  let Small = x
+  above_zero(n)
+}

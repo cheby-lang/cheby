@@ -31,8 +31,8 @@ mod ground;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Unsupported(pub(crate) String);
 
-/// The most datatype instances one query declares: a type that grows
-/// through polymorphic recursion would need infinitely many.
+/// The most types whose values one query names. A type that grows as it unfolds
+/// would need more than any number, and is refused by its name (D-3094).
 const MAX_INSTANCES: usize = 256;
 
 /// What a sort is.
@@ -157,7 +157,7 @@ impl<'p> Sorts<'p> {
     ///
     /// # Errors
     ///
-    /// A type that grows through polymorphic recursion.
+    /// A type that grows as it unfolds, and one more than a query may have.
     pub(crate) fn sort(&mut self, ty: Ty) -> Result<String, Unsupported> {
         self.known(ty).and_then(|i| {
             self.infos
@@ -185,7 +185,11 @@ impl<'p> Sorts<'p> {
     fn known(&mut self, ty: Ty) -> Result<usize, Unsupported> {
         let before = self.infos.len();
         let at = self.index(ty);
-        if self.infos.len() != before {
+        if at.is_err() {
+            // What was declared on the way names a type that has no sort.
+            self.infos.truncate(before);
+            self.by_ty.retain(|_, at| *at < before);
+        } else if self.infos.len() != before {
             self.ground();
         }
         at
@@ -198,8 +202,7 @@ impl<'p> Sorts<'p> {
         }
         if self.infos.len() >= MAX_INSTANCES {
             return Err(Unsupported(format!(
-                "the type {} needs more than {MAX_INSTANCES} sorts, as a type that grows \
-                 through polymorphic recursion does",
+                "the values here are of more than {MAX_INSTANCES} types, and `{}` is one more",
                 self.display(ty)
             )));
         }
@@ -285,6 +288,12 @@ impl<'p> Sorts<'p> {
                         info.deps.push(inner);
                     }
                     return Ok(at);
+                } else if program.grows(def) {
+                    return Err(Unsupported(format!(
+                        "`{}` holds itself with larger type arguments, so its values are of \
+                         types without end",
+                        program.short_name(def)
+                    )));
                 } else if program.ctors(def).is_empty() {
                     (sym(&self.display(ty)), SortKind::Opaque)
                 } else {

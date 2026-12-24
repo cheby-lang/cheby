@@ -21,6 +21,7 @@
 
 mod definitions;
 mod encode;
+mod growing;
 mod lines;
 mod mutate;
 mod order;
@@ -380,6 +381,7 @@ fn prove_plan(
         }
     }
     vacuity::settle_promises(&obligations, &mut outcomes, &leans);
+    vacuity::settle_calls(&program, &facts, solver, &mut obligations, &mut outcomes);
     let mut open = std::collections::BTreeSet::new();
     let mut diagnostics = Vec::new();
     let mut tests = Vec::new();

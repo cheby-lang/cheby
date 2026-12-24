@@ -375,8 +375,9 @@ pub fn above_zero(n: Int) -> Int
 
 /// Everything after a call would follow from a promise that nothing proves and
 /// nothing can keep, so the call has the error. A promise that only some
-/// arguments allow is none where the arguments may be those.
-// @decisions: D-3064
+/// arguments allow is none where the arguments may be those, and where they
+/// cannot be, the call is what is wrong and not the contract.
+// @decisions: D-3064, D-3095
 #[test]
 fn an_assumed_promise_that_cannot_hold_has_the_error_at_the_call() {
     let main = "//! Calls of what nothing proves.
@@ -433,10 +434,10 @@ fn main() {
     let run = package.verify(&[]);
     assert_eq!(run.status, Some(1));
     run.says("error[E0093]: what `both` promises cannot hold here");
-    run.says("error[E0093]: what `above_zero` promises cannot hold here");
+    run.says("error[E0091]: the call of `above_zero` cannot return here");
     run.says("error[E0093]: what `bad` promises cannot hold here");
     run.says("error[E0093]: what `broken` promises cannot hold here");
-    assert_eq!(run.errors("E0093"), 4, "{}", run.stderr);
+    assert_eq!(run.errors("E0093"), 3, "{}", run.stderr);
     assert!(run.has("app::more ensures #1"), "{:?}", run.lines);
     assert!(run.has("app::guarded ensures #1"), "{:?}", run.lines);
     let of = |name: &str| run.lines.iter().any(|line| line.contains(name));

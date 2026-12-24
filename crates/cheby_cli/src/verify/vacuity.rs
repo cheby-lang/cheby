@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use cheby_iface::DefId;
 use rustc_hash::FxHashMap;
 
-use super::encode::{Kind, Obligation};
-use super::prove::Outcome;
+use super::definitions::Solver;
+use super::encode::{Facts, Kind, Obligation, returns};
+use super::program::Program;
+use super::prove::{self, Outcome};
 use super::quiet::Leans;
 
 /// Skips the obligations that would hold because a contract cannot, and the
@@ -68,5 +70,43 @@ pub(crate) fn settle_promises(
         {
             *outcome = Outcome::Skipped;
         }
+    }
+}
+
+/// Turns the errors of the calls that cannot return into what they are: a
+/// promise that other arguments let the callee keep contradicts nothing, and
+/// what is wrong is the call (D-3095). A run of it panics, in the callee or at
+/// the check of the promise.
+pub(crate) fn settle_calls(
+    program: &Program<'_>,
+    facts: &Facts,
+    solver: Solver<'_>,
+    obligations: &mut [Obligation],
+    outcomes: &mut [Outcome],
+) {
+    let mut judged: FxHashMap<DefId, bool> = FxHashMap::default();
+    for (obligation, outcome) in obligations.iter_mut().zip(outcomes) {
+        let promise = obligation.vacuity.as_ref().and_then(|v| v.promise);
+        let Some(def) = promise.filter(|_| *outcome == Outcome::Rule) else {
+            continue;
+        };
+        let never = *judged.entry(def).or_insert_with(|| {
+            returns(program, facts, solver.level, def, obligation.span).is_some_and(|any| {
+                prove::outcome(solver.asked, &any, &FxHashMap::default()) == Outcome::Rule
+            })
+        });
+        if never {
+            continue;
+        }
+        let name = program.short_name(def);
+        obligation.message = format!(
+            "the call of `{name}` cannot return here: what it promises is false for these arguments"
+        );
+        obligation.label = String::from("this call panics, or the check of its promise does");
+        // The place may be out of reach for a reason that the prover does not
+        // know, so this is no disproof.
+        *outcome = Outcome::Unknown(
+            "everything follows from a call that cannot return, so no proof rests on it".to_owned(),
+        );
     }
 }

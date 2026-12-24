@@ -1,0 +1,136 @@
+//! The promise of an interface holds of a recursive call only where its arguments
+//! meet what the interface requires (D-3090).
+// unproved: app::Steps meets app::Counts
+// unproved: app::Steps meets app::Scores
+// proved: app::Steps meets app::Keeps
+// proved: app::Steps meets app::Lowers
+// proved: app::counts ensures #1
+// proved: app::keeps ensures #1
+// run: one(Step(Stay))
+// run: two(Step(Stay))
+// run: others(Step(Stay))
+
+import std::io
+
+type Natural = Int where n => n >= 0
+
+type Steps {
+  Stay,
+  Step(Steps),
+}
+
+interface Counts {
+  fn count(x: Self, n: Int) -> Int
+    requires n > 0
+    ensures r => r > 0
+}
+
+/// The inner call may get a number that `Counts` does not allow.
+fn count(x: Steps, n: Int) -> Int {
+  case x {
+    Stay => n
+    Step(rest) => {
+      let k = count(rest, n - 1)
+      k
+    }
+  }
+}
+
+fn counts<T: Counts>(x: T, n: Int) -> Int
+  requires n > 0
+  ensures r => r > 0
+{
+  let r = Counts::count(x, n)
+  r
+}
+
+interface Scores {
+  fn score(x: Self, n: Natural) -> Natural
+}
+
+fn score(x: Steps, n: Int) -> Int {
+  case x {
+    Stay => n
+    Step(rest) => {
+      let k = score(rest, n - 1)
+      k
+    }
+  }
+}
+
+fn scores<T: Scores>(x: T, n: Natural) -> Int
+  ensures r => r >= 0
+{
+  let r = Scores::score(x, n)
+  r
+}
+
+interface Keeps {
+  fn keep(x: Self, n: Int) -> Int
+    requires n > 0
+    ensures r => r > 0
+}
+
+fn keep(x: Steps, n: Int) -> Int {
+  case x {
+    Stay => n
+    Step(rest) => {
+      let k = keep(rest, n + 1)
+      k
+    }
+  }
+}
+
+fn keeps<T: Keeps>(x: T, n: Int) -> Int
+  requires n > 0
+  ensures r => r > 0
+{
+  let r = Keeps::keep(x, n)
+  r
+}
+
+interface Lowers {
+  fn lower(x: Self, n: Int) -> Int
+    requires n > 0
+    ensures r => r > 0
+}
+
+/// The branch shows what the inner call needs.
+fn lower(x: Steps, n: Int) -> Int {
+  case x {
+    Stay => n
+    Step(rest) => {
+      case n > 1 {
+        True => {
+          let k = lower(rest, n - 1)
+          k
+        }
+        False => 1
+      }
+    }
+  }
+}
+
+fn lowers<T: Lowers>(x: T, n: Int) -> Int
+  requires n > 0
+{
+  let r = Lowers::lower(x, n)
+  r
+}
+
+fn one(x: Steps) -> Int {
+  counts(x, 1)
+}
+
+fn two(x: Steps) -> Int {
+  scores(x, 0)
+}
+
+fn others(x: Steps) -> Int {
+  keeps(x, 1) + lowers(x, 2)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

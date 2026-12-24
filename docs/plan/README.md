@@ -1006,6 +1006,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3081 | F24: the guide's test proves its contracts and changes the bodies |
 | D-3082 | F24: the guide shows an interface and JSON |
 | D-3083 | F24: the spec and E0091 say when a proof reads a callee's body |
+| D-3090 | F21: a recursive call keeps the interface's promise only for arguments that the interface allows |
+| D-3091 | F21: an interpolation is a function of its value only where `show` is one |
+| D-3092 | F21: values of std that compare themselves may be equal and not the same |
+| D-3093 | F21: a function value in a handle accepts every argument of its type |
+| D-3094 | F21: a type that grows as it unfolds is refused by name |
+| D-3095 | F21: a call that cannot return here is E0091 and no contradiction of the contract |
+| D-3096 | F21: the generator writes interfaces, effects, handles, foreign functions and a second package |
+| D-3097 | F21: the encoding stays version 6 for the seventh attack |
 
 ## Open questions
 
