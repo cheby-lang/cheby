@@ -1,0 +1,117 @@
+//! The `show` of a type may give another text at each call, so in a closed term
+//! an interpolation is no function of its value (D-3091).
+// unproved: app::maps ensures #1
+// unproved: app::through_a_bound ensures #1
+// unproved: app::twice ensures #1
+// unproved: app::asks requires #1
+// proved: app::numbers ensures #1
+// proved: app::plain ensures #1
+// proved: app::debugs ensures #1
+// run: maps(ticks([1, 2]))
+// run: through_a_bound(ticks([1, 2]))
+// run: twice(ticks([1, 2]))
+// run: numbers(3) && plain(name::of("a")) && debugs(name::of("a"))
+
+import std::channel
+import std::io
+import std::list
+
+import app::name
+
+type Tick {
+  Tick(channel::Receiver<Int>),
+}
+
+fn show(t: Tick) -> String {
+  let Tick(rx) = t
+  case channel::receive(rx) {
+    Ok(n) => "{n}"
+    Err(_) => "end"
+  }
+}
+
+fn ticks(xs: List<Int>) -> Tick {
+  let (tx, rx) = channel::new(10)
+  let _ = channel::send_all(tx, xs)
+  Tick(rx)
+}
+
+fn maps(t: Tick) -> Bool
+  ensures r => r
+{
+  let xs = list::map([1, 2], fn(_i) { "{t}" })
+  let r = list::get(xs, 0) == list::get(xs, 1)
+  r
+}
+
+fn through_a_bound<T: Show>(t: T) -> Bool
+  ensures r => r
+{
+  let xs = list::map([1, 2], fn(_i) { "{t}" })
+  let r = list::get(xs, 0) == list::get(xs, 1)
+  r
+}
+
+fn twice(t: Tick) -> Bool
+  ensures r => r
+{
+  let a = "{t}"
+  let b = "{t}"
+  a == b
+}
+
+fn needs(same: Bool) -> Bool
+  requires same
+{
+  same
+}
+
+fn asks(t: Tick) -> Bool {
+  let s = "{t}"
+  let r = list::all([1], fn(_i) { "{t}" == s })
+  needs(r)
+}
+
+fn numbers(n: Int) -> Bool
+  ensures r => r
+{
+  let xs = list::map([1, 2], fn(_i) { "{n}" })
+  let r = list::get(xs, 0) == list::get(xs, 1)
+  r
+}
+
+fn plain(n: name::Name) -> Bool
+  ensures r => r
+{
+  let xs = list::map([1, 2], fn(_i) { "{n}" })
+  let r = list::get(xs, 0) == list::get(xs, 1)
+  r
+}
+
+fn debugs(n: name::Name) -> Bool
+  ensures r => r
+{
+  let xs = list::map([1, 2], fn(_i) { "{n:?}" })
+  let r = list::get(xs, 0) == list::get(xs, 1)
+  r
+}
+
+fn main() {
+  let _ = asks
+  let n = RUN
+  io::println("{n}")
+}
+// module: name
+//! A type whose `show` is a function of its value.
+
+pub type Name {
+  text: String,
+}
+
+pub fn of(text: String) -> Name {
+  Name { text: text }
+}
+
+pub fn show(n: Name) -> String {
+  n.text
+}

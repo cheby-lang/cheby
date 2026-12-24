@@ -14,6 +14,10 @@
 //!   refined alias could stand in its type.
 //! - A value that crosses into a place written with other refined aliases, or
 //!   with none, proves that the place's arguments meet the value's own.
+//! - What goes into a handle, such as a channel, comes out at another place that
+//!   knows only the handle's type, and a value of that type is not wrapped. So a
+//!   function value in a handle accepts every argument of its type, which is
+//!   proved where it goes in and known where it comes out (D-3093).
 
 use super::{
     BinOpKind, Body, Callee, DefId, Encoder, ExprId, ExprKind, Frame, FxHashMap, ItemSig, Kind,
@@ -68,6 +72,8 @@ pub(super) struct Crossing<'a> {
     /// The refined aliases written in them.
     pub(super) shapes: &'a [Option<Refine>],
     pub(super) ty_args: &'a [Ty],
+    /// The function that is called, or the type that is built.
+    pub(super) to: Option<DefId>,
 }
 
 impl<'p> Encoder<'p> {
@@ -88,11 +94,10 @@ impl<'p> Encoder<'p> {
             TyKind::Named { def, args } => {
                 seen.push(ty);
                 args.iter().any(|&a| self.may_refine(a, seen))
-                    || program.ctors(*def).into_iter().any(|ctor| {
-                        field_tys(program, ctor)
-                            .into_iter()
-                            .any(|t| self.may_refine(subst(program, t, args), seen))
-                    })
+                    || program
+                        .inside(*def, args)
+                        .into_iter()
+                        .any(|t| self.may_refine(t, seen))
             }
             TyKind::Error | TyKind::Never | TyKind::Param(_) | TyKind::Dyn { .. } => false,
         }
@@ -268,7 +273,8 @@ impl<'p> Encoder<'p> {
                     };
                     let declared: Vec<Ty> = sig.params.iter().map(|p| p.ty).collect();
                     let flows: Vec<Flow> = args.iter().map(|&a| self.flow(frame, a)).collect();
-                    let params = self.solve(&declared, &flows, &ty_args);
+                    let mut params = self.solve(&declared, &flows, &ty_args);
+                    self.settle_held(Some(*def), &ty_args, &mut params);
                     let ret = self
                         .program
                         .ensures_of(*def)
@@ -358,7 +364,8 @@ impl<'p> Encoder<'p> {
         let ty_args = type_args(self.program, ty);
         let declared = field_tys(self.program, ctor);
         let flows: Vec<Flow> = args.iter().map(|&a| self.flow(frame, a)).collect();
-        let params = self.solve(&declared, &flows, &ty_args);
+        let mut params = self.solve(&declared, &flows, &ty_args);
+        self.settle_held(parent(self.program, ctor), &ty_args, &mut params);
         let mut shapes = Vec::new();
         for (param, &arg) in params.into_iter().zip(&ty_args) {
             match param.unwrap_or(Flow::Known(None)) {
@@ -475,6 +482,27 @@ impl<'p> Encoder<'p> {
         }
     }
 
+    /// Settles the flows `params` of the type parameters of `to`, a function that
+    /// is called or a type that is built, that a handle in it holds values of: what
+    /// a handle holds accepts every argument, unless something in it is not known
+    /// (D-3093). What a foreign function gives back may be what another call of
+    /// it got.
+    fn settle_held(&self, to: Option<DefId>, ty_args: &[Ty], params: &mut [Option<Flow>]) {
+        let keeps = to.is_some_and(|to| self.program.may_keep(to));
+        for (n, (param, &ty)) in params.iter_mut().zip(ty_args).enumerate() {
+            if !self.may_refine(ty, &mut Vec::new()) {
+                continue;
+            }
+            if to.is_some_and(|to| holds_in_handle(self.program, to, n)) {
+                if *param != Some(Flow::Unknown) {
+                    *param = Some(Flow::Known(None));
+                }
+            } else if keeps {
+                *param = Some(Flow::Unknown);
+            }
+        }
+    }
+
     /// The flows of the parameters of a closure passed as argument `at` of
     /// `crossing`, whose earlier arguments have the flows `before`: what the
     /// callee calls it with. `None` for a parameter that is no function.
@@ -495,7 +523,8 @@ impl<'p> Encoder<'p> {
             };
             return Some(params.iter().map(|&p| self.unknown_flow(p)).collect());
         };
-        let solved = self.solve(crossing.declared, before, crossing.ty_args);
+        let mut solved = self.solve(crossing.declared, before, crossing.ty_args);
+        self.settle_held(crossing.to, crossing.ty_args, &mut solved);
         Some(self.given_flows(params, shape, &solved, crossing.ty_args))
     }
 
@@ -550,11 +579,40 @@ impl<'p> Encoder<'p> {
         if self.def_depth > 0 {
             return;
         }
-        let params = self.solve(crossing.declared, flows, crossing.ty_args);
+        let mut params = self.solve(crossing.declared, flows, crossing.ty_args);
+        // The type parameters of which a handle holds values, and whether it is
+        // one that the call gets.
+        let mut held = Vec::new();
+        for (n, param) in params.iter_mut().enumerate() {
+            let holds = crossing
+                .to
+                .is_some_and(|to| holds_in_handle(self.program, to, n));
+            let refines = |&ty: &Ty| self.may_refine(ty, &mut Vec::new());
+            if holds && crossing.ty_args.get(n).is_some_and(refines) {
+                *param = Some(Flow::Known(None));
+                let declared = crossing.declared.iter();
+                let given = declared
+                    .copied()
+                    .any(|ty| in_handle(self.program, ty, n, &mut Vec::new()));
+                held.push((n, given));
+            }
+        }
         for (i, ((&arg, flow), &declared)) in
             args.iter().zip(flows).zip(crossing.declared).enumerate()
         {
+            self.crosses_into_handle(frame, arg, flow, declared, &held, crossing.ty_args);
             if skip.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            // Of a handle that the call only gets nothing goes in here.
+            if *flow == Flow::Unknown
+                && held
+                    .iter()
+                    .any(|&(n, _)| names_param(self.program, declared, n))
+                && !held
+                    .iter()
+                    .any(|&(n, _)| outside_handle(self.program, declared, n))
+            {
                 continue;
             }
             let shape = crossing.shapes.get(i).and_then(Option::as_ref);
@@ -570,6 +628,38 @@ impl<'p> Encoder<'p> {
             } else {
                 self.cross_one(frame, arg, flow, proved, &place);
             }
+        }
+    }
+
+    /// The obligation, never proved, of the argument `id` of the declared type
+    /// `declared`, whose flow is `flow`, where a function in it gives function
+    /// values of which nothing is known to a handle that the call gets too: one of
+    /// the type parameters `held`, each with whether the call gets the handle.
+    fn crosses_into_handle(
+        &mut self,
+        frame: &Frame<'p>,
+        id: ExprId,
+        flow: &Flow,
+        declared: Ty,
+        held: &[(usize, bool)],
+        ty_args: &[Ty],
+    ) {
+        if *flow == Flow::Unknown || held.is_empty() {
+            return;
+        }
+        let own = self.solve(&[declared], std::slice::from_ref(flow), ty_args);
+        let unknown = held
+            .iter()
+            .any(|&(n, given)| given && own.get(n) == Some(&Some(Flow::Unknown)));
+        if unknown && let Some(expr) = frame.body.expr(id) {
+            self.unproved_crossing(
+                expr.span,
+                Unsupported(
+                    "what this function gives goes into a handle, and its refined aliases are not \
+                     known"
+                        .to_owned(),
+                ),
+            );
         }
     }
 
@@ -737,6 +827,7 @@ impl<'p> Encoder<'p> {
             TyKind::Named { def, args } => {
                 let inside = calls_with_params(program, *def);
                 for (i, &arg) in args.iter().enumerate() {
+                    let held = is_held(program, *def, i, &mut Vec::new());
                     let have = have.and_then(|shape| argument(shape, *def, i));
                     let place = place.and_then(|shape| argument(shape, *def, i));
                     if have == place {
@@ -745,6 +836,12 @@ impl<'p> Encoder<'p> {
                     if inside {
                         return Err(Unsupported(format!(
                             "a function in `{}` takes values of its type parameters",
+                            program.short_name(*def)
+                        )));
+                    }
+                    if held {
+                        return Err(Unsupported(format!(
+                            "`{}` is a handle, which another place may use",
                             program.short_name(*def)
                         )));
                     }
@@ -812,6 +909,7 @@ impl<'p> Encoder<'p> {
             declared: &declared,
             shapes: &shapes,
             ty_args,
+            to: Some(def),
         };
         let flows: Vec<Flow> = args.iter().map(|&a| self.flow(frame, a)).collect();
         self.cross(frame, &crossing, args, &flows, &[], &[]);
@@ -1028,6 +1126,83 @@ fn names_param(program: &Program<'_>, ty: Ty, n: usize) -> bool {
         }
         TyKind::Error | TyKind::Never => false,
     }
+}
+
+/// The key of a value that code running meanwhile reads (D-1044), which holds
+/// only its default: a call with the key gives or changes the value.
+const KEY: &str = "std::context::Key";
+
+/// Whether `to`, a function that is called or a type that is built, has a handle
+/// that holds values of its type parameter `n`: among the function's arguments and
+/// in its result, or in a value of the type.
+fn holds_in_handle(program: &Program<'_>, to: DefId, n: usize) -> bool {
+    match program.fn_sig(to) {
+        Some(sig) => sig
+            .params
+            .iter()
+            .map(|p| p.ty)
+            .chain([sig.ret])
+            .any(|ty| in_handle(program, ty, n, &mut Vec::new())),
+        None => is_held(program, to, n, &mut Vec::new()),
+    }
+}
+
+/// Whether a handle in a value of `ty` holds values of the type parameter `n`. A
+/// `dyn` value may hold one. What a closure captured shows only in what its
+/// calls give, of which nothing is known.
+fn in_handle(program: &Program<'_>, ty: Ty, n: usize, seen: &mut Vec<(DefId, usize)>) -> bool {
+    match program.kind(ty) {
+        TyKind::Named { def, args } => args.iter().enumerate().any(|(i, &arg)| {
+            in_handle(program, arg, n, seen)
+                || names_param(program, arg, n) && is_held(program, *def, i, seen)
+        }),
+        TyKind::Dyn { .. } => names_param(program, ty, n),
+        TyKind::Tuple(tys) => tys.iter().any(|&ty| in_handle(program, ty, n, seen)),
+        TyKind::Fn { params, ret } => {
+            params.iter().any(|&ty| in_handle(program, ty, n, seen))
+                || in_handle(program, *ret, n, seen)
+        }
+        TyKind::Error | TyKind::Never | TyKind::Param(_) => false,
+    }
+}
+
+/// Whether `ty` names the type parameter `n` elsewhere than under a handle.
+fn outside_handle(program: &Program<'_>, ty: Ty, n: usize) -> bool {
+    match program.kind(ty) {
+        TyKind::Param(p) => usize::try_from(p.as_u32()) == Ok(n),
+        TyKind::Named { def, args } => args.iter().enumerate().any(|(i, &arg)| {
+            outside_handle(program, arg, n) && !is_held(program, *def, i, &mut Vec::new())
+        }),
+        TyKind::Tuple(tys) => tys.iter().any(|&ty| outside_handle(program, ty, n)),
+        TyKind::Fn { params, ret } => {
+            params.iter().any(|&ty| outside_handle(program, ty, n))
+                || outside_handle(program, *ret, n)
+        }
+        TyKind::Error | TyKind::Never | TyKind::Dyn { .. } => false,
+    }
+}
+
+/// Whether a value of the type `def` is or has a handle that holds values of the
+/// type's parameter `n`.
+fn is_held(program: &Program<'_>, def: DefId, n: usize, seen: &mut Vec<(DefId, usize)>) -> bool {
+    if super::super::sorts::is_external(program, def) || program.path(def) == KEY {
+        return true;
+    }
+    if seen.contains(&(def, n)) {
+        return false;
+    }
+    seen.push((def, n));
+    program
+        .ctors(def)
+        .into_iter()
+        .flat_map(|ctor| field_tys(program, ctor))
+        .any(|ty| in_handle(program, ty, n, seen))
+}
+
+/// The type of the constructor `ctor`.
+fn parent(program: &Program<'_>, ctor: DefId) -> Option<DefId> {
+    let parent = program.item(ctor)?.parent?;
+    Some(DefId::new(ctor.module, parent))
 }
 
 /// Whether a value of the type `def` can hold a function that takes values of

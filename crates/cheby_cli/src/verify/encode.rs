@@ -71,7 +71,7 @@ use self::models::{Inlined, Passed};
 use self::pairs::PairProof;
 pub(crate) use self::pairs::{Laws, SelfFns, Settled, pair_obligations, satisfies};
 pub(crate) use self::same::same;
-pub(crate) use self::vacuity::Vacuity;
+pub(crate) use self::vacuity::{Vacuity, returns};
 use super::order;
 use super::program::Program;
 use super::quiet::{Leans, Walk};
@@ -491,7 +491,7 @@ pub(crate) struct Encoder<'p> {
     /// For a definition whose precondition has a quantifier, the definition
     /// where the precondition holds.
     inside: FxHashMap<String, String>,
-    defining: Vec<String>,
+    defining: Vec<(DefId, String)>,
     /// Inside a closed term: no constant is made, a binding is an SMT
     /// `let`, and no obligation is stated.
     def_depth: u32,
@@ -773,6 +773,10 @@ fn calls_itself(body: &Body, def: DefId) -> bool {
 /// The function of std that a condition may call and that does not stop for
 /// every function that it is given (D-1611, D-3058).
 const RUNS_ON: &str = "std::function::fixpoint";
+
+/// The most definitions of one function, each at other type arguments, that may
+/// call each other before the innermost is left unknown.
+const MAX_INSTANCES: usize = 8;
 
 /// Whether `def`, a function of std, may give no value where its contract does
 /// not say so: when its arithmetic may overflow, and no model says where, or
@@ -1887,7 +1891,7 @@ impl<'p> Encoder<'p> {
     /// Whether [`Self::valid_pred`] says all there is to say of `ty`, without
     /// a function that a condition calls: a range of integers, inside types
     /// that are not recursive.
-    fn plainly_valid(&mut self, ty: Ty, around: &mut Vec<Ty>) -> bool {
+    pub(super) fn plainly_valid(&mut self, ty: Ty, around: &mut Vec<Ty>) -> bool {
         if !self.needs_valid(ty, &mut Vec::new()) {
             return true;
         }
@@ -2354,6 +2358,7 @@ impl<'p> Encoder<'p> {
                     declared: &declared,
                     shapes: &shapes,
                     ty_args: &ty_args,
+                    to: type_of(self.program, ty),
                 };
                 let Some(values) = self.arguments(frame, &args, &order, &crossing)? else {
                     return Ok(None);
@@ -2445,7 +2450,8 @@ impl<'p> Encoder<'p> {
                             let value_ty = self.ty_of(frame, *expr)?;
                             let at = frame.expr(*expr)?.span;
                             self.shown_call(frame, show.as_ref(), (*expr, &value, value_ty), at);
-                            texts.push(self.shown(&value, value_ty, *debug)?);
+                            let show = show.as_ref().filter(|_| !*debug);
+                            texts.push(self.shown(&value, value_ty, show)?);
                         }
                     }
                 }
@@ -2737,17 +2743,21 @@ impl<'p> Encoder<'p> {
             .fold(last, |rest, (test, value)| ite(&test, &value, &rest)))
     }
 
-    /// The text of `value` in an interpolation: an unknown function of the
-    /// value for debug printing, which every type has the same way, and an
-    /// unknown text for `show`, which a user's type may write with effects.
-    fn shown(&mut self, value: &str, ty: Ty, debug: bool) -> Result<String, Unsupported> {
-        if !debug && self.def_depth == 0 {
-            return self.constant("shown", Ty::STRING);
+    /// The text of `value` in an interpolation, which `show` gives: an unknown
+    /// function of the value where that is a function of it, as debug printing
+    /// is for every type, and an unknown text elsewhere. A type may write a
+    /// `show` with effects, and a type parameter may stand for such a type, so
+    /// two calls may give two texts (D-3091).
+    fn shown(&mut self, value: &str, ty: Ty, show: Option<&Callee>) -> Result<String, Unsupported> {
+        if let Some(show) = show
+            && (self.def_depth == 0 || !self.program.is_function(show))
+        {
+            return self.unknown("show", Ty::STRING);
         }
         let sort = self.sorts.sort(ty)?;
         let name = sym(&format!(
             "{} {}",
-            if debug { "debug" } else { "show" },
+            if show.is_some() { "show" } else { "debug" },
             self.sorts.display(ty)
         ));
         if self.logic.insert(name.clone(), Logic::Done).is_none() {
@@ -3615,14 +3625,16 @@ impl<'p> Encoder<'p> {
         }
         if self.holds_float(ty, &mut Vec::new()) {
             // An unknown function of the two values: `==` is one of them,
-            // whatever the type, since equal terms are one value (D-2887).
+            // whatever the type, since equal terms are one value (D-2887), and
+            // one value equals itself (§3.3.2).
             let sort = self.sorts.sort(ty)?;
             let name = sym(&format!("equal {shown}"));
             if self.logic.insert(name.clone(), Logic::Done).is_none() {
                 self.decls
                     .push(format!("(declare-fun {name} ({sort} {sort}) Bool)"));
             }
-            return Ok(app(&name, &[l.to_owned(), r.to_owned()]));
+            let args = [l.to_owned(), r.to_owned()];
+            return Ok(or(&[eq(l, r), app(&name, &args)]));
         }
         Ok(eq(l, r))
     }
@@ -3638,11 +3650,10 @@ impl<'p> Encoder<'p> {
             TyKind::Named { def, args } => {
                 *def == builtin::BYTES
                     || args.iter().any(|&a| self.holds_bytes(a, seen))
-                    || program.ctors(*def).into_iter().any(|ctor| {
-                        field_tys(program, ctor)
-                            .into_iter()
-                            .any(|t| self.holds_bytes(subst(program, t, args), seen))
-                    })
+                    || program
+                        .inside(*def, args)
+                        .into_iter()
+                        .any(|t| self.holds_bytes(t, seen))
             }
             TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_bytes(e, seen)),
             TyKind::Fn { .. }
@@ -3654,9 +3665,10 @@ impl<'p> Encoder<'p> {
     }
 
     /// Whether `==` on `ty` may differ from the solver's equality of the
-    /// whole: a float inside it, whose `==` is reflexive (§3.3.2), or a value
-    /// of an unknown sort, such as a `Map`, whose equal values the solver
-    /// may hold apart (D-2848).
+    /// whole: a float inside it, whose `==` is reflexive (§3.3.2), a value of
+    /// an unknown sort, such as a `Map`, whose equal values the solver may hold
+    /// apart (D-2848), or one of a type of std with an equality of its own, such
+    /// as two heaps that hold the same elements in another order (D-3092).
     fn holds_float(&self, ty: Ty, seen: &mut Vec<Ty>) -> bool {
         let program = self.program;
         match program.kind(ty) {
@@ -3666,6 +3678,7 @@ impl<'p> Encoder<'p> {
                     || *def == builtin::MAP
                     || *def == builtin::SET
                     || super::sorts::is_external(program, *def)
+                    || program.has_equality(*def)
                 {
                     return true;
                 }
@@ -3676,20 +3689,10 @@ impl<'p> Encoder<'p> {
                 if args.iter().any(|&a| self.holds_float(a, seen)) {
                     return true;
                 }
-                program.ctors(*def).into_iter().any(|ctor| {
-                    match program.item(ctor).map(|i| &i.sig) {
-                        Some(ItemSig::Ctor(sig)) => match &sig.fields {
-                            cheby_iface::CtorFields::Unit => false,
-                            cheby_iface::CtorFields::Positional(tys) => tys
-                                .iter()
-                                .any(|&t| self.holds_float(subst(program, t, args), seen)),
-                            cheby_iface::CtorFields::Named(fields) => fields
-                                .iter()
-                                .any(|&(_, t)| self.holds_float(subst(program, t, args), seen)),
-                        },
-                        _ => false,
-                    }
-                })
+                program
+                    .inside(*def, args)
+                    .into_iter()
+                    .any(|t| self.holds_float(t, seen))
             }
             TyKind::Tuple(elems) => elems.iter().any(|&e| self.holds_float(e, seen)),
             TyKind::Fn { .. } | TyKind::Param(_) | TyKind::Dyn { .. } => true,
@@ -3733,6 +3736,19 @@ fn float_op(op: BinOpKind, l: &str, r: &str, double: bool) -> String {
     }
 }
 
+/// The type of which `ty` is an instance.
+fn type_of(program: &Program<'_>, ty: Ty) -> Option<DefId> {
+    match program.kind(ty) {
+        TyKind::Named { def, .. } => Some(*def),
+        TyKind::Tuple(_)
+        | TyKind::Fn { .. }
+        | TyKind::Param(_)
+        | TyKind::Dyn { .. }
+        | TyKind::Never
+        | TyKind::Error => None,
+    }
+}
+
 /// The local function of `frame` that the callee `target` names, whose call
 /// evaluates nothing before the arguments.
 fn local_fn_of<'p>(frame: &Frame<'p>, target: ExprId) -> Result<Option<LocalFn<'p>>, Unsupported> {
@@ -3761,6 +3777,11 @@ impl<'p> Encoder<'p> {
             declared: &declared,
             shapes: &shapes,
             ty_args: &ty_args,
+            to: match callee {
+                Callee::Fn { def, .. } => Some(*def),
+                Callee::Ctor { .. } => type_of(self.program, ty),
+                Callee::Iface { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => None,
+            },
         };
         if let Callee::Fn { def, .. } = callee
             && let Some(model @ (Model::Body | Model::Calls(_))) = self.model(*def)
@@ -3783,6 +3804,7 @@ impl<'p> Encoder<'p> {
                 declared: &[],
                 shapes: &[],
                 ty_args: &[],
+                to: None,
             };
             let Some(values) = self.arguments(frame, args, &order, &crossing)? else {
                 return Ok(None);
@@ -4027,6 +4049,7 @@ impl<'p> Encoder<'p> {
         } else {
             Vec::new()
         };
+        let to = type_of(self.program, ty).filter(|_| field.inner.is_empty());
         let mut places: Vec<Option<Refine>> = Vec::new();
         for &(ctor, index) in step {
             let place = flows::field_shape(self.program, ctor, index);
@@ -4040,6 +4063,7 @@ impl<'p> Encoder<'p> {
                 declared: &declared,
                 shapes: &places,
                 ty_args: &ty_args,
+                to,
             };
             let values = self.arguments(frame, &args, &[0], &crossing)?;
             return Ok(values.and_then(|v| v.into_iter().next()).map(|(v, _)| v));
@@ -4051,6 +4075,7 @@ impl<'p> Encoder<'p> {
             declared: &declared,
             shapes: &[],
             ty_args: &ty_args,
+            to,
         };
         let values = self.arguments(frame, &args, &[0], &plain)?;
         let flow = self.flow(frame, field.value);
@@ -4754,13 +4779,27 @@ impl<'p> Encoder<'p> {
         match self.logic.get(&name) {
             Some(Logic::Done) => return Ok(name),
             // Recursion: the definition being stated calls itself.
-            Some(Logic::Defining) if self.defining.last() == Some(&name) => return Ok(name),
+            Some(Logic::Defining)
+                if self.defining.last().is_some_and(|(_, last)| *last == name) =>
+            {
+                return Ok(name);
+            }
             // Mutual recursion outside the verified modules: the
             // functions on the way are left unknown.
             Some(Logic::Defining) => {
                 return Err(Unsupported(format!("`{path}` is mutually recursive")));
             }
-            None => {}
+            None => {
+                // A function may call itself at larger and larger types, each
+                // of which would be a definition of its own (D-3094).
+                let around = self.defining.iter().filter(|(of, _)| *of == def).count();
+                if around >= MAX_INSTANCES {
+                    return Err(Unsupported(format!(
+                        "`{}` calls itself with other type arguments each time",
+                        program.path(def)
+                    )));
+                }
+            }
         }
         let sig = program
             .fn_sig(def)
@@ -4805,7 +4844,7 @@ impl<'p> Encoder<'p> {
         let definable = self.facts_of.is_alone(def) && terminates;
         if definable && let Some(body) = program.fn_def(def).and_then(|f| f.body.as_ref()) {
             self.logic.insert(name.clone(), Logic::Defining);
-            self.defining.push(name.clone());
+            self.defining.push((def, name.clone()));
             let formals: Vec<String> = (0..params.len())
                 .map(|i| sym(&format!("{path}.{i}")))
                 .collect();

@@ -2,7 +2,7 @@
 //! (§3.13, D-2548): the built-in operator, and the functions of std that
 //! compare or hash the values they are given (D-3058).
 
-use cheby_iface::{DefId, ItemSig, Ty, TyKind, builtin};
+use cheby_iface::{DefId, Ty, TyKind, builtin};
 use cheby_types::thir::{BinOpKind, Callee, ExprKind, OpImpl};
 
 use super::super::program::Program;
@@ -44,21 +44,9 @@ pub(crate) fn reach(program: &Program<'_>, ty: Ty, seen: &mut Vec<Ty>) -> Reach 
             }
             seen.push(ty);
             let mut out = Reach::Never;
-            for ctor in program.ctors(*def) {
-                if let Some(ItemSig::Ctor(sig)) = program.item(ctor).map(|i| &i.sig) {
-                    let tys: Vec<Ty> = match &sig.fields {
-                        cheby_iface::CtorFields::Unit => Vec::new(),
-                        cheby_iface::CtorFields::Positional(tys) => tys.to_vec(),
-                        cheby_iface::CtorFields::Named(fields) => {
-                            fields.iter().map(|&(_, t)| t).collect()
-                        }
-                    };
-                    for field in tys {
-                        let field = subst(program, field, args);
-                        if reach(program, field, seen) != Reach::Never {
-                            out = Reach::Maybe;
-                        }
-                    }
+            for field in program.inside(*def, args) {
+                if reach(program, field, seen) != Reach::Never {
+                    out = Reach::Maybe;
                 }
             }
             out

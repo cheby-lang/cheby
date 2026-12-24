@@ -8,8 +8,10 @@ use cheby_iface::{
     Ty, TyInterner, TyKind, declared_interface_fns,
 };
 use cheby_types::checks::hands_on_self;
-use cheby_types::thir::{self, Body, CheckOf, Contract, ExprKind};
+use cheby_types::thir::{self, Body, Callee, CheckOf, Contract, Dict, ExprKind};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use super::growing::growing;
 
 /// The checked package as the prover reads it.
 pub(crate) struct Program<'a> {
@@ -28,6 +30,11 @@ pub(crate) struct Program<'a> {
     /// its `ensures` clauses, by the function (D-2576).
     iface_requires: FxHashMap<DefId, &'a thir::FnDef>,
     iface_ensures: FxHashMap<DefId, &'a thir::FnDef>,
+    /// The types that grow as they unfold (D-3094).
+    growing: FxHashSet<DefId>,
+    /// Whether a foreign function outside std has type parameters, so that it
+    /// may give a value back that another call of it got (D-3093).
+    keeps_values: bool,
 }
 
 impl std::fmt::Debug for Program<'_> {
@@ -51,6 +58,8 @@ impl<'a> Program<'a> {
             ctor_checks: FxHashMap::default(),
             iface_requires: FxHashMap::default(),
             iface_ensures: FxHashMap::default(),
+            growing: FxHashSet::default(),
+            keeps_values: false,
         };
         for (module, _) in input.modules().iter() {
             let Some(bodies) = input.bodies(module) else {
@@ -89,6 +98,15 @@ impl<'a> Program<'a> {
                 }
             }
         }
+        program.growing = growing(&program);
+        // The order cannot show: one is enough.
+        program.keeps_values = program.fns.values().any(|f| {
+            let foreign = f.native_external.is_some() || f.js_external.is_some();
+            let sig = program
+                .fn_sig(f.def)
+                .filter(|_| foreign && !program.is_std(f.def));
+            sig.is_some_and(|sig| !sig.generics.params.is_empty())
+        });
         program
     }
 
@@ -142,6 +160,8 @@ impl<'a> Program<'a> {
             ctor_checks: self.ctor_checks.clone(),
             iface_requires: self.iface_requires.clone(),
             iface_ensures: self.iface_ensures.clone(),
+            growing: self.growing.clone(),
+            keeps_values: self.keeps_values,
         }
     }
 
@@ -483,6 +503,69 @@ impl<'a> Program<'a> {
             return false;
         };
         cheby_driver::proofs::is_logical(sig)
+    }
+
+    /// Whether the call of `callee` in an interpolation gives the same text for
+    /// the same value: neither the type's `show` nor those of its parts reach
+    /// foreign code that a constant may not use. What the type parameter of a
+    /// function stands for, or a `dyn` value holds, is not known (D-3091).
+    #[must_use]
+    pub(crate) fn is_function(&self, callee: &Callee) -> bool {
+        match callee {
+            Callee::Fn { def, dicts, .. } => self.is_function_with(*def, dicts),
+            Callee::Iface { dict, .. } => self.is_package_of_functions(dict),
+            Callee::Ctor { .. } | Callee::Dyn { .. } | Callee::Value(_) | _ => false,
+        }
+    }
+
+    /// Whether a call of `def` with the packages `dicts` is a function of its
+    /// arguments.
+    fn is_function_with(&self, def: DefId, dicts: &[Dict]) -> bool {
+        self.fn_sig(def).is_some_and(|sig| {
+            sig.reach.as_deref().is_none_or(|reach| {
+                let given = |&bound: &u32| {
+                    let at = usize::try_from(bound).unwrap_or(usize::MAX);
+                    let dict = dicts.get(at);
+                    dict.is_some_and(|dict| self.is_package_of_functions(dict))
+                };
+                reach.foreign.is_none() && reach.calls.is_empty() && reach.bounds.iter().all(given)
+            })
+        })
+    }
+
+    fn is_package_of_functions(&self, dict: &Dict) -> bool {
+        match dict {
+            Dict::Impl { fns, .. } => fns.iter().all(|f| self.is_function_with(f.def, &f.dicts)),
+            Dict::Tuple { elems, .. } => {
+                elems.iter().all(|elem| self.is_package_of_functions(elem))
+            }
+            Dict::Param { .. } | Dict::Embedded { .. } | Dict::Dyn { .. } => false,
+        }
+    }
+
+    /// Whether `==` on the type `def` calls a function of its own, as some
+    /// types of std do (D-342).
+    #[must_use]
+    pub(crate) fn has_equality(&self, def: DefId) -> bool {
+        matches!(
+            self.item(def).map(|item| &item.sig),
+            Some(ItemSig::Type(t)) if t.hooks.is_some()
+        )
+    }
+
+    /// Whether a call of `def`, a function outside std, may give a value that a
+    /// foreign function got in another call.
+    #[must_use]
+    pub(crate) fn may_keep(&self, def: DefId) -> bool {
+        let reach = self.fn_sig(def).and_then(|sig| sig.reach.as_deref());
+        self.keeps_values && !self.is_std(def) && reach.is_some_and(|reach| reach.foreign.is_some())
+    }
+
+    /// Whether the type `def` holds itself with larger type arguments than its
+    /// own, so that no finite set of types has all that are inside it (D-3094).
+    #[must_use]
+    pub(crate) fn grows(&self, def: DefId) -> bool {
+        self.growing.contains(&def)
     }
 
     /// The constructors of the type `def`, in tag order.

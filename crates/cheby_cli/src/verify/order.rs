@@ -14,7 +14,6 @@ use cheby_types::thir::{Body, ExprKind, InterpPart};
 
 use super::encode;
 use super::program::Program;
-use super::sorts::subst;
 
 /// The functions of `std::map` and `std::set` whose result depends on the
 /// order. The others that do so call one of these.
@@ -124,11 +123,10 @@ fn holds_order(program: &Program<'_>, ty: Ty, seen: &mut Vec<Ty>) -> bool {
             }
             seen.push(ty);
             args.iter().any(|&a| holds_order(program, a, seen))
-                || program.ctors(*def).into_iter().any(|ctor| {
-                    encode::field_tys(program, ctor)
-                        .into_iter()
-                        .any(|t| holds_order(program, subst(program, t, args), seen))
-                })
+                || program
+                    .inside(*def, args)
+                    .into_iter()
+                    .any(|t| holds_order(program, t, seen))
         }
         // A function is written as `<fn>`.
         TyKind::Fn { .. } | TyKind::Never | TyKind::Error => false,

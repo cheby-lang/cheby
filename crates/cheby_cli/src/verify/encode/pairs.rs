@@ -23,7 +23,8 @@ use cheby_types::thir::{Callee, Dict};
 use super::flows::Flow;
 use super::{
     Body, Contract, DefId, Encoder, ExprId, ExprKind, Fact, Facts, Frame, Kind, Level, Program,
-    Span, Stated, Ty, TyKind, Unsupported, app, calls_itself, eq, match_ty, subst, sym,
+    Span, Stated, Ty, TyKind, Unsupported, and, app, calls_itself, eq, implies, match_ty, subst,
+    sym,
 };
 
 /// What a run found of a pair.
@@ -517,8 +518,8 @@ impl<'p> Encoder<'p> {
     }
 
     /// The unknown function `path` in the logic, that of `of_self` for
-    /// `iface_fn`, which keeps the interface's `ensures` clauses for all
-    /// arguments.
+    /// `iface_fn`, which keeps the interface's `ensures` clauses for the
+    /// arguments that a program can have and the interface allows.
     fn lawful(
         &mut self,
         path: &str,
@@ -549,10 +550,29 @@ impl<'p> Encoder<'p> {
             .zip(&sorts)
             .map(|((formal, _), sort)| format!("({formal} {sort})"))
             .collect();
-        for holds in self.keeps(&Rc::new(of_self), (body, contract), &formals, &result, ret) {
+        let of_self = Rc::new(of_self);
+        // The pair is proved for the arguments that a program can have and
+        // that the interface allows (D-3090).
+        let Ok(allowed) = self.allowed(&of_self, iface_fn, &formals) else {
+            return Ok(name);
+        };
+        let mut given: Vec<String> = Vec::new();
+        for (formal, ty) in &formals {
+            // What a condition says of a value may be more than the logic
+            // states, and then nothing says which values the law is of.
+            if !self.plainly_valid(*ty, &mut Vec::new()) {
+                return Ok(name);
+            }
+            let pred = self.valid_pred(*ty);
+            given.extend(pred.map(|pred| app(&pred, std::slice::from_ref(formal))));
+        }
+        given.extend((allowed != "true").then_some(allowed));
+        let given = and(&given);
+        for holds in self.keeps(&of_self, (body, contract), &formals, &result, ret) {
             self.facts.push(Fact::always(format!(
-                "(forall ({}) (! {holds} :pattern ({result})))",
-                around.join(" ")
+                "(forall ({}) (! {} :pattern ({result})))",
+                around.join(" "),
+                implies(&given, &holds)
             )));
         }
         Ok(name)
@@ -641,11 +661,52 @@ impl<'p> Encoder<'p> {
         if !ty_args.iter().enumerate().all(own) {
             return;
         }
-        if let Some(check) = program.iface_ensures_of(proof.iface_fn) {
-            for holds in self.keeps(&proof.of_self, check, args, result, ret) {
-                self.fact(&holds);
+        let Some(check) = program.iface_ensures_of(proof.iface_fn) else {
+            return;
+        };
+        // The pair promises something only where the interface allows the
+        // call, and the function may call itself with other arguments (D-3090).
+        let Ok(allowed) = self.allowed(&proof.of_self, proof.iface_fn, args) else {
+            return;
+        };
+        for holds in self.keeps(&proof.of_self, check, args, result, ret) {
+            self.fact(&implies(&allowed, &holds));
+        }
+    }
+
+    /// The condition under which the interface allows a call of `iface_fn` with
+    /// `args`: its `requires` clauses and the refined aliases of its
+    /// parameters.
+    ///
+    /// # Errors
+    ///
+    /// Where the logic cannot state one of them.
+    fn allowed(
+        &mut self,
+        of_self: &Rc<SelfFns>,
+        iface_fn: DefId,
+        args: &[(String, Ty)],
+    ) -> Result<String, Unsupported> {
+        let program = self.program;
+        if program.iface_wraps(iface_fn) {
+            return Err(Unsupported(
+                "the interface wraps function values at a call".to_owned(),
+            ));
+        }
+        let Some((body, contract)) = program.iface_requires_of(iface_fn) else {
+            return Ok("true".to_owned());
+        };
+        let mut parts = Vec::new();
+        for (refined, (value, ty)) in contract.params.iter().zip(args) {
+            if let Some(shape) = refined.as_ref().and_then(|r| r.shape.check_part()) {
+                parts.push(self.holds(&shape, value, *ty, &[of_self.self_ty])?);
             }
         }
+        for clause in &contract.requires {
+            let mut frame = self_frame(body, of_self, args);
+            parts.push(self.closed_term(|encoder| encoder.expr(&mut frame, clause.cond))?);
+        }
+        Ok(and(&parts))
     }
 
     /// Proves what the interface's function `iface_fn` requires of `args`, then
@@ -710,7 +771,7 @@ impl<'p> Encoder<'p> {
     /// Assumes what the interface's function `iface_fn` ensures of `result`: the
     /// entry has checked it, or the pair is proved. A clause through `Self` says
     /// nothing where the type is unknown.
-    fn interface_ensures(
+    pub(super) fn interface_ensures(
         &mut self,
         iface_fn: DefId,
         self_ty: Ty,

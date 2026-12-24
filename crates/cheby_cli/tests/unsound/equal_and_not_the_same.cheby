@@ -1,0 +1,55 @@
+//! Two values of a type of std that compares itself may be equal and not the
+//! same, so what holds of one does not hold of the other (D-3092).
+// unproved: app::first ensures #1
+// proved: app::itself ensures #1
+// proved: app::lists ensures #1
+// run: first(both(1, 2), both(2, 1))
+// run: itself(both(1, 2)) && lists([1], [1])
+
+import std::heap
+import std::int
+import std::io
+import std::list
+
+type Task {
+  Task(Int, Int),
+}
+
+fn compare(a: Task, b: Task) -> Order {
+  let Task(x, _) = a
+  let Task(y, _) = b
+  int::compare(x, y)
+}
+
+fn both(a: Int, b: Int) -> heap::Heap<Task> {
+  heap::push(heap::push(heap::new_min(), Task(1, a)), Task(1, b))
+}
+
+fn first(a: heap::Heap<Task>, b: heap::Heap<Task>) -> Bool
+  ensures r => r
+{
+  case a == b {
+    True => heap::peek(a) == heap::peek(b)
+    False => True
+  }
+}
+
+fn itself(a: heap::Heap<Task>) -> Bool
+  ensures r => r
+{
+  a == a
+}
+
+fn lists(a: List<Int>, b: List<Int>) -> Bool
+  ensures r => r
+{
+  case a == b {
+    True => list::length(a) == list::length(b)
+    False => True
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
