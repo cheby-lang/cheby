@@ -4,6 +4,6 @@ warning[W0013]: negative `capacity` passed to `new`
 10 |   let (tx, _) = channel::new::<Int>(-1)
    |                                     ^^ this `capacity` is negative
    |
-   = note: `new` clamps a `capacity` that is out of range, so a negative one acts like the smallest useful value
+   = note: `new` clamps an out-of-range `capacity`, so a negative one acts like the smallest useful value
    = help: pass the `capacity` you mean
 

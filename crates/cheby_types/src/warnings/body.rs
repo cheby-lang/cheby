@@ -368,7 +368,7 @@ impl BodyCx<'_, '_> {
                 )
                 .with_primary(arg.span, format!("this `{param}` is negative"))
                 .with_note(format!(
-                    "`{callee}` clamps a `{param}` that is out of range, so a negative one \
+                    "`{callee}` clamps an out-of-range `{param}`, so a negative one \
                      acts like the smallest useful value"
                 ))
                 .with_help(format!("pass the `{param}` you mean")),
