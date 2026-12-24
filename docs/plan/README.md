@@ -1023,6 +1023,13 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3100 | H4: no collection moves to a kernel, 0.25 to 1.27 times the persistent Rust tree |
 | D-3101 | R3: what D-252's gate reads, and code per type is not built until the user has read it |
 | D-3102 | The budgets after wave 9, read on a quiet machine |
+| D-3103 | A code record holds its debug info as one run of bytes, read where it is asked for |
+| D-3104 | The JIT looks runtime symbols up in one table, and its arena takes few segments |
+| D-3105 | The items of a syntax node come from a sorted table |
+| D-3106 | The walks of equality and hashing stay out of line |
+| D-3107 | A release build lowers together what it can, and hashes an import once |
+| D-3108 | Std's first use compiles its records without loading them |
+| D-3109 | The budgets after the fixes, and what is left of the first use's growth |
 
 ## Open questions
 

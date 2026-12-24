@@ -267,9 +267,11 @@ fn traps(len: usize) -> Vec<u8> {
 }
 
 /// `record` with a local function `cb$pad$<tag>` of `pad` trapping bytes
-/// put at `at` among its functions.
+/// put at `at` among its functions, without debug info, which is in the
+/// order of the functions.
 fn padded(record: &CodeRecord, tag: &str, at: usize, pad: usize) -> CodeRecord {
     let mut out = record.clone();
+    out.debug = cheby_codegen_clif::record::RecordDebug::default();
     let symbol = u32::try_from(out.symbols.len()).unwrap();
     out.symbols.push(RecordSymbol {
         name: "cb$pad$".to_owned() + tag,
@@ -284,7 +286,6 @@ fn padded(record: &CodeRecord, tag: &str, at: usize, pad: usize) -> CodeRecord {
             bytes: traps(pad),
             relocs: Vec::new(),
             positions: Vec::new(),
-            debug: cheby_codegen_clif::record::FunctionDebug::default(),
         },
     );
     out

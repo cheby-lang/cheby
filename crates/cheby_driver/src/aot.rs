@@ -66,6 +66,7 @@ use cheby_iface::{DefId, Vis};
 use cheby_link::program::{PROGRAM_OBJECT_NAME, ProgramSpec};
 use cheby_mir::{MirModule, UnitKind};
 use cheby_package::{Manifest, ModulePath, Target};
+use rayon::prelude::*;
 
 use crate::{Cache, CheckOutput, Error, backend, frontend};
 
@@ -369,13 +370,7 @@ pub(crate) struct Built {
     /// Each code unit's module path (std's included) and K8's
     /// `seal::record_hash` of the record the build replayed, in build
     /// order: the same-code test compares them with `cheby run`'s (D-914).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "read by the same-code test (`build_cache_tests.rs`)"
-        )
-    )]
+    #[cfg(test)]
     pub record_hashes: Vec<(String, crate::cache::Hash128)>,
 }
 
@@ -553,6 +548,7 @@ fn build_once(
         &stubs,
         &constants,
     )?;
+    #[cfg(test)]
     let record_hashes = compiled
         .code
         .iter()
@@ -583,6 +579,7 @@ fn build_once(
             executable,
             records,
             debug: stacks.debug,
+            #[cfg(test)]
             record_hashes,
         },
     })
@@ -718,7 +715,7 @@ fn compile_lowered<'a>(
 /// (`checked_counts`), so a build under poisoning reads and writes the
 /// checked records `cheby run` does, and its program object's local copies
 /// of the trampolines equal the std records' (D-918). D-1285.
-fn build_codegen(mir: cheby_mir::MirOptions) -> cheby_codegen_clif::CodegenOptions {
+pub(crate) fn build_codegen(mir: cheby_mir::MirOptions) -> cheby_codegen_clif::CodegenOptions {
     cheby_codegen_clif::CodegenOptions {
         checked_rc: cheby_jit::JitOptions::from_env().checked_rc,
         ..backend::codegen_options(mir, false)
@@ -757,7 +754,7 @@ impl NamedOutside<'_> {
 /// record is then the one `cheby run` stores under the unit's code key
 /// (D-914), whichever command compiled it. D-1285: this
 /// replaces D-1220's "`cheby build` keeps D-1110's rule" for code units.
-fn fresh_records(
+pub(crate) fn fresh_records(
     units: &[&MirModule],
     codegen: &cheby_codegen_clif::CodegenOptions,
 ) -> Result<Vec<CodeRecord>, Error> {
@@ -787,11 +784,16 @@ fn store_fresh(front: &frontend::Frontend, compiled: &Compiled<'_>) {
     let Some(sink) = crate::borrowing::sink(front) else {
         return;
     };
-    for (unit, record) in compiled.code.iter().zip(&compiled.records) {
-        if let Some(key) = unit.store {
-            sink.code_store(key, record);
-        }
-    }
+    // In parallel: a record is encoded and hashed twice.
+    compiled
+        .code
+        .par_iter()
+        .zip(&compiled.records)
+        .for_each(|(unit, record)| {
+            if let Some(key) = &unit.store {
+                sink.code_store(key, record);
+            }
+        });
 }
 
 /// D-943's build resolver over the program's records: the runtime's

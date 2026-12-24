@@ -25,8 +25,8 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar, Repr,
-    SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar,
+    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::object::{DebugInfo, replay, replay_with};
@@ -112,20 +112,20 @@ fn record() -> CodeRecord {
         scope_rows: vec![(4, 1), (12, 0), (20, 1)],
         vars: Vec::new(),
     };
-    let function = |symbol, len, debug| RecordFunction {
+    let function = |symbol, len| RecordFunction {
         symbol,
         align: 16,
         bytes: vec![0; len],
         relocs: Vec::new(),
         positions: vec![row(0, 3), row(8, 4)],
-        debug,
     };
     CodeRecord {
         symbols: vec![symbol("cb$fn$app$f"), symbol("cb$fn$app$g")],
-        functions: vec![function(0, 64, f), function(1, 32, g)],
+        functions: vec![function(0, 64), function(1, 32)],
         data: Vec::new(),
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
+        debug: RecordDebug::of(&[f, g]),
     }
 }
 
@@ -361,9 +361,7 @@ fn dwarf_full_only_when_asked() {
     let isa = || isa::isa_for(&triple()).unwrap();
     let lines = replay(&record(), isa(), "app").unwrap();
     let mut bare = record();
-    for function in &mut bare.functions {
-        function.debug = FunctionDebug::default();
-    }
+    bare.debug = RecordDebug::default();
     assert_eq!(lines, replay(&bare, isa(), "app").unwrap());
     let full = replay_with(&record(), isa(), "app", DebugInfo::Full).unwrap();
     assert_ne!(lines, full);

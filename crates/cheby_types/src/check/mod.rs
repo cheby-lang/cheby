@@ -460,11 +460,12 @@ fn check_fn(
     // An `@external` function has a body of its clauses, of the refined
     // aliases of its parameters (D-2622, D-2719, D-2899) and of those of its
     // return type, which its result is checked against (D-2769).
-    let has_contract = decl.contract().next().is_some()
+    let has_body = decl.body().is_some()
+        || decl.contract().next().is_some()
         || contract::has_requires_item(input, index)?
         || (input.resolved.bodies.contains_key(&index)
             && crate::refine::external_is_checked(input, decl)?);
-    let body = if decl.body().is_some() || has_contract {
+    let body = if has_body {
         let res = body_res(input, index)?;
         let origin = match ret_span(decl) {
             Some(span) => (span, "expected because of this return type".to_owned()),

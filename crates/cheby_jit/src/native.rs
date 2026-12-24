@@ -15,6 +15,9 @@
 //! fills it with the runtime's `cheby_ffi_` functions (D-941, D-945).
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use rustc_hash::FxHashMap;
 
 /// A package's shared library, opened with `dlopen(RTLD_NOW |
 /// RTLD_LOCAL)` and never closed (D-941).
@@ -119,6 +122,22 @@ pub fn split_generation(name: &str) -> (&str, u32) {
         .unwrap_or((name, 0))
 }
 
+/// The address of the runtime's symbol `name` (`cheby_runtime::symbols()`).
+/// The table by name is made once per process: loading a program asks for a
+/// name per record and symbol (D-3104).
+pub(crate) fn runtime_symbol(name: &str) -> Option<*const u8> {
+    static BY_NAME: OnceLock<FxHashMap<&'static str, usize>> = OnceLock::new();
+    BY_NAME
+        .get_or_init(|| {
+            cheby_runtime::symbols()
+                .into_iter()
+                .map(|(name, address)| (name, address.expose_provenance()))
+                .collect()
+        })
+        .get(name)
+        .map(|&address| std::ptr::with_exposed_provenance(address))
+}
+
 /// D-941's resolver: the address `symbol` resolves to in the runtime's
 /// symbols, then in `libraries` in order, then in the process; `None`
 /// when nothing defines it. The JIT binds a native symbol to the same
@@ -126,10 +145,7 @@ pub fn split_generation(name: &str) -> (&str, u32) {
 /// (D-943).
 #[must_use]
 pub fn resolve(symbol: &str, libraries: &[std::sync::Arc<NativeLibrary>]) -> Option<*const u8> {
-    if let Some(&(_, address)) = cheby_runtime::symbols()
-        .iter()
-        .find(|(name, _)| *name == symbol)
-    {
+    if let Some(address) = runtime_symbol(symbol) {
         return Some(address);
     }
     libraries

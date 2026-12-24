@@ -27,8 +27,7 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordFunction, RecordSymbol, SymbolKind as RecordKind,
-    SymbolLinkage,
+    CodeRecord, RecordDebug, RecordFunction, RecordSymbol, SymbolKind as RecordKind, SymbolLinkage,
 };
 
 use crate::object::replay;
@@ -69,7 +68,6 @@ fn record() -> CodeRecord {
         bytes: vec![0; len],
         relocs: Vec::new(),
         positions,
-        debug: FunctionDebug::default(),
     };
     CodeRecord {
         symbols: vec![
@@ -85,6 +83,7 @@ fn record() -> CodeRecord {
         data: Vec::new(),
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
+        debug: RecordDebug::default(),
     }
 }
 

@@ -17,7 +17,7 @@ use cheby_iface::{Capabilities, Capability, DefKind, Ice, ItemSig, Namespace, Pa
 use cheby_resolve::{ExternalAttr, Res, ScopeSource};
 
 use crate::TypesInput;
-use crate::warnings::uses::path_uses;
+use crate::warnings::uses::path_uses_of;
 
 /// What a [`CapabilitySite`] needs its capability for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,7 +60,10 @@ pub struct CapabilitySite {
 /// An [`Ice`] when a recorded path is missing from the tree.
 pub fn module_sites(input: &TypesInput<'_>) -> Result<Vec<CapabilitySite>, Ice> {
     let mut out = Vec::new();
-    for path in path_uses(input)? {
+    // Nearly no name is of a gated function, so the rest are left out
+    // before their text and place are read.
+    let is_gated = |res| matches!(res, Res::Def(def) if gated(input, def).is_some());
+    for path in path_uses_of(input, is_gated)? {
         let Res::Def(def) = path.res else {
             continue;
         };

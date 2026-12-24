@@ -29,6 +29,13 @@ pub(crate) fn resolve_items(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<(), Ice> {
     let indexes: Vec<DefIndex> = module.items.indices().collect();
+    // The checks that item collection made, by the clause they are of.
+    let checks: FxHashMap<NodeId, DefIndex> = module
+        .items
+        .iter_enumerated()
+        .filter(|(_, item)| item.kind == DefKind::Check)
+        .map(|(check, item)| (item.node, check))
+        .collect();
     for index in indexes {
         let item = module.items.try_get(index, "item")?;
         if item.parent.is_some() {
@@ -78,9 +85,7 @@ pub(crate) fn resolve_items(
             Item::Fn(_) | Item::Const(_) | Item::Interface(_) | Item::Test(_) => None,
         };
         if let Some((params, pat, cond, message, clause)) = clause
-            && let Some(check) = module.items.iter_enumerated().find_map(|(check, item)| {
-                (item.kind == DefKind::Check && item.node == clause.id()).then_some(check)
-            })
+            && let Some(&check) = checks.get(&clause.id())
         {
             let mut cx = Cx::new(input, module, diags);
             cx.generics(params)?;

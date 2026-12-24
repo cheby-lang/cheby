@@ -48,7 +48,7 @@
 //! no package record lowers and optimizes every unit, in the same steps.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use cheby_iface::{DefId, Ice, ModuleId};
 use cheby_mir::borrow::UnitFacts;
@@ -170,11 +170,109 @@ pub(super) struct Release<'a> {
     /// The folded values of each package module's constants, encoded
     /// ([`cheby_mir::export::encode_folded`]), sorted by path.
     folded: BTreeMap<ModuleId, Vec<u8>>,
-    /// Each package module with the package modules it imports, directly
-    /// or not, sorted by path.
-    closures: BTreeMap<ModuleId, Vec<(String, ModuleId)>>,
+    /// The package modules each package module imports, directly or not.
+    closures: Closures,
     shelf: Shelf,
     units: BTreeMap<(UnitPart, ModuleId), UnitState>,
+}
+
+/// The package modules each package module of a build imports, directly or
+/// not, itself included, as one bit per module (D-3107). In a deep import
+/// graph their number grows with the square of the build's modules, so a
+/// list of their paths, hashed for each module, cost 290 million
+/// instructions on the main thread at 400 modules.
+struct Closures {
+    /// The package modules, sorted by path. A module's place is its bit.
+    modules: Vec<(String, ModuleId)>,
+    /// Each module's set.
+    sets: BTreeMap<ModuleId, Vec<u64>>,
+    /// What a base holds of each of `modules` ([`Release::base`]), made
+    /// with the first one.
+    digests: OnceLock<Vec<Hash128>>,
+}
+
+impl Closures {
+    /// The closures of the package modules of `jobs`. One that comes after
+    /// the modules it imports, as in build order, is made of theirs.
+    fn new(front: &Frontend, jobs: &[ModuleId]) -> Result<Self, Ice> {
+        let mut modules = Vec::new();
+        let count =
+            u32::try_from(front.modules.len()).map_err(|_| Ice::new("module id overflow"))?;
+        for module in (0..count).map(ModuleId::from_u32) {
+            let info = front.modules.try_get(module)?;
+            if info.package.has_records() {
+                modules.push((info.path.to_string(), module));
+            }
+        }
+        modules.sort();
+        let places: BTreeMap<ModuleId, usize> = modules
+            .iter()
+            .enumerate()
+            .map(|(place, &(_, module))| (module, place))
+            .collect();
+        let mut sets: BTreeMap<ModuleId, Vec<u64>> = BTreeMap::new();
+        for &job in jobs {
+            let mut set = vec![0_u64; modules.len().div_ceil(64)];
+            let mut queue = vec![job];
+            while let Some(next) = queue.pop() {
+                let Some(&place) = places.get(&next) else {
+                    continue;
+                };
+                let (Some(word), bit) = (set.get_mut(place / 64), 1_u64 << (place % 64)) else {
+                    return Err(Ice::new("a package module without a place"));
+                };
+                if *word & bit != 0 {
+                    continue;
+                }
+                if let Some(done) = sets.get(&next) {
+                    for (word, more) in set.iter_mut().zip(done) {
+                        *word |= more;
+                    }
+                    continue;
+                }
+                *word |= bit;
+                let at =
+                    usize::try_from(next.as_u32()).map_err(|_| Ice::new("module id overflow"))?;
+                if let Some(targets) = front.import_targets.get(at) {
+                    queue.extend(targets.iter().filter_map(|t| t.module()));
+                }
+            }
+            if places.contains_key(&job) {
+                sets.insert(job, set);
+            }
+        }
+        Ok(Self {
+            modules,
+            sets,
+            digests: OnceLock::new(),
+        })
+    }
+
+    /// The digests of the modules in the closure of `module`, in the order
+    /// of their paths, one after the other; `digest` makes one.
+    fn digests(&self, module: ModuleId, digest: impl Fn(&str, ModuleId) -> Hash128) -> Vec<u8> {
+        let digests = self.digests.get_or_init(|| {
+            self.modules
+                .iter()
+                .map(|(path, module)| digest(path, *module))
+                .collect()
+        });
+        let mut out = Vec::new();
+        for (word, digests) in self
+            .sets
+            .get(&module)
+            .into_iter()
+            .flatten()
+            .zip(digests.chunks(64))
+        {
+            for (bit, digest) in digests.iter().enumerate() {
+                if word >> bit & 1 == 1 {
+                    out.extend_from_slice(&digest.0);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// The inputs of a [`Release`].
@@ -226,27 +324,7 @@ impl<'a> Release<'a> {
                 (m, cheby_mir::export::encode_folded(&values))
             })
             .collect();
-        let mut closures = BTreeMap::new();
-        for &m in jobs.iter().filter(|&&m| package(m)) {
-            let mut seen: BTreeSet<ModuleId> = BTreeSet::new();
-            let mut queue = vec![m];
-            while let Some(next) = queue.pop() {
-                if !package(next) || !seen.insert(next) {
-                    continue;
-                }
-                let at =
-                    usize::try_from(next.as_u32()).map_err(|_| Ice::new("module id overflow"))?;
-                if let Some(targets) = front.import_targets.get(at) {
-                    queue.extend(targets.iter().filter_map(|t| t.module()));
-                }
-            }
-            let mut named = Vec::with_capacity(seen.len());
-            for module in seen {
-                named.push((front.modules.try_get(module)?.path.to_string(), module));
-            }
-            named.sort();
-            closures.insert(m, named);
-        }
+        let closures = Closures::new(front, jobs)?;
         Ok(Self {
             front,
             defs: inputs.defs,
@@ -280,25 +358,26 @@ impl<'a> Release<'a> {
     /// The base `B` of the unit `part` of `module` whose code identity is
     /// `c2` (module docs): the key of its release hint.
     fn base(&self, part: UnitPart, module: ModuleId, c2: Key, build: BuildId) -> Key {
-        let mut b = Key::builder(KeyKind::RHint, build)
-            .str("b1")
-            .str(part.tag())
-            .hash(c2.hash())
-            .bytes(&[self.levers.off_bits()]);
-        let none: Vec<(String, ModuleId)> = Vec::new();
-        let closure = self.closures.get(&module).unwrap_or(&none);
-        b = b.u64(u64::try_from(closure.len()).unwrap_or(u64::MAX));
-        for (path, m) in closure {
+        let closure = self.closures.digests(module, |path, m| {
             let interface = self
                 .sink
                 .and_then(|sink| sink.interface(path))
                 .unwrap_or(Hash128([0; 16]));
-            b = b
+            Key::builder(KeyKind::RHint, build)
+                .str("b2-module")
                 .str(path)
                 .hash(interface)
-                .bytes(self.folded.get(m).map_or(&[][..], Vec::as_slice));
-        }
-        b.finish()
+                .bytes(self.folded.get(&m).map_or(&[][..], Vec::as_slice))
+                .finish()
+                .hash()
+        });
+        Key::builder(KeyKind::RHint, build)
+            .str("b2")
+            .str(part.tag())
+            .hash(c2.hash())
+            .bytes(&[self.levers.off_bits()])
+            .bytes(&closure)
+            .finish()
     }
 
     /// The release identity `R2` of a unit whose base is `base` and whose
@@ -342,6 +421,20 @@ impl<'a> Release<'a> {
         planned: &Plan,
     ) -> Result<(Plan, Vec<(At, MirModule)>), Ice> {
         let steps = steps(cx, parts)?;
+        let found: Vec<Result<(At, Option<Hint>), Ice>> = parts
+            .par_iter()
+            .map(|&at| Ok((at, self.hint(cx, at, planned)?)))
+            .collect();
+        let hints: BTreeMap<At, Option<Hint>> = found.into_iter().collect::<Result<_, Ice>>()?;
+        // A unit without a hint is lowered whatever the steps offer, and
+        // lowering reads no export. So these are lowered at once, in
+        // parallel: in a deep import graph a step holds one unit (D-3107).
+        let unknown: BTreeSet<At> = hints
+            .iter()
+            .filter(|(_, hint)| hint.is_none())
+            .map(|(&at, _)| at)
+            .collect();
+        let mut early: BTreeMap<At, MirModule> = cx.lower(&unknown)?.into_iter().collect();
         let mut plan = Plan::new();
         let mut lowered: Vec<(At, MirModule)> = Vec::new();
         for (step, ats) in steps.iter().enumerate() {
@@ -356,19 +449,27 @@ impl<'a> Release<'a> {
             }
             let found: Vec<Result<(At, Option<Stored>), Ice>> = ats
                 .par_iter()
-                .map(|&at| Ok((at, self.lookup(cx, at, step, planned)?)))
+                .map(|&at| {
+                    let hint = hints.get(&at).and_then(Option::as_ref);
+                    Ok((at, self.lookup(cx, at, step, hint)?))
+                })
                 .collect();
-            let mut fresh: BTreeSet<At> = BTreeSet::new();
+            let mut late: BTreeSet<At> = BTreeSet::new();
+            let mut units: Vec<(At, MirModule)> = Vec::new();
             let mut stored: Vec<(At, Stored)> = Vec::new();
             for result in found {
                 match result? {
                     (at, Some(hit)) => stored.push((at, hit)),
-                    (at, None) => {
-                        fresh.insert(at);
-                    }
+                    (at, None) => match early.remove(&at) {
+                        Some(unit) => units.push((at, unit)),
+                        None => {
+                            late.insert(at);
+                        }
+                    },
                 }
             }
-            let mut units = cx.lower(&fresh)?;
+            units.extend(cx.lower(&late)?);
+            units.sort_by_key(|&(at, _)| at);
             self.optimize(&mut units, true)?;
             for (at, hit) in stored {
                 let module = cx.module(at)?;
@@ -417,47 +518,57 @@ impl<'a> Release<'a> {
             .and_then(|bytes| unsealed(&bytes).and_then(|b| UnitFacts::decode(b).ok()))
     }
 
-    /// The release hint and exports record of the unit `at` of step
-    /// `step`, logged: `Some` when its hint's reads are what the earlier
-    /// steps offer and its exports record is there.
-    fn lookup(
-        &self,
-        cx: &Lowering<'_>,
-        at: At,
-        step: usize,
-        planned: &Plan,
-    ) -> Result<Option<Stored>, Ice> {
-        let Some((store, build, log)) = self.store() else {
+    /// The release hint of the unit `at`: `None` for a unit that no cache
+    /// can resolve, one without a store, reads, a code identity or a hint.
+    fn hint(&self, cx: &Lowering<'_>, at: At, planned: &Plan) -> Result<Option<Hint>, Ice> {
+        let Some((store, build, _)) = self.store() else {
             return Ok(None);
         };
         let module = cx.module(at)?;
         let Some(c2) = planned.get(&(at.1, module)).and_then(|p| p.identity) else {
             return Ok(None);
         };
+        if !self.read {
+            return Ok(None);
+        }
+        let base = self.base(at.1, module, c2, build);
+        Ok(store
+            .get_hint(&base)
+            .and_then(|bytes| decode_reads(unsealed(&bytes)?))
+            .map(|reads| Hint { base, reads }))
+    }
+
+    /// The exports record of the unit `at` of step `step`, whose release
+    /// hint is `hint`, logged: `Some` when the hint's reads are what the
+    /// earlier steps offer and the record is there.
+    fn lookup(
+        &self,
+        cx: &Lowering<'_>,
+        at: At,
+        step: usize,
+        hint: Option<&Hint>,
+    ) -> Result<Option<Stored>, Ice> {
+        let Some((store, build, log)) = self.store() else {
+            return Ok(None);
+        };
+        let module = cx.module(at)?;
         let path = self.front.modules.try_get(module)?.path.to_string();
         let subject = match at.1 {
             UnitPart::Code => path,
             UnitPart::Tests => format!("{path}#tests"),
         };
-        let base = self.base(at.1, module, c2, build);
-        let found = if self.read {
-            store
-                .get_hint(&base)
-                .and_then(|bytes| decode_reads(unsealed(&bytes)?))
-                .filter(|reads| {
-                    reads
-                        .iter()
-                        .all(|r| self.shelf.seen(&r.name, r.ask, step) == r.seen)
-                })
-                .and_then(|reads| {
-                    let identity = Self::identity_of(base, &reads, build);
-                    let bytes = store.get_record(&exports_key(identity, build))?;
-                    let exports = decode_exports(unsealed(&bytes)?)?;
-                    Some(Stored { identity, exports })
-                })
-        } else {
-            None
-        };
+        let found = hint
+            .filter(|hint| {
+                hint.reads
+                    .iter()
+                    .all(|r| self.shelf.seen(&r.name, r.ask, step) == r.seen)
+            })
+            .and_then(|hint| {
+                let identity = Self::identity_of(hint.base, &hint.reads, build);
+                let bytes = store.get_record(&exports_key(identity, build))?;
+                let exports = decode_exports(unsealed(&bytes)?)?;
+                Some(Stored { identity, exports })
+            });
         log.record("release", &subject, found.is_some());
         Ok(found)
     }
@@ -620,31 +731,46 @@ impl<'a> Release<'a> {
         let Some((store, build, _)) = self.store() else {
             return Ok(());
         };
-        for (&(part, module), unit) in fresh {
-            let Some(state) = self.units.get(&(part, module)) else {
-                continue;
-            };
-            let (Some(reads), Some(exports)) = (&state.reads, &state.exports) else {
-                continue;
-            };
-            let base = self.base(part, module, unit.code, build);
-            // A failed write is skipped (D-1129).
-            let _ = store.put_hint(&base, &sealed(encode_reads(reads)));
-            let key = exports_key(unit.identity, build);
-            let payload = sealed(encode_exports(exports));
-            match store.get_record(&key).filter(|_| self.read) {
-                Some(bytes) => {
-                    if cfg!(debug_assertions) && bytes != payload {
-                        let path = self.front.modules.try_get(module)?.path.to_string();
-                        return Err(Ice::new(format!(
-                            "the exports record of `{path}` ({}) differs from its fresh exports (D-2592, D-1131)",
-                            part.tag()
-                        )));
-                    }
+        let fresh: Vec<_> = fresh.iter().collect();
+        let written: Vec<Result<(), Ice>> = fresh
+            .par_iter()
+            .map(|&(&(part, module), unit)| self.write_unit(store, build, part, module, unit))
+            .collect();
+        written.into_iter().collect()
+    }
+
+    /// Writes the release records of one fresh unit ([`Release::write`]).
+    fn write_unit(
+        &self,
+        store: &StoreShare,
+        build: BuildId,
+        part: UnitPart,
+        module: ModuleId,
+        unit: &FreshUnit,
+    ) -> Result<(), Ice> {
+        let Some(state) = self.units.get(&(part, module)) else {
+            return Ok(());
+        };
+        let (Some(reads), Some(exports)) = (&state.reads, &state.exports) else {
+            return Ok(());
+        };
+        let base = self.base(part, module, unit.code, build);
+        // A failed write is skipped (D-1129).
+        let _ = store.put_hint(&base, &sealed(encode_reads(reads)));
+        let key = exports_key(unit.identity, build);
+        let payload = sealed(encode_exports(exports));
+        match store.get_record(&key).filter(|_| self.read) {
+            Some(bytes) => {
+                if cfg!(debug_assertions) && bytes != payload {
+                    let path = self.front.modules.try_get(module)?.path.to_string();
+                    return Err(Ice::new(format!(
+                        "the exports record of `{path}` ({}) differs from its fresh exports (D-2592, D-1131)",
+                        part.tag()
+                    )));
                 }
-                None => {
-                    let _ = store.put_record(&key, &payload);
-                }
+            }
+            None => {
+                let _ = store.put_record(&key, &payload);
             }
         }
         Ok(())
@@ -658,6 +784,12 @@ fn unit_key(unit: &MirModule) -> Result<(UnitPart, ModuleId), Ice> {
         UnitKind::Tests(m) => Ok((UnitPart::Tests, m)),
         UnitKind::Entries => Err(Ice::new("the entries unit is no release unit")),
     }
+}
+
+/// The release hint of a unit: its base and the reads stored under it.
+struct Hint {
+    base: Key,
+    reads: Vec<Read>,
 }
 
 /// What a resolved unit's records gave.

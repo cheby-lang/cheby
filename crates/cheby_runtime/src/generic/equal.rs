@@ -79,6 +79,7 @@ pub unsafe fn equal(a: Word, b: Word) -> Result<bool, Reached> {
 /// # Safety
 ///
 /// As for [`equal`].
+#[inline(never)] // its frame would burden the leaves' path (D-3106)
 pub(super) unsafe fn walk_equal(a: Word, b: Word) -> Result<bool, Reached> {
     let mut later = ScratchVec::new();
     let mut cx = Cx::default();
