@@ -16,6 +16,9 @@
 //!   `ensures` clauses and the refined alias of its return type. A function
 //!   with effects is no closed term, so nothing it returned is ever read as
 //!   the value of another call (D-2939).
+//! - A run past the call knows that the function returned for each element that
+//!   it got: that it is past the checks of its body, and that its calls kept
+//!   what they promise (D-3098).
 //!
 //! The contents of a `Map` and a `Set` are unknown functions of the value
 //! (D-2936): `has` is what `has_key` and `contains` return, `at` is the value at a
@@ -30,10 +33,11 @@ use std::rc::Rc;
 use super::super::program::Program;
 use super::super::std_models::{Arith, Calls, Facts, Model, Outcome, Over, Passes, Term};
 use super::flows::{Crossing, Flow};
+use super::vacuity::Mark;
 use super::{
-    Contract, DefId, Encoder, ExprId, ExprKind, Fact, Frame, Kind, Level, LocalFn, Logic, Refine,
-    SortKind, Span, Target, Ty, TyKind, Unsupported, Withheld, and, app, builtin, eq, given_fns,
-    implies, ite, not, or, smt, subst, sym, type_args,
+    Contract, DefId, Encoder, ExprId, ExprKind, Fact, Frame, FxHashMap, Kind, Level, LocalFn,
+    Logic, Refine, SortKind, Span, Target, Ty, TyKind, Unsupported, Withheld, and, app, builtin,
+    eq, given_fns, implies, ite, not, or, smt, subst, sym, type_args,
 };
 use cheby_types::thir::{self, Check};
 
@@ -94,6 +98,17 @@ struct Site<'a, 'p> {
     returns: Ty,
     /// The type of the call.
     ty: Ty,
+}
+
+/// What a run knows once the function passed to a call of std returned: the
+/// checks that the function is past, and what its own calls kept (D-3098).
+struct Returned {
+    /// The constants that stand for the function's arguments.
+    args: Vec<String>,
+    /// The terms that hold, without another constant of the function's body.
+    holds: Vec<String>,
+    /// Whether more is known that no such term says.
+    more: bool,
 }
 
 /// The unknown functions that stand for the contents of a map or a set.
@@ -717,8 +732,10 @@ impl<'p> Encoder<'p> {
         self.closure_depth = self.closure_depth.saturating_sub(1);
         self.args.truncate(args);
         self.pc.truncate(save);
-        result?;
-        self.outcome(site, invariant.as_ref()).map(Some)
+        let returned = result?;
+        let r = self.outcome(site, invariant.as_ref())?;
+        self.past_calls(site, &returned, &r)?;
+        Ok(Some(r))
     }
 
     /// Proves the function of `site` for one of the calls that it gets.
@@ -726,7 +743,7 @@ impl<'p> Encoder<'p> {
         &mut self,
         site: &Site<'_, 'p>,
         invariant: Option<&Refine>,
-    ) -> Result<(), Unsupported> {
+    ) -> Result<Returned, Unsupported> {
         let mut values = Vec::new();
         for &param in &site.params {
             let value = self.constant("arg", param)?;
@@ -750,6 +767,8 @@ impl<'p> Encoder<'p> {
         {
             self.assume(holds);
         }
+        let (start, decls) = (self.mark(), self.decls.len());
+        let constants = values.clone();
         let given = site.f.given.as_deref().unwrap_or_default();
         let args: Vec<Argument> = values
             .into_iter()
@@ -758,6 +777,7 @@ impl<'p> Encoder<'p> {
             .map(|(i, (v, &t))| (v, t, given.get(i).cloned().unwrap_or(Flow::Known(None))))
             .collect();
         let result = self.apply(site.f, &args, invariant.is_some())?;
+        let returned = self.once_past(constants, start, decls, result.is_some());
         if let (Some(shape), Some(result)) = (invariant, result) {
             if site.calls.result == Outcome::TryFolded {
                 // An `Err` ends the fold.
@@ -769,7 +789,171 @@ impl<'p> Encoder<'p> {
                 self.accumulator_check(site, shape, Some(&result), "the next accumulator")?;
             }
         }
+        Ok(returned)
+    }
+
+    /// What is known since `start`, where a function was called with `args`
+    /// and the encoder had `decls` declarations: `false` when the function
+    /// never `returns`.
+    fn once_past(&self, args: Vec<String>, start: Mark, decls: usize, returns: bool) -> Returned {
+        let mut out = Returned {
+            args,
+            holds: Vec::new(),
+            more: false,
+        };
+        if !returns {
+            out.holds.push("false".to_owned());
+            return out;
+        }
+        let since = self.pc.get(start.conditions..).unwrap_or_default();
+        let mut known: Vec<String> = since
+            .iter()
+            .filter(|c| !c.sure)
+            .map(|c| c.holds.clone())
+            .collect();
+        let facts = self.facts.get(start.facts..).unwrap_or_default();
+        for fact in facts.iter().filter(|f| f.kept) {
+            // What nothing proves is no fact of a proof (D-3050).
+            if fact.promise.is_some() {
+                out.more = true;
+                continue;
+            }
+            let path = fact.path.get(start.conditions..).unwrap_or_default();
+            known.push(implies(&and(path), &fact.holds));
+        }
+        // The constants of the body are what the facts define them as, each by
+        // those before it.
+        let made = self.decls.get(decls..).unwrap_or_default();
+        let names: Vec<&str> = made.iter().filter_map(|d| fresh_name(d)).collect();
+        let values: FxHashMap<&str, &str> = facts
+            .iter()
+            .filter(|f| f.path.is_empty())
+            .filter_map(|f| f.holds.strip_prefix("(= ")?.strip_suffix(')'))
+            .filter_map(|f| f.split_once("| "))
+            .filter_map(|(name, value)| Some((name.strip_prefix('|')?, value)))
+            .collect();
+        for mut holds in known {
+            let mut closed = true;
+            for name in names.iter().rev() {
+                if !holds.contains(name) {
+                    continue;
+                }
+                match values.get(name.trim_matches('|')) {
+                    Some(value) => holds = format!("(let (({name} {value})) {holds})"),
+                    None => closed = false,
+                }
+            }
+            if closed && holds != "true" {
+                out.holds.push(holds);
+            } else {
+                out.more |= !closed;
+            }
+        }
+        out
+    }
+
+    /// States what a run past the call of `site` with the result `r` knows of
+    /// the elements that the function got (D-3098). What cannot be stated of
+    /// each of them is an unknown condition of the path: no proof follows from
+    /// it, and a counterexample is then none that a run surely reaches.
+    fn past_calls(
+        &mut self,
+        site: &Site<'_, 'p>,
+        returned: &Returned,
+        r: &str,
+    ) -> Result<(), Unsupported> {
+        if returned.holds.is_empty() && !returned.more {
+            return Ok(());
+        }
+        let (coll, coll_ty) = collection(site)?;
+        let over = site.calls.over;
+        // Which accumulator or which pair of elements a call got, nothing says.
+        let elements = match site.calls.passes {
+            Passes::Element => 0,
+            Passes::Accumulator => 1,
+            Passes::TwoElements | Passes::AtKey => returned.args.len(),
+        };
+        let (unsaid, args) = returned
+            .args
+            .split_at_checked(elements)
+            .unwrap_or((&returned.args, &[]));
+        let (other, said): (Vec<String>, Vec<String>) = returned
+            .holds
+            .iter()
+            .cloned()
+            .partition(|holds| args.is_empty() || unsaid.iter().any(|a| holds.contains(a)));
+        let more = returned.more || !other.is_empty();
+        let said = and(&said);
+        let at = |element: &[String]| {
+            let named = args.iter().zip(element);
+            named
+                .filter(|(arg, _)| said.contains(arg.as_str()))
+                .fold(said.clone(), |term, (arg, x)| {
+                    format!("(let (({arg} {x})) {term})")
+                })
+        };
+        let every = self.every(over, &coll, coll_ty, |_, element| Some(at(element)))?;
+        let every = every.filter(|_| said != "true");
+        let ends = self.got_all(site, r)?;
+        let all = ends.as_deref() == Some("true");
+        if let (Some(every), Some(ends)) = (&every, &ends) {
+            self.fact(&implies(ends, every));
+        }
+        if all && !more {
+            return Ok(());
+        }
+        let total = self.size_of(over, &coll, coll_ty)?;
+        let first = !all && over == Over::List && every.is_some();
+        if first {
+            let holds = at(&[nth(&coll, "0")]);
+            self.fact(&implies(&format!("(< 0 {total})"), &holds));
+        }
+        let returns = self.constant("returns", Ty::BOOL)?;
+        // Without elements there is no call, and a function of two gets none of
+        // a single one.
+        let one = site.calls.passes == Passes::TwoElements || (first && !more);
+        let few = format!("(<= {total} {})", u8::from(one));
+        let enough = match every {
+            Some(every) if !more => or(&[few, every]),
+            Some(_) | None => few,
+        };
+        self.fact(&implies(&enough, &returns));
+        self.assume(returns);
         Ok(())
+    }
+
+    /// The term that says that the call of `site` with the result `r` passed
+    /// every element on: `None` when no result says so.
+    fn got_all(&mut self, site: &Site<'_, 'p>, r: &str) -> Result<Option<String>, Unsupported> {
+        Ok(match site.calls.result {
+            Outcome::Unknown
+            | Outcome::Folded
+            | Outcome::Scanned
+            | Outcome::Mapped
+            | Outcome::FilterMapped
+            | Outcome::Filtered
+            | Outcome::Partitioned
+            | Outcome::Counted
+            | Outcome::MappedValues => Some("true".to_owned()),
+            Outcome::TriedEach | Outcome::TryFolded | Outcome::TryMapped => {
+                Some(self.tester(site.ty, builtin::OK, r)?)
+            }
+            Outcome::Found | Outcome::FoundMapped | Outcome::Position => {
+                Some(not(&self.tester(site.ty, builtin::SOME, r)?))
+            }
+            Outcome::Any => Some(not(r)),
+            Outcome::All => Some(r.to_owned()),
+            Outcome::TakenWhile => {
+                let (coll, _) = collection(site)?;
+                Some(eq(&len(r), &len(&coll)))
+            }
+            Outcome::DroppedWhile => Some(eq(&len(r), "0")),
+            Outcome::SplitWhile => {
+                let halves = self.tuple_fields(site.ty, r)?;
+                halves.get(1).map(|rest| eq(&len(rest), "0"))
+            }
+            Outcome::Sorted | Outcome::Extreme | Outcome::Upserted => None,
+        })
     }
 
     /// The obligation that `value` meets `shape`, the refined alias of the
@@ -977,7 +1161,7 @@ impl<'p> Encoder<'p> {
         let over = site.calls.over;
         let mut facts: Vec<String> = Vec::new();
         match site.calls.result {
-            Outcome::Unknown => {}
+            Outcome::Unknown | Outcome::TriedEach => {}
             Outcome::Folded => {
                 if let Some(shape) = invariant {
                     facts.extend(self.holds(shape, r, site.ty, &[]).ok());
@@ -2045,6 +2229,19 @@ fn written_result(frame: &Frame<'_>, body: ExprId) -> Option<Refine> {
         return written_result(frame, (*tail)?);
     }
     None
+}
+
+/// The name that `decl` declares, when it is one of a fresh constant or of a
+/// fresh function: both have a number after `!`.
+fn fresh_name(decl: &str) -> Option<&str> {
+    let rest = decl
+        .strip_prefix("(declare-const ")
+        .or_else(|| decl.strip_prefix("(declare-fun "))?;
+    let end = rest.get(1..)?.find('|')?.checked_add(2)?;
+    let name = rest.get(..end)?;
+    let number = name.strip_suffix('|')?.rsplit_once('!')?.1;
+    let fresh = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    fresh.then_some(name)
 }
 
 /// The equations of `fields` with `values`.

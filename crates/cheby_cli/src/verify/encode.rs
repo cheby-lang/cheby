@@ -276,6 +276,9 @@ struct Fact {
     /// The condition whose calls promise it, when nothing proves the promise:
     /// no query of a proof has the fact (D-3050).
     promise: Option<Rc<Clause>>,
+    /// Whether it says what a call kept, so that a run that is past it had
+    /// arguments for which the call can return.
+    kept: bool,
 }
 
 impl Fact {
@@ -286,6 +289,7 @@ impl Fact {
             holds,
             sure: true,
             promise: None,
+            kept: false,
         }
     }
 
@@ -1881,6 +1885,7 @@ impl<'p> Encoder<'p> {
                     holds: valid,
                     sure: false,
                     promise: None,
+                    kept: false,
                 });
             } else {
                 self.meets_type(&valid, ty);
@@ -2164,15 +2169,20 @@ impl<'p> Encoder<'p> {
     /// condition of the proved item that is so only when it is proved
     /// (D-3050).
     fn promise(&mut self, fact: &str) {
-        let Some(clause) = self.clause.clone().filter(|_| self.def_depth == 0) else {
-            self.fact(fact);
+        if self.def_depth > 0 {
+            return;
+        }
+        self.fact(fact);
+        let Some(fact) = self.facts.last_mut() else {
             return;
         };
-        self.fact(fact);
-        if clause.broken.is_empty() {
-            self.leans.extend(&clause.leans);
-        } else if let Some(fact) = self.facts.last_mut() {
-            fact.promise = Some(clause);
+        fact.kept = true;
+        if let Some(clause) = self.clause.clone() {
+            if clause.broken.is_empty() {
+                self.leans.extend(&clause.leans);
+            } else {
+                fact.promise = Some(clause);
+            }
         }
     }
 
@@ -2220,6 +2230,7 @@ impl<'p> Encoder<'p> {
                 holds: fact.to_owned(),
                 sure,
                 promise: None,
+                kept: false,
             });
         }
     }
