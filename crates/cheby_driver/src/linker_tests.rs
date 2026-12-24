@@ -13,7 +13,7 @@ use super::*;
 use crate::cache::{BuildId, CacheLog, Store};
 
 /// The toolchain's `rust-lld`, beside its `libLLVM`.
-fn rust_lld() -> PathBuf {
+pub(crate) fn rust_lld() -> PathBuf {
     let out = std::process::Command::new("rustc")
         .args(["--print", "target-libdir"])
         .output()
@@ -115,6 +115,9 @@ fn linker_embedded_lld_is_written_once_and_links() {
     assert_eq!(std::fs::read_to_string(&written).unwrap(), script);
     let meta = std::fs::metadata(&written).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o755);
+
+    // A build that is not for Windows asks and fetches nothing (D-3132).
+    assert!(!cache.join("v1/windows").exists());
 
     // A second build: the same file, untouched, and nothing left in tmp/.
     run(&build_001(&cache, &dir.join("second")));

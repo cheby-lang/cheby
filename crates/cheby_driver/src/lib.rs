@@ -75,6 +75,7 @@ pub mod completion;
 pub mod dependencies;
 pub mod examples;
 mod failures;
+pub mod fetch;
 mod fix;
 mod frontend;
 pub mod grants;
@@ -92,6 +93,7 @@ pub mod std_lib;
 mod test;
 mod verify;
 mod warm_keys;
+pub mod windows_libs;
 
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
 pub use cheby_mir::Profile;
@@ -183,6 +185,15 @@ impl Cache {
     #[must_use]
     pub fn solver_dir(&self) -> PathBuf {
         self.store.layout_dir().join(cache::SOLVER_DIR)
+    }
+
+    /// `v1/windows/` in the cache, where Microsoft's libraries for a link
+    /// for Windows are kept, one directory per platform and pinned set, with
+    /// the record of the accepted terms (D-3132, D-3133). Trimming never
+    /// enters it, as `solver/`.
+    #[must_use]
+    pub fn windows_dir(&self) -> PathBuf {
+        self.store.layout_dir().join(cache::WINDOWS_DIR)
     }
 
     /// Adds a front end's parsed and checked package modules to the

@@ -69,9 +69,9 @@ use siphasher::sip128::{Hasher128 as _, SipHasher13};
 pub use key::{BuildKind, Key, KeyBuilder, KeyKind, Settings};
 pub use location::{CacheEnv, Fallback, cache_root};
 pub use log::CacheLog;
-pub(crate) use store::SOLVER_DIR;
 pub use store::Store;
 pub(crate) use store::StoreShare;
+pub(crate) use store::{SOLVER_DIR, WINDOWS_DIR};
 pub use trim::TrimReport;
 
 /// The compiler's build ID (D-957), from `cheby_cli`'s build script: in

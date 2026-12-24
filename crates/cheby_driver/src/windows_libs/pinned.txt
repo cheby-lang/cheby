@@ -1,0 +1,19 @@
+# Microsoft's packages that a link for Windows needs, and the files kept of
+# each. `cargo xtask windows-libs` writes this file (D-3131, D-3135). It holds
+# names, lengths and hashes, and nothing of Microsoft's. The hashes of the SDK's
+# packages are nuget.org's own. A platform without a row for the C runtime cannot
+# be linked for yet.
+terms https://aka.ms/WinSDKLicenseURL Microsoft Windows SDK
+terms https://go.microsoft.com/fwlink/?LinkId=2179911 Microsoft Visual Studio Build Tools 2022
+package windows-x86_64 52996057 sha512:fe318b5604abb4dc331604f9e7914fdd8b8849892bfac3288f92a43b0c1393e56549cf53968128a2c6270b13c2de3ec671f4b2545dd60ce193449737573e901a https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.x64/10.0.26100.9457/microsoft.windows.sdk.cpp.x64.10.0.26100.9457.nupkg
+file 43370172 libucrt.lib c/ucrt/x64/libucrt.lib
+file 311908 kernel32.lib c/um/x64/kernel32.Lib
+file 517236 ntdll.lib c/um/x64/ntdll.lib
+file 178306 advapi32.lib c/um/x64/AdvAPI32.Lib
+file 19480 userenv.lib c/um/x64/UserEnv.Lib
+package windows-aarch64 105966850 sha512:3ba8be6cb2fd8638da96d232d98b033ca3d35ded1613dfbcef75003f75e88e7c872b42392572d35f028d30d46fddaf68f70377dd0b7d4747ce248172631b2163 https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.arm64/10.0.26100.9457/microsoft.windows.sdk.cpp.arm64.10.0.26100.9457.nupkg
+file 87140968 libucrt.lib c/ucrt/arm64/libucrt.lib
+file 652320 kernel32.lib c/um/arm64/kernel32.Lib
+file 1089480 ntdll.lib c/um/arm64/ntdll.lib
+file 372828 advapi32.lib c/um/arm64/AdvAPI32.Lib
+file 39578 userenv.lib c/um/arm64/UserEnv.Lib
