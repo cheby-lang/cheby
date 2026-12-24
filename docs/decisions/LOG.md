@@ -6065,3 +6065,15 @@ Open:
 - On JS, `string::join`, `bytes::from_list` and the updates of `std::heap` are slower as kernels than the same function in plain Cheby. Their `.mjs` kernels are worth a look.
 
 Plan: the decision table of `docs/plan/README.md`, `docs/plan/stdlib.md` §1, `docs/plan/architecture.md`, `docs/stdlib/list.md`, `map.md` and `set.md`, `docs/perf/kernels.md` and `bench/runtime/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-24: M6, the Windows lane moves to its host
+
+Goal: say how the Windows packages are worked on, now that the host exists.
+
+- **D-3141 The Windows packages are worked on at the Windows host itself**: The agent runs on the user's x86-64 Windows machine, in a clone of its own, and not on the development machine through a Rex host. It pushes to `m6` as the waves before it. A1 is done when `cargo xtask test` is green in that clone. `docs/plan/m6-windows.md` says where to start. Why: the user chose it. The debugger, the console and the files are where the work is, and no remote access to the machine has to be opened. Rejected: SSH or a Rex server on the host. Refines D-2470.
+
+Open:
+
+- Two clones can take the same decision ID, since `cargo xtask decisions next-id` reads the branches of one clone. Until it reads the remote, fetch before taking one.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

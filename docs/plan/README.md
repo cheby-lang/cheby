@@ -18,6 +18,7 @@ The plan is a living document. When a milestone starts, its file is refined into
 | [m4-js.md](m4-js.md)                       | M4: JavaScript backend                                           |
 | [m5-tooling.md](m5-tooling.md)             | M5: formatter, language server, docs, package manager            |
 | [m6-v1.md](m6-v1.md)                       | M6: linker, platforms, debug info, features, the 1.0 candidate   |
+| [m6-windows.md](m6-windows.md)             | M6 on Windows: where to start on the Windows host                |
 | [m7-release.md](m7-release.md)             | M7: the proofs, `cheby verify`, the spec out of draft, 1.0       |
 
 ## Goals
@@ -1052,6 +1053,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3135 | `cargo xtask windows-libs` makes the list, once a person has accepted the terms |
 | D-3136 | `cargo xtask windows-link` links the runtime archive against the real libraries |
 | D-3140 | Equality, hashing and debug printing stay one runtime routine in 1.0 |
+| D-3141 | The Windows packages are worked on at the Windows host itself |
 
 ## Open questions
 
