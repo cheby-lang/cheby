@@ -44,6 +44,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("function_values", TOOLCHAIN),
     ("git_dependencies", TOOLCHAIN),
     ("grants", TOOLCHAIN),
+    ("ground", &[]),
     ("guide", TOOLCHAIN),
     ("http_fixture", TOOLCHAIN),
     ("interrupt", TOOLCHAIN),
