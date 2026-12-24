@@ -1036,6 +1036,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3133 | The licence prompt, `CHEBY_MICROSOFT_LICENSE=accept` and the record of the acceptance |
 | D-3134 | Microsoft's libraries are kept in lower case, and a link names each |
 | D-3135 | `cargo xtask windows-libs` makes the list, once a person has accepted the terms |
+| D-3136 | `cargo xtask windows-link` links the runtime archive against the real libraries |
 
 ## Open questions
 

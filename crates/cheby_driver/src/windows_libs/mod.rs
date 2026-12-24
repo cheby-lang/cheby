@@ -217,13 +217,28 @@ pub fn locate(request: Request<'_>) -> Result<WindowsLibs, Error> {
         let how = accept(&list.terms, &what, size, variable.as_deref(), ask)?;
         record(dir, &list.terms, how)?;
     }
-    let libs = WindowsLibs {
-        dir: dir.join(format!("{platform}-{}", list.id(platform))),
-    };
-    if !complete(&libs.dir, list, platform) {
-        fetch(list, platform, dir, &libs.dir, options)?;
+    if let Some(libs) = kept(list, arch, dir) {
+        return Ok(libs);
     }
+    let libs = place(list, arch, dir);
+    fetch(list, platform, dir, &libs.dir, options)?;
     Ok(libs)
+}
+
+/// The libraries for `arch` that were fetched into `dir` before, or
+/// `None`. Never asks and never downloads.
+#[must_use]
+pub fn kept(list: &List, arch: Arch, dir: &Path) -> Option<WindowsLibs> {
+    let libs = place(list, arch, dir);
+    complete(&libs.dir, list, arch.platform()).then_some(libs)
+}
+
+/// Where the libraries for `arch` are kept in `dir`.
+fn place(list: &List, arch: Arch, dir: &Path) -> WindowsLibs {
+    let platform = arch.platform();
+    WindowsLibs {
+        dir: dir.join(format!("{platform}-{}", list.id(platform))),
+    }
 }
 
 /// How terms were accepted.

@@ -476,6 +476,13 @@ fn windows_pinned_list_is_well_formed() {
             assert!(LIBRARIES.contains(&file.name.as_str()), "{}", file.name);
         }
     }
+    for arch in [Arch::X86_64, Arch::Aarch64] {
+        for name in LIBRARIES {
+            let files = list.of(arch.platform()).flat_map(|package| &package.files);
+            let rows = files.filter(|file| file.name == *name).count();
+            assert_eq!(rows, 1, "{name} for {}", arch.platform());
+        }
+    }
     for wrong in [
         "terms https://example.com",
         "file 1 a.lib a.lib",
