@@ -1,8 +1,8 @@
 # Microsoft's packages that a link for Windows needs, and the files kept of
 # each. `cargo xtask windows-libs` writes this file (D-3131, D-3135). It holds
-# names, lengths and hashes, and nothing of Microsoft's. The hashes of the SDK's
-# packages are nuget.org's own. A platform without a row for the C runtime cannot
-# be linked for yet.
+# names, lengths and hashes, and nothing of Microsoft's. Each hash is
+# the one that Microsoft publishes for the package. The length is that of the
+# package itself.
 terms https://aka.ms/WinSDKLicenseURL Microsoft Windows SDK
 terms https://go.microsoft.com/fwlink/?LinkId=2179911 Microsoft Visual Studio Build Tools 2022
 package windows-x86_64 50776097 sha256:f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/f01f701a7bcd9587a340898c851424f6a52bb913a70c185ff0d5bf0288c5831a/Microsoft.VC.14.44.17.14.CRT.x64.Desktop.base.vsix

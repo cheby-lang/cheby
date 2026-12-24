@@ -8,8 +8,7 @@
 //!   length of each file, so these rows need no download.
 //! - The static C runtime is in a package of Visual Studio, which the
 //!   manifest of the release channel names. Its rows need the package: the
-//!   manifest lists no files, and its length and hash are not always those of
-//!   what the server sends. So the command asks whether you accept
+//!   manifest lists no files, and its lengths are not always right. So the command asks whether you accept
 //!   Microsoft's licence terms, as `cheby build` does, before it downloads
 //!   anything. Then it fetches every package of the new list, as `cheby
 //!   build` will, into `target/windows-libs/`.
@@ -41,9 +40,9 @@ const BY: &str = "cargo xtask windows-libs";
 const HEADER: &str = "\
 # Microsoft's packages that a link for Windows needs, and the files kept of
 # each. `cargo xtask windows-libs` writes this file (D-3131, D-3135). It holds
-# names, lengths and hashes, and nothing of Microsoft's. The hashes of the SDK's
-# packages are nuget.org's own. A platform without a row for the C runtime cannot
-# be linked for yet.
+# names, lengths and hashes, and nothing of Microsoft's. Each hash is
+# the one that Microsoft publishes for the package. The length is that of the
+# package itself.
 ";
 
 #[derive(Debug, clap::Args)]
@@ -344,7 +343,16 @@ fn hex_of_base64(base64: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hex_of_base64, kept};
+    use super::{HEADER, hex_of_base64, kept};
+
+    /// The comment at the head of the list is the one the command writes.
+    #[test]
+    fn windows_libs_header_is_current() {
+        let rows = cheby_driver::windows_libs::PINNED
+            .strip_prefix(HEADER)
+            .unwrap();
+        assert!(!rows.contains('#'), "{rows}");
+    }
 
     // @decisions: D-3135
     #[test]

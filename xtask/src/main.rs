@@ -11,6 +11,8 @@
 //!   the feature `bundled-linker` (D-2598, D-2603; [`lld`]).
 //! - `windows-libs`: makes the pinned list of Microsoft's packages that a
 //!   link for Windows needs (D-3135; [`windows_libs`]).
+//! - `windows-link`: links the runtime archive against those libraries, twice,
+//!   for a person who has fetched them (D-3136; [`windows_link`]).
 //! - `z3`: builds the pinned Z3 and packs it as the asset of its mirror,
 //!   which `cheby verify` fetches (D-2704, D-2705; [`z3`]).
 //! - `affected`: prints the checks of CI that the changed files can fail,
@@ -119,6 +121,7 @@ mod sanitize;
 mod test;
 mod tla;
 mod windows_libs;
+mod windows_link;
 mod z3;
 
 // The allocator of `cheby`, the same code (D-890): `bench-compile` checks and
@@ -239,6 +242,9 @@ enum Cmd {
     Z3(z3::Args),
     /// Make the pinned list of Microsoft's packages that a link for Windows needs (D-3135)
     WindowsLibs(windows_libs::Args),
+    /// Link the runtime archive against Microsoft's libraries that were fetched before, and
+    /// list what the program imports (D-3136)
+    WindowsLink(windows_link::Args),
     /// Parse examples and UI tests with tree-sitter-cheby at the pinned
     /// commit and with the compiler parser, and compare
     CrossCheck(cross_check::Args),
@@ -340,6 +346,7 @@ fn main() -> ExitCode {
         Cmd::Lld(args) => lld::run(&root, &args),
         Cmd::Z3(args) => z3::run(&root, &args),
         Cmd::WindowsLibs(args) => windows_libs::run(&root, &args),
+        Cmd::WindowsLink(args) => windows_link::run(&root, &args),
         Cmd::CrossCheck(args) => cross_check::run(&root, &args),
         Cmd::TestStd {
             filter,
