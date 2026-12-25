@@ -761,3 +761,4 @@ browser has no files, sockets or processes: their functions return an error for 
 | `Map<String, Int>`               | `map::Map<String, Int>` after `import std::map`           |
 | `impl Show for Book { … }`       | `fn show(book: Book) -> String` in the module of `Book`   |
 | `assert!(n > 0)` on a parameter  | `requires n > 0`, on a line after the signature           |
+| `join_all` over many file reads  | `fiber::map(paths, 16, f)`, as each read holds a thread   |
