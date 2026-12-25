@@ -309,10 +309,6 @@ fn phases_second_check_writes_no_restart() {
 /// `cheby build` writes `link`; `cheby check` and `cheby test` write their
 /// own command.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds executables and runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn phases_check_test_and_build_write_their_command() {
     let tmp = FreshDir::create("cheby-phases-build").unwrap();
     let dir = package(tmp.path());

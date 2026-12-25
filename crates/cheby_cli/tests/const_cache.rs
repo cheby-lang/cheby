@@ -326,10 +326,6 @@ fn const_cache_warm_test_installs_cached_images() {
 /// `cheby build` after a `cheby run` takes the cached images by value
 /// (`constant_images`), and the executable prints what the run printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds and runs an executable; Windows support is M6 (D-545)"
-)]
 fn const_cache_build_takes_cached_images() {
     let scratch = Scratch::new("build");
     let dir = package(&scratch.path().join("app"), MAIN);

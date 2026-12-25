@@ -15,8 +15,9 @@
 //!
 //! On Unix the root must be owned by the effective user and writable by
 //! nobody else; anything else is a tool error, never a fallback, because
-//! `cheby run` executes code from the cache. On Windows that check waits
-//! for M6 (D-1118).
+//! `cheby run` executes code from the cache. On Windows the root's owner and
+//! access list are read instead, and nobody but the user, the system and the
+//! administrators may write it (D-3171).
 
 use std::ffi::OsString;
 use std::fmt;
@@ -24,6 +25,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use cheby_link::own_dir::{create_private, is_own_directory, process_alive};
 
 use super::store::{Store, create_private_dir_all};
 use super::{BuildId, StoreError};
@@ -190,9 +193,7 @@ impl Store {
         for _ in 0..64 {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = base.join(format!("cheby-cache-{}-{n}", crate::process_id()));
-            let mut builder = fs::DirBuilder::new();
-            set_private(&mut builder);
-            match builder.create(&dir) {
+            match create_private(&dir) {
                 Ok(()) => return Self::open_with(&dir, build, true),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => last = Some((dir, e)),
                 Err(e) => return Err(StoreError::io(dir, e)),
@@ -215,17 +216,12 @@ impl Store {
 /// `base` are never touched, and every failure is ignored: the sweep only
 /// tidies up. A process in another pid namespace that shares `base` looks
 /// dead, and its store may go; its writes are best effort and its reads
-/// then miss (D-1129). Windows sweeps nothing until
-/// M6 (D-935).
-#[cfg(unix)]
+/// then miss (D-1129). [`cheby_link::own_dir`] answers both questions
+/// (D-3172).
 fn sweep_dead_temporaries(base: &Path) {
-    use std::os::unix::fs::MetadataExt as _;
     let Ok(entries) = fs::read_dir(base) else {
         return;
     };
-    // SAFETY: `geteuid` takes no arguments, cannot fail and touches no
-    // memory of ours.
-    let euid = unsafe { libc::geteuid() };
     let own = crate::process_id();
     for entry in entries.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(temporary_pid) else {
@@ -235,8 +231,7 @@ fn sweep_dead_temporaries(base: &Path) {
             continue;
         }
         let path = entry.path();
-        let owned_dir = fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && m.uid() == euid);
-        if !owned_dir
+        if !is_own_directory(&path)
             || fs::read(path.join("README")).ok().as_deref()
                 != Some(super::store::README.as_bytes())
             || process_alive(pid)
@@ -247,13 +242,8 @@ fn sweep_dead_temporaries(base: &Path) {
     }
 }
 
-/// Windows: nothing is swept until M6 (D-1127).
-#[cfg(not(unix))]
-fn sweep_dead_temporaries(_base: &Path) {}
-
 /// The process id in a temporary store's name `cheby-cache-<pid>-<n>`, or
 /// `None` for any other name.
-#[cfg_attr(not(unix), expect(dead_code, reason = "Unix only until M6"))]
 pub(crate) fn temporary_pid(name: &str) -> Option<u32> {
     let (pid, n) = name.strip_prefix("cheby-cache-")?.split_once('-')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -263,36 +253,6 @@ pub(crate) fn temporary_pid(name: &str) -> Option<u32> {
         None
     }
 }
-
-/// Whether the process `pid` exists: `kill(pid, 0)` succeeds or fails
-/// with anything but `ESRCH`, such as `EPERM` for another user's process.
-/// A pid that `pid_t` cannot hold, or 0, counts as alive, so it is never
-/// swept.
-#[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return true;
-    };
-    if pid <= 0 {
-        return true;
-    }
-    // SAFETY: signal 0 sends nothing: `kill` only checks that the process
-    // exists and may be signalled, and touches no memory of ours. `pid` is
-    // positive, so it names one process, never a process group.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-}
-
-/// Makes `builder` create an owner-only directory on Unix.
-#[cfg(unix)]
-fn set_private(builder: &mut fs::DirBuilder) {
-    use std::os::unix::fs::DirBuilderExt as _;
-    builder.mode(0o700);
-}
-
-/// Windows: the parent's access list applies (D-1118).
-#[cfg(not(unix))]
-fn set_private(_builder: &mut fs::DirBuilder) {}
 
 /// Checks that only the effective user can write `root` (D-959).
 #[cfg(unix)]
@@ -310,12 +270,25 @@ pub(crate) fn check_root(root: &Path) -> Result<(), StoreError> {
     })
 }
 
-/// D-1118: Windows checks no owner or access list
-/// until M6.
-#[cfg(not(unix))]
+/// Checks that only the current user, the system and the administrators can
+/// write `root` (D-3171).
+#[cfg(windows)]
+pub(crate) fn check_root(root: &Path) -> Result<(), StoreError> {
+    match cheby_link::own_dir::write_problem(root) {
+        Ok(None) => Ok(()),
+        Ok(Some(why)) => Err(StoreError::UnsafeRoot {
+            root: root.to_path_buf(),
+            why,
+        }),
+        Err(e) => Err(StoreError::io(root, e)),
+    }
+}
+
+/// The browser build of the compiler has no other users.
+#[cfg(not(any(unix, windows)))]
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "the Unix check returns errors; M6 adds Windows's"
+    reason = "the checks of Unix and Windows return errors"
 )]
 pub(crate) fn check_root(_root: &Path) -> Result<(), StoreError> {
     Ok(())
@@ -323,7 +296,7 @@ pub(crate) fn check_root(_root: &Path) -> Result<(), StoreError> {
 
 /// What makes a root owned by `uid` with `mode` unsafe for the user
 /// `euid`, if anything.
-#[cfg_attr(not(unix), expect(dead_code, reason = "Unix only until M6"))]
+#[cfg(unix)]
 pub(crate) fn root_problem(uid: u32, mode: u32, euid: u32) -> Option<String> {
     if uid != euid {
         Some(format!(

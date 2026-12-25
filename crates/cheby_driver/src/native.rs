@@ -46,7 +46,7 @@ use cheby_link::cc::{self, CcError, CompilerIdentity, Dependency, HEADER, HEADER
 use cheby_link::shlib::{self, ShlibError};
 use cheby_package::NativeTable;
 
-use crate::cache::{Hash128, Key, KeyKind, Store};
+use crate::cache::{Hash128, Key, KeyKind, Store, StoreError};
 use crate::{Cache, Error};
 
 /// The directory of packages' shared libraries under `v1/`
@@ -334,7 +334,7 @@ impl<'a> Place<'a> {
         }
         let compiled = compile()?;
         let record = encode_record(&cache.store, &compiled, root)?;
-        let store_error = |e: crate::cache::StoreError| Error::new(e.to_string());
+        let store_error = |e: StoreError| Error::new(e.to_string());
         cache.store.put_record(&key, &record).map_err(store_error)?;
         Ok(compiled.object)
     }
@@ -459,7 +459,7 @@ fn dependency_hash(dependency: &Dependency, root: &Path) -> Option<Hash128> {
 /// the dependencies are sorted, and no package or cache path is in it
 /// (D-942, D-972). The object goes into the store as a blob.
 fn encode_record(store: &Store, compiled: &cc::Compiled, root: &Path) -> Result<Vec<u8>, Error> {
-    let store_error = |e: crate::cache::StoreError| Error::new(e.to_string());
+    let store_error = |e: StoreError| Error::new(e.to_string());
     let blob = store.put_blob(&compiled.object).map_err(store_error)?;
     let mut out = Vec::new();
     out.extend_from_slice(COBJ_MAGIC);
@@ -539,18 +539,16 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Creates `dir` and its parents, owner-only on Unix.
+/// Creates `dir` and its missing parents, each for its owner alone.
 fn create_dir(dir: &Path) -> Result<(), Error> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder
-        .create(dir)
-        .map_err(|e| Error::new(format!("cannot create `{}`: {e}", dir.display())))
+    crate::cache::create_private_dir_all(dir).map_err(|e| match e {
+        StoreError::Io { path, error } => {
+            Error::new(format!("cannot create `{}`: {error}", path.display()))
+        }
+        e @ (StoreError::RelativeCacheVar(_) | StoreError::UnsafeRoot { .. }) => {
+            Error::new(e.to_string())
+        }
+    })
 }
 
 /// Writes `bytes` to `path` through a fresh file in `dir` renamed into
@@ -653,8 +651,14 @@ fn touch(path: &Path) {
     }
 }
 
+/// The names of [`TempDir`]s start so, before the process and a number.
+const TEMP_PREFIX: &str = "cheby-native";
+
 /// A private temporary directory for a command without a cache, removed
-/// when dropped: a library opened from it stays mapped.
+/// when dropped: a library opened from it stays mapped. Windows deletes no
+/// file of a loaded DLL, so there the directory stays, and a later command
+/// deletes it once this process is gone, as one that a killed command left
+/// (D-3168, D-3172).
 struct TempDir {
     path: PathBuf,
 }
@@ -662,11 +666,24 @@ struct TempDir {
 impl TempDir {
     fn new() -> Result<Self, Error> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("cheby-native-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        create_dir(&path)?;
-        Ok(Self { path })
+        let parent = std::env::temp_dir();
+        cheby_link::link::sweep_dead(&parent, TEMP_PREFIX);
+        // A directory that is there already is another user's or a leftover,
+        // and no library is loaded from it.
+        loop {
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{TEMP_PREFIX}-{}-{n}", crate::process_id()));
+            match cheby_link::own_dir::create_private(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => {}
+                Err(e) => {
+                    return Err(Error::new(format!(
+                        "cannot create `{}`: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
     }
 }
 

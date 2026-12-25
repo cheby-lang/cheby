@@ -19,9 +19,7 @@
 #   runs them at `CHEBY_HARNESS_SCALE=5`, because the hosted macOS VMs
 #   stretch 10 ms waits to 30 to 90 ms, past the runtime's preemption
 #   bounds (D-872, D-892). M1 is judged on Linux and macOS (D-545).
-#   On Windows the tests of the sweeps are ignored
-#   (`#[cfg_attr(windows, ignore = …)]`) until M6's package W14 (D-1127,
-#   D-3144). Every other test runs there.
+#   Every test runs on Windows too (D-3144).
 #   A few tests pin what Windows does not have, such as FIFOs, signals and
 #   the modes of files, and are built on Unix only.
 #   The harnesses follow tests/milestone (D-288); only the job `js` sets a

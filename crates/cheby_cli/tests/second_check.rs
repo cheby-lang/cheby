@@ -230,7 +230,6 @@ fn second_check_test() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds executables; Windows support is M6 (D-545)")]
 fn second_check_build() {
     compare(&["build", "-o", "out/app"]);
 }

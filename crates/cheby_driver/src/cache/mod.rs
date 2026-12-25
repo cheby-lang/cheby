@@ -71,7 +71,7 @@ pub use location::{CacheEnv, Fallback, cache_root};
 pub use log::CacheLog;
 pub use store::Store;
 pub(crate) use store::StoreShare;
-pub(crate) use store::{SOLVER_DIR, WINDOWS_DIR};
+pub(crate) use store::{SOLVER_DIR, WINDOWS_DIR, create_private_dir_all};
 pub use trim::TrimReport;
 
 /// The compiler's build ID (D-957), from `cheby_cli`'s build script: in
