@@ -38,7 +38,8 @@
 //!
 //! - `mir/<module path>.mir` for each code unit, `mir/<module
 //!   path>.tests.mir` for each tests unit and `mir/entries.mir` for the
-//!   entry thunks, as `cheby_mir::dump` prints them;
+//!   entry thunks, as `cheby_mir::dump` prints them, with `-` for each
+//!   `::` of the path, as in `mir/std-map.mir`;
 //! - `clif.txt`, the CLIF of every compiled function joined with
 //!   newlines, in compile order (only when the caller does not capture
 //!   CLIF itself, as `dump_clif` does, so its text is not taken away);
@@ -895,7 +896,8 @@ fn write_mir_dumps(dir: &Path, units: &[MirModule]) -> Result<(), Ice> {
             UnitKind::Tests(_) => format!("{}.tests.mir", unit.path),
             UnitKind::Entries => "entries.mir".to_owned(),
         };
-        let name = name.replace('/', "%");
+        // `-` is in no module path, and Windows has no `:` in a file's name.
+        let name = name.replace('/', "%").replace("::", "-");
         write_dump(&dir.join("mir").join(name), &cheby_mir::dump(unit)?)?;
     }
     Ok(())
@@ -3134,10 +3136,6 @@ fn main() {
     /// the source map's texts (D-538), for a constant that reaches a
     /// package module and std modules.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn front_source_hash_seed_unchanged() {
         let dir = package(
             "seed",
@@ -3193,10 +3191,6 @@ fn main() {
     /// built under its own seed (D-535, D-538), so its key order, which
     /// `keys` records, is the same.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_constant_has_one_value_whichever_constant_forces_it() {
         let dir = package("forcing", "", FORCING);
         let (front, out) = front(&dir);
@@ -3288,10 +3282,6 @@ fn main() {
     /// two functions; the deadline interrupts it at the next function
     /// entry, and `cheby check` returns soon after.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_tiny_time_limit_stops_endless_constants() {
         for (name, body) in [
             ("self", "fn spin(n: Int) -> Int {\n  spin(n + 1)\n}\n"),
@@ -3320,10 +3310,6 @@ fn main() {
     /// allocate included; a constant that only churns through temporaries
     /// stays under it.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_tiny_memory_limit_stops_constants_that_hold_too_much() {
         let limit = "[const-eval]\nmemory-limit = \"256KiB\"\n";
         for (name, init) in [
@@ -3382,10 +3368,6 @@ fn main() {
     /// rebuild) and `cheby run` (`Roots::Main`, rebuilt with the process
     /// seed afterwards); only the maps' own seeds differ.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn check_and_run_give_constants_the_same_value() {
         let dir = package("keys_order", "", KEYS);
         let (front, out) = front(&dir);
@@ -3431,10 +3413,6 @@ fn main() {
     /// Plan §4.5: the determinism dumps hold the MIR of every unit, the
     /// CLIF and the debug text of every evaluated constant, sorted.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn the_dump_hook_writes_mir_clif_and_constants() {
         let dir = package("dumps", "", KEYS);
         let dumps = dir.join("dumps");
@@ -3464,7 +3442,7 @@ fn main() {
         let module = dumps.join(CONSTEVAL_DIR);
         let app = std::fs::read_to_string(module.join("mir/app.mir")).unwrap();
         assert!(app.contains("numbers"), "{app}");
-        assert!(module.join("mir/std::map.mir").is_file());
+        assert!(module.join("mir/std-map.mir").is_file());
         assert!(module.join("mir/entries.mir").is_file());
         let clif = std::fs::read_to_string(module.join("clif.txt")).unwrap();
         assert!(clif.contains("function"), "{clif}");
@@ -3502,10 +3480,6 @@ fn main() {
     /// values it reads are installed from images: static, with maps built
     /// with the process seed (D-196).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn const_plain_run_runs_no_thunk_in_the_program_jit() {
         let dir = package("plainrun", "", FORCING);
         let (front, out) = front(&dir);
@@ -3616,10 +3590,6 @@ fn main() {
     /// the same text when `main` reaches every constant.
     // @decisions: D-978
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn const_plain_check_and_run_evaluate_the_same_functions() {
         let dir = package("plainsame", "", FORCING);
         let (front, out) = front(&dir);
@@ -3661,10 +3631,6 @@ fn main() {
     /// The gate relies on it (plan §2.1, gate 4): 007's constants evaluate
     /// under the default limits on the debug toolchain.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn example_007_constants_evaluate_under_the_default_limits() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/007_mandelbrot");
         let mut out = CheckOutput::default();
@@ -3721,10 +3687,6 @@ fn main() {
     /// symbol constants only reach, and E0077 for one they call;
     /// `cheby run` reports E0053 either way.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn check_stubs_missing_native_symbols() {
         for (call, check_codes) in [("False", Vec::<&str>::new()), ("True", vec!["E0077"])] {
             let dir = package(
@@ -3746,10 +3708,6 @@ fn main() {
     /// `Roots::AllFunctions` compiles every function and evaluates nothing,
     /// so a constant that would panic is not reported.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn all_functions_compile_without_evaluating() {
         let dir = package(
             "all_functions",
@@ -3792,10 +3750,6 @@ fn main() {
     /// of machine code the JIT defined and the `dup` and `drop` statements
     /// of the MIR, the same in two builds.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn bench_build_reports_code_bytes_and_rc_ops() {
         let dir = package("bench_size", "", KEYS);
         let first = crate::bench_build(&dir).unwrap();
@@ -3874,10 +3828,6 @@ fn main() {
     /// The report of every build with sites is made without an error, and
     /// some example reports a reuse and a kernel line.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn reuse_report_sites_change_no_dump() {
         let recording = MirOptions {
             record_sites: true,
@@ -4015,10 +3965,6 @@ fn main() {
     /// line, and no site is recorded (D-746, D-852).
     // @decisions: D-746
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn reuse_report_under_naive_counting_is_one_line() {
         let dir = package("reuse_naive", "", KEYS);
         let (front, out) = front(&dir);

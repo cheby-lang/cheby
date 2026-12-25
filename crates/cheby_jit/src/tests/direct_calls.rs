@@ -126,10 +126,6 @@ fn symbols(record: &CodeRecord, linkage: SymbolLinkage) -> Vec<&str> {
 /// defines its slot. The call runs, across units of one batch and of two.
 // @decisions: D-1768
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn direct_calls_import_the_masked_function() {
     let defining = callee_unit(first());
     let (calling, entries, target) = caller_units(first());
@@ -189,10 +185,6 @@ fn direct_calls_import_the_masked_function() {
 /// convention (D-917, D-1109), as a debug caller's slot does.
 // @decisions: D-1768
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn direct_calls_with_a_stale_mask_fail_to_resolve() {
     for (callee, caller) in [(BorrowMask::OWNED, first()), (first(), BorrowMask::OWNED)] {
         let mut jit = release_jit();
@@ -210,10 +202,6 @@ fn direct_calls_with_a_stale_mask_fail_to_resolve() {
 /// release batch, or a release record in a debug one, is an internal
 /// error, and nothing of the batch is loaded.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_batch_of_mixed_profiles_is_refused() {
     let defining = callee_unit(BorrowMask::OWNED);
     let record_of = |jit: &mut Jit| {
@@ -296,10 +284,6 @@ fn padded(record: &CodeRecord, tag: &str, at: usize, pad: usize) -> CodeRecord {
 /// of padding at the end of its record, and the caller's after 70 MiB at
 /// the start of its own, so the call goes through cranelift-jit's veneer.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_direct_call_between_records_beyond_the_reach_runs() {
     const PAD: usize = 70 << 20;
     let defining = callee_unit(BorrowMask::OWNED);

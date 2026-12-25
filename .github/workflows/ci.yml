@@ -19,14 +19,12 @@
 #   runs them at `CHEBY_HARNESS_SCALE=5`, because the hosted macOS VMs
 #   stretch 10 ms waits to 30 to 90 ms, past the runtime's preemption
 #   bounds (D-872, D-892). M1 is judged on Linux and macOS (D-545).
-#   On Windows, until M6, CI runs only tests that
-#   execute no generated code. A test that builds or runs JIT code is
-#   ignored there (`#[cfg_attr(windows, ignore = …)]`), and the JIT crate's
-#   own tests are not built there at all, its memory-reservation tests
-#   included, although those run no code: the reservation path of Windows
-#   has never run, and M6 brings it up with the rest. This includes
-#   `cheby check` on a package that passes the front end, which evaluates
-#   its constants with the JIT. So the harnesses ignore the UI run tests,
+#   On Windows, CI runs the tests of generated code that starts no fiber
+#   (D-3144). A test that needs a part of M6 still to come is ignored there
+#   (`#[cfg_attr(windows, ignore = …)]`), with a reason that names the
+#   part, and the JIT crate's tests that build a C library are not built.
+#   Until W7 the harnesses ignore every trial that may build a JIT, that of
+#   `cheby check` on a package that passes the front end included: the UI run tests,
 #   the UI check tests whose golden has no front-end error, every
 #   conformance trial and the REPL suite, and the `cheby run` end-to-end
 #   tests are not built there. The language server never runs generated

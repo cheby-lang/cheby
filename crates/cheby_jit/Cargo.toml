@@ -23,12 +23,13 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_SystemInformation",
 ] }
 
-# TODO(M6): only `process_memory` in src/tests.rs uses this, and the tests
-# are not built on Windows until M6 (D-545); kept for M6.
+# `process_memory` in src/tests.rs uses this.
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",

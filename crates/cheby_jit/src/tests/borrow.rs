@@ -119,10 +119,6 @@ fn assert_nothing_live(jit: &Jit) {
 /// releases nothing (its entry pad and its pad hold no parameter), and
 /// the caller's pad releases the tuple it lent, with the object inside it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn borrow_panic_in_a_borrowing_callee_is_released_by_the_caller() {
     let mut p = Prog::default();
     let g = borrowing_item(&mut p, 1, "g", &[], vec![block(Vec::new(), boom())]);
@@ -155,10 +151,6 @@ fn borrow_panic_in_a_borrowing_callee_is_released_by_the_caller() {
 /// `h(borrow x)` panics. Neither `g` nor `h` counts anything; the caller
 /// releases the whole tuple (D-807).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn borrow_projection_passed_on_and_a_panic_below_it() {
     let mut p = Prog::default();
     let below = borrowing_item(&mut p, 2, "h", &[], vec![block(Vec::new(), boom())]);
@@ -212,10 +204,6 @@ fn borrow_projection_passed_on_and_a_panic_below_it() {
 /// the caller releases the tuple after the call. The result outlives the
 /// tuple.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn borrow_callee_returns_a_part_of_what_it_borrows() {
     let mut p = Prog::default();
     let g = borrowing_item(

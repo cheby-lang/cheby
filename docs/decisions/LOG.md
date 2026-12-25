@@ -6077,3 +6077,18 @@ Open:
 - Two clones can take the same decision ID, since `cargo xtask decisions next-id` reads the branches of one clone. Until it reads the remote, fetch before taking one.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the JIT on Windows
+
+Goal: settle what W1 needs so that `cheby run` runs generated code on Windows.
+
+- **D-3142 On Windows the process is a fixed list of system libraries**: Where D-455's resolver looks in the process, on Windows it looks in `ucrtbase.dll`, `kernel32.dll`, `ntdll.dll`, `advapi32.dll` and `userenv.dll`, in this order, loaded from the system's directory alone. These are the libraries behind D-3130's seven, so `cheby run` finds nearly the names that a link will find. The C runtime comes first, because `ntdll.dll` exports some of its functions too. A function that Microsoft's C runtime defines only in a static library or a header, such as `getpid`, is not found: its name there is `_getpid`. Why: Windows has no `dlsym(RTLD_DEFAULT)`. Rejected: every module loaded in the process, since other programs load libraries into it, and which symbols exist would depend on them; `cheby.exe` as a sixth place, since it exports nothing. Refines D-455 and D-941.
+- **D-3143 Generated code for Windows probes large frames**: The two Windows targets compile with Cranelift's inline stack probes: a function whose frame is a page or larger stores to each page of it, in order, before it uses any. The other targets have no probes, as before. Why: Windows commits a thread's stack page by page, when code touches the guard page below the last committed one. A frame that skips the guard page faults on memory that is only reserved, and the process ends. Rust's own functions probe there with `__chkstk`. The entry check of D-124 compares addresses and touches nothing. Rejected: committing whole stacks, which charges each thread and fiber its full size against the system's limit; a call of `__chkstk`, a symbol the JIT and each link would have to provide. Refines D-913 and D-1104.
+- **D-3144 Windows runs the tests of generated code that starts no fiber**: From W1 on, the tests of `cheby_jit` are built on Windows, and D-641's attribute stands only on tests that need a later package: fibers, the stubs of the entry check, `std::digest`, native code, git dependencies or executables. Its reason names what is missing. The harnesses still skip programs there until W7, since most of the examples start fibers. Why: a test that passes guards the JIT while the runtime is ported, and a reason that names the package says when the attribute goes. Rejected: keeping every attribute until W7, which would port the runtime over an unguarded JIT. Refines D-641.
+- **D-3145 The dumps name a module's file with `-` for `::`**: `CHEBY_DUMP_DIR` writes the MIR of `std::map` to `mir/std-map.mir`, on every platform. Why: Windows allows no `:` in a file's name, and no module path has a `-`, so two modules never share a file. Rejected: the dot of the interfaces' files, since the tests of `a` and the module `a::tests` would both be `a.tests.mir`; another name on Windows alone. Refines D-551.
+
+Open:
+
+- C's `long` has 32 bits on Windows, so a declaration of `labs` with `I64` is wrong there. W7 looks at the examples and tests that bind it.
+
+Plan: `docs/plan/architecture.md`, `docs/plan/testing.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

@@ -220,19 +220,11 @@ fn compare(args: &[&str]) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn second_check_run() {
     compare(&["run"]);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn second_check_test() {
     compare(&["test"]);
 }

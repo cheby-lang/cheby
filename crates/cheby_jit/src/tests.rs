@@ -912,9 +912,6 @@ fn process_memory() -> Option<u64> {
     pages.checked_mul(page)
 }
 
-// TODO(M6): this module is not built on Windows until M6 (D-545, see
-// `lib.rs`), so this function is compiled nowhere for now. It is kept for
-// M6, which runs these tests on Windows.
 #[cfg(windows)]
 fn process_memory() -> Option<u64> {
     use windows_sys::Win32::System::ProcessStatus::{
@@ -923,7 +920,7 @@ fn process_memory() -> Option<u64> {
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     // SAFETY: plain data that `K32GetProcessMemoryInfo` fills.
     let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
-    let size = u32::try_from(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>()).ok()?;
+    let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS_EX>()).ok()?;
     counters.cb = size;
     // SAFETY: `counters` is writable and `size` is its size.
     let ok =
@@ -991,7 +988,7 @@ fn jits_commit_only_what_they_use() {
     }
 }
 
-/// `g<index>()` returns `labs` of `args`, called with the C parameters
+/// `g<index>()` returns `llabs` of `args`, called with the C parameters
 /// `params`; then, if `missing`, calls a symbol nobody defines.
 fn labs_wrapper(index: u32, params: &[cheby_mir::CType], args: &[i64], missing: bool) -> Function {
     let sized = |n: &i64| {
@@ -1003,7 +1000,7 @@ fn labs_wrapper(index: u32, params: &[cheby_mir::CType], args: &[i64], missing: 
     let mut stmts = vec![assign(
         0,
         Rvalue::CallForeign {
-            symbol: "labs".into(),
+            symbol: "llabs".into(),
             sig: cheby_mir::ForeignSig {
                 params: params.to_vec(),
                 ret: cheby_mir::CType::I64,
@@ -1065,17 +1062,16 @@ fn labs_batch(index: u32, function: Function) -> [MirModule; 2] {
 /// redefinition may bind a foreign symbol with another C signature, and a
 /// failed entry's signature does not count. The JIT imports foreign
 /// symbols by address, so each batch below compiles and runs, although
-/// they call `labs` with three different C signatures.
-#[cfg(unix)]
+/// they call `llabs` with three different C signatures.
 #[test]
 fn batches_may_call_a_foreign_symbol_with_new_signatures() {
     use cheby_mir::CType;
     let mut jit = Jit::new().unwrap();
-    // A failed entry that binds `labs` as `int labs(int)`.
+    // A failed entry that binds `llabs` as `int llabs(int)`.
     let failed = labs_batch(0, labs_wrapper(0, &[CType::I32], &[-3], true));
     let err = jit.compile(&failed).unwrap_err();
     assert!(matches!(err, JitError::UnresolvedSymbols(_)), "{err}");
-    // `long labs(long)`.
+    // `long long llabs(long long)`.
     jit.compile(&labs_batch(1, labs_wrapper(1, &[CType::I64], &[-5], false)))
         .unwrap();
     assert_eq!(run_const(&jit, def(1, 101)), EntryOutcome::Returned(5));
@@ -1095,7 +1091,6 @@ fn batches_may_call_a_foreign_symbol_with_new_signatures() {
 /// anonymously when it is loaded, so each record has its own words and
 /// no word is declared by name; the symbols the words hold are declared
 /// by name once (D-1219, which refines D-1105).
-#[cfg(unix)]
 #[test]
 fn failed_batches_leave_no_import_word_undefined() {
     use cheby_mir::CType;
@@ -1108,8 +1103,8 @@ fn failed_batches_leave_no_import_word_undefined() {
     assert_eq!(jit.declared(), 0);
     jit.compile(&labs_batch(1, labs_wrapper(1, &[CType::I64], &[-5], false)))
         .unwrap();
-    assert!(jit.declares("labs") && jit.declares(sym::ALLOC));
-    assert!(!jit.declares("cb$imp$labs") && !jit.declares(&format!("cb$imp${}", sym::ALLOC)));
+    assert!(jit.declares("llabs") && jit.declares(sym::ALLOC));
+    assert!(!jit.declares("cb$imp$llabs") && !jit.declares(&format!("cb$imp${}", sym::ALLOC)));
     assert!(!jit.declares("cheby_no_such_symbol_anywhere"));
     assert_eq!(run_const(&jit, def(1, 101)), EntryOutcome::Returned(5));
     // A failure after a batch compiled declares nothing more.
@@ -1120,10 +1115,10 @@ fn failed_batches_leave_no_import_word_undefined() {
     assert!(matches!(err, JitError::UnresolvedSymbols(_)), "{err}");
     assert_eq!(jit.declared(), declared);
     assert!(!jit.declares("cheby_no_such_symbol_anywhere"));
-    // A later batch has words of its own for `labs`.
+    // A later batch has words of its own for `llabs`.
     jit.compile(&labs_batch(3, labs_wrapper(3, &[CType::I64], &[-9], false)))
         .unwrap();
-    assert!(!jit.declares("cb$imp$labs"));
+    assert!(!jit.declares("cb$imp$llabs"));
     assert_eq!(run_const(&jit, def(1, 103)), EntryOutcome::Returned(9));
     assert_eq!(run_const(&jit, def(1, 101)), EntryOutcome::Returned(5));
 }
@@ -1204,6 +1199,8 @@ mod direct_calls;
 mod entry_unwind;
 mod large_frame;
 mod literals;
+// These build shared libraries with `cc`, which Windows gets with W12.
+#[cfg(unix)]
 mod native;
 mod objects;
 mod records;

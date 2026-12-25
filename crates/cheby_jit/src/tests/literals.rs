@@ -232,10 +232,6 @@ fn assert_fields(word: u64, arity: u32) {
 /// A 100-field tuple filled one field at a time: every field is stored
 /// where the layout puts it, and releasing the tuple releases its pairs.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_tuple_filled_by_field() {
     for arity in [100, 300] {
         let (p, target) = tuple_program(arity, 1, None);
@@ -256,10 +252,6 @@ fn literal_tuple_filled_by_field() {
 /// unwinds to the pad that drops the tuple with its 49 stored fields and
 /// its placeholders.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_tuple_panic_in_the_middle_leaks_nothing() {
     let (p, target) = tuple_program(100, 1, Some(50));
     let (jit, text) = compile_counted(p);
@@ -270,10 +262,6 @@ fn literal_tuple_panic_in_the_middle_leaks_nothing() {
 /// A tuple built by the owner and four continuations, each taking the
 /// partly filled tuple: the whole tuple comes back filled.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_tuple_in_continuations() {
     let (p, target) = tuple_program(500, 5, None);
     let (jit, text) = compile_counted(p);
@@ -291,10 +279,6 @@ fn literal_tuple_in_continuations() {
 /// pad drops the partly filled tuple, and the owner's call releases
 /// nothing more.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_tuple_panic_in_continuation_k_leaks_nothing() {
     let (p, target) = tuple_program(500, 5, Some(250));
     let (jit, _) = compile_counted(p);
@@ -304,10 +288,6 @@ fn literal_tuple_panic_in_continuation_k_leaks_nothing() {
 /// A panic in continuation 57 of a 100k-field tuple in 100 pieces
 /// (D-780's tuples above the threshold are split too).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_huge_tuple_panic_in_continuation_k_leaks_nothing() {
     let arity = 100_000;
     let (p, target) = tuple_program(arity, 100, Some(57_500));
@@ -444,10 +424,6 @@ fn push_pair(
 
 /// A list built through four continuations comes back whole.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_list_in_continuations() {
     let (p, target) = list_program(400, 5, None);
     let (jit, text) = compile_counted(p);
@@ -463,10 +439,6 @@ fn literal_list_in_continuations() {
 /// A panic in continuation 3 of a list: its pad releases the list built
 /// so far, with every pair in it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn literal_list_panic_in_continuation_k_leaks_nothing() {
     for at in [10, 290, 399] {
         let (p, target) = list_program(400, 5, Some(at));

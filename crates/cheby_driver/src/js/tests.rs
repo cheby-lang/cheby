@@ -120,7 +120,10 @@ const B: &str = "//! B.\n\nconst low: Int = 1\n\nconst limits_list: List<Int> = 
 /// A build takes the records of the modules that did not change from the
 /// cache, and gives what a build without a cache gives.
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn an_edit_builds_only_the_records_that_it_changes() {
     let files = [("src/main.cheby", MAIN), ("src/b.cheby", B)];
     let fixture = Fixture::new("edit", "", &files);
@@ -166,7 +169,10 @@ fn an_edit_builds_only_the_records_that_it_changes() {
 /// the interface (D-2780).
 // @decisions: D-258
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn a_body_that_starts_to_wait_keeps_the_records_of_its_callers() {
     let b = B
         .replace("//! B.\n", "//! B.\n\nimport std::io\n")
@@ -205,7 +211,10 @@ fn a_body_that_starts_to_wait_keeps_the_records_of_its_callers() {
 /// types of that module beside it, and a build without one has neither.
 // @decisions: D-2297
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn the_helpers_of_foreign_files_come_with_their_types() {
     let main = "//! Root.\n\n@external(js, \"./host.mjs\", \"one\")\nfn one() -> Option<Int>\n\n\
         fn main() {\n  let _ = one()\n}\n";
@@ -240,7 +249,10 @@ fn the_helpers_of_foreign_files_come_with_their_types() {
 /// its lookups, and no other: here the root, whose record depends on the
 /// interface of `c` though its check reads only `b`'s.
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn a_missing_record_checks_only_its_module() {
     const C: &str = "//! C.\n\npub fn one() -> Int {\n  1\n}\n";
     let main = "//! Root.\n\nimport app::b\nimport app::d\nimport std::io\n\n\
@@ -276,7 +288,10 @@ fn a_missing_record_checks_only_its_module() {
 /// D-2255 to D-2259: what each flag writes, and where.
 // @decisions: D-2255, D-2256, D-2257, D-2259, D-2297
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn the_flags_choose_the_files() {
     let files = [("src/main.cheby", MAIN), ("src/b.cheby", B)];
     let fixture = Fixture::new("flags", "", &files);
@@ -362,7 +377,10 @@ fn the_flags_choose_the_files() {
 /// is found and has the place of its `@external`, also when nothing changed.
 // @decisions: D-1852
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
+#[cfg_attr(
+    windows,
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
+)]
 fn a_library_is_checked_whole_and_writes_nothing() {
     const ROOT: &str = "//! Root.\n\n@external(js, \"./area.mjs\", \"area\")\n\
         pub fn area(side: Float) -> Float\n";

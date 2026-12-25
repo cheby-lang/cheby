@@ -90,7 +90,7 @@ fn programs() -> Result<Vec<(Kind, u64)>, String> {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn js_differential_native_and_js_agree() {
     let host = match JsHost::from_env().unwrap() {

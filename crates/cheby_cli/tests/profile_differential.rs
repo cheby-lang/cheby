@@ -523,10 +523,6 @@ test \"fails\" {
 ";
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn profile_differential_property_tests() {
     let dir = FreshDir::create("cheby-profile-properties").unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();

@@ -549,10 +549,6 @@ fn check_unit_rules(m: &Recording) {
 /// D-918 are local; another unit's slot, layout word and `cb$ctor$` static
 /// are imports; import words are local in each unit.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_linkage_of_every_symbol() {
     let (a, _) = compile_alone(&unit_a());
     let (b, _) = compile_alone(&unit_b());
@@ -622,10 +618,6 @@ fn alone_linkage_of_every_symbol() {
 /// nothing reaches `b`'s function directly (D-916).
 // @decisions: D-916
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_text_reaches_other_units_slots_pc_relative() {
     let (a, _) = compile_alone(&unit_a());
     let mut reached = Vec::new();
@@ -649,10 +641,6 @@ fn alone_text_reaches_other_units_slots_pc_relative() {
 /// layout word and the `cb$ctor$` static hold 0 where the id goes, and
 /// every other header is a runtime kind's fixed id.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_data_holds_no_layout_id() {
     let (a, _) = compile_alone(&unit_a());
     let (b, _) = compile_alone(&unit_b());
@@ -681,10 +669,6 @@ fn alone_data_holds_no_layout_id() {
 /// in `a` and `b` have the same bytes and relocations (D-918): a load set
 /// or a link that meets both sees one content for one symbol.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_copies_identical() {
     let (a, _) = compile_alone(&unit_a());
     let (b, _) = compile_alone(&unit_b());
@@ -702,10 +686,6 @@ fn alone_copies_identical() {
 /// Compiling a unit twice gives the same declarations, bytes and
 /// relocations (D-264), and the same code list.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_compiles_the_same_twice() {
     for unit in [unit_a(), unit_b()] {
         let (first, first_code) = compile_alone(&unit);
@@ -723,10 +703,6 @@ fn alone_compiles_the_same_twice() {
 /// asks for none either: with a table that refuses every id it defines
 /// the unit, its layout word holding 0 where registration writes the id.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_consults_no_layout_ids() {
     let (b, code) = compile_alone(&unit_b());
     assert!(b.is_defined("cb$layout$b$Empty"));
@@ -748,10 +724,6 @@ fn alone_consults_no_layout_ids() {
 /// layout words hold 0 where the id goes, whatever the layout table says,
 /// until registration writes them (D-920, D-1169).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_jit_mode_keeps_every_symbol_local() {
     let mut m = Recording::new();
     let mut decls = Decls::new(m.isa()).unwrap();
@@ -987,10 +959,6 @@ fn alone_function_mask_names() {
 /// owned one without; the tests unit imports the borrowing slot under the
 /// masked name, which the code unit defines hidden.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_slot_mask_in_the_jit_and_in_units_alone() {
     let mut m = Recording::new();
     let mut decls = Decls::new(m.isa()).unwrap();
@@ -1040,10 +1008,6 @@ fn alone_slot_mask_in_the_jit_and_in_units_alone() {
 /// direct calls across units (D-916), named by the test's ordinal in its
 /// tests unit; its thunks are local.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_entries_import_test_bodies() {
     let ucx = UnitCx {
         named_outside: &|_| true,

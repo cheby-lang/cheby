@@ -137,10 +137,7 @@ fn status_of(url: &str, path: &str) -> String {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn http_fixture_cli_two_ports_one_golden() {
     let (_dir, example) = package("http-fixture-cli-two-ports");
     let site = example.dir.join("site");

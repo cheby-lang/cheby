@@ -45,12 +45,10 @@ A1 is done when this is green on the host.
 
 ## Order
 
-1. **W1, the JIT.** `cheby run` prints from example 001. Start with the reservation tests in `crates/cheby_jit/src/memory.rs`:
-   they run no generated code, and the Windows path of the reservation has never run. `TODO(M6)` notes mark test code
-   that is not built on Windows.
+1. **W1, the JIT.** Done: `cheby run` prints from example 001 (D-3142 to D-3145).
 2. **W2, fibers**, then **W3**, the backtrace's walk. `Runtime::new` returns `Unsupported` until W2.
 3. **W4, W5 and W6**: sockets and timers, files and processes, TLS.
-4. **W7, the tests come back.** 714 tests carry `#[cfg_attr(windows, ignore = …)]`, 523 of them for fibers. Take an
+4. **W7, the tests come back.** 714 tests carry `#[cfg_attr(windows, ignore = …)]` before W1, 523 of them for fibers. Take an
    attribute off in the package that makes its test pass, and leave W7 the rest.
 5. **W9 and W11**, executables. The entry for W11 is `cheby_driver::windows_libs::windows_libs`. A link names each library
    in full and passes `/nodefaultlib` (D-3134). `cargo xtask windows-link` links the runtime archive as W11 will, and on

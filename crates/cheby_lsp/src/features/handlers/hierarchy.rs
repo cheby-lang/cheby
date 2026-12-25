@@ -446,7 +446,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn prepare_then_incoming_and_outgoing() {
         let temp = Temp::package("handler", &[("main.cheby", MAIN), ("other.cheby", OTHER)]);
         let main = temp.src("main.cheby");
@@ -494,7 +493,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn bad_params_are_invalid_params() {
         let temp = Temp::package("bad_params", &[("main.cheby", "fn main() {}\n")]);
         let analyzed = analyze(&temp.0, &[]);

@@ -194,10 +194,6 @@ fn cheby(dir: &Path, args: &[&str], cache: &Path, log: &Path) -> Ran {
 /// first printed.
 // @decisions: D-980, D-2478
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_second_command_parses_no_std() {
     let s = Scratch::new("second");
     let app = s.package("app", JSON);
@@ -249,10 +245,6 @@ fn std_cache_second_command_parses_no_std() {
 /// first use too).
 // @decisions: D-255, D-1266
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_other_commands_after_the_first_use() {
     let s = Scratch::new("mixed");
     let hello = s.package("hello", HELLO);
@@ -298,10 +290,6 @@ fn std_cache_other_commands_after_the_first_use() {
 /// cold and a warm command print the error a check without a cache prints.
 // @decisions: D-953
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_error_against_std_is_reported_from_source() {
     let s = Scratch::new("private");
     let hello = s.package("hello", HELLO);
@@ -441,10 +429,6 @@ fn std_cache_expect_panics_at_its_call_on_every_run() {
 /// no std module; a damaged export record is a miss that the command
 /// computes again and rewrites, so the command after it hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_release_reads_the_export_record() {
     let s = Scratch::new("release");
     let app = s.package("app", JSON);

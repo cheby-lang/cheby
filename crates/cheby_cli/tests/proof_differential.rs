@@ -247,7 +247,7 @@ fn number(name: &str) -> Option<u64> {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn proofs_change_nothing_that_a_program_does() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {

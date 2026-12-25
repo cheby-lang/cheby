@@ -368,10 +368,7 @@ fn compile(split: bool) -> Recording {
 /// the unit's text reaches the runtime, the foreign symbols and every
 /// generated object it uses that way.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn code_model_text_is_pc_relative_to_generated_symbols() {
     let m = compile(false);
     let mut kinds = std::collections::BTreeSet::new();
@@ -435,10 +432,7 @@ fn code_model_text_is_pc_relative_to_generated_symbols() {
 /// of a large frame `return_call`s its `cb$big$` body (D-679), a
 /// colocated `bl` on aarch64 and a `call`/`jmp` rel32 on x86-64.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn code_model_direct_calls_reach_only_large_frame_bodies() {
     let m = compile(true);
     let mut calls = Vec::new();
@@ -467,10 +461,6 @@ fn code_model_direct_calls_reach_only_large_frame_bodies() {
 /// `Abs8` relocations are only in data: one in each import word, to its
 /// runtime or foreign symbol, and one in each slot, to its function.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_model_absolute_relocations_are_in_import_words_and_slots() {
     let m = compile(false);
     let mut words = Vec::new();
@@ -657,11 +647,43 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
     assert!(!flags.use_colocated_libcalls());
     assert!(flags.preserve_frame_pointers());
     assert!(!flags.unwind_info());
-    assert!(!flags.enable_probestack());
+    assert_eq!(flags.enable_probestack(), cfg!(windows));
     assert_eq!(
         flags.opt_level(),
         cranelift_codegen::settings::OptLevel::None
     );
+}
+
+/// Only the Windows targets probe a large frame, a page at a time (D-3143),
+/// whatever host compiles for them. Triples of an architecture that this
+/// build's Cranelift leaves out are skipped (D-936).
+// @decisions: D-3143
+#[test]
+fn isa_fixed_windows_targets_probe_large_frames() {
+    let mut probed = 0;
+    for (triple, probes) in [
+        ("x86_64-unknown-linux-gnu", false),
+        ("aarch64-unknown-linux-gnu", false),
+        ("aarch64-apple-darwin", false),
+        ("x86_64-pc-windows-msvc", true),
+        ("aarch64-pc-windows-msvc", true),
+    ] {
+        let Ok(isa) = isa::isa_for(triple) else {
+            continue;
+        };
+        let flags = isa.flags();
+        assert_eq!(flags.enable_probestack(), probes, "{triple}");
+        if probes {
+            assert_eq!(1_u32 << flags.probestack_size_log2(), 4096, "{triple}");
+            assert_eq!(
+                flags.probestack_strategy(),
+                cranelift_codegen::settings::ProbestackStrategy::Inline,
+                "{triple}"
+            );
+            probed += 1;
+        }
+    }
+    assert_ne!(probed, 0);
 }
 
 /// macOS is aarch64 only (D-892): `x86_64-apple-darwin` is not one of

@@ -73,10 +73,6 @@ fn context_wrapper(p: &mut Prog) -> DefId {
 /// context first, and the kernel finds it equal to
 /// `entry::current_ctx()` (D-692, D-745).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_context_wrapper_passes_the_running_context() {
     let mut p = Prog::default();
     let f = context_wrapper(&mut p);
@@ -238,10 +234,6 @@ fn scope_run() -> Function {
 /// (D-744), compiles with those edges lowered by the return flag (D-733).
 /// It is not run here; the std tests of `std::fiber` run it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_context_scope_run_body_compiles() {
     let mut p = Prog::default();
     p.functions.push(scope_run());
@@ -305,10 +297,6 @@ fn trampoline_zero() -> Function {
 /// with an entries unit that carries it too, the JIT defines it once and
 /// the wrapper still runs.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_context_unit_trampoline_is_defined_once() {
     let mut p = Prog::default();
     let f = context_wrapper(&mut p);

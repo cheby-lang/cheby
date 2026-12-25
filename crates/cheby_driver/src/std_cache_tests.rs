@@ -183,10 +183,6 @@ const CONST_MAIN: &str = "//! Root.\n\nimport std::io\nimport std::list\n\n\
 /// parses no std module.
 // @decisions: D-1267
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_warm_run_compiles_no_std_unit() {
     let mut f = Fixture::new("warm_run");
     let app = f.package(&[("main.cheby", IO_MAIN)]);
@@ -229,10 +225,6 @@ fn std_cache_warm_run_compiles_no_std_unit() {
 /// another package whose load set holds other std modules compiles no std
 /// unit either.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_first_use_serves_every_package() {
     let mut f = Fixture::new("every_package");
     let small = f.package(&[("main.cheby", IO_MAIN)]);
@@ -250,10 +242,6 @@ fn std_cache_first_use_serves_every_package() {
 /// run`'s and `cheby test`'s builds load the same std records: one code per
 /// module and settings, `BuildKind::Std`, whatever the command's kind.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_one_code_for_every_command() {
     let mut f = Fixture::new("every_command");
     let app = f.package(&[("main.cheby", CONST_MAIN)]);
@@ -277,10 +265,6 @@ fn std_cache_one_code_for_every_command() {
 /// (`std_summaries`): at most three files per `front.std` hit, no package
 /// record, and writes nothing.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_warm_check_reads_each_std_record_once() {
     let mut f = Fixture::new("warm_check");
     let app = f.package(&[("main.cheby", IO_MAIN)]);
@@ -365,10 +349,6 @@ fn std_cache_keys() {
 /// build does, and reads and writes none of std's records, so a user
 /// program's std records stay as they were.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_self_test_kind_is_its_own() {
     let mut f = Fixture::new("self_test");
     let app = f.package(&[("main.cheby", IO_MAIN)]);
@@ -550,10 +530,6 @@ fn session_output(root: &Path, cache: Cache, entries: &[&'static str]) -> String
 /// module's record (no `code.std` miss), evaluates a std constant through
 /// a record's slot, and stores nothing of its own.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_repl_runs_std_from_the_store() {
     let mut f = Fixture::new("repl_store");
     let app = f.package(&[("main.cheby", IO_MAIN)]);
@@ -597,10 +573,6 @@ fn write_limit(root: &Path, kib: u64) {
 /// limit at which `cheby check` starts to pass is the one at which `cheby
 /// run` and the REPL do.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_repl_memory_verdict_equals_the_commands() {
     let mut f = Fixture::new("near_limit");
     let app = f.package(&[("main.cheby", NEAR_LIMIT)]);
@@ -795,10 +767,6 @@ const LOG_MAIN: &str = "//! Logs with scoped fields.\n\nimport std::log\n\nfn ma
 /// among them; and `cheby run`, `cheby test` and `cheby check` look its
 /// entry up, a miss on std's first use and a hit after.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_priv_constant_of_std_is_evaluated() {
     let mut f = Fixture::new("priv_const");
     let app = f.package(&[("main.cheby", LOG_MAIN)]);

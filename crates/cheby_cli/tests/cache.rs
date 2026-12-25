@@ -174,19 +174,11 @@ fn falls_back(command: &str) {
 /// reports no error, so it is skipped on Windows until M6 (D-545).
 // @decisions: D-1126
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_unwritable_check_falls_back() {
     falls_back("check");
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_unwritable_run_falls_back() {
     falls_back("run");
 }
@@ -270,10 +262,6 @@ fn package_lines(path: &Path) -> String {
 /// next command. A command also lists each package module it parses
 /// (`parse <module>`): both on the cold check, none on the warm one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_log_lists_front_lookups() {
     let scratch = Scratch::new("log");
     let dir = package(&scratch);

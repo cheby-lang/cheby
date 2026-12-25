@@ -173,10 +173,6 @@ fn aliases(clif: &ir::Function) -> usize {
 /// A literal of constants is one straight block: no element adds a block,
 /// as a constant that fits a tagged word is boxed at compile time.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_literal_of_constants_adds_no_blocks() {
     let mut m = module();
     let one = translate_one(&mut m, &literal(1, false));
@@ -190,10 +186,6 @@ fn a_literal_of_constants_adds_no_blocks() {
 /// element (the overflow check, its panic and the boxing's slow path),
 /// and translation leaves no aliases.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_computed_literal_adds_a_fixed_number_of_blocks_per_element() {
     let counts: Vec<usize> = [0, 500, 1_000]
         .into_iter()
@@ -213,10 +205,6 @@ fn a_computed_literal_adds_a_fixed_number_of_blocks_per_element() {
 /// returns it: block order is not dominance order. `bb3` is unreachable
 /// and is not translated.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn blocks_translate_in_dominance_order() {
     let blocks = vec![
         Block {

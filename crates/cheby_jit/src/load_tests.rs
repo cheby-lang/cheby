@@ -215,10 +215,6 @@ fn defines_locally(record: &CodeRecord, symbol: &str) -> bool {
 /// layout is registered from `b`'s module record (D-1169), so its static
 /// has a user layout id when `a::run` returns it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn record_load_copies_of_one_shim_side_by_side() {
     let (b, a, entries) = (unit_b(), unit_a(), unit_entries());
     let mut jit = Jit::new().unwrap();
@@ -359,10 +355,6 @@ fn located_ranges(jit: &Jit) -> Vec<RangeFacts> {
 /// length and the call sites that the fresh compile registered, found
 /// through `range_at`; and its code still runs.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn record_load_keeps_names() {
     let (p, target) = located_program();
     let [code, entries] = p.units();
@@ -415,7 +407,6 @@ fn missing_batch() -> [MirModule; 2] {
 /// `UnresolvedSymbols`, which the driver reports as E0053 (D-943), before
 /// anything of it is declared; with stubs it loads, bound to
 /// `cheby_rt_unresolved`. The record from the store fails the same way.
-#[cfg(unix)]
 #[test]
 fn record_load_missing_import_is_unresolved() {
     let [code, entries] = missing_batch();

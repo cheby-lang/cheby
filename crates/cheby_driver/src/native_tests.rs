@@ -436,10 +436,7 @@ impl crate::session::Output for Printed {
 /// keeps the old library, which is never unloaded. A second `:reload` with
 /// nothing changed loads nothing.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_repl_reload_loads_the_new_library() {
     use crate::session::{Session, SessionOptions, Start};
     let root = package("repl-reload", 2);

@@ -239,10 +239,6 @@ fn same_output(first: &Ran, second: &Ran) {
 /// printed, which missed every one.
 // @decisions: D-914
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_run_loads_every_module() {
     let scratch = Scratch::new("run");
     let dir = package(&scratch.path().join("app"));
@@ -271,10 +267,6 @@ fn code_cache_warm_run_loads_every_module() {
 /// kind) and tests unit's record, and prints the same report; so does a
 /// filtered run after them, from the same records.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_test_loads_every_module() {
     let scratch = Scratch::new("test");
     let dir = package(&scratch.path().join("app"));
@@ -320,10 +312,6 @@ fn code_cache_warm_test_loads_every_module() {
 /// constant); a second one, whose constants all hit their entries, lowers
 /// and loads nothing and prints what the first printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_check_whose_constants_hit_loads_nothing() {
     let scratch = Scratch::new("check");
     let dir = package(&scratch.path().join("app"));
@@ -350,10 +338,6 @@ fn code_cache_warm_check_whose_constants_hit_loads_nothing() {
 /// module's record, and the run prints as before.
 // @decisions: D-248, D-249
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_body_edit_misses_only_its_module() {
     let scratch = Scratch::new("edit");
     let dir = package(&scratch.path().join("app"));
@@ -381,10 +365,6 @@ fn code_cache_body_edit_misses_only_its_module() {
 /// hits the naive records, and a default run on the same cache misses
 /// them; each prints the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_naive_records_are_their_own() {
     let scratch = Scratch::new("naive");
     let dir = package(&scratch.path().join("app"));
@@ -419,10 +399,6 @@ fn code_cache_naive_records_are_their_own() {
 /// second command loads every package unit from its record (a hit each)
 /// and replays the reuse lines cached beside it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_reuse_report_warm_as_cold() {
     let scratch = Scratch::new("reuse");
     let dir = package(&scratch.path().join("app"));
@@ -454,10 +430,6 @@ fn code_cache_reuse_report_warm_as_cold() {
 /// prints what a cold report prints, and writes the lines; a third command
 /// then loads every unit from its record.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_reuse_report_after_a_plain_run() {
     let scratch = Scratch::new("reuse-plain");
     let dir = package(&scratch.path().join("app"));
@@ -511,10 +483,6 @@ fn entries(cache: &Path, kind: &str) -> Vec<(String, Vec<u8>)> {
 /// the same `v1/rec` and `v1/blob` entries byte for byte, code and tests
 /// records among them (item 11 compares only `cheby check`'s caches).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_records_identical_from_two_paths() {
     let scratch = Scratch::new("paths");
     let a = package(&scratch.path().join("one").join("pkg"));
@@ -617,10 +585,6 @@ fn parses(log: &[String]) -> Vec<String> {
 /// cache (D-268).
 // @decisions: D-1250
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_one_body_edit_parses_only_its_module() {
     let scratch = Scratch::new("warm-edit");
     let dir = warm_package(&scratch.path().join("warm"));
@@ -666,10 +630,6 @@ fn warm_run_one_body_edit_parses_only_its_module() {
 /// all hit parses nothing on a second `cheby run`, and prints what the first
 /// printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_constants_that_hit_parse_nothing() {
     let scratch = Scratch::new("warm-consts");
     let dir = package(&scratch.path().join("app"));
@@ -700,10 +660,6 @@ fn warm_run_constants_that_hit_parse_nothing() {
 /// and a cold run of the edited package on a fresh cache write the same
 /// bytes under every key both hold.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_miss_against_decoded_hits_equals_cold() {
     let scratch = Scratch::new("warm-hazard");
     let dir = warm_package(&scratch.path().join("warm"));
@@ -818,10 +774,6 @@ pub fn twice(s: String) -> Int {
 /// the warm command parses it again.
 // @decisions: D-268
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_error_outside_the_root_prints_checks_diagnostics() {
     let scratch = Scratch::new("warm-error");
     let dir = package_of(
@@ -863,10 +815,6 @@ fn warm_run_error_outside_the_root_prints_checks_diagnostics() {
 /// a type error edited into a module the root imports prints, on the warm
 /// cache, what `cheby check` prints of the edited package.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_error_edited_outside_the_root_prints_checks_diagnostics() {
     let scratch = Scratch::new("warm-error-edit");
     let dir = package_of(
@@ -927,10 +875,6 @@ test \"size\" {
 /// one cache load every package module's code and print what the first
 /// printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_test_named_like_a_function() {
     let scratch = Scratch::new("warm-named");
     let dir = package_of(
@@ -1154,10 +1098,6 @@ fn dyn_package(dir: &Path, main: &str) -> PathBuf {
 /// and on a warm one, which loads the copies from two records (D-918), and
 /// in a constant's initializer, whose value the program then holds.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn dyn_values_of_two_modules_are_equal_on_a_run() {
     let scratch = Scratch::new("dyn-equal");
     let dir = dyn_package(
@@ -1206,10 +1146,6 @@ fn main() {
 /// when the two types are one, so the two units' descriptors must agree
 /// before the walk reaches it: an answer of False would hide the panic.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_function_inside_dyn_values_of_two_modules_panics() {
     let scratch = Scratch::new("dyn-function");
     let dir = dyn_package(
@@ -1242,10 +1178,6 @@ fn main() {
 /// modules converted once, and a `Map` finds it through the other module's
 /// key: equal values hash alike and now compare alike.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn set_and_map_of_dyn_values_of_two_modules() {
     let scratch = Scratch::new("dyn-set");
     let dir = dyn_package(
@@ -1288,10 +1220,6 @@ fn main() {
 /// the name and the module path. Only the empty lists read descriptors
 /// alone: a value's own constructor would tell the others apart (D-559).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn types_of_one_printed_name_stay_apart_on_a_run() {
     let scratch = Scratch::new("dyn-apart");
     let dir = dyn_package(
@@ -1328,10 +1256,6 @@ fn main() {
 /// each hold a copy of a `priv` type's descriptor, and a value from each
 /// compares equal.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_module_tests_unit_agrees_with_its_code_unit() {
     let scratch = Scratch::new("dyn-tests");
     let dir = dyn_package(
@@ -1521,10 +1445,6 @@ fn lines(log: &[String], prefix: &str) -> Vec<String> {
 /// a release run on a fresh cache prints (D-972).
 // @decisions: D-2591, D-2594
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn release_records_one_body_edit_compiles_one_module() {
     let scratch = Scratch::new("release-edit");
     let dir = rel_package(&scratch.path().join("rel"), REL_NUMBERS);

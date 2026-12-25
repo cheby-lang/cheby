@@ -76,10 +76,6 @@ const PANICS: &str = "//! A constant that panics.\n\n\
 /// A panicking constant is E0075 at its name, marked with its symbol, and
 /// `build` gives no value on `Err` (D-1413).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn panicking_constant_gives_e0075_on_its_symbol() {
     let dir = Temp::package("panics", PANICS);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -123,10 +119,6 @@ const GOOD: &str = "//! Constants.\n\n\
 /// A clean package gives every local constant's value, by symbol, as
 /// `debug_texts` prints it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn values_come_by_symbol() {
     let dir = Temp::package("values", GOOD);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -149,10 +141,6 @@ fn values_come_by_symbol() {
 
 /// A value longer than the cap is cut at that many characters (D-1413).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn long_values_are_cut() {
     let dir = Temp::package("cut", GOOD);
     let mut request = request(&dir.0);
@@ -178,10 +166,6 @@ const ONE_FAILS: &str = "//! One failing constant among good ones.\n\n\
 /// constants' values from the last good run, marked stale (D-1413, S-20):
 /// the run gives no values, since `build` gives none on `Err`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn one_failing_constant_marks_only_itself() {
     let dir = Temp::package("one_fails", ONE_FAILS);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -214,10 +198,6 @@ const REACHES: &str = "//! Constants that reach other modules.\n\n\
 /// with std's left out (D-593, D-1510).
 // @decisions: D-593
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn values_name_the_modules_they_reach() {
     let dir = Temp::package("reaches", REACHES);
     let modules = [
@@ -278,19 +258,11 @@ fn normalized(name: &str, text: &str) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn bom_file_ranges_are_in_normalized_text() {
     normalized("bom", &format!("\u{feff}{PANICS}"));
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn crlf_file_ranges_are_in_normalized_text() {
     normalized("crlf", &format!("\u{feff}{}", PANICS.replace('\n', "\r\n")));
     normalized("crlf_only", &PANICS.replace('\n', "\r\n"));
@@ -298,10 +270,6 @@ fn crlf_file_ranges_are_in_normalized_text() {
 
 /// A front end with an error evaluates nothing (D-459, D-534).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn front_end_errors_skip_evaluation() {
     let typed = "//! A type error.\n\nconst x: Int = \"no\"\n\nfn main() {\n  let _ = x\n}\n";
     let dir = Temp::package("typed", typed);
@@ -323,10 +291,6 @@ const OUT_OF_JS_RANGE: &str = "//! A constant past the JS range.\n\n\
 /// an `Int` outside the JS range is E0078 with no target and nothing with
 /// `native` (D-540, D-1489).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn target_narrows_the_js_range_check() {
     let dir = Temp::package("target", OUT_OF_JS_RANGE);
     std::fs::write(
@@ -392,10 +356,6 @@ const KEYS: &str = "//! Keys whose defaults hold functions, beside a good one.\n
 /// constant's symbol (D-1578, D-1589, D-1591, D-1600). `cheby check`
 /// reports the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn a_key_default_with_a_function_is_e0081_at_each_constant() {
     let dir = Temp::package("keys", KEYS);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -464,10 +424,6 @@ const GOOD_KEYS: &str = "//! Keys whose defaults are plain data.\n\n\
 /// Keys whose value types hold functions but whose defaults do not are
 /// clean, and an alias of a good key is too (D-1578).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn a_key_default_without_a_function_is_clean() {
     let dir = Temp::package("good_keys", GOOD_KEYS);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -504,10 +460,6 @@ const DYN_KEYS: &str = "//! Keys whose defaults hold `dyn` values, beside a clea
 /// E0081, and the message and the note name the `dyn` value; the same
 /// key type with an empty list as its default is clean (D-1600).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn a_key_default_with_a_dyn_value_is_e0081() {
     let dir = Temp::package("dyn_keys", DYN_KEYS);
     let result = backend_query(&request(&dir.0)).unwrap();
@@ -556,10 +508,6 @@ const SENDER_KEY: &str = "//! A key whose default would hold a channel's end.\n\
 /// (`cheby_runtime`'s `undescribed_finds_a_handle_inside_plain_data`), but
 /// no constant's evaluation gets one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs generated code, which Windows does not until M6 (D-545)"
-)]
 fn a_key_default_with_a_handle_is_an_effect_first() {
     let dir = Temp::package("sender_key", SENDER_KEY);
     let result = backend_query(&request(&dir.0)).unwrap();

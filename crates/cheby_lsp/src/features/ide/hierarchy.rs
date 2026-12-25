@@ -402,7 +402,6 @@ pub(crate) mod tests {
     const OTHER: &str = "pub fn twice(n: Int) -> Int {\n  n + n\n}\n";
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn mutual_recursion_value_uses_alias_and_tests() {
         let temp = Temp::package("clean", &[("main.cheby", MAIN), ("other.cheby", OTHER)]);
         let main = temp.src("main.cheby");
@@ -461,7 +460,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn operators_call_their_function() {
         const TEXT: &str = "type V {\n  n: Int,\n}\n\nfn add(a: V, b: V) -> V {\n  V { n: a.n + b.n }\n}\n\nfn sum(a: V, b: V) -> V {\n  a + b\n}\n\nfn main() {\n  assert sum(V { n: 1 }, V { n: 2 }).n == 3\n}\n";
         let temp = Temp::package("operators", &[("main.cheby", TEXT)]);
@@ -481,7 +479,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn a_type_error_keeps_the_calls() {
         const TEXT: &str = "fn f(n: Int) -> Int {\n  n\n}\n\nfn g() -> Int {\n  f(\"one\") + f(2)\n}\n\nfn main() {\n  assert g() == 3\n}\n";
         let temp = Temp::package("type_error", &[("main.cheby", TEXT)]);
@@ -495,7 +492,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn a_grammar_error_keeps_what_parses() {
         const TEXT: &str = "fn f(n: Int) -> Int {\n  n\n}\n\nfn g() -> Int {\n  let x = f(1) +\n}\n\nfn h() -> Int {\n  f(2)\n}\n\nfn main() {\n  assert h() == 2\n}\n";
         let temp = Temp::package("grammar_error", &[("main.cheby", TEXT)]);
@@ -509,7 +505,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn std_items_point_at_their_names() {
         const TEXT: &str = "import std::io\n\nfn main() {\n  io::println(\"hi\")\n}\n";
         let temp = Temp::package("std", &[("main.cheby", TEXT)]);
@@ -530,7 +525,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn cancelled_walks_stop() {
         let temp = Temp::package("cancel", &[("main.cheby", MAIN), ("other.cheby", OTHER)]);
         let main = temp.src("main.cheby");

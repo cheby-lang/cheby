@@ -42,6 +42,23 @@ pub fn flags() -> Result<settings::Flags, CodegenError> {
 ///
 /// A [`CodegenError`] if Cranelift does not know a flag.
 pub fn flags_with(opt: OptLevel) -> Result<settings::Flags, CodegenError> {
+    Ok(settings::Flags::new(flags_builder(opt)?))
+}
+
+/// What a Windows target adds to [`flags_with`] (D-3143): a function
+/// whose frame is larger than a page touches each page of it, in order,
+/// before it uses any. Windows commits a stack page by page, when the
+/// guard page below the last one is touched, and a function that skips the
+/// guard page ends the process. The probes are a store per page, written
+/// inline.
+const WINDOWS_STACK_PROBES: &[(&str, &str)] = &[
+    ("enable_probestack", "true"),
+    ("probestack_strategy", "inline"),
+    ("probestack_size_log2", "12"),
+];
+
+/// The flags of [`flags_with`], still open for a target's own.
+fn flags_builder(opt: OptLevel) -> Result<settings::Builder, CodegenError> {
     let mut builder = settings::builder();
     let verifier = if cfg!(debug_assertions) {
         "true"
@@ -60,7 +77,7 @@ pub fn flags_with(opt: OptLevel) -> Result<settings::Flags, CodegenError> {
             .set(name, value)
             .map_err(|e| CodegenError::ice(format!("Cranelift flag `{name}`: {e}")))?;
     }
-    Ok(settings::Flags::new(builder))
+    Ok(builder)
 }
 
 /// The target triple this build of the compiler generates code for, which
@@ -179,6 +196,7 @@ pub fn host_isa_with(opt: OptLevel) -> Result<OwnedTargetIsa, CodegenError> {
 /// - aarch64 macOS: the Apple M1's base, `has_lse`, `has_pauth`,
 ///   `has_fp16`, `has_dotprod`; `has_i8mm` off.
 /// - aarch64 Linux and Windows: Armv8.0, no flag on.
+/// - both Windows targets: the shared flags of [`WINDOWS_STACK_PROBES`].
 /// - every aarch64 target: `sign_return_address`, `sign_return_address_all`,
 ///   `sign_return_address_with_bkey` and `use_bti` off, so return-address
 ///   signing stays off even where `has_pauth` is on.
@@ -210,8 +228,16 @@ pub fn isa_with(triple: &str, opt: OptLevel) -> Result<OwnedTargetIsa, CodegenEr
             .set(name, value)
             .map_err(|e| CodegenError::ice(format!("Cranelift ISA flag `{name}`: {e}")))?;
     }
+    let mut flags = flags_builder(opt)?;
+    if triple.contains("-windows-") {
+        for &(name, value) in WINDOWS_STACK_PROBES {
+            flags
+                .set(name, value)
+                .map_err(|e| CodegenError::ice(format!("Cranelift flag `{name}`: {e}")))?;
+        }
+    }
     builder
-        .finish(flags_with(opt)?)
+        .finish(settings::Flags::new(flags))
         .map_err(|e| CodegenError::UnsupportedHost(format!("{triple}: {e}")))
 }
 

@@ -1537,7 +1537,6 @@ fn run_output(root: &Path, cache: &HarnessCache) -> (Option<i32>, String, String
 /// (D-1256). `Show` of a type there must not take one for an item in error,
 /// which would count as satisfied: warm equals cold (D-1136, D-164).
 #[test]
-#[cfg_attr(windows, ignore = "generated code on Windows is M6 (D-545, D-641)")]
 fn a_hidden_function_satisfies_nothing_after_an_edit() {
     let tmp = FreshDir::create("cheby-build-hidden-show").unwrap();
     let main = fails_with_oops("", "");
@@ -1562,7 +1561,6 @@ fn a_hidden_function_satisfies_nothing_after_an_edit() {
 /// command with no edit at all, and `cheby test` with a test that fails with
 /// the type.
 #[test]
-#[cfg_attr(windows, ignore = "generated code on Windows is M6 (D-545, D-641)")]
 fn a_hidden_function_satisfies_nothing_for_a_private_main() {
     let tmp = FreshDir::create("cheby-build-hidden-show-main").unwrap();
     let main = "//! A private `main`, and a test that fails with the type.
@@ -1606,7 +1604,6 @@ test \"fails\" {
 /// A module checked warm that needs `Show` of such a type reports what a
 /// cold check reports: E0063, with the reason a cold check gives (D-1136).
 #[test]
-#[cfg_attr(windows, ignore = "generated code on Windows is M6 (D-545, D-641)")]
 fn a_hidden_function_leaves_e0063_as_cold_as_it_was() {
     let tmp = FreshDir::create("cheby-build-hidden-e0063").unwrap();
     let main = fails_with_oops("", "");
@@ -1695,7 +1692,6 @@ fn a_main_of_another_target_is_no_main() {
 /// `cheby test` selects tests, not `main`, so a `main` of `js` stands in its
 /// way no more than one that is absent.
 #[test]
-#[cfg_attr(windows, ignore = "generated code on Windows is M6 (D-545, D-641)")]
 fn a_main_of_another_target_leaves_the_tests() {
     let tmp = FreshDir::create("cheby-build-js-main-test").unwrap();
     let text = "//! Tests beside a `main` of `js`.

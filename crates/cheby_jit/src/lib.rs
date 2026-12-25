@@ -96,11 +96,7 @@ mod timing;
 
 pub use native::{NativeLibrary, generation_symbol, resolve as resolve_native, split_generation};
 pub use timing::LoadTimes;
-// The tests compile and run machine code. Windows support is M6 (D-545),
-// so they are not built there. Two attributes, not `all(test, …)`, so
-// Clippy still sees a test module (`allow-unwrap-in-tests`).
 #[cfg(test)]
-#[cfg(not(windows))]
 mod tests;
 
 /// Why the JIT failed. None of these is a diagnostic about the program
@@ -1226,19 +1222,19 @@ impl Jit {
 
     /// Whether the module declares `name` (tests, which do not build on
     /// Windows until M6).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn declares(&self, name: &str) -> bool {
         self.module.get_name(name).is_some()
     }
 
     /// Whether a loaded record defined the global `name` (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn defines(&self, name: &str) -> bool {
         self.loaded.defined.contains(name)
     }
 
     /// How many functions and data objects the module declares (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn declared(&self) -> usize {
         let declarations = self.module.declarations();
         declarations
@@ -1248,14 +1244,14 @@ impl Jit {
     }
 
     /// The function of a fresh unit's `key` (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn func_id(&self, key: FnKey) -> Option<cranelift_module::FuncId> {
         self.loaded.funcs.get(&key).copied()
     }
 
     /// The name `id` was declared with, `None` for an anonymous one
     /// (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn func_name(&self, id: cranelift_module::FuncId) -> Option<String> {
         self.module
             .declarations()
@@ -1265,7 +1261,7 @@ impl Jit {
     }
 
     /// The name the slot `slot` was declared with (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn slot_name(&self, slot: SlotHandle) -> Option<String> {
         self.module
             .declarations()

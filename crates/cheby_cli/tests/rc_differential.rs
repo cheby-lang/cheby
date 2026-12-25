@@ -315,10 +315,6 @@ fn reuse_hits(stderr: &str) -> Option<u64> {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn rc_differential_naive_and_perceus_agree_on_40_programs() {
     let config = GenConfig::default();
     let seeds: Vec<u64> = DIFF_SEEDS.collect();
@@ -403,10 +399,6 @@ fn rc_differential_naive_and_perceus_agree_on_40_programs() {
 /// count hits behind the counting flag), count reuse hits. Kept apart
 /// from the differential because the stats lines go to standard error.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn rc_differential_reuse_hits_in_5_programs() {
     let config = GenConfig::default();
     let seeds: Vec<u64> = STATS_SEEDS.collect();
@@ -535,10 +527,6 @@ fn rc_differential_counts_the_dump_marker() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn progen_200_seeds_check_cleanly_and_finish() {
     let config = GenConfig::default();
     let seeds: Vec<u64> = CHECK_SEEDS.collect();
