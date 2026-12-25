@@ -6507,3 +6507,16 @@ Open:
 - Whether the `lld` that a release bundles writes the same bytes on every host. CI links with the toolchain's `rust-lld`.
 
 Plan: §1 and §6 of `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, bounds of the formatters
+
+Goal: end the work of a debugger's formatter for every value, also for one that is shared, very large or no longer alive.
+
+- **D-3225 One variable has one budget in GDB and LLDB**: `cheby_debug.py` prints at most 5,000 values and about 65,536 characters of a variable, whatever its shape, and writes `...` where the budget ends. A node inside a list, a map or a set counts as a value, and such a tree has at most 16 levels. The limits of 200 elements and 24 levels stay, and a type erased to an interface counts as a level. Why: those limits hold for each collection and each way down, not for the whole. A pair whose two fields are one object doubled the work at each level: 18 levels took 524,286 reads of memory, and a freed object that names itself did so for all 24 levels. A list of lists of lists with 200 elements each printed 8 million numbers, and map nodes without an entry could be read millions of times to print nothing. A test counts the reads. Rejected: marks for objects already shown, since the second place of a shared value would then not show it, and lists in lists grow without sharing; a limit of time, which gives another text on each run. Refines D-3218.
+- **D-3226 The walk of a list ends in natvis**: In `cheby.natvis` the search for a child ends at a node's last of 32, and the way down after 16 levels. Where it leads to no leaf, or past a leaf's elements, the list ends there. Why: the word of a variable that is not yet set, or no longer, may lead to a node that names itself, or whose sizes end before the element, and either loop then ran on in the debugger. A test interprets this part of the file on the runtime's own lists and on such nodes. Refines D-3219.
+
+Open:
+
+- A tuple, `Some`, `Ok` and `Err` show their elements whole in natvis, and nothing in the file limits how deep they nest. How far Visual Studio, WinDbg and `cdb` go there has not been tried.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5. No new diagnostic code. Tree-sitter: no change.

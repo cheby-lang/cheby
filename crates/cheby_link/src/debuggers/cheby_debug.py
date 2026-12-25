@@ -9,8 +9,8 @@ LLDB's `command script import`.
 
 A value is printed as `io::debug` prints it, but for two things: a type with
 a debug text of its own, such as `SortedMap`, prints its fields, since a
-debugger runs no code of the program, and long or deep values are cut with
-`...`. The layouts are those of `cheby_runtime`'s `abi.rs`, `list/node.rs`,
+debugger runs no code of the program, and long, deep or large values are cut
+with `...`. The layouts are those of `cheby_runtime`'s `abi.rs`, `list/node.rs`,
 `hamt/node.rs` and `debug_table.rs`. A test of `cheby_runtime` compares the
 texts with the runtime's own.
 """
@@ -21,8 +21,14 @@ import struct
 # The most elements of one collection and the most levels that are printed.
 MAX_ITEMS = 200
 MAX_DEPTH = 24
-# The most bytes of one text.
+# The most values and characters of one variable, whatever its shape (D-3225).
+# A node inside a list, a map or a set counts as a value. Two fields may hold
+# one object, so the levels alone allow work that doubles with each.
+MAX_VALUES = 5000
 MAX_TEXT = 1 << 16
+# The most levels of nodes in a list, a map or a set, whose trees have at most
+# 14. A stale word can make a node its own child.
+MAX_NODES = 16
 # The first layout of a program's own types.
 FIRST_USER = 64
 
@@ -114,6 +120,18 @@ class Values:
     def __init__(self, read, table):
         self.read = read
         self.table = table
+        # What is left of the budget of the variable that is shown.
+        self.values = 0
+        self.chars = 0
+
+    def spent(self):
+        """Whether nothing is left of the budget."""
+        return self.values <= 0 or self.chars <= 0
+
+    def put(self, text):
+        """`text`, which the budget pays for."""
+        self.chars -= len(text)
+        return text
 
     def words(self, address, count):
         return struct.unpack("<%dQ" % count, self.read(address, 8 * count))
@@ -133,33 +151,37 @@ class Values:
 
     def show(self, word):
         """The text of the value `word`, whatever `word` holds."""
+        self.values, self.chars = MAX_VALUES, MAX_TEXT
         try:
             return self.text(word, 0)
         except Exception:  # Memory that cannot be read, in either debugger.
             return "<no value: 0x%x>" % word
 
     def text(self, word, depth):
+        if self.spent():
+            return "..."
+        self.values -= 1
         if word & 1:
-            return str((word >> 1) - ((word >> 63) << 63))
+            return self.put(str((word >> 1) - ((word >> 63) << 63)))
         scan, layout = self.header(word)
         if layout in UNITS:
-            return UNITS[layout]
+            return self.put(UNITS[layout])
         if layout in (6, 13):
-            return "<fn>"
+            return self.put("<fn>")
         if layout in HANDLES:
-            return "<%s>" % HANDLES[layout]
+            return self.put("<%s>" % HANDLES[layout])
         if layout == 1:
-            return self.string(word)
+            return self.put(self.string(word))
         if layout == 2:
-            data, more = self.bytes(word)
-            items = ["0x%02x" % byte for byte in data[:MAX_ITEMS]]
-            if more or len(data) > MAX_ITEMS:
+            data, more = self.bytes(word, MAX_ITEMS)
+            items = ["0x%02x" % byte for byte in data]
+            if more:
                 items.append("...")
-            return "bytes::from_list([%s])" % ", ".join(items)
+            return self.put("bytes::from_list([%s])" % ", ".join(items))
         if layout in (3, 4, 5, 8):
             kind = {3: "<q", 4: "<d", 5: "<f", 8: "<Q"}[layout]
             value = struct.unpack(kind, self.read(word + 8, struct.calcsize(kind)))[0]
-            return float_text(value, layout == 5) if layout in (4, 5) else str(value)
+            return self.put(float_text(value, layout == 5) if layout in (4, 5) else str(value))
         if depth >= MAX_DEPTH:
             return "..."
         if layout in WRAPS:
@@ -170,7 +192,7 @@ class Values:
                 first, count = word + 16, self.word(word + 8) >> 1
             return "(%s)" % self.items(self.span(first, count), count, depth)
         if layout == 10:
-            return self.text(self.word(word + 16), depth)
+            return self.text(self.word(word + 16), depth + 1)
         if layout in (26, 29):
             count = self.word(word + 24)
             return "[%s]" % self.items(self.list(word, layout == 29), count, depth)
@@ -180,15 +202,15 @@ class Values:
             return self.constructor(word, layout, depth)
         raise Unreadable()
 
-    def bytes(self, word):
-        """The bytes of a text object, and whether some are left out."""
+    def bytes(self, word, most):
+        """The first `most` bytes of a text object, and whether it has more."""
         size, room = self.words(word + 8, 2)
         if size > room:
             raise Unreadable()
-        return self.read(word + 24, min(size, MAX_TEXT)), size > MAX_TEXT
+        return self.read(word + 24, min(size, most)), size > most
 
     def string(self, word):
-        data, more = self.bytes(word)
+        data, more = self.bytes(word, self.chars)
         text = data.decode("utf-8", "ignore" if more else "replace")
         return string_text(text) + ("..." if more else "")
 
@@ -196,7 +218,7 @@ class Values:
         """The texts of the first of `count` values, separated by commas."""
         out = []
         for word in words:
-            if len(out) == MAX_ITEMS:
+            if len(out) == MAX_ITEMS or self.spent():
                 break
             out.append(self.text(word, depth + 1))
         if count > len(out):
@@ -222,15 +244,22 @@ class Values:
                 yield word
             count -= size - pos
         ending = self.halves(tail + 8)[0] if tail else 0
-        for word in self.tree(tree, offset, count - ending):
+        for word in self.tree(tree, offset, count - ending, MAX_NODES):
             yield word
         if tail:
             for word in self.span(tail + 16, ending):
                 yield word
 
-    def tree(self, node, skip, count):
+    def node(self, levels):
+        """Whether the budget has one more node, with `levels` left to go down."""
+        if levels == 0:
+            raise Unreadable()
+        self.values -= 1
+        return not self.spent()
+
+    def tree(self, node, skip, count, levels):
         """`count` elements of a list's tree after the first `skip`."""
-        if count <= 0:
+        if count <= 0 or not self.node(levels):
             return
         layout = self.header(node)[1]
         size = self.halves(node + 8)[0]
@@ -246,7 +275,7 @@ class Values:
             if end > skip and count > 0:
                 inner = max(skip - start, 0)
                 part = min(count, end - start - inner)
-                for word in self.tree(child, inner, part):
+                for word in self.tree(child, inner, part, levels - 1):
                     yield word
                 count -= part
             start = end
@@ -255,9 +284,9 @@ class Values:
         """A `Map` or a `Set`, its entries sorted by their text."""
         count, _, node = self.words(root + 8, 3)
         out = []
-        for entry in self.entries(node, 2 if pairs else 1) if count else ():
+        for entry in self.entries(node, 2 if pairs else 1, MAX_NODES) if count else ():
             # Sorting needs every entry, so a large collection shows any.
-            if len(out) == MAX_ITEMS:
+            if len(out) == MAX_ITEMS or self.spent():
                 break
             texts = [self.text(word, depth + 1) for word in entry]
             out.append("(%s)" % ", ".join(texts) if pairs else texts[0])
@@ -266,7 +295,10 @@ class Values:
             out.append("...")
         return "%s::from_list([%s])" % ("map" if pairs else "set", ", ".join(out))
 
-    def entries(self, node, stride):
+    def entries(self, node, stride, levels):
+        """The entries of a map's or a set's node and of the nodes below."""
+        if not self.node(levels):
+            return
         layout = self.header(node)[1]
         slots = node + 24
         if layout in (36, 37):
@@ -278,7 +310,7 @@ class Values:
         for index in range(count):
             yield self.words(slots + 8 * stride * index, stride)
         for child in self.span(slots + 8 * stride * count, children):
-            for entry in self.entries(child, stride):
+            for entry in self.entries(child, stride, levels - 1):
                 yield entry
 
     def name(self, strings, offset):
@@ -293,7 +325,7 @@ class Values:
         if layout - FIRST_USER >= count:
             raise Unreadable()
         strings, entry, name = self.words(layouts + 24 * (layout - FIRST_USER), 3)
-        name = self.name(strings, name & 0xFFFFFFFF)
+        name = self.put(self.name(strings, name & 0xFFFFFFFF))
         if entry == 0:
             return "<%s>" % name
         record = struct.unpack("<I", self.read(entry + 8, 4))[0]
@@ -302,12 +334,14 @@ class Values:
             return name
         out = []
         for index in range(min(count, MAX_ITEMS)):
+            if self.spent():
+                break
             kind, label, offset = struct.unpack("<III", self.read(fields + 16 * index, 12))
             if kind == 0:
                 text = self.text(self.word(word + offset), depth + 1)
             else:
-                text = self.raw(kind, self.read(word + offset, 8))
-            out.append("%s: %s" % (self.name(strings, label), text) if record else text)
+                text = self.put(self.raw(kind, self.read(word + offset, 8)))
+            out.append("%s: %s" % (self.put(self.name(strings, label)), text) if record else text)
         if count > len(out):
             out.append("...")
         return ("%s { %s }" if record else "%s(%s)") % (name, ", ".join(out))
