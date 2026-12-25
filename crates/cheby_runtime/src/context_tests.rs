@@ -276,7 +276,6 @@ fn yield_now(me: &ExecCtx) {
 /// D-1044, D-1573: a new root's context is empty: `get` returns the
 /// default, owned, and the fiber holds no map.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn get_on_the_empty_context_returns_the_default() {
     on_a_root(1, |me| {
         assert_eq!(bindings_of(me), 0);
@@ -296,7 +295,6 @@ fn get_on_the_empty_context_returns_the_default() {
 /// restore puts them back; a nested bind of the same key shadows it and
 /// leaves the outer map as it was (I-D).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn bind_get_and_restore() {
     on_a_root(1, |me| {
         let port = identity(1, "app::port");
@@ -328,7 +326,6 @@ fn bind_get_and_restore() {
 /// I-A: `release` takes the fiber's bindings and releases them; a second
 /// call does nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn release_twice_releases_once() {
     on_a_root(1, |me| {
         let key = identity(1, "app::name");
@@ -349,7 +346,6 @@ fn release_twice_releases_once() {
 /// that panicked inside `provide` does, has them released by its base
 /// frame before its host counts its domain.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_root_that_ends_inside_a_bind_releases_it() {
     on_a_root(1, |me| {
         let key = identity(1, "app::name");
@@ -367,7 +363,6 @@ fn a_root_that_ends_inside_a_bind_releases_it() {
 /// releases it when `body` unwinds, so the scope's reference is the only
 /// one; the fiber then has the recorded map, and nothing leaks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scope_save_and_restore_put_the_recorded_map_back() {
     on_a_root(1, |me| {
         let key = identity(1, "app::name");
@@ -398,7 +393,6 @@ fn a_scope_save_and_restore_put_the_recorded_map_back() {
 /// do; one whose body returned after its swap back finds the context
 /// unchanged.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scopes_close_restores_the_context_of_its_open() {
     on_a_root(2, |me| {
         let key = identity(1, "app::request");
@@ -435,7 +429,6 @@ fn a_scopes_close_restores_the_context_of_its_open() {
 /// A's close returns `Err` with the fiber back on what it had when A
 /// opened. Nothing leaks: B's recorded reference was taken.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_close_that_passes_a_cancellation_through_restores_the_context() {
     on_a_root(1, |me| {
         let key = identity(1, "app::request");
@@ -518,7 +511,6 @@ fn an_isolated_entry_binds_and_restores() {
 /// spawner's map is shared once the spawn returns; every object is free
 /// once both fibers have ended. A detached fiber reads it the same way.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawned_fiber_reads_its_spawners_bindings() {
     on_a_root(2, |me| {
         let key = identity(1, "app::request");
@@ -563,7 +555,6 @@ fn a_spawned_fiber_reads_its_spawners_bindings() {
 /// its function, and its base frame still releases the bindings it
 /// inherited (`fiber_main`'s first step skips only the call).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_cancelled_before_it_starts_releases_what_it_inherited() {
     on_a_root(2, |me| {
         let key = identity(1, "app::request");
@@ -644,7 +635,6 @@ fn returning(value: Word) -> Word {
 /// and nothing leaks. The control spawn shows that the budget holds the
 /// handle and the function's own walk, so the raise is the bindings'.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawn_whose_marking_of_the_bindings_raises_leaves_no_member() {
     on_a_root(1, |me| {
         // The control: the empty context, under the same budget.
@@ -683,7 +673,6 @@ fn a_spawn_whose_marking_of_the_bindings_raises_leaves_no_member() {
 /// would wait for a reserved one), and nothing leaks. The control spawn
 /// shows that the function's own walk fits the budget.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_spawn_whose_marking_of_the_bindings_raises_reserves_no_slot() {
     on_a_root(1, |me| {
         let group = me.conc.group().unwrap_or_else(|| {
@@ -728,7 +717,6 @@ fn a_detached_spawn_whose_marking_of_the_bindings_raises_reserves_no_slot() {
 /// I-A: a test fiber, whose start function is not a base frame, gets its
 /// spawner's bindings too, and `fiber_start` releases them when it ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_without_a_base_frame_is_released_when_it_ends() {
     on_a_root(2, |me| {
         let key = identity(1, "app::request");
@@ -794,7 +782,6 @@ fn shapes() -> Shapes {
 /// of a clash or a collision needs objects, so the allocations of those
 /// two shapes are swept by [`a_bind_refused_at_any_allocation_changes_nothing`].
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_bind_that_runs_out_of_memory_changes_nothing() {
     on_a_root(1, |me| {
         let Shapes { keys, cases } = shapes();
@@ -851,7 +838,6 @@ fn a_bind_that_runs_out_of_memory_changes_nothing() {
 /// node of `merge`'s chain and the guard around `put_owned`. Scratch is
 /// not refused (`alloc::refuse_system_allocation_after`).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_bind_refused_at_any_allocation_changes_nothing() {
     let _serial = crate::alloc::tests::serial();
     on_a_root(1, |me| {
@@ -957,7 +943,6 @@ fn derive_follows_the_seeded_streams_vector() {
 /// map and no stream; a capture holds the fiber's map, with a reference
 /// of its own, and later binds do not change it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_capture_holds_the_fibers_map() {
     on_a_root(1, |me| {
         let empty_capture = capture(me);
@@ -989,7 +974,6 @@ fn a_capture_holds_the_fibers_map() {
 /// a channel's send does, marks its map shared, and the last reference
 /// frees the map.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_shared_capture_marks_its_map_and_frees_it_last() {
     on_a_root(1, |me| {
         let key = identity(1, "app::request");
@@ -1020,7 +1004,6 @@ fn a_shared_capture_marks_its_map_and_frees_it_last() {
 /// while the stream's state stays where it was; a capture with no stream
 /// holds none and counts nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_capture_under_a_stream_takes_the_next_spawn_number() {
     on_a_root(1, |me| {
         let without = capture(me);
@@ -1047,7 +1030,6 @@ fn a_capture_under_a_stream_takes_the_next_spawn_number() {
 /// outer stream as far as it had advanced; a context captured with no
 /// stream turns the fiber's stream off inside.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn enter_and_leave_swap_the_bindings_and_the_stream() {
     on_a_root(1, |me| {
         let key = identity(1, "app::request");
@@ -1100,7 +1082,6 @@ fn enter_and_leave_swap_the_bindings_and_the_stream() {
 /// drops the frames above it. A close with no frame above does nothing to
 /// the stream.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scopes_restore_cuts_the_stream_frames_back() {
     on_a_root(1, |me| {
         push_stream(me, true, 10);
@@ -1131,7 +1112,6 @@ fn a_scopes_restore_cuts_the_stream_frames_back() {
 /// leaves the fiber on the captured context and stream; the scope's close
 /// puts the bindings and the stream of its open back.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scopes_close_after_a_panic_inside_with_puts_both_back() {
     on_a_root(2, |me| {
         let key = identity(1, "app::request");
@@ -1173,7 +1153,6 @@ fn provide_and_capture(me: &ExecCtx, key: Word) -> Word {
 /// frame that unwound out of `with` leaves set; a second call does
 /// nothing. A root that ends inside `with` is released the same way.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn release_clears_the_stream_and_its_frames() {
     on_a_root(1, |me| {
         push_stream(me, true, 1);
@@ -1251,7 +1230,6 @@ fn spawned_stream(me: &ExecCtx, scope: Word) -> Option<u64> {
 /// write stores the state and starts the count of spawns and captures
 /// again, so the next capture takes number 1 of the new state.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_draw_starts_the_spawn_count_again() {
     on_a_root(1, |me| {
         assert_eq!(stream_read(me), None);
@@ -1278,7 +1256,6 @@ fn a_draw_starts_the_spawn_count_again() {
 /// each pop makes the stream put aside current again: the outer one with
 /// its spawn count, then none.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn nested_streams_push_and_pop() {
     on_a_root(1, |me| {
         stream_push(me, 1);
@@ -1304,7 +1281,6 @@ fn nested_streams_push_and_pop() {
 /// where it was and only its count moves; the child has no spawns and no
 /// frames. A fiber spawned with no stream has none.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn spawned_fibers_start_from_the_derived_streams() {
     on_a_root(2, |me| {
         let scope = open(me);
@@ -1345,7 +1321,6 @@ fn spawned_fibers_start_from_the_derived_streams() {
 /// next spawn takes number 1. A failure inside `fiber::create` is not
 /// forced here: `inherit` runs only after it returned a fiber.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawn_that_fails_takes_no_spawn_number() {
     on_a_root(1, |me| {
         let bound = bind_marked(me);
@@ -1379,7 +1354,6 @@ fn a_spawn_that_fails_takes_no_spawn_number() {
 /// `context::with(context::empty(), …)` again; outside a case it still
 /// pushes none (D-1567), and so does a case under no stream.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn enter_of_a_streamless_context_derives_a_stream_inside_a_case() {
     use crate::property::{self, Mode};
     on_a_root(1, |me| {

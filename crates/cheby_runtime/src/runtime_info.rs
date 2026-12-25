@@ -179,7 +179,6 @@ mod tests {
     /// sets one, and then the count just set, clamped to 1 to 1024
     /// (D-298, D-657). Each runtime has its own count.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn runtime_info_thread_count_reads_and_sets_the_runtimes_target() {
         for threads in [1_i64, 2, 4] {
             let runtime = testing::runtime(usize::try_from(threads).unwrap());

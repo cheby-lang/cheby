@@ -482,15 +482,8 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 
 /// Ends the program because `operation`, a std function's path such as
 /// `channel::receive`, would start a fiber or wait in an entry that runs no
-/// scheduler (D-692, architecture §5.1). On Windows, where every entry is
-/// such an entry until M6, a note says so (D-714).
+/// scheduler (D-692, architecture §5.1).
 pub(crate) fn needs_scheduler(operation: &str) -> ! {
-    if cfg!(windows) {
-        fatal(format_args!(
-            "{operation} needs the fiber scheduler, which this entry does not run\n\
-             note: fibers on Windows arrive in M6"
-        ))
-    }
     fatal(format_args!(
         "{operation} needs the fiber scheduler, which this entry does not run"
     ))

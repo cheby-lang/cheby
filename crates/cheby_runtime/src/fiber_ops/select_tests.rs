@@ -222,7 +222,6 @@ fn wait_for_senders(me: &ExecCtx, chan: &Chan, senders: usize) -> bool {
 /// real kind-44 object, printed as `<Selector>`, and so is a selector with
 /// arms.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_selectors_print_as_a_placeholder() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -253,7 +252,6 @@ fn select_selectors_print_as_a_placeholder() {
 /// selector.md, "select takes a value from a ready arm" (D-180): a buffered
 /// value is taken in the ready scan, and the channel is empty after.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_takes_a_value_from_a_ready_arm() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -284,7 +282,6 @@ fn select_takes_a_value_from_a_ready_arm() {
 /// selector.md, "a closed channel's arm is ready with Err(Nil)" (D-180):
 /// found in the ready scan, without waiting.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_closed_channels_arm_is_ready_with_err_nil() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -305,7 +302,6 @@ fn select_closed_channels_arm_is_ready_with_err_nil() {
 /// earlier than its span, and releasing the selector releases the only
 /// `Receiver`, so a send then fails (D-205, D-670).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_timer_arm_is_ready_once_its_time_has_passed() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -340,7 +336,6 @@ fn select_timer_arm_is_ready_once_its_time_has_passed() {
 /// selector.md, "a timer of zero is ready at once" (D-652): it is found in
 /// the ready scan, and so is a negative span.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_timer_of_zero_is_ready_at_once() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -360,7 +355,6 @@ fn select_timer_of_zero_is_ready_at_once() {
 /// channel" (D-206): a sender spawned before the select hands its value to
 /// the select, which waits as a receiver; the sender's `send` is `Ok`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_waiting_selector_takes_a_handoff_on_capacity_zero() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -402,7 +396,6 @@ fn select_waiting_selector_takes_a_handoff_on_capacity_zero() {
 /// 1,000 selects of one selector each is chosen between 350 and 650 times
 /// (a binomial of p = 1/2 leaves that range with probability below 10⁻²⁰).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_chooses_among_ready_arms_without_favoring_one() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -433,7 +426,6 @@ fn select_chooses_among_ready_arms_without_favoring_one() {
 /// publishes its wait, so the cancellation walk of its scope wins it and
 /// wakes it; it unwinds and returns nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_without_arms_waits_until_it_is_cancelled() {
     cancelled_while_waiting(empty);
 }
@@ -441,7 +433,6 @@ fn select_without_arms_waits_until_it_is_cancelled() {
 /// C-1 (D-792): a select with only a long timer arm
 /// is woken by the cancellation walk, unwinds, and its timer is cancelled.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_timer_only_select_is_woken_by_the_walk() {
     cancelled_while_waiting(|me| on_after(me, empty(me), 60_000, arm(1)));
 }
@@ -501,7 +492,6 @@ fn raised() -> String {
 /// channel until the root receives it. No node of the select is left
 /// linked.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_handoff_completes_only_for_the_chosen_arm() {
     for threads in THREADS {
         for round in 0..10 {
@@ -592,7 +582,6 @@ fn select_handoff_completes_only_for_the_chosen_arm() {
 /// once and links two nodes into it; a sender's hand-off wins the shared
 /// header for one of them and skips the other, which the select unlinks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_two_arms_on_one_receiver_lock_it_once() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -637,7 +626,6 @@ fn select_two_arms_on_one_receiver_lock_it_once() {
 /// wakes the select with `Err(Nil)` for that arm; no scope on the select's
 /// chain is failing, so the chain says nothing (D-769).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_closed_arm_wakes_a_waiting_select() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -683,7 +671,6 @@ fn select_closed_arm_wakes_a_waiting_select() {
 /// `Err(Nil)`; a second select of `f`, woken by the close of the channel it
 /// waits on, reads the chain and unwinds, taking nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_closed_arm_reads_the_chain_only_after_a_wait() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -828,7 +815,6 @@ fn closed_chain_round(
 /// stress mode (D-687, what `CHEBY_RT_STRESS_MIGRATE=1` sets) at 2, 4 and
 /// 8. Prints how many selects woke for the close and read the chain.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_closed_arm_reads_the_chain() {
     let stressed = std::env::var_os("CHEBY_RT_STRESS_MIGRATE").is_some_and(|value| value == "1");
     let settings = [
@@ -875,7 +861,6 @@ fn select_closed_arm_reads_the_chain() {
 /// after the cancellation stays in the channel, and the select's node is
 /// gone from it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_cancelled_select_takes_nothing() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -921,7 +906,6 @@ fn select_cancelled_select_takes_nothing() {
 /// sender's value stays in its channel for the next receiver. The value is
 /// seen exactly once either way. 30 rounds at each thread count.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_timer_arm_races_a_channel_arm() {
     for threads in THREADS {
         for round in 0..30_i64 {
@@ -987,7 +971,6 @@ fn select_timer_arm_races_a_channel_arm() {
 /// number of yields. Whichever wins the select's shared header decides:
 /// the timer's arm, or an unwinding; nothing hangs or leaks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_timer_races_the_cancellation_walk() {
     for threads in THREADS {
         for round in 0..30_i64 {
@@ -1035,7 +1018,6 @@ fn select_timer_races_the_cancellation_walk() {
 /// selects both are chosen (each misses with probability 2⁻⁶⁴); none fires
 /// before its span.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_equal_timers_choose_uniformly() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -1063,7 +1045,6 @@ fn select_equal_timers_choose_uniformly() {
 /// its timer's clock anew: none returns before its span, measured from its
 /// own start.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_a_reused_selector_starts_each_clock_anew() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -1098,7 +1079,6 @@ fn select_a_reused_selector_starts_each_clock_anew() {
 /// closes that channel too. T1ui's `receivers_are_released_before_the_mapping_function`
 /// checks the Cheby half.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_receivers_are_released_before_the_mapping_function() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1172,7 +1152,6 @@ fn select_receivers_are_released_before_the_mapping_function() {
 /// select chooses a heap value; then the fiber panics inside a scope before
 /// the arm takes it; nothing leaks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_a_raise_releases_the_chosen_value() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -1224,7 +1203,6 @@ fn text_of_failure(me: &ExecCtx) -> String {
 /// select that would wait ends the program with a fatal error naming
 /// `selector::select`. Runs itself in a child process.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_without_a_runtime_only_a_ready_select_works() {
     const CHILD: &str = "CHEBY_RT_TEST_SELECT_NO_RUNTIME";
     const NAME: &str =
@@ -1285,7 +1263,6 @@ unsafe extern "C" fn isolated_select(ctx: *mut ExecCtx) -> u64 {
 /// once and the case's clock reads the span; a ready receive arm beside a
 /// pending timer arm is taken, and nothing is left on the runtime's heap.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_in_a_case_chooses_among_equal_timer_arms_by_its_world() {
     for (world, chosen, lines) in [
         (Vec::new(), 1, ""),
@@ -1348,7 +1325,6 @@ fn select_in_a_case_chooses_among_equal_timer_arms_by_its_world() {
 /// least 50 ms of real time, with the case's clock at 50 ms; with nothing
 /// waiting on the system it would take it at once.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_a_timer_arm_in_a_case_waits_in_real_time_beside_a_wait_on_the_system() {
     const SPAN_MS: i64 = 50;
     let (stream, mut host_end) = io_pair();

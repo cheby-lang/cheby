@@ -178,7 +178,6 @@ fn child(name: &str, child: &str) -> (std::process::ExitStatus, String) {
 /// D-683: with the cap reached, later jobs queue; they all run once the
 /// running ones return.
 #[test]
-#[cfg_attr(windows, ignore = "the blocking pool on Windows is M6 (D-545, D-714)")]
 fn pool_a_lowered_cap_queues_jobs() {
     let pool = Pool::private(2, Duration::from_secs(10));
     let gate = Gate::new();
@@ -200,7 +199,6 @@ fn pool_a_lowered_cap_queues_jobs() {
 
 /// D-683: jobs run in the order they were submitted (one thread).
 #[test]
-#[cfg_attr(windows, ignore = "the blocking pool on Windows is M6 (D-545, D-714)")]
 fn pool_jobs_run_in_fifo_order() {
     let pool = Pool::private(1, Duration::from_secs(10));
     let gate = Gate::new();
@@ -223,7 +221,6 @@ fn pool_jobs_run_in_fifo_order() {
 /// D-683: a thread ends after its idle timeout with no job, never
 /// earlier, and a later job starts a thread again.
 #[test]
-#[cfg_attr(windows, ignore = "the blocking pool on Windows is M6 (D-545, D-714)")]
 fn pool_idle_threads_exit_after_the_timeout() {
     const IDLE: Duration = Duration::from_millis(20);
     let pool = Pool::private(4, IDLE);
@@ -248,7 +245,6 @@ fn pool_idle_threads_exit_after_the_timeout() {
 /// D-817: a refused thread while another pool thread
 /// runs queues the job behind it, never inline.
 #[test]
-#[cfg_attr(windows, ignore = "the blocking pool on Windows is M6 (D-545, D-714)")]
 fn pool_a_refused_thread_queues_behind_a_running_one() {
     let pool = Pool::private(4, Duration::from_secs(10));
     let gate = Gate::new();
@@ -271,7 +267,6 @@ fn pool_a_refused_thread_queues_behind_a_running_one() {
 
 /// D-683: the job runs on a pool thread, not on the fiber's worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_job_runs_on_a_pool_thread() {
     let ok = on_root(1, |me| {
         let worker = thread::current().id();
@@ -290,7 +285,6 @@ fn pool_job_runs_on_a_pool_thread() {
 /// D-683, D-786's limit lifted: at one worker, another fiber runs while a
 /// job waits, and the job waits for that fiber.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_another_fiber_runs_while_a_job_waits() {
     let ok = on_root(1, |me| {
         let (tx, rx) = mpsc::channel();
@@ -308,7 +302,6 @@ fn pool_another_fiber_runs_while_a_job_waits() {
 /// away finds it `PARKING`, turns it into `PARKING_WOKEN`, and the worker
 /// requeues it: the wake is not lost. The mark is clear at the wake.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_job_that_completes_before_the_park_is_not_lost() {
     let probe = Arc::new(Probe::default());
     probe.complete_before_park.store(true, Ordering::SeqCst);
@@ -344,7 +337,6 @@ impl Drop for Counted {
 /// waits for the job (the teardown skips the marked fiber, D-786), then
 /// the fiber gets `Err(Cancelled)` and the result is dropped.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_cancellation_during_a_job_waits_for_it_and_drops_the_result() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -407,7 +399,6 @@ fn pool_a_cancellation_during_a_job_waits_for_it_and_drops_the_result() {
 /// cancellation starts no job.
 // @decisions: D-816
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_cancellation_pending_before_submission_starts_no_job() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -453,7 +444,6 @@ fn pool_a_cancellation_pending_before_submission_starts_no_job() {
 /// none runs, the job runs inline on the fiber's worker, with D-786's
 /// mark set while it runs and cleared after.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_refused_thread_runs_the_job_inline_with_the_mark() {
     let pool = Pool::private(4, Duration::from_secs(10));
     pool.refuse_threads(true);
@@ -512,7 +502,6 @@ fn pool_without_a_runtime_the_job_runs_inline() {
 /// 200 ms) is not counted as blocked, and the teardown waits for it.
 // @decisions: D-814
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_woken_fiber_left_queued_is_not_counted_as_blocked() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -576,7 +565,6 @@ fn pool_a_woken_fiber_left_queued_is_not_counted_as_blocked() {
 /// and raises through the flag (the call site tests the flag, never the
 /// result word).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_blocking_call_raises_a_cancellation_through_the_flag() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -623,7 +611,6 @@ fn pool_a_blocking_call_raises_a_cancellation_through_the_flag() {
 
 /// An `@blocking` call returns the shim's word unchanged (D-818).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_blocking_call_returns_the_shims_word() {
     let gate = Gate::new();
     gate.open();
@@ -649,7 +636,6 @@ fn pool_a_blocking_call_returns_the_shims_word() {
 /// `pool_a_runtime_dropped_with_a_pending_job_wakes_nothing` show a stop
 /// that gives up.)
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_root_that_blocks_during_a_stop_reports() {
     let runtime = runtime(2);
     testing::hold_pool(&runtime.shared_handle());
@@ -689,7 +675,6 @@ fn pool_a_root_that_blocks_during_a_stop_reports() {
 /// workers, which waited for it, run it to its end. (The give-up is held,
 /// as above.)
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_job_pending_when_a_stop_begins_wakes_its_root() {
     let runtime = runtime(2);
     let shared = runtime.shared_handle();
@@ -737,7 +722,6 @@ fn pool_a_job_pending_when_a_stop_begins_wakes_its_root() {
 /// and report, at 1 to 4 workers: no completion's wake is lost to a worker
 /// that ended (the give-up is held, as above).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_roots_blocking_in_a_loop_all_report_after_a_stop() {
     const ROOTS: usize = 8;
     const CALLS: u64 = 1000;
@@ -786,7 +770,6 @@ fn pool_roots_blocking_in_a_loop_all_report_after_a_stop() {
 /// when the job completes; the process exits promptly.
 // @decisions: D-815
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_halt_with_a_pending_job_wakes_nothing() {
     const CHILD: &str = "CHEBY_RT_TEST_POOL_HALT";
     const NAME: &str = "pool::tests::pool_a_halt_with_a_pending_job_wakes_nothing";
@@ -813,7 +796,6 @@ fn pool_a_halt_with_a_pending_job_wakes_nothing() {
 /// pending job wakes nothing when the job completes, and nothing touches
 /// the freed runtime's code; the process exits promptly.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_a_runtime_dropped_with_a_pending_job_wakes_nothing() {
     const CHILD: &str = "CHEBY_RT_TEST_POOL_DROP";
     const NAME: &str = "pool::tests::pool_a_runtime_dropped_with_a_pending_job_wakes_nothing";
@@ -866,7 +848,6 @@ fn pending_job() -> (crate::sched::Runtime, Arc<Gate>, Arc<Probe>) {
 /// runtime's code tokens, but the job holds clones, so the code's owner is
 /// dropped only after the job ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_job_keeps_code_alive() {
     const CHILD: &str = "CHEBY_RT_TEST_POOL_CODE";
     const NAME: &str = "pool::tests::pool_job_keeps_code_alive";

@@ -181,20 +181,12 @@ fn model(variant: Variant) {
 /// The runtime's protocol: no deadlock, each drop function once, no
 /// nested free.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 fn ffi_models_drop_functions_queue_and_never_free_under_a_stream_lock() {
     model(Variant::Runtime);
 }
 
 /// The twin whose `cheby_ffi_drop` frees at once: a free nests.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "a free started inside another free")]
 fn ffi_models_freeing_at_once_nests_a_free() {
     model(Variant::FreeNested);
@@ -203,10 +195,6 @@ fn ffi_models_freeing_at_once_nests_a_free() {
 /// The twin that frees under the stream lock: the two threads deadlock on
 /// the two streams, which loom reports.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "deadlock")]
 fn ffi_models_freeing_under_a_stream_lock_deadlocks() {
     model(Variant::FreeUnderLock);
@@ -423,10 +411,6 @@ fn pool_model(variant: PoolVariant) {
 /// D-950: the runtime's protocol: no call touches a freed domain, none
 /// enters after the mark, and an abandoned job's domain is kept.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_model_the_lock_the_mark_and_teardown() {
     pool_model(PoolVariant::Runtime);
 }
@@ -434,10 +418,6 @@ fn ffi_pool_model_the_lock_the_mark_and_teardown() {
 /// The twin whose teardown frees an abandoned job's domain: a call that
 /// entered before the mark touches it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "a call touched a freed domain")]
 fn ffi_pool_model_freeing_an_abandoned_domain_fails() {
     pool_model(PoolVariant::FreeAbandoned);
@@ -445,10 +425,6 @@ fn ffi_pool_model_freeing_an_abandoned_domain_fails() {
 
 /// The twin whose calls never test the mark: a call enters after it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "a call entered after the mark")]
 fn ffi_pool_model_an_unchecked_entry_fails() {
     pool_model(PoolVariant::UncheckedEntry);
@@ -458,10 +434,6 @@ fn ffi_pool_model_an_unchecked_entry_fails() {
 /// when it sees no call in flight: a call between its test of the mark and
 /// its count touches the freed domain.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "a call touched a freed domain")]
 fn ffi_pool_model_an_unlocked_mark_fails() {
     pool_model(PoolVariant::UnlockedFreeIdle);
@@ -653,10 +625,6 @@ fn defer_model(variant: DeferVariant) {
 /// woken, and none runs for an abandoned job.
 // @decisions: D-1307
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_model_deferred_drops_run_on_the_owner() {
     defer_model(DeferVariant::Runtime);
 }
@@ -664,10 +632,6 @@ fn ffi_pool_model_deferred_drops_run_on_the_owner() {
 /// The twin that runs the drop function where the release happens: on the
 /// pool thread, against D-171.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "a drop function ran on the pool thread")]
 fn ffi_pool_model_a_drop_on_the_pool_thread_fails() {
     defer_model(DeferVariant::DropWhereReleased);
@@ -856,10 +820,6 @@ fn inline_model(variant: InlineVariant) {
 /// a marked job on a pool thread stays in it.
 // @decisions: D-1308
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_model_an_inline_job_after_a_racing_give_up_is_released() {
     inline_model(InlineVariant::Runtime);
 }
@@ -867,10 +827,6 @@ fn ffi_pool_model_an_inline_job_after_a_racing_give_up_is_released() {
 /// The twin that releases before it unregisters: a give-up that still
 /// finds the job registered pushes it after the release, and it stays.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom switches stacks; Windows support is M6 (D-545)"
-)]
 #[should_panic(expected = "an inline job stayed in the abandoned list")]
 fn ffi_pool_model_a_release_before_unregistering_fails() {
     inline_model(InlineVariant::ReleaseBeforeUnregister);

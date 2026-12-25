@@ -398,28 +398,16 @@ fn detector_never_confirms_a_timed_sleep(early: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn sleep_model_cancel_and_timer_have_one_winner() {
     cancel_and_timer_race();
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn sleep_model_a_timed_sleep_is_never_a_deadlock() {
     detector_never_confirms_a_timed_sleep(false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "confirmed as a deadlock")]
 fn sleep_model_a_count_that_falls_before_the_wake_is_confirmed() {
     detector_never_confirms_a_timed_sleep(true);

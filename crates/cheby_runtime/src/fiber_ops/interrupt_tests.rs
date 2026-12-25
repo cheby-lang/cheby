@@ -413,7 +413,6 @@ fn until_interrupted_no_signal_reaches_a_scope_without_a_runtime() {
 /// must unwind, every scope passes the cancellation through, and the host
 /// gets `Deadlocked` with the report.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn end_test_root_fails_the_calling_test_once() {
     for threads in THREADS {
         let runtime = testing::runtime(threads);

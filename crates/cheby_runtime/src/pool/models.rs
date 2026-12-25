@@ -237,39 +237,23 @@ fn hand_off(variant: Variant, stopping: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_the_completion_wakes_once_after_clearing_the_mark() {
     hand_off(Variant::Runtime, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_a_completion_after_the_stop_wakes_nothing() {
     hand_off(Variant::Runtime, true);
 }
 
 #[test]
 #[should_panic(expected = "a lost or double wake")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_twin_parking_after_the_submit_loses_the_wake() {
     hand_off(Variant::ParkAfterSubmit, false);
 }
 
 #[test]
 #[should_panic(expected = "still marked as blocked")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_twin_clearing_the_mark_after_the_wake_is_caught() {
     hand_off(Variant::ClearAfterWake, false);
 }
@@ -334,30 +318,18 @@ fn stop_exit(variant: StopVariant) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_a_stop_runs_the_fiber_its_completion_queues() {
     stop_exit(StopVariant::Runtime);
 }
 
 #[test]
 #[should_panic(expected = "was stranded")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_twin_lowering_the_count_first_strands_the_fiber() {
     stop_exit(StopVariant::CountFirst);
 }
 
 #[test]
 #[should_panic(expected = "was stranded")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn pool_model_twin_ending_without_a_second_look_strands_the_fiber() {
     stop_exit(StopVariant::NoSecondLook);
 }

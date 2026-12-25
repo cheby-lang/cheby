@@ -584,49 +584,29 @@ fn cancel_against_completion(completion: Completion, walk_kind: Walk, lose_parki
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn blocking_model_1_cancel_and_completion_wake_once_and_count_once() {
     cancel_against_completion(Completion::Claims, Walk::ClearsMark, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the detached wait broke a rule")]
 fn blocking_model_1_twin_a_completion_that_does_not_claim_breaks_a_rule() {
     cancel_against_completion(Completion::NoClaim, Walk::ClearsMark, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the runtime's pool count fell below 0")]
 fn blocking_model_1_twin_a_losing_completion_that_leaves_lowers_the_count_twice() {
     cancel_against_completion(Completion::LoserLeaves, Walk::ClearsMark, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a woken fiber still carried the blocking mark")]
 fn blocking_model_1_twin_a_walk_that_keeps_the_mark_wakes_a_marked_fiber() {
     cancel_against_completion(Completion::Claims, Walk::KeepsMark, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a wake was lost, and the fiber parked for good")]
 fn blocking_model_1_twin_a_wake_that_ignores_a_parking_fiber_is_lost() {
     cancel_against_completion(Completion::Claims, Walk::ClearsMark, true);
@@ -672,19 +652,11 @@ fn completion_after_the_fiber_has_gone(completion: Completion) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn blocking_model_2_a_completion_after_the_fiber_has_gone_wakes_nothing() {
     completion_after_the_fiber_has_gone(Completion::Claims);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a wake found the fiber neither parked nor parking")]
 fn blocking_model_2_twin_a_completion_that_does_not_claim_wakes_a_fiber_that_has_gone() {
     completion_after_the_fiber_has_gone(Completion::NoClaim);
@@ -839,19 +811,11 @@ fn refill_against_cancel(refill: Refill) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn blocking_model_3_a_cancelled_refill_leaves_its_line_for_the_next_read() {
     refill_against_cancel(Refill::ClaimsFirst);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a line was lost")]
 fn blocking_model_3_twin_a_refill_that_takes_before_it_claims_loses_the_line() {
     refill_against_cancel(Refill::TakesFirst);
@@ -985,19 +949,11 @@ fn refused_against_cancel(kind: Refused) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn blocking_model_4_after_a_refused_thread_the_fiber_waits_for_the_walks_wake() {
     refused_against_cancel(Refused::WaitsForTheWalk);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a wake found the fiber neither parked nor parking")]
 fn blocking_model_4_twin_a_fiber_that_goes_on_takes_a_late_wake() {
     refused_against_cancel(Refused::GoesOn);
@@ -1141,19 +1097,11 @@ fn file_refill_against_the_next_read(next_read: NextRead) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn blocking_model_5_a_files_next_read_waits_for_the_refill_and_keeps_the_order() {
     file_refill_against_the_next_read(NextRead::WaitsForTheLock);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a line was read out of order")]
 fn blocking_model_5_twin_a_read_that_skips_the_refill_reads_past_it() {
     file_refill_against_the_next_read(NextRead::SkipsTheLock);

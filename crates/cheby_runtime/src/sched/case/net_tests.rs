@@ -499,7 +499,6 @@ fn case_net_pure_the_backlog_holds_128_and_a_close_resets_it() {
 /// or to a wildcard; with no listener it is refused. The accept then gives
 /// the other end of that connection.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_listens_and_connects_in_a_case() {
     on_a_root(1, |me| {
         let case = case_of(me);
@@ -540,7 +539,6 @@ fn case_net_listens_and_connects_in_a_case() {
 
 /// D-2225: an accept takes the backlog in FIFO order.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_accepts_take_the_backlog_in_order() {
     on_a_root(1, |me| {
         let case = case_of(me);
@@ -561,7 +559,6 @@ fn case_net_accepts_take_the_backlog_in_order() {
 /// order they began to wait, each connect handing its connection to the
 /// first of them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_waiting_accepts_are_served_in_order() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -597,7 +594,6 @@ fn case_net_waiting_accepts_are_served_in_order() {
 /// listener's FIFO, and the next accept completes it into the backlog, so
 /// that its connection is accepted after the 128 before it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_the_129th_connect_waits_for_an_accept() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -642,7 +638,6 @@ fn case_net_the_129th_connect_waits_for_an_accept() {
 /// `net::connect` and that nothing in the case can wake has its line in
 /// the report of the deadlocked case.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_wait_that_nothing_ends_is_a_deadlock() {
     for threads in THREADS {
         let runtime = testing::tuned(threads, false, true);
@@ -699,7 +694,6 @@ fn case_net_a_wait_that_nothing_ends_is_a_deadlock() {
 /// answers its port; a second close and an accept are kind 12, and an
 /// explicit listen takes its port again.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_closed_listener_wakes_refuses_and_resets() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -769,7 +763,6 @@ fn case_net_a_closed_listener_wakes_refuses_and_resets() {
 /// backlog, unchanged by it.
 // @decisions: D-1000
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_cancelled_accept_leaves_the_backlog_unchanged() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -810,7 +803,6 @@ fn case_net_a_cancelled_accept_leaves_the_backlog_unchanged() {
 /// FIFO: the connection goes into the backlog, the waiter leaves the FIFO,
 /// and the accept gives back `Cancelled` with nothing taken.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_connect_skips_an_accept_that_a_cancellation_won() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -841,7 +833,6 @@ fn case_net_a_connect_skips_an_accept_that_a_cancellation_won() {
 /// completes no connect into the backlog: the backlog keeps 127, no
 /// connection is made for the cancelled connect, and it leaves the FIFO.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_an_accept_skips_a_connect_that_a_cancellation_won() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -875,7 +866,6 @@ fn case_net_an_accept_skips_a_connect_that_a_cancellation_won() {
 /// cancellation won its waiting accept and its waiting connect, but before
 /// they run again, settles and wakes neither: both give back `Cancelled`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_close_wakes_no_waiter_that_a_cancellation_won() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -920,7 +910,6 @@ fn case_net_a_close_wakes_no_waiter_that_a_cancellation_won() {
 /// waits gives back `Cancelled` and leaves no waiter in the FIFO, so the
 /// next connect goes into the backlog.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_an_accept_cancelled_before_it_waits_leaves_no_waiter() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -958,7 +947,6 @@ fn case_net_an_accept_cancelled_before_it_waits_leaves_no_waiter() {
 /// when a cancellation reaches it before it runs again: the connect won its
 /// waiter first, so the accept returns the server end.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_served_accept_keeps_its_connection_when_cancelled() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -995,7 +983,6 @@ fn case_net_a_served_accept_keeps_its_connection_when_cancelled() {
 /// stream and is reset when it writes. A shut end gives the peer the end of
 /// the stream too. The entries go with their last ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_dropped_handle_closes() {
     on_a_root(1, |me| {
         let case = case_of(me);
@@ -1050,7 +1037,6 @@ fn case_net_a_dropped_handle_closes() {
 /// refused, and no connection or listener entry is left once the clients
 /// go.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_dropped_listener_refuses_a_waiting_connect() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -1085,7 +1071,6 @@ fn case_net_a_dropped_listener_refuses_a_waiting_connect() {
 /// answers its port, accepts the connection made before the finish, and
 /// closes.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_the_finish_takes_the_names_out() {
     let runtime = testing::tuned(1, false, true);
     let domain = Domain::new();
@@ -1226,7 +1211,6 @@ fn read_of(me: &ExecCtx, end: &dyn CaseConnection, limit: i64) -> Read {
 /// on a closed end, as on the operating system's path, which makes no
 /// system call for it; the entry goes with the last end.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_round_trip_carries_bytes_both_ways() {
     on_a_root(1, |me| {
         let case = case_of(me);
@@ -1280,7 +1264,6 @@ fn case_net_a_round_trip_carries_bytes_both_ways() {
 /// with the wait site `net::write_bytes`, until the peer reads; then it
 /// puts in the rest and returns, and the peer reads every byte in order.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_write_waits_at_64_kib_until_the_peer_reads() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -1315,7 +1298,6 @@ fn case_net_a_write_waits_at_64_kib_until_the_peer_reads() {
 /// other, in the order they came: the second waits behind the first, with
 /// the wait site `net::write_bytes`, and the peer reads each whole.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_two_writers_stay_whole_in_fifo_order() {
     const EACH: usize = 100_000;
     for threads in THREADS {
@@ -1357,7 +1339,6 @@ fn case_net_two_writers_stay_whole_in_fifo_order() {
 /// with the wait site `net::shutdown_write`, and the peer reads the end
 /// after every byte of that write.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_shutdown_write_waits_behind_a_blocked_write() {
     const SENT: usize = 100_000;
     for threads in THREADS {
@@ -1394,7 +1375,6 @@ fn case_net_shutdown_write_waits_behind_a_blocked_write() {
 /// data that had arrived for it, then fails with the reset in every read,
 /// write and `shutdown_write`; its close still succeeds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_close_with_unread_data_resets_the_peer_after_its_data() {
     on_a_root(1, |me| {
         let case = case_of(me);
@@ -1424,7 +1404,6 @@ fn case_net_a_close_with_unread_data_resets_the_peer_after_its_data() {
 /// waits for room leaves the prefix it put in, and gives up the turn, so
 /// the next write goes on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_cancelled_reads_take_nothing_and_writes_leave_a_prefix() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -1476,7 +1455,6 @@ fn case_net_cancelled_reads_take_nothing_and_writes_leave_a_prefix() {
 /// blocked write keeps the turn and finishes, and the peer reads its bytes,
 /// no other byte and no end.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_writes_cancelled_while_waiting_for_the_turn_change_nothing() {
     const SENT: usize = 100_000;
     for threads in THREADS {
@@ -1538,7 +1516,6 @@ fn case_net_writes_cancelled_while_waiting_for_the_turn_change_nothing() {
 /// order, also when the case has dissolved and its fibers run in parallel,
 /// as the operating system's path serves them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_reads_of_one_direction_are_served_in_the_order_they_came() {
     for threads in THREADS {
         for dissolved in [false, true] {
@@ -1586,7 +1563,6 @@ fn case_net_reads_of_one_direction_are_served_in_the_order_they_came() {
 /// read turn and waits for data, and the read queued behind it; no turn
 /// stays held.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_close_wakes_the_waiters_of_its_own_end_as_closed() {
     const SENT: usize = 100_000;
     for threads in THREADS {
@@ -1642,7 +1618,6 @@ fn case_net_a_close_wakes_the_waiters_of_its_own_end_as_closed() {
 /// goes, the finalizer's close resets the peer and wakes its waiting
 /// reader with the reset; the entry stays while the peer's end is held.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_dropped_end_with_unread_data_resets_the_peer_and_wakes_its_reader() {
     for threads in THREADS {
         on_a_root(threads, |me| {
@@ -1676,7 +1651,6 @@ fn case_net_a_dropped_end_with_unread_data_resets_the_peer_and_wakes_its_reader(
 /// network's lock alone serializes them, and each reader gets every byte in
 /// order, then the end.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_dissolved_case_s_ends_are_pipes_for_fibers_in_parallel() {
     const TOTAL: usize = 300_000;
     const CHUNK: usize = 7_000;
@@ -1764,7 +1738,6 @@ const UNKNOWN: &str = "<unknown location>";
 /// choice of 0 writes no line, and a case that does not render writes
 /// none.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_replay_gives_the_exact_byte_splits() {
     for (mode, render) in [
         (Mode::Strict, true),
@@ -1817,7 +1790,6 @@ fn case_net_a_replay_gives_the_exact_byte_splits() {
 /// as an overrun and a lenient one does not. A strict replay that leaves a
 /// choice that is not 0 unread is marked so, and a lenient one is not.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_choices_above_their_bounds_and_left_unread_are_marked() {
     for (mode, world, status) in [
         (Mode::Lenient, vec![99, 99], 0),
@@ -1857,7 +1829,6 @@ fn case_net_choices_above_their_bounds_and_left_unread_are_marked() {
 /// that may take one: each has one candidate. So a strict replay of one
 /// choice leaves it unread, and a lenient one drops it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_an_empty_write_and_single_bytes_draw_nothing() {
     for (mode, status) in [(Mode::Strict, property::status::UNREAD), (Mode::Lenient, 0)] {
         let walked = on_a_root_in(1, mode, vec![5], true, move |me| {
@@ -1890,7 +1861,6 @@ fn case_net_an_empty_write_and_single_bytes_draw_nothing() {
 /// second decision keeping the writer, before the reader takes the six
 /// bytes left. The report shows the pieces and the switch at the write.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_the_pieces_of_a_write_arrive_one_by_one() {
     for threads in THREADS {
         let reads: Arc<Mutex<Vec<Read>>> = Arc::default();
@@ -1937,7 +1907,6 @@ fn case_net_the_pieces_of_a_write_arrive_one_by_one() {
 /// D-2218, D-2224: a dissolved case draws nothing: its reads take all they
 /// may and its writes are one piece, whatever the world holds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_dissolved_case_draws_no_pieces_and_no_sizes() {
     let reads: Arc<Mutex<Vec<Read>>> = Arc::default();
     let seen = Arc::clone(&reads);
@@ -1974,7 +1943,6 @@ fn ok_of(word: Word) -> Word {
 /// the first, four for four pieces, and a read counts the one at its entry;
 /// the piece count and the read's size are recorded and count none.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_the_kernels_count_the_entry_and_each_later_piece() {
     let counts: Arc<Mutex<Vec<u64>>> = Arc::default();
     let seen = Arc::clone(&counts);
@@ -2076,7 +2044,6 @@ enum Struck {
 /// decisions counted are pinned too, the one before the second piece among
 /// them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_cancellation_between_pieces_or_in_the_fifo() {
     for threads in THREADS {
         for struck in [Struck::Writing, Struck::Queued] {
@@ -2148,7 +2115,6 @@ fn case_net_a_cancellation_between_pieces_or_in_the_fifo() {
 /// the read takes all it may. A strict replay of one choice that is not 0
 /// leaves it unread.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_draining_case_draws_no_pieces_and_no_sizes() {
     let reads: Arc<Mutex<Vec<Read>>> = Arc::default();
     let seen = Arc::clone(&reads);
@@ -2177,7 +2143,6 @@ fn case_net_a_draining_case_draws_no_pieces_and_no_sizes() {
 /// end or after its peer closed, draws no piece count. A strict replay of
 /// one choice that is not 0 leaves it unread.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_write_that_fails_at_once_draws_no_pieces() {
     let walked = on_a_root_in(1, Mode::Strict, vec![5], true, move |me| {
         let case = case_of(me);
@@ -2204,7 +2169,6 @@ fn case_net_a_write_that_fails_at_once_draws_no_pieces() {
 /// record nothing, so a strict replay of one choice that is not 0 leaves it
 /// unread.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_fiber_outside_the_case_draws_nothing() {
     for threads in THREADS {
         let runtime = testing::tuned(threads, false, true);
@@ -2265,7 +2229,6 @@ fn case_net_a_fiber_outside_the_case_draws_nothing() {
 /// its `refused` line, and of choice 0 lets the next one complete. A
 /// connect that finds no listener is refused with no choice.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_replay_a_refusal() {
     let walked = with_faults(Mode::Strict, vec![1, 0], |me| {
         let case = case_of(me);
@@ -2298,7 +2261,6 @@ fn case_net_faults_replay_a_refusal() {
 /// write on either end succeeds until that end is closed, and both closes
 /// succeed.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_reset_drawn_at_a_read_is_harsh() {
     // The connect, the write's reset, its pieces, its delay, the read's
     // reset.
@@ -2344,7 +2306,6 @@ fn case_net_faults_a_reset_drawn_at_a_read_is_harsh() {
 /// sends nothing, and the peer's read fails with it too. An empty write
 /// draws no reset.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_reset_drawn_at_a_write_sends_nothing() {
     let walked = with_faults(Mode::Strict, vec![0, 1], |me| {
         let case = case_of(me);
@@ -2371,7 +2332,6 @@ fn case_net_faults_a_reset_drawn_at_a_write_sends_nothing() {
 /// and serves the read, and the clock reads 100 ms. Nothing is left
 /// pending, and the delay counts no decision.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_delayed_piece_arrives_when_its_timer_fires() {
     // The connect, the write's reset, its pieces, the delay of 100 ms, the
     // read's reset and its size.
@@ -2407,7 +2367,6 @@ fn case_net_faults_a_delayed_piece_arrives_when_its_timer_fires() {
 /// delay waits in flight with them, and the end of the stream that a
 /// `shutdown_write` queues comes after all of it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_delays_keep_the_order_and_the_end_comes_after() {
     // The connect; the first write's reset, its two pieces and their
     // delays of 1 s and 1 ms; the second write's reset and its delay of
@@ -2445,7 +2404,6 @@ fn case_net_faults_delays_keep_the_order_and_the_end_comes_after() {
 /// cancelled: the case's clock never moves to it. A close's reset comes
 /// after the pieces in flight to the reset end, which arrive first.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_close_drops_pieces_in_flight_and_cancels_their_timers() {
     // The connect, the write's reset, its delay of 10 s.
     let walked = with_faults(Mode::Strict, vec![0, 0, 5], |me| {
@@ -2483,7 +2441,6 @@ fn case_net_faults_a_close_drops_pieces_in_flight_and_cancels_their_timers() {
 /// a world recorded without it replays unchanged: `[1, 0]` is the pieces
 /// and the read's size, and the same world with the faults is a refusal.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_are_never_drawn_without_the_setting() {
     for faults in [false, true] {
         let runtime = testing::tuned(1, false, true);
@@ -2568,7 +2525,6 @@ fn in_flight(case: &CaseRef, pair: u64, side: Side) -> usize {
 /// the delay's timer, so the case's clock stays at 0, and both ends then
 /// fail every read and write with the reset, drawing nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_reset_drops_the_pieces_in_flight_both_ways() {
     // The connect; the client's write's reset, its pieces and its delay of
     // 10 s; the server's write's reset, its pieces and its delay; the
@@ -2615,7 +2571,6 @@ fn case_net_faults_a_reset_drops_the_pieces_in_flight_both_ways() {
 /// write of the server that waits for room and a write that waits for the
 /// turn behind it. Each fails with the reset, and no turn stays held.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_reset_wakes_the_waiters_of_other_fibers() {
     const SENT: usize = 100_000;
     let ends: Ends = Arc::default();
@@ -2683,7 +2638,6 @@ fn case_net_faults_a_reset_wakes_the_waiters_of_other_fibers() {
 /// rest of the piece follows at once, with no delay of its own. Every byte
 /// arrives in order, and the case's clock reads the one delay.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_delayed_write_over_64_kib_waits_for_room() {
     const SENT: usize = 100_000;
     // The connect; the write's reset, its pieces and its delay of 100 ms;
@@ -2730,7 +2684,6 @@ fn case_net_faults_a_delayed_write_over_64_kib_waits_for_room() {
 /// takes nothing: the piece stays in flight and the read turn is free. The
 /// next read waits for the piece and gets it when the delay's timer fires.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_cancelled_read_leaves_the_piece_in_flight() {
     // The connect; the write's reset, its pieces and its delay of 10 s; the
     // cancelled read's reset; the next read's reset and its size.
@@ -2764,7 +2717,6 @@ fn case_net_faults_a_cancelled_read_leaves_the_piece_in_flight() {
 /// accepted and drops what is in flight to them, cancelling the delay's
 /// timer, so the case's clock never moves to it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_a_closed_listener_drops_the_pieces_in_flight() {
     // The connect; the write's reset, its pieces and its delay of 10 s.
     let world = vec![0, 0, 0, 5];
@@ -2789,7 +2741,6 @@ fn case_net_faults_a_closed_listener_drops_the_pieces_in_flight() {
 /// second fiber act, which closes the reading end; the write then fails
 /// with the reset, and the record holds no delay for the second piece.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_no_delay_is_drawn_for_a_piece_that_fails() {
     // The connect; the write's reset, its two pieces and the first one's
     // delay; the decision before the second piece, which lets fiber 2 act.
@@ -2826,7 +2777,6 @@ fn case_net_faults_no_delay_is_drawn_for_a_piece_that_fails() {
 /// with nothing unread; the write then fails with kind 9, and no fault is
 /// drawn, since `with_network_faults` is not in force.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_peer_that_closes_between_pieces_resets_the_write() {
     for threads in THREADS {
         let got: Arc<Mutex<Option<Read>>> = Arc::default();
@@ -2902,7 +2852,6 @@ fn case_net_pure_the_delays_and_their_spans() {
 /// finish's flush serves the read at once. A later write arrives with no
 /// delay.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_faults_the_finish_lets_the_pieces_in_flight_arrive() {
     let runtime = testing::tuned(1, false, true);
     let domain = Domain::new();
@@ -3210,7 +3159,6 @@ fn detached_member(
 /// cancelled `shutdown_write` did not shut ([`Left::drained`]). The report
 /// has a line for each of the eight waits.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_a_deadlock_drains_every_wait_of_the_network() {
     for threads in THREADS {
         let runtime = testing::tuned(threads, false, true);
@@ -3265,7 +3213,6 @@ fn case_net_a_deadlock_drains_every_wait_of_the_network() {
 /// prefix, the cancelled `shutdown_write` did not shut, and the case records
 /// no ending.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_an_outside_cancellation_drains_the_waits_of_the_network() {
     for threads in THREADS {
         let runtime = testing::tuned(threads, false, true);
@@ -3328,7 +3275,6 @@ fn case_net_an_outside_cancellation_drains_the_waits_of_the_network() {
 /// accept of the dissolved case gives back `Cancelled` without waiting,
 /// and the simulation still holds no waiter.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_net_the_fallback_leaves_no_waiter_in_the_simulation() {
     for threads in THREADS {
         let runtime = testing::tuned(threads, false, true);

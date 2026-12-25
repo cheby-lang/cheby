@@ -19,10 +19,41 @@ fn touch(address: usize) {
     unsafe { write_volatile(with_exposed_provenance_mut::<u8>(address), 1) };
 }
 
-/// Reads the byte at `address`.
+/// Reads the byte at `address`: 0 in a page that Windows has not committed,
+/// which reads as zero once a stack grows into it.
 fn peek(address: usize) -> u8 {
+    #[cfg(windows)]
+    if !accessible(address) {
+        return 0;
+    }
     // SAFETY: the tests pass addresses inside mapped regions.
     unsafe { read_volatile(with_exposed_provenance_mut::<u8>(address)) }
+}
+
+/// Whether `address` lies in a committed page that is no guard page.
+#[cfg(windows)]
+fn accessible(address: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEMORY_BASIC_INFORMATION, PAGE_READWRITE, VirtualQuery,
+    };
+    let mut info = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: `info` is valid for a write of its size.
+    let written = unsafe {
+        VirtualQuery(
+            with_exposed_provenance_mut(address),
+            &raw mut info,
+            size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
+    };
+    assert_ne!(written, 0, "{}", std::io::Error::last_os_error());
+    info.Protect == PAGE_READWRITE
+}
+
+/// Writes a byte in every page of `slot` from `low` to its top, as a fiber
+/// that goes that deep does.
+fn write_down_to(slot: &mut StackSlot, low: usize) {
+    slot.commit(low).unwrap();
+    touch_pages(low, slot.top());
 }
 
 /// Writes a byte in every page of `[low, high)`.
@@ -49,9 +80,28 @@ fn resident(low: usize, high: usize) -> Vec<bool> {
     pages.iter().map(|&flags| flags & 1 != 0).collect()
 }
 
-#[cfg(not(unix))]
-fn resident(_low: usize, _high: usize) -> Vec<bool> {
-    panic!("no regions on this platform")
+/// Whether each page of `[low, high)` is in the working set.
+#[cfg(windows)]
+fn resident(low: usize, high: usize) -> Vec<bool> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        PSAPI_WORKING_SET_EX_INFORMATION, QueryWorkingSetEx,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    let mut pages: Vec<_> = (low..high)
+        .step_by(os::page_size())
+        .map(|at| PSAPI_WORKING_SET_EX_INFORMATION {
+            VirtualAddress: with_exposed_provenance_mut(at),
+            ..Default::default()
+        })
+        .collect();
+    let bytes = u32::try_from(size_of_val(pages.as_slice())).unwrap();
+    // SAFETY: `pages` is valid for `bytes` bytes.
+    let done = unsafe { QueryWorkingSetEx(GetCurrentProcess(), pages.as_mut_ptr().cast(), bytes) };
+    assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: the call wrote the flags of every page; bit 0 is `Valid`.
+    let valid =
+        |page: &PSAPI_WORKING_SET_EX_INFORMATION| unsafe { page.VirtualAttributes.Flags & 1 != 0 };
+    pages.iter().map(valid).collect()
 }
 
 #[test]
@@ -81,7 +131,6 @@ fn user_sizes_are_clamped() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn take_rounds_up_and_reuses_lifo() {
     let pool = StackPool::new(false);
     let a = pool.take(3 << 20).unwrap();
@@ -105,7 +154,6 @@ fn take_rounds_up_and_reuses_lifo() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn regions_hold_at_least_a_gibibyte_and_eight_slots() {
     let pool = StackPool::new(false);
     // 256 MiB slots: 8 to a region of 2 GiB, so the ninth maps a second.
@@ -123,14 +171,16 @@ fn regions_hold_at_least_a_gibibyte_and_eight_slots() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_largest_class_maps_and_larger_fails() {
     let pool = StackPool::new(false);
     let slot = pool.take(MAX_STACK).unwrap();
     assert_eq!(slot.size(), 16 << 30);
-    // Only touched pages cost memory.
+    // Only touched pages cost memory. Windows would charge for all of them,
+    // so nothing is committed below the top there.
     touch(slot.top() - 1);
-    touch(slot.usable_bottom());
+    if !cfg!(windows) {
+        touch(slot.usable_bottom());
+    }
     assert_eq!(
         pool.take(MAX_STACK + 1).unwrap_err(),
         StackError::TooLarge {
@@ -141,12 +191,11 @@ fn the_largest_class_maps_and_larger_fails() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_deep_watermark_releases_the_pages_below_the_warm_top() {
     let pool = StackPool::new(false);
-    let slot = pool.take(8 << 20).unwrap();
+    let mut slot = pool.take(8 << 20).unwrap();
     let (bottom, low, top) = (slot.bottom(), slot.usable_bottom(), slot.top());
-    touch_pages(low, top);
+    write_down_to(&mut slot, low);
     assert!(resident(low, top).iter().all(|&page| page));
     let warm = slot.warm_top(os::page_size());
     pool.give_back(slot, low);
@@ -161,20 +210,18 @@ fn a_deep_watermark_releases_the_pages_below_the_warm_top() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_shallow_watermark_keeps_the_pages() {
     let pool = StackPool::new(false);
-    let slot = pool.take(8 << 20).unwrap();
+    let mut slot = pool.take(8 << 20).unwrap();
     let top = slot.top();
     let used = top - (64 << 10);
-    touch_pages(used, top);
+    write_down_to(&mut slot, used);
     pool.give_back(slot, used);
     assert!(resident(used, top).iter().all(|&page| page));
     assert_eq!(peek(used), 1);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_crowded_class_releases_whole_slots() {
     let pool = StackPool::new(false);
     let slots: Vec<_> = (0..FREE_KEEP + 2).map(|_| pool.take(1).unwrap()).collect();
@@ -206,19 +253,18 @@ fn a_crowded_class_releases_whole_slots() {
 /// written bytes in its free slots, D-761's 24 MiB; the rest are released
 /// whole.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_burst_keeps_at_most_the_warm_budget_resident() {
     const BUDGET: usize = 24 << 20;
     const { assert!(FREE_KEEP * WARM_KEEP <= BUDGET) };
     let pool = StackPool::new(false);
     let page = os::page_size();
-    let slots: Vec<_> = (0..FREE_KEEP + 16).map(|_| pool.take(1).unwrap()).collect();
+    let mut slots: Vec<_> = (0..FREE_KEEP + 16).map(|_| pool.take(1).unwrap()).collect();
     let warm: Vec<(usize, usize)> = slots
         .iter()
         .map(|slot| (slot.warm_top(page), slot.top()))
         .collect();
-    for &(low, high) in &warm {
-        touch_pages(low, high);
+    for (slot, &(low, _)) in slots.iter_mut().zip(&warm) {
+        write_down_to(slot, low);
     }
     // Given back as fibers that never lowered their first soft limit:
     // nothing below the warm top to release, the warm part kept.
@@ -253,16 +299,15 @@ fn written_offsets(low: usize, high: usize) -> Vec<usize> {
 /// page below its warm top, and one whose fiber never lowered its first
 /// soft limit keeps all its pages.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pages_written_below_the_soft_limit_never_stay_below_the_warm_top() {
     let pool = StackPool::new(false);
     let page = os::page_size();
     for lowered in [0, page, 1 << 20] {
-        let slot = pool.take(8 << 20).unwrap();
+        let mut slot = pool.take(8 << 20).unwrap();
         let (bottom, low, top) = (slot.bottom(), slot.usable_bottom(), slot.top());
         let watermark = top - WARM_BYTES - lowered;
         let written = page_floor(watermark - STACK_HEADROOM, page).max(low);
-        touch_pages(written, top);
+        write_down_to(&mut slot, written);
         let warm = slot.warm_top(page);
         assert_eq!(warm, top - WARM_KEEP);
         pool.give_back(slot, watermark);
@@ -288,7 +333,6 @@ fn pages_written_below_the_soft_limit_never_stay_below_the_warm_top() {
 /// still hands out warm slots: the slots released whole do not shadow the
 /// warm ones.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_burst_does_not_make_reuse_cold() {
     let pool = StackPool::new(false);
     let page = os::page_size();
@@ -317,7 +361,6 @@ fn a_burst_does_not_make_reuse_cold() {
 /// Slots given back from many threads at once keep at most [`FREE_KEEP`]
 /// of them warm.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn concurrent_give_backs_keep_at_most_free_keep_warm() {
     const THREADS: usize = 8;
     let pool = StackPool::new(false);
@@ -356,7 +399,6 @@ fn concurrent_give_backs_keep_at_most_free_keep_warm() {
 /// A deep slot given back while the class has room keeps its top pages
 /// and counts as warm, also while its deep pages are being released.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deep_slots_given_back_from_many_threads_stay_within_the_bound() {
     const THREADS: usize = 8;
     let pool = StackPool::new(false);
@@ -364,8 +406,10 @@ fn deep_slots_given_back_from_many_threads_stay_within_the_bound() {
     // The lowest and the highest page of each: the watermark below makes
     // every slot deep, and writing every page would make every slot
     // resident for nothing.
-    for slot in &slots {
-        touch(slot.usable_bottom());
+    for slot in &mut slots {
+        let low = slot.usable_bottom();
+        slot.commit(low).unwrap();
+        touch(low);
         touch(slot.top() - 1);
     }
     let start = std::sync::Barrier::new(THREADS);
@@ -390,14 +434,13 @@ fn deep_slots_given_back_from_many_threads_stay_within_the_bound() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn quarantined_slots_are_never_reused() {
     let pool = StackPool::new(false);
-    let slot = pool.take(1 << 20).unwrap();
+    let mut slot = pool.take(1 << 20).unwrap();
     let bottom = slot.bottom();
     let top = slot.top();
     let last_page = top - os::page_size();
-    touch_pages(top - (64 << 10), top);
+    write_down_to(&mut slot, top - (64 << 10));
     // SAFETY: nothing lives in the slot.
     unsafe { slot.release(top - (64 << 10), top - (32 << 10)) };
     assert_eq!(peek(top - (64 << 10)), 0);
@@ -412,7 +455,6 @@ fn quarantined_slots_are_never_reused() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_control_block_is_reserved_at_the_top() {
     let pool = StackPool::new(false);
     let mut slot = pool.take(8 << 20).unwrap();
@@ -441,7 +483,6 @@ fn the_control_block_is_reserved_at_the_top() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_global_pool_follows_the_build() {
     let pool = StackPool::global();
     let slot = pool.take(8 << 20).unwrap();
@@ -452,10 +493,59 @@ fn the_global_pool_follows_the_build() {
     pool.give_back(slot, 0);
 }
 
+/// D-3146: a fresh slot on Windows charges only its top pages, a reused one
+/// knows how low it is committed, and a slot released whole goes back to
+/// what a fresh one has.
+// @decisions: D-3146
+#[test]
+#[cfg(windows)]
+fn windows_commits_only_what_a_fiber_used() {
+    let pool = StackPool::new(false);
+    let mut slot = pool.take(8 << 20).unwrap();
+    let (top, page) = (slot.top(), os::page_size());
+    assert_eq!(slot.committed_bottom(), top - INITIAL_COMMIT);
+    assert!(accessible(slot.committed_bottom()));
+    assert!(!accessible(slot.committed_bottom() - page));
+    let used = top - (64 << 10);
+    write_down_to(&mut slot, used);
+    pool.give_back(slot, usize::MAX);
+    let mut slot = pool.take(8 << 20).unwrap();
+    assert_eq!((slot.top(), slot.committed_bottom()), (top, used));
+    // Deeper than its soft limit says, as foreign code may go.
+    let low = slot.usable_bottom();
+    write_down_to(&mut slot, low);
+    let warm = slot.warm_top(page);
+    pool.give_back(slot, usize::MAX);
+    let slot = pool.take(8 << 20).unwrap();
+    assert_eq!((slot.top(), slot.committed_bottom()), (top, warm));
+    assert!(!accessible(warm - page) && !accessible(low));
+    drop(slot);
+    // Released whole: the control block's page stays readable, and the slot
+    // is as a fresh one when it is handed out again.
+    let slots: Vec<_> = (0..=FREE_KEEP)
+        .map(|_| {
+            let mut slot = pool.take(1).unwrap();
+            slot.reserve_top(200, 64).unwrap();
+            slot
+        })
+        .collect();
+    let top = slots.last().unwrap().top();
+    for slot in slots {
+        pool.give_back(slot, usize::MAX);
+    }
+    assert!(accessible(top - page) && !accessible(top - 2 * page));
+    let again: Vec<_> = (0..=FREE_KEEP).map(|_| pool.take(1).unwrap()).collect();
+    let slot = again.last().unwrap();
+    assert_eq!(
+        (slot.top(), slot.committed_bottom()),
+        (top, top - INITIAL_COMMIT)
+    );
+    assert!(accessible(top - INITIAL_COMMIT) && !accessible(top - INITIAL_COMMIT - page));
+}
+
 /// D-824: each way a slot is handed out or given back
 /// is counted once, when the runtime counts (D-768).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_slot_counters_count_each_path() {
     crate::stats::count_events();
     let pool = StackPool::new(false);
@@ -490,7 +580,6 @@ fn the_slot_counters_count_each_path() {
 /// recently cached slot first, with its reservations ended; another class
 /// comes from the pool.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_serves_its_class_most_recent_first() {
     let pool = StackPool::new(false);
     let mut cache = SlotCache::new();
@@ -535,7 +624,6 @@ fn slot_cache_serves_its_class_most_recent_first() {
 /// pages below the warm top released first; a full cache gives the slot to
 /// the pool as `give_back` does, deep release included.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_releases_deep_pages_and_overflows_to_the_pool() {
     let pool = StackPool::new(false);
     let page = os::page_size();
@@ -547,9 +635,9 @@ fn slot_cache_releases_deep_pages_and_overflows_to_the_pool() {
         .iter()
         .map(|slot| (slot.usable_bottom(), slot.warm_top(page), slot.top()))
         .collect();
-    for slot in slots {
-        touch_pages(slot.usable_bottom(), slot.top());
+    for mut slot in slots {
         let low = slot.usable_bottom();
+        write_down_to(&mut slot, low);
         pool.give_back_cached(&mut cache, slot, low);
     }
     assert_eq!(cache.len(), CACHE_SLOTS);
@@ -565,10 +653,10 @@ fn slot_cache_releases_deep_pages_and_overflows_to_the_pool() {
     }
     // A shallow slot keeps its pages: no system call.
     let mut cache = SlotCache::new();
-    let slot = pool.take(8 << 20).unwrap();
+    let mut slot = pool.take(8 << 20).unwrap();
     let top = slot.top();
     let used = top - (64 << 10);
-    touch_pages(used, top);
+    write_down_to(&mut slot, used);
     pool.give_back_cached(&mut cache, slot, used);
     assert_eq!(peek(used), 1);
 }
@@ -576,7 +664,6 @@ fn slot_cache_releases_deep_pages_and_overflows_to_the_pool() {
 /// D-825: draining gives every cached slot back to the
 /// pool's warm list, where `take` finds it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_drain_gives_every_slot_back() {
     let pool = StackPool::new(false);
     let mut cache = SlotCache::new();
@@ -604,7 +691,6 @@ fn slot_cache_drain_gives_every_slot_back() {
 /// D-825, D-824: a slot served by a
 /// cache counts as taken warm, and a deep one entering it as deep-released.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_counts_as_warm() {
     crate::stats::count_events();
     let pool = StackPool::new(false);
@@ -723,7 +809,6 @@ fn stack_rss_of_64_warm_slots() {
 
 /// Runs this binary's `stack_child` test in a child process with the
 /// given operation and environment.
-#[cfg(unix)]
 fn run_child(operation: &str, guard: Option<&str>) -> std::process::Output {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
@@ -771,33 +856,38 @@ fn stack_child() {
         _ => panic!("unknown operation {operation}"),
     };
     println!("guard pages: {}", pool.guard_pages());
-    let slot = pool.take(1 << 20).unwrap();
+    let mut slot = pool.take(1 << 20).unwrap();
     // Above the guard page: always fine.
-    touch(slot.usable_bottom());
+    let low = slot.usable_bottom();
+    slot.commit(low).unwrap();
+    touch(low);
     println!("touching the lowest page");
     touch(slot.bottom());
     println!("survived");
 }
 
 #[test]
-#[cfg(unix)]
 fn touching_a_guard_page_kills_the_child() {
-    use std::os::unix::process::ExitStatusExt;
     let output = run_child("guarded", None);
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("touching the lowest page"), "{stdout}");
     assert!(!stdout.contains("survived"), "{stdout}");
-    let signal = output.status.signal();
-    assert!(
-        signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS),
-        "{:?}",
-        output.status
-    );
+    #[cfg(unix)]
+    let faulted = {
+        use std::os::unix::process::ExitStatusExt;
+        let signal = output.status.signal();
+        signal == Some(libc::SIGSEGV) || signal == Some(libc::SIGBUS)
+    };
+    #[cfg(windows)]
+    let faulted = output
+        .status
+        .code()
+        .is_some_and(|code| code.cast_unsigned() == 0xC000_0005);
+    assert!(faulted, "{:?}", output.status);
 }
 
 // @decisions: D-678
 #[test]
-#[cfg(unix)]
 fn debug_builds_guard_every_slot_unless_disabled() {
     let output = run_child("env", None);
     let stdout = String::from_utf8_lossy(&output.stdout);

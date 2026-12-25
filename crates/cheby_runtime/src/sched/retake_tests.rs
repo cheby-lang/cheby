@@ -81,7 +81,6 @@ fn wake_into_runnext(me: &ExecCtx, mailbox: &Arc<Mailbox>, ran_on: &Arc<AtomicUs
 /// it waited for the blocked worker, with the other one idle, and nothing
 /// reported it (`limit-runnext` in `docs/models/scheduler`).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_in_a_blocked_workers_runnext_slot_runs_on_another_worker() {
     let runtime = tuned(2, false, true);
     let shared = Arc::clone(&runtime.shared);
@@ -114,7 +113,6 @@ fn a_fiber_in_a_blocked_workers_runnext_slot_runs_on_another_worker() {
 /// Only a lower bound of time is asserted: the fiber waits the whole
 /// block.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn without_the_move_the_fiber_waits_for_the_blocked_worker() {
     let runtime = tuned(2, false, true);
     let shared = Arc::clone(&runtime.shared);
@@ -179,7 +177,6 @@ impl Parked {
 /// worker began to block, and then blocks the worker: the fiber runs on
 /// another worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_stress_mode_moves_a_blocked_workers_targeted_fibers() {
     let runtime = tuned(2, true, true);
     let shared = Arc::clone(&runtime.shared);

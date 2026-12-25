@@ -198,7 +198,6 @@ fn spawn_pair(me: &ExecCtx, load: &Arc<Load>) {
 /// the global queue and end; no fiber is lost, and the pairs go on at one
 /// thread.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_grows_and_shrinks_under_load() {
     const PAIRS: usize = 50;
     let runtime = runtime(1);
@@ -268,7 +267,6 @@ fn thread_count_grows_and_shrinks_under_load() {
 /// callback still on its stack. In the migration stress mode, so that the
 /// fiber first reaches worker 1, the one a lower count retires.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_fiber_parked_in_a_callback_does_not_hold_its_retiring_worker() {
     let runtime = tuned(2, true, true);
     let shared = Arc::clone(&runtime.shared);
@@ -349,7 +347,6 @@ fn poll_holder(shared: &Shared) -> Option<usize> {
 /// no timer here, so only a poll holder can.
 // @decisions: D-680
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_the_poll_holder_retires_and_another_worker_polls() {
     let runtime = tuned(3, false, true);
     let shared = Arc::clone(&runtime.shared);
@@ -399,7 +396,6 @@ fn thread_count_the_poll_holder_retires_and_another_worker_polls() {
 /// runtime. A halt (D-708) joins them too, freezing the fibers that spin
 /// on the added workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_shutdown_and_halt_join_workers_added_at_run_time() {
     const SPINNERS: usize = 4;
     // Stop: up to six, down to three, then shut down at once.
@@ -473,7 +469,6 @@ fn thread_count_shutdown_and_halt_join_workers_added_at_run_time() {
 /// the count just set, clamped to 1 to 1024 (D-298, D-657), and the live
 /// workers already match it: added ones started, removed ones flagged.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_right_after_set_thread_count() {
     let runtime = runtime(2);
     let shared = Arc::clone(&runtime.shared);
@@ -512,7 +507,6 @@ fn thread_count_right_after_set_thread_count() {
 /// still retires: the retirement asks it to yield (never to freeze), and
 /// it goes on, on the other worker, at its next entry check.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_lone_spinning_fiber_gives_its_retiring_worker_back() {
     let runtime = runtime(2);
     let shared = Arc::clone(&runtime.shared);
@@ -560,7 +554,6 @@ fn thread_count_a_lone_spinning_fiber_gives_its_retiring_worker_back() {
 /// retiring, it spins alone with entry checks, which a lone fiber's monitor
 /// never interrupts (D-737): only the retirement's `YIELD` moves it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_retirement_racing_the_next_resume_is_not_lost() {
     const TRIALS: usize = 300;
     let runtime = tuned(2, false, true);
@@ -656,7 +649,6 @@ fn thread_count_a_retirement_racing_the_next_resume_is_not_lost() {
 /// (no monitor preemption, no migration stress mode); the removed worker
 /// ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_fiber_computing_in_a_callback_leaves_its_retiring_worker() {
     let runtime = tuned(2, false, true);
     let shared = Arc::clone(&runtime.shared);
@@ -713,7 +705,6 @@ fn thread_count_a_fiber_computing_in_a_callback_leaves_its_retiring_worker() {
 /// halt joins every thread too. Three roots change the count at random
 /// and yield until the runtime stops, which comes at varying moments.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_stop_while_workers_retire_ends_every_fiber() {
     const ROUNDS: usize = 200;
     for round in 0..ROUNDS {
@@ -774,7 +765,6 @@ fn thread_count_a_stop_while_workers_retire_ends_every_fiber() {
 /// roots yield until the runtime stops, which comes at varying moments;
 /// every fiber ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_stop_in_the_migration_stress_mode_strands_no_fiber() {
     const ROUNDS: usize = 400;
     for round in 0..ROUNDS {
@@ -821,7 +811,6 @@ fn thread_count_a_stop_in_the_migration_stress_mode_strands_no_fiber() {
 /// to the global queue, and worker 0 runs the fiber. The hook wakes the
 /// fiber inside that window, so no race decides this.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_fiber_queued_on_a_refused_worker_still_runs() {
     let runtime = tuned(1, true, true);
     let shared = Arc::clone(&runtime.shared);
@@ -859,7 +848,6 @@ fn thread_count_a_fiber_queued_on_a_refused_worker_still_runs() {
 /// D-795, D-1324: the same refusal with the monitor's rescue off, so that
 /// only `requeue_left`'s notify can wake worker 0 for the fiber.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_refused_worker_wakes_a_parked_worker_for_its_fiber() {
     let runtime = tuned(1, true, false);
     let shared = Arc::clone(&runtime.shared);
@@ -889,7 +877,6 @@ fn thread_count_a_refused_worker_wakes_a_parked_worker_for_its_fiber() {
 /// is live, the migration stress mode steps aside, F's yield takes the
 /// normal path to the global queue, worker 0 runs it, and no fiber is left.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn thread_count_a_yield_after_a_worker_ended_at_a_stop_runs_on_a_live_one() {
     let runtime = tuned(2, true, true);
     let shared = Arc::clone(&runtime.shared);

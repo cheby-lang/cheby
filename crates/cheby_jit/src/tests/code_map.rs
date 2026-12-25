@@ -429,7 +429,6 @@ fn deadlocking() -> (Prog, DefId) {
 /// wrapper's frame record and this JIT's code map (D-856, D-858). In test
 /// mode the deadlocked root is cancelled and unwinds (D-859).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn code_map_locates_a_blocked_receive() {
     let (p, target) = deadlocking();
     let [mut code, mut entries] = p.units();

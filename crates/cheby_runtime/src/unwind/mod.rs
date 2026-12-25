@@ -1168,6 +1168,8 @@ mod tests {
         ("fiber/switch/aarch64.rs", "fiber_entry", FIRST_FRAME),
         ("fiber/switch/x86_64_sysv.rs", "switch", SWITCH),
         ("fiber/switch/x86_64_sysv.rs", "fiber_entry", FIRST_FRAME),
+        ("fiber/switch/x86_64_win64.rs", "switch", SWITCH),
+        ("fiber/switch/x86_64_win64.rs", "fiber_entry", FIRST_FRAME),
         ("fiber/switch/unsupported.rs", "switch", NO_FIBERS),
         ("rt_main.rs", "cheby_rt_main", EXE_ENTRY),
     ];

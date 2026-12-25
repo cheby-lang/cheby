@@ -625,7 +625,6 @@ fn a_native_entry_with_a_schedule_is_followed() {
 /// a fiber, so each case records a world choice at the join, which the
 /// shrinker lowers to 0.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_failing_entry_with_a_world_gets_the_native_word() {
     let package = Package::new(FAILS_IN_A_FIBER);
     let out = package.test(&[]);
@@ -1378,7 +1377,6 @@ fn commands_of(report: &str) -> Vec<CommandLine> {
 /// as it was. Its spawns and joins are world choices, so the entry has the
 /// `native` word (D-1829, D-1973, D-1974, D-2196, D-2202).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_parallel_failure_writes_its_prefix_and_lists_and_replays() {
     let package = Package::new(PARALLEL);
     let out = package.test(&[]);

@@ -1,4 +1,4 @@
-//! No switch: Windows until M6, and every architecture without one
+//! No switch: Windows on aarch64 until W13, and every architecture without one
 //! (D-676, D-714). The runtime checks [`SUPPORTED`] and uses the thread
 //! backend instead; calling either function ends the process.
 

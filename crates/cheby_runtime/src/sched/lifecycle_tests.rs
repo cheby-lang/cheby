@@ -94,7 +94,6 @@ fn teardown_case(
 /// D-708, D-710: a teardown cancels a spinner, which only an entry check
 /// reaches.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_a_spinner() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -109,7 +108,6 @@ fn lifecycle_teardown_a_spinner() {
 
 /// A detached fiber parked in `receive`: the teardown wins its wait node.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_receive() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -129,7 +127,6 @@ fn lifecycle_teardown_receive() {
 
 /// A detached fiber parked in a `send` to a full channel.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_send() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -153,7 +150,6 @@ fn lifecycle_teardown_send() {
 /// parked in `receive`: the walk reaches both, and the scope's close
 /// passes the cancellation through.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_join() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -184,7 +180,6 @@ fn lifecycle_teardown_join() {
 /// heartbeat of 019 between beats): the select's published node is won,
 /// and its timer is cancelled.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_timer_select() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -214,7 +209,6 @@ fn lifecycle_teardown_timer_select() {
 
 /// A detached fiber parked in a `select` with no arm.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_armless_select() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -238,7 +232,6 @@ fn lifecycle_teardown_armless_select() {
 /// `receive`: the member is cancelled and leaves, and the close passes the
 /// cancellation through instead of returning.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_scope_close() {
     for threads in THREADS {
         teardown_case(threads, |me, ready| {
@@ -265,7 +258,6 @@ fn lifecycle_teardown_scope_close() {
 /// member in each, waiting in the innermost close: every close passes the
 /// cancellation through and none returns `Err` to user code.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_nested_scopes_three_deep() {
     for threads in THREADS {
         let returned_err = Arc::new(AtomicBool::new(false));
@@ -304,7 +296,6 @@ fn lifecycle_teardown_nested_scopes_three_deep() {
 /// still leaves the group, which the teardown waits for.
 // @decisions: D-800
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_a_spawn_into_a_closing_group_never_runs() {
     for threads in THREADS {
         let ran = Arc::new(AtomicBool::new(false));
@@ -344,7 +335,6 @@ fn hold_owned(word: Word) -> crate::fiber_ops::Owned {
 /// D-708: `shutdown` tears down every group a root ran in, and the
 /// default group, before it stops the workers; nothing leaks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_shutdown_tears_every_group_down() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -418,7 +408,6 @@ impl Drop for FakeCode {
 /// `shutdown` tears the spinner down and stops the workers, and only then
 /// drops the code.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_code_tokens_outlive_every_running_fiber() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -538,7 +527,6 @@ fn blocked_in_a_call(me: &ExecCtx) -> Word {
 /// and the process exits promptly with status 0 (debug and release
 /// builds). The name predates the pool, when the read blocked its worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_skips_inline_io() {
     const CHILD: &str = "CHEBY_RT_TEST_TEARDOWN_INLINE_IO";
     const NAME: &str = "sched::lifecycle_tests::lifecycle_teardown_skips_inline_io";
@@ -579,7 +567,6 @@ fn lifecycle_teardown_skips_inline_io() {
 /// the read returned.
 // @decisions: D-804
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_skips_a_scoped_child_blocked_in_inline_io() {
     const CHILD: &str = "CHEBY_RT_TEST_TEARDOWN_INLINE_IO_CHILD";
     const NAME: &str =
@@ -625,7 +612,6 @@ fn lifecycle_teardown_skips_a_scoped_child_blocked_in_inline_io() {
 /// keeps running for 100 ms before it unwinds; the teardown waits for the
 /// sibling to leave (it ran past the 100 ms) before it skips the member.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_waits_for_a_busy_sibling_of_a_blocked_fiber() {
     const CHILD: &str = "CHEBY_RT_TEST_TEARDOWN_INLINE_IO_BUSY";
     const NAME: &str =
@@ -691,7 +677,6 @@ fn lifecycle_teardown_waits_for_a_busy_sibling_of_a_blocked_fiber() {
 /// `shutdown` leaves that worker running, never joined, and the process
 /// exits promptly with status 0.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_teardown_skips_io_inline_after_a_refused_pool_thread() {
     const CHILD: &str = "CHEBY_RT_TEST_TEARDOWN_REFUSED_POOL";
     const NAME: &str =
@@ -744,7 +729,6 @@ fn lifecycle_teardown_skips_io_inline_after_a_refused_pool_thread() {
 /// detached fiber parked, joins every thread and returns; nothing is
 /// retired, and the process exits promptly with status 0.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_halt_freezes_a_spinner_and_a_parked_fiber() {
     const CHILD: &str = "CHEBY_RT_TEST_HALT";
     const NAME: &str =
@@ -804,7 +788,6 @@ fn lifecycle_halt_freezes_a_spinner_and_a_parked_fiber() {
 
 /// D-709: a termination fixes the program's status once; the first wins.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_terminate_first_status_wins() {
     let runtime = runtime(1);
     let shared = runtime.shared_handle();
@@ -821,7 +804,6 @@ fn lifecycle_terminate_first_status_wins() {
 /// host gets `Exited` at once; the host completes the halt. Nothing ends
 /// the process: this test runs in-process.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_terminate_from_a_non_root_fiber() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -878,7 +860,6 @@ fn lifecycle_terminate_on_an_isolated_entry() {
 /// fiber never leaves its group, and reports `halted`; the host completes
 /// the halt. This test runs in-process and survives.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_terminate_during_teardown() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -917,7 +898,6 @@ fn lifecycle_terminate_during_teardown() {
 /// (a termination) complete the halt and never tear down: a detached fiber
 /// parked in `receive` stays parked, never woken by a teardown's walk.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_drop_after_terminate() {
     for threads in THREADS {
         for by_drop in [true, false] {
@@ -995,7 +975,6 @@ fn run_config(at_exit: crate::entry::AtExit) -> crate::entry::RunConfig {
 /// status is fixed (a spinner and a parked receiver), then runs the debug
 /// leak check, which finds nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_run_main_tears_mains_group_down() {
     let config = run_config(crate::entry::AtExit::Teardown);
     let domain = Arc::clone(&config.domain);
@@ -1017,7 +996,6 @@ fn exit_child(status: i32) -> ! {
 /// down: a spinner and a parked receiver are frozen where they stand, and
 /// the process exits promptly with `main`'s status.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_halt_run_main_freezes_under_freeze() {
     const CHILD: &str = "CHEBY_RT_TEST_RUN_MAIN_FREEZE";
     const NAME: &str = "sched::lifecycle_tests::lifecycle_halt_run_main_freezes_under_freeze";
@@ -1069,7 +1047,6 @@ unsafe extern "C" fn main_with_a_late_writer(ctx: *mut ExecCtx) -> u64 {
 /// fiber is frozen, the teardown stops, the halt runs, nothing more is
 /// printed, and the process exits promptly with the fixed status 0.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_terminate_after_the_flush_keeps_the_status() {
     const CHILD: &str = "CHEBY_RT_TEST_LATE_WRITE";
     const NAME: &str =

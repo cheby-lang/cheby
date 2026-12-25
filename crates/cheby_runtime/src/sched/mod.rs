@@ -31,8 +31,8 @@
 //!   JIT whose code its fibers run, and drops them only after its workers
 //!   have stopped.
 //! - **Thread count** (D-658): [`threads_from_env`] reads `CHEBY_THREADS`.
-//! - **Windows** (D-714): there is no switch, so [`Runtime::new`] returns
-//!   [`RuntimeError::Unsupported`] and hosts use the thread backend.
+//! - **No switch** (D-3147): on Windows on aarch64 until W13, and in the
+//!   browser, [`Runtime::new`] returns [`RuntimeError::Unsupported`].
 //!
 //! - **Lifecycle** (D-073, D-708 to D-710, `lifecycle`): detached fibers
 //!   live in groups ([`DetachedGroup`]) and outlive their roots; stopping a
@@ -1134,8 +1134,7 @@ impl Runtime {
     ///
     /// [`RuntimeError::InvalidThreads`] for an invalid `CHEBY_THREADS`,
     /// checked first on every platform; [`RuntimeError::Unsupported`]
-    /// where there is no fiber switch (Windows until M6, D-714), so the
-    /// host falls back to the thread backend; [`RuntimeError::Spawn`] if a
+    /// where there is no fiber switch (D-3147); [`RuntimeError::Spawn`] if a
     /// thread cannot start.
     pub fn new(config: &RuntimeConfig) -> Result<Self, RuntimeError> {
         Self::tuned(config, Tuning::default())

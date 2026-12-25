@@ -447,19 +447,11 @@ fn wait_against_dispatch(recheck: Recheck) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn io_model_1_arm_recheck_and_park_never_lose_an_event() {
     wait_against_dispatch(Recheck::Yes);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "an event was lost: the fiber parked for good")]
 fn io_model_1_twin_without_the_recheck_loses_an_event() {
     wait_against_dispatch(Recheck::No);
@@ -565,29 +557,17 @@ fn cancel_against_dispatch(order: Dispatch, release: Release) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn io_model_2_cancel_and_dispatch_wake_once_and_count_once() {
     cancel_against_dispatch(Dispatch::WakeThenRelease, Release::Once);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared, and a wake came after it")]
 fn io_model_2_twin_lowering_the_count_before_the_wake_declares_a_false_deadlock() {
     cancel_against_dispatch(Dispatch::ReleaseThenWake, Release::Once);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a domain's armed IO wait count fell below 0")]
 fn io_model_2_twin_releasing_at_every_caller_lowers_the_count_twice() {
     cancel_against_dispatch(Dispatch::WakeThenRelease, Release::EveryCaller);
@@ -776,29 +756,17 @@ fn close_against_wait(rule: CloseRule) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn io_model_3_close_wakes_once_and_keeps_the_descriptor_under_a_call() {
     close_against_wait(CloseRule::Runtime);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a close lost its wake: the fiber parked for good")]
 fn io_model_3_twin_a_close_that_leaves_the_waiter_loses_its_wake() {
     close_against_wait(CloseRule::NoWake);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the descriptor closed under a running call")]
 fn io_model_3_twin_closing_at_once_closes_under_a_running_call() {
     close_against_wait(CloseRule::CloseNow);
@@ -928,19 +896,11 @@ fn two_accepters(take: Take) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn io_model_4_two_accepters_take_the_turn_in_turn() {
     two_accepters(Take::Runtime);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "two fibers held one turn")]
 fn io_model_4_twin_a_take_that_does_not_queue_lets_two_fibers_hold_the_turn() {
     two_accepters(Take::NoQueue);
@@ -1046,19 +1006,11 @@ fn cancel_against_handover(handover: Handover) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn io_model_5_a_cancelled_turn_waiter_takes_nothing() {
     cancel_against_handover(Handover::Settle);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the turn was left held or handed to a cancelled fiber")]
 fn io_model_5_twin_a_blind_handover_leaves_the_turn_held() {
     cancel_against_handover(Handover::Blind);

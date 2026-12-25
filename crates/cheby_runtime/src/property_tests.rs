@@ -357,7 +357,6 @@ fn an_isolated_entry_counts_on_its_control_block() {
 /// fiber of the group while one runs returns 0 and is not counted, and
 /// the REPL's restart counts from 1 again (D-1996).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn properties_count_per_group_and_refuse_a_second_one() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -419,7 +418,6 @@ fn without_a_session_the_session_kernels_do_nothing() {
 /// names the target its token's byte names: none, `native` or `js`
 /// (D-2047, D-2062).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_sessions_results_are_taken_after_the_teardown() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -522,7 +520,6 @@ fn a_sessions_results_are_taken_after_the_teardown() {
 /// is gone, the group's running flag is clear, and the next property
 /// starts as number 2.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_cancellation_through_a_case_clears_the_run_at_the_close() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -565,7 +562,6 @@ fn a_cancellation_through_a_case_clears_the_run_at_the_close() {
 /// whose body panicked inside a generator clears the draw flag at its
 /// close, and the run and its case go on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_close_after_a_panic_while_drawing_clears_the_draw_flag() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -602,7 +598,6 @@ fn a_close_after_a_panic_while_drawing_clears_the_draw_flag() {
 /// case is open ends its run at its base frame, so the group's flag is
 /// clear and the parent's next property is number 2.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_cancelled_inside_a_case_ends_its_run() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -639,7 +634,6 @@ fn a_fiber_cancelled_inside_a_case_ends_its_run() {
 /// run at its base frame, so its group's next property starts, as
 /// number 2.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_root_that_unwinds_past_a_property_clears_the_flag() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -669,7 +663,6 @@ fn a_root_that_unwinds_past_a_property_clears_the_flag() {
 /// backtrace on the property's report, kind `Property`, and leaves no run
 /// on the fiber when the report is raised.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_failing_property_reports_the_backtrace_of_its_last_case() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -756,7 +749,6 @@ fn a_failing_property_reports_the_backtrace_of_its_last_case() {
 /// the case as a scope's close would: the hash seed is back, the case's
 /// output is dropped, and the run and the group's flag are gone.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_end_of_a_property_ends_its_open_case() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -793,7 +785,6 @@ fn the_end_of_a_property_ends_its_open_case() {
 /// back and the case's output dropped, while the run stays. A scope of
 /// the same kind whose body returned leaves the case open.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_close_after_an_unwinding_through_a_case_ends_the_case() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -841,7 +832,6 @@ fn a_close_after_an_unwinding_through_a_case_ends_the_case() {
 /// run at its base frame, so the group's flag is clear and its next
 /// property is number 2.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_fiber_torn_down_inside_a_case_ends_its_run() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -877,7 +867,6 @@ fn a_detached_fiber_torn_down_inside_a_case_ends_its_run() {
 /// D-1996: a root started in the REPL's mode counts its properties from 1
 /// in the session's group, while roots of other modes go on counting.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn each_repl_entry_counts_its_properties_from_one() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -1847,7 +1836,6 @@ fn the_flags_of_a_case_are_four_bits() {
 /// scope around it; the case's close drops it. The word is set before the
 /// scope opens.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_case_scope_is_the_scope_that_enters_the_case() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -1886,7 +1874,6 @@ fn the_case_scope_is_the_scope_that_enters_the_case() {
 /// same close when the case opened inside the scope, and the base frame of
 /// a fiber that leaves its case open.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn every_end_of_a_case_clears_its_word_and_closes_it() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -1951,7 +1938,6 @@ fn every_end_of_a_case_clears_its_word_and_closes_it() {
 /// only its own reference go: the run and the case stay open on the
 /// body's fiber, and it leaves the case's list.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_spawned_in_a_case_is_a_member_of_it() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2007,7 +1993,6 @@ fn a_fiber_spawned_in_a_case_is_a_member_of_it() {
 /// after it; a fiber spawned outside every case, before the property or
 /// between its cases, has case word 0, holds no run and derives no stream.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_child_of_a_member_is_a_member_and_a_fiber_outside_a_case_is_none() {
     /// What a fiber outside every case sees: its word, whether it holds a
     /// run or a case, and whether it derives a stream.
@@ -2061,7 +2046,6 @@ fn a_child_of_a_member_is_a_member_and_a_fiber_outside_a_case_is_none() {
 /// body's fiber has begun the next one: its property kernels raise the
 /// cancellation, and it draws nothing into the next case.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_member_sees_only_its_own_case() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2111,7 +2095,6 @@ fn a_member_sees_only_its_own_case() {
 /// draw: the member, the body's fiber and the case keep the run, and the
 /// case stays open.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_members_scope_close_ends_its_draw_and_leaves_the_case_open() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2157,7 +2140,6 @@ fn a_members_scope_close_ends_its_draw_and_leaves_the_case_open() {
 /// that draw running, and a fiber it spawns then joins no case, holds no
 /// run and derives no stream, since the finish cleared its case word.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_member_of_an_ended_case_changes_nothing_of_the_next_case() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2228,7 +2210,6 @@ fn a_member_of_an_ended_case_changes_nothing_of_the_next_case() {
 /// the catch. An ending that came before the panic stays.
 // @decisions: D-2070
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_bodys_own_panic_drops_only_the_endings_after_it() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -2302,7 +2283,6 @@ fn the_bodys_own_panic_drops_only_the_endings_after_it() {
 /// D-2053: while a case has no ending, the backtrace it keeps is that of a
 /// panic of the body's fiber only: a member's panic keeps none.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_members_panic_is_not_kept_as_the_cases_backtrace() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -2329,7 +2309,6 @@ fn a_members_panic_is_not_kept_as_the_cases_backtrace() {
 /// generator panics or it is cancelled inside the draw, ends that draw with
 /// it, so the body's next draw begins.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_member_that_ends_inside_its_draw_ends_the_draw() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2411,7 +2390,6 @@ fn detach_until_cancelled(me: &ExecCtx) -> Arc<AtomicBool> {
 /// counted on the test's group, and the finish is no teardown, so drop
 /// functions run in it. At 1, 2 and 4 workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_fiber_of_a_case_ends_with_it() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2472,7 +2450,6 @@ fn a_detached_fiber_of_a_case_ends_with_it() {
 /// panic is not printed, even for a case that writes to the test's
 /// capture. At 1, 2 and 4 workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_ends_its_case_and_is_not_printed() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2514,7 +2491,6 @@ fn a_detached_panic_ends_its_case_and_is_not_printed() {
 /// on, and the fiber is counted on the test's group, whose teardown adds it
 /// to `skipped`, so the host skips the test's leak check.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_member_blocked_in_a_system_call_is_skipped_by_the_finish() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -2615,7 +2591,6 @@ fn end_a_run(me: &ExecCtx, end_kind: RunEnd) -> Ended {
 /// domain again, its group is empty and unregistered, and no fallback
 /// timer is left.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn every_end_of_a_run_finishes_its_case() {
     let ends = [
         RunEnd::CaseEnd,
@@ -2668,7 +2643,6 @@ fn every_end_of_a_run_finishes_its_case() {
 /// ended, `assume`'s and `label`'s question and a label itself, raises
 /// the cancellation that the finish began, instead of a broken invariant.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_property_kernel_on_a_member_after_the_end_raises_the_cancellation() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -2716,7 +2690,6 @@ fn a_property_kernel_on_a_member_after_the_end_raises_the_cancellation() {
 /// the fallback, no finish dissolved its case, and every case's group is
 /// unregistered.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_finish_wakes_on_the_last_leave_at_eight_workers() {
     const CASES: usize = 100;
     for stress in [false, true] {
@@ -2791,7 +2764,6 @@ type Drained = (bool, Option<Ending>, CaseMode);
 /// no limit. At 2 and 8 workers, the second with and without the
 /// migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn an_outside_cancellation_ends_a_detached_member_that_keeps_the_turn() {
     for (threads, stress) in [(2, false), (8, false), (8, true)] {
         let runtime = testing::tuned(threads, stress, true);
@@ -2862,7 +2834,6 @@ fn an_outside_cancellation_ends_a_detached_member_that_keeps_the_turn() {
 /// limit. The case records no ending. At 2 and 8 workers, the second with
 /// and without the migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn an_outside_cancellation_ends_a_detached_member_that_spins_with_no_decision() {
     for (threads, stress) in [(2, false), (8, false), (8, true)] {
         let runtime = testing::tuned(threads, stress, true);
@@ -2944,7 +2915,6 @@ fn printed(capture: &capture::Capture, text: &str) -> bool {
 /// the property ends cancelled. At 2 and 8 workers, the second with and
 /// without the migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_while_a_case_drains_for_an_outside_cancellation_is_printed() {
     for (threads, stress) in [(2, false), (8, false), (8, true)] {
         let runtime = testing::tuned(threads, stress, true);
@@ -3014,7 +2984,6 @@ fn a_detached_panic_while_a_case_drains_for_an_outside_cancellation_is_printed()
 /// case. At 2 and 8 workers, the second with and without the migration
 /// stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_during_the_finish_after_an_outside_cancellation_is_printed() {
     for (threads, stress) in [(2, false), (8, false), (8, true)] {
         let runtime = testing::tuned(threads, stress, true);
@@ -3085,7 +3054,6 @@ fn a_detached_panic_during_the_finish_after_an_outside_cancellation_is_printed()
 /// endings were judged before the finish. At 1, 2, 4 and 8 workers, the
 /// last with and without the migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_in_the_finish_of_a_passing_case_reaches_the_tests_capture() {
     let counts = THREADS.into_iter().map(|threads| (threads, false));
     for (threads, stress) in counts.chain([(8, false), (8, true)]) {
@@ -3137,7 +3105,6 @@ fn a_detached_panic_in_the_finish_of_a_passing_case_reaches_the_tests_capture() 
 /// the finish gives it the turn. At 1, 2, 4 and 8 workers, the last with
 /// and without the migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_in_the_finish_after_the_bodys_panic_is_dropped() {
     let counts = THREADS.into_iter().map(|threads| (threads, false));
     for (threads, stress) in counts.chain([(8, false), (8, true)]) {
@@ -3199,7 +3166,6 @@ fn a_detached_panic_in_the_finish_after_the_bodys_panic_is_dropped() {
 /// gives it the turn. At 1, 2, 4 and 8 workers, the last with and without
 /// the migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_in_the_finish_after_an_err_is_dropped() {
     let counts = THREADS.into_iter().map(|threads| (threads, false));
     for (threads, stress) in counts.chain([(8, false), (8, true)]) {
@@ -3259,7 +3225,6 @@ fn a_detached_panic_in_the_finish_after_an_err_is_dropped() {
 /// turn. At 1, 2, 4 and 8 workers, the last with and without the migration
 /// stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_in_the_finish_of_a_skipped_case_reaches_the_tests_capture() {
     let counts = THREADS.into_iter().map(|threads| (threads, false));
     for (threads, stress) in counts.chain([(8, false), (8, true)]) {
@@ -3319,7 +3284,6 @@ fn a_detached_panic_in_the_finish_of_a_skipped_case_reaches_the_tests_capture() 
 /// printed. At 1, 2, 4 and 8 workers, the last with and without the
 /// migration stress mode.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_panic_after_an_ending_is_dropped() {
     let counts = THREADS.into_iter().map(|threads| (threads, false));
     for (threads, stress) in counts.chain([(8, false), (8, true)]) {
@@ -3398,7 +3362,6 @@ fn case_held_key() -> u64 {
 /// is no teardown. While a host tears the test's group down, the case's
 /// group reads the test's mark, and the drop function does not run.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_cases_detached_fiber_runs_drop_functions_unless_its_test_is_torn_down() {
     let key = case_held_key();
     for torn in [false, true] {
@@ -3486,7 +3449,6 @@ fn the_machine_kernels_work_on_an_isolated_entry() {
 /// fiber 1, and a fiber it spawns gets the next number, as the world lines
 /// number it. At one, two and four workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_count_of_a_case_is_shared_and_fibers_have_their_numbers() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -3601,7 +3563,6 @@ fn in_a_rendered_case(render: bool, body: impl FnOnce(&ExecCtx) + Send + 'static
 /// own. The scope is named, and the rule holds, in a case that renders
 /// nothing too.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_lists_backtrace_stands_in_for_the_raise_that_passes_it_on() {
     for render in [true, false] {
         in_a_rendered_case(render, move |me| {
@@ -3634,7 +3595,6 @@ fn a_lists_backtrace_stands_in_for_the_raise_that_passes_it_on() {
 /// takes the list's backtrace; a raise of another panic, and a panic of the
 /// body that is no raise, keep their own.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn only_a_raise_of_the_lists_panic_takes_its_backtrace() {
     in_a_rendered_case(true, |me| {
         let lists = open_scope(me);
@@ -3668,7 +3628,6 @@ fn only_a_raise_of_the_lists_panic_takes_its_backtrace() {
 /// location, which fails the named scope: the raise takes the later
 /// backtrace, that of the panic passed on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_caught_panic_of_a_list_stands_in_for_nothing() {
     in_a_rendered_case(true, |me| {
         let lists = open_scope(me);
@@ -3698,7 +3657,6 @@ fn a_caught_panic_of_a_list_stands_in_for_nothing() {
 /// scope's first cause is that one, so the raise that passes it on takes
 /// its backtrace, not that of the later panic of the list spawned first.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_raise_takes_the_backtrace_of_the_panic_it_passes_on() {
     in_a_rendered_case(true, |me| {
         let lists = open_scope(me);
@@ -3737,7 +3695,6 @@ fn the_raise_takes_the_backtrace_of_the_panic_it_passes_on() {
 /// the raise of that fiber, the inner scope's opener, which is kept in turn
 /// as that list's, and so for the raise of the body, the outer opener.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_nested_lists_backtrace_reaches_the_outer_opener() {
     in_a_rendered_case(true, |me| {
         let outer = open_scope(me);
@@ -3770,7 +3727,6 @@ fn a_nested_lists_backtrace_reaches_the_outer_opener() {
 /// not name stands in for nothing: the body's raise of it keeps its own
 /// backtrace, in a case that renders and in one that does not.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_members_backtrace_outside_a_named_scope_stands_in_for_nothing() {
     for render in [true, false] {
         in_a_rendered_case(render, move |me| {
@@ -4026,7 +3982,6 @@ fn the_machines_functions_are_functions_of_std() {
 /// takes the list's backtrace, as the body's raise does; another panic is cut
 /// as a member's.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_detached_raise_of_a_lists_panic_takes_its_backtrace() {
     in_a_rendered_case(true, |me| {
         let lists = open_scope(me);

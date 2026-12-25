@@ -253,19 +253,11 @@ fn one_worker_in_the_poller(check: Check) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn park_model_1_a_wake_reaches_the_poll_holder() {
     one_worker_in_the_poller(Check::Notified);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost wakeup")]
 fn park_model_1_twin_without_the_notified_check_loses_a_wake() {
     one_worker_in_the_poller(Check::Skipped);
@@ -274,10 +266,6 @@ fn park_model_1_twin_without_the_notified_check_loses_a_wake() {
 /// Model (2): another thread holds the poller, so the worker blocks on its
 /// condition variable; the notifier's wake reaches it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn park_model_2_a_wake_reaches_a_condvar_parker() {
     explore(|| {
         let driver = Arc::new(Driver::default());
@@ -303,10 +291,6 @@ fn park_model_2_a_wake_reaches_a_condvar_parker() {
 /// its condition variable (which one depends on the interleaving); a
 /// notifier wakes both, and both wake.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn park_model_3_two_workers_share_one_poller() {
     explore(|| {
         let driver = Arc::new(Driver::default());
@@ -400,19 +384,11 @@ fn holder_and_an_earlier_timer(publish: Publish) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn park_model_4_an_earlier_timer_reaches_the_holder() {
     holder_and_an_earlier_timer(Publish::ThenReread);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost wakeup")]
 fn park_model_4_twin_reading_the_deadline_once_loses_the_timer() {
     holder_and_an_earlier_timer(Publish::ReadOnce);

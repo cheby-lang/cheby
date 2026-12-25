@@ -93,7 +93,6 @@ fn a_new_package_has_the_guide() {
 /// Every code block is a whole module: no diagnostic, no formatting left
 /// to do, and tests that pass.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn every_code_block_checks_formats_and_passes() {
     let blocks = blocks(&guide());
     assert!(blocks.len() >= 2, "{}", blocks.len());

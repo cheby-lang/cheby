@@ -134,7 +134,6 @@ fn waker(boxes: Arc<Vec<Mailbox>>, stop: Arc<AtomicBool>) -> thread::JoinHandle<
 /// counts the fibers running at once. Every member leaves the list at its
 /// end, and the body's fiber acts last.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_members_never_act_at_once() {
     const ROUNDS: usize = 30;
     for members in [2_usize, 8] {
@@ -200,7 +199,6 @@ fn case_members_never_act_at_once() {
 /// runs again only after the other parks, and meanwhile the case holds it
 /// in no queue; a member spawned while the body acts is held until then.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_hand_over_holds_the_yielding_member_until_the_other_parks() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -254,7 +252,6 @@ fn case_a_hand_over_holds_the_yielding_member_until_the_other_parks() {
 /// another thread then acts with no choice, and a member it wakes is held
 /// until it ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_member_woken_from_another_thread_acts_in_an_idle_case() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -304,7 +301,6 @@ fn case_a_member_woken_from_another_thread_acts_in_an_idle_case() {
 /// is on its stack is placed as any other member: it takes its turns and
 /// ends, with the callback still on its stack at each turn.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_chosen_member_inside_a_callback_is_placed_as_any_other() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -340,7 +336,6 @@ fn case_a_chosen_member_inside_a_callback_is_placed_as_any_other() {
 /// before the worker's hook runs (the wake then finds the fiber
 /// `PARKING`); the held member acts once the first one passes the turn.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_member_in_a_blocking_job_keeps_the_turn() {
     for stress in STRESS {
         for before_park in [false, true] {
@@ -416,7 +411,6 @@ fn read_some(me: &ExecCtx, handle: &IoHandle, stream: &mut mio::net::TcpStream) 
 /// the case does not stall. Only the IO wait counts as a wait on the
 /// system.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_members_on_one_turn_pass_the_turn_while_the_holder_waits_on_io() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -489,7 +483,6 @@ fn case_members_on_one_turn_pass_the_turn_while_the_holder_waits_on_io() {
 /// armed, and 0 after the wake that ends it, and after a cancellation that
 /// ends it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_io_wait_counts_as_a_wait_on_the_system() {
     let runtime = testing::tuned(2, false, true);
     let (stream, mut host_end) = pair();
@@ -576,7 +569,6 @@ fn case_an_io_wait_counts_as_a_wait_on_the_system() {
 /// of the counts. So the test samples the survey count once the root has
 /// parked and settled, and checks that it does not grow.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_open_case_keeps_the_monitor_from_its_domain() {
     let runtime = testing::tuned_detecting(2, false, true);
     runtime
@@ -716,7 +708,6 @@ fn close_ended_scope(me: &ExecCtx, scope: Word) {
 /// monitor, which an open case keeps away, judges nothing. At one worker
 /// and at eight.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_members_that_wait_on_each_other_end_as_a_deadlock() {
     for threads in [1, WORKERS] {
         let runtime = testing::tuned_detecting(threads, false, true);
@@ -789,7 +780,6 @@ fn case_members_that_wait_on_each_other_end_as_a_deadlock() {
 /// deadlock while every other member waits for it: the case only idles, and
 /// the wake from outside makes the member act and the case finish.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_member_waiting_on_io_keeps_the_case_from_a_deadlock() {
     let runtime = testing::tuned(2, false, true);
     let (stream, mut host_end) = pair();
@@ -891,7 +881,6 @@ fn blocked(op: &str) -> String {
 /// monitor never surveys it. At one worker and at eight, with the
 /// migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_deadlock_names_every_member_and_the_monitor_surveys_nothing() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned_detecting(threads, stress, true);
@@ -975,7 +964,6 @@ fn case_a_deadlock_names_every_member_and_the_monitor_surveys_nothing() {
 /// at the end of the member's scope. At one worker and at eight, with the
 /// migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_endless_sleep_ends_the_case_as_a_deadlock() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -1024,7 +1012,6 @@ fn case_an_endless_sleep_ends_the_case_as_a_deadlock() {
 /// timed scope's firing is, which wakes the outer scope's fibers before it
 /// marks the case's scope, so the case reads the whole chain of scopes.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_outside_cancellation_drains_the_case_with_no_ending() {
     let runtime = testing::tuned(2, false, true);
     let domain = Domain::new();
@@ -1108,7 +1095,6 @@ fn case_an_outside_cancellation_drains_the_case_with_no_ending() {
 /// as its only candidate, counted and unrecorded; once the draw ends the
 /// same decision is a world choice again.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_decision_inside_a_draw_has_one_candidate() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -1168,7 +1154,6 @@ fn worker_counts() -> impl Iterator<Item = (usize, bool)> {
 /// spawned, and fiber 1 never has one. At `yield_now` the yielding fiber is
 /// the last candidate.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_world_lines_name_the_choices_of_a_rendered_case() {
     let runtime = testing::tuned(2, false, true);
     let seen: Arc<Mutex<(String, Vec<i64>)>> = Arc::default();
@@ -1229,7 +1214,6 @@ fn case_world_lines_name_the_choices_of_a_rendered_case() {
 /// D-2033: at `yield_now` the yielding fiber is the last candidate, so
 /// choice 0 picks another member and a lone fiber goes on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_yield_puts_the_yielding_fiber_last() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -1270,7 +1254,6 @@ fn yield_puts_the_yielder_last(runtime: &Runtime) {
 /// fibers give up their waits, nothing hangs, and the case keeps either no
 /// ending or the deadlock, never another one.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_outside_cancellation_races_a_deadlock() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -1368,7 +1351,6 @@ enum PickEnding {
 /// with `testing::spawn`, outside the case's scope, so that the
 /// cancellation reaches only the body's fiber.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_ending_at_a_pick_cancels_before_the_turn_passes() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -1469,7 +1451,6 @@ fn ending_at_a_pick(runtime: &Runtime, ending: PickEnding) -> (Vec<u32>, Option<
 /// body sends nothing to let them go. At eight workers, with the migration
 /// stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_ending_at_a_pick_cancels_members_of_the_case_scope_before_the_turn_passes() {
     for stress in STRESS {
         let runtime = testing::tuned(WORKERS, stress, true);
@@ -1559,7 +1540,6 @@ type Idle = (Members, Option<u32>, case::CaseMode, Option<case::Ending>);
 /// case only idles, with no ending. Wakes from outside the case then make
 /// its fibers act, and the case finishes.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_draining_case_judges_no_deadlock() {
     for threads in [1, WORKERS] {
         let runtime = testing::tuned(threads, false, true);
@@ -1644,7 +1624,6 @@ fn case_a_draining_case_judges_no_deadlock() {
 /// `yield_now` whose choice keeps the yielding fiber names that fiber as
 /// the one that acts. Choices of 0 write nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_world_lines_name_a_park_and_a_yield_that_stays() {
     let runtime = testing::tuned(2, false, true);
     let seen: Arc<Mutex<(String, Vec<i64>)>> = Arc::default();
@@ -1727,7 +1706,6 @@ fn case_world_lines_name_a_park_and_a_yield_that_stays() {
 /// case writes D-2029's line with that name. The member's send then keeps
 /// it (choice 0), and at its end the body takes the buffered value.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_named_receive_names_its_decision_in_a_world_line() {
     for (code, name) in [
         (17, "log::capture"),
@@ -1784,7 +1762,6 @@ fn case_a_named_receive_names_its_decision_in_a_world_line() {
 /// No deadlock reads that site: the waiter has no wait site of its own.
 /// At one worker and at eight, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_wait_for_a_handles_lock_names_its_operation_in_a_world_line() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -1858,7 +1835,6 @@ fn case_a_wait_for_a_handles_lock_names_its_operation_in_a_world_line() {
 /// does. Without the site the pick would write no line. At one worker and
 /// at eight, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_wait_on_the_system_names_its_operation_in_a_world_line() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -2019,7 +1995,6 @@ fn timers_wake_with(runtime: &Runtime, sleeps: &[i64], world: Vec<i64>, flags: C
 /// 3's sleep. At one worker and at eight, with the migration stress mode
 /// off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_the_fiber_after_the_timers_is_a_decision() {
     let unknown = "<unknown location>";
     for (threads, stress) in worker_counts() {
@@ -2155,7 +2130,6 @@ fn system_wake(runtime: &Runtime, world: Vec<i64>) -> SystemWake {
 /// stress mode off and on.
 // @decisions: D-2086
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_wake_by_the_system_joins_the_firings_decision() {
     let unknown = "<unknown location>";
     for (threads, stress) in worker_counts() {
@@ -2266,7 +2240,6 @@ fn timers_race(runtime: &Runtime, world: Vec<i64>) -> Raced {
 /// `test::race`, with no line. At one worker and at eight, with the
 /// migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_race_firing_fires_the_timers_early() {
     let unknown = "<unknown location>";
     let second = 1_000_000_000_i128;
@@ -2335,7 +2308,6 @@ fn case_a_race_firing_fires_the_timers_early() {
 /// pick of its wait (the body, not the race); the fourth is the race. At
 /// one worker and at eight, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_decision_taken_again_after_a_race_counts_toward_the_limit() {
     let unknown = "<unknown location>";
     let lines = format!(
@@ -2472,7 +2444,6 @@ fn races_beside(runtime: &Runtime, at: RaceAt, world: Vec<i64>) -> Beside {
 /// pick of its wait (the body). At one worker and at eight, with the
 /// migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_race_is_last_at_a_yield_and_none_in_a_draw() {
     let unknown = "<unknown location>";
     let second = 1_000_000_000_i128;
@@ -2611,7 +2582,6 @@ fn race_at_a_pick(runtime: &Runtime, third: Third, world: Vec<i64>) -> Picked {
 /// gives the turn to the body, a second later. At one worker and at eight,
 /// with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_race_fires_at_a_fibers_end_and_at_a_wait_with_no_site() {
     let unknown = "<unknown location>";
     let second = 1_000_000_000_i128;
@@ -2684,7 +2654,6 @@ fn race_at_an_unnamed_end(runtime: &Runtime, sleepers: usize, world: Vec<i64>) -
 /// the race; the race fires the sleepers' timers early, one line each. At
 /// one worker and at eight, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_race_at_a_fibers_end_gives_its_spawn_place() {
     let unknown = "<unknown location>";
     let one = format!(
@@ -2725,7 +2694,6 @@ fn case_a_race_at_a_fibers_end_gives_its_spawn_place() {
 /// with its line, and the body's timer does not fire early. At one worker
 /// and at eight, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_no_race_at_the_decision_after_an_idle_firing() {
     let unknown = "<unknown location>";
     let line =
@@ -2756,7 +2724,6 @@ fn case_no_race_at_the_decision_after_an_idle_firing() {
 /// fiber, whose decision keeps its own. At one worker and at eight, with
 /// the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_run_parallel_names_the_decisions_of_its_opener_only() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -2813,7 +2780,6 @@ fn case_run_parallel_names_the_decisions_of_its_opener_only() {
 /// spawn place of both fibers. At one worker and at eight, with the migration stress mode off
 /// and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_run_parallel_names_its_opener_s_spawns_and_close() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -2860,7 +2826,6 @@ fn case_run_parallel_names_its_opener_s_spawns_and_close() {
 /// may show. At one worker and at eight, with the migration stress mode off
 /// and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_run_parallel_names_its_opener_in_a_deadlock() {
     for ((threads, stress), render) in
         worker_counts().flat_map(|counts| [(counts, true), (counts, false)])

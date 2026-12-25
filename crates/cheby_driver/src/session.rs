@@ -90,9 +90,7 @@ use cheby_resolve::{
     Lookup, ModuleLookup, ResolveInput, ResolvedModule, StdCatalog, StdItems, closest_name,
     collect_imports, cycle_diagnostic, resolve_import_targets,
 };
-use cheby_runtime::{
-    DetachedGroup, EntryConfig, EntryMode, EntryOutcome, Runtime, RuntimeConfig, RuntimeError,
-};
+use cheby_runtime::{DetachedGroup, EntryConfig, EntryMode, EntryOutcome, Runtime, RuntimeConfig};
 use cheby_syntax::ast::{AstNode, SourceFile};
 use cheby_syntax::lexer::Lexed;
 use cheby_syntax::{SyntaxKind, SyntaxTree};
@@ -202,10 +200,8 @@ pub struct Session {
     /// The session's runtime (D-690, D-712): every entry runs as a root
     /// fiber of it, and the detached fibers an entry starts keep running
     /// across entries (D-194). It holds the JIT's code token, so the code
-    /// stays alive while its fibers may run it (D-708). `None` where fibers
-    /// are not supported (Windows until M6, D-714): entries then run
-    /// isolated on the thread backend; and after a termination, once the
-    /// halt has completed.
+    /// stays alive while its fibers may run it (D-708). `None` after a
+    /// termination, once the halt has completed.
     runtime: Option<Runtime>,
     /// The group of the detached fibers that entries start now (D-799).
     /// Each teardown (`:reload`) opens a fresh one, so detached fibers
@@ -274,9 +270,7 @@ impl Drop for Session {
 
 /// The runtime of a session in the package `front` (D-690, D-712), with
 /// `threads` workers (`None`: `CHEBY_THREADS`), the package's name as the
-/// program name and its `fiber-stack` for spawned fibers (D-660); `None`
-/// where fibers are not supported (Windows until M6, D-714), so entries
-/// run isolated. The manifest's `[runtime]` table is read once, when the
+/// program name and its `fiber-stack` for spawned fibers (D-660). The manifest's `[runtime]` table is read once, when the
 /// session starts: `:reload` compares module files only (D-625) and
 /// neither applies nor mentions a changed table
 /// (D-830).
@@ -284,7 +278,7 @@ impl Drop for Session {
 /// # Errors
 ///
 /// An [`Error`] if the runtime's threads cannot start.
-fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Option<Runtime>, Error> {
+fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Runtime, Error> {
     let config = RuntimeConfig {
         threads,
         args: Vec::new(),
@@ -292,11 +286,7 @@ fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Option<Ru
         fiber_stack: crate::stack_bytes(front.fiber_stack),
         signals: false,
     };
-    match Runtime::new(&config) {
-        Ok(runtime) => Ok(Some(runtime)),
-        Err(RuntimeError::Unsupported) => Ok(None),
-        Err(error) => Err(Error::new(error.to_string())),
-    }
+    Runtime::new(&config).map_err(|error| Error::new(error.to_string()))
 }
 
 /// An entry read and parsed, before it is checked.
@@ -443,7 +433,7 @@ impl Session {
         // `env::program_name()` is the package's name, as under `cheby
         // run`, and `env::args()` is empty (D-578, D-612): for the
         // runtime, which keeps its own (D-690), and for isolated entries
-        // (constant evaluation, and every entry on the thread backend).
+        // (constant evaluation).
         cheby_runtime::entry::set_program(Vec::new(), front.package_name.clone());
         let mut jit = Jit::configured(codegen, JitOptions::from_env())?;
         // The package's native code, loaded by the front end (D-941).
@@ -451,9 +441,7 @@ impl Session {
             jit.add_library(library)?;
         }
         let runtime = session_runtime(&front, options.threads)?;
-        if let Some(runtime) = &runtime {
-            runtime.attach(jit.code_token());
-        }
+        runtime.attach(jit.code_token());
         let session = Self {
             options,
             mir,
@@ -477,7 +465,7 @@ impl Session {
             added: BTreeMap::new(),
             reloads: 0,
             native_generation: 0,
-            runtime,
+            runtime: Some(runtime),
             group: DetachedGroup::new(),
             stuck: Vec::new(),
             std_store: cache,
@@ -508,12 +496,10 @@ impl Session {
     /// completes the runtime's halt, which joins every thread except one
     /// blocked in a system call (D-786), then exits, dropping nothing:
     /// no session value, and not the JIT, whose code a thread still blocked
-    /// may return into. On the thread backend, the entry's isolated thread
-    /// is parked for good, so the code it runs is kept (leaked).
+    /// may return into.
     fn exit_after_termination(&mut self, status: i32) -> ! {
-        match self.runtime.take() {
-            Some(runtime) => runtime.halt(),
-            None => std::mem::forget(self.jit.code_token()),
+        if let Some(runtime) = self.runtime.take() {
+            runtime.halt();
         }
         std::process::exit(status)
     }
@@ -1086,12 +1072,11 @@ impl Session {
         let thunk = self.jit.entry(EntryKind::Repl(entry.number))?;
         // A root fiber of the session's runtime in its current group
         // (D-712, D-799), with its own root scope (§13.5.4); the detached
-        // fibers it starts outlive it (D-194). Without a runtime (D-714),
-        // an isolated entry on the thread backend.
-        let outcome = match &self.runtime {
-            Some(runtime) => thunk.run_root_in(runtime, &config, &self.group)?,
-            None => thunk.run(&config)?,
+        // fibers it starts outlive it (D-194).
+        let Some(runtime) = &self.runtime else {
+            return Err(Ice::new("an entry of a session that has ended").into());
         };
+        let outcome = thunk.run_root_in(runtime, &config, &self.group)?;
         let word = match outcome {
             EntryOutcome::Returned(word) => word,
             // The runtime printed the report after flushing standard output;
@@ -3710,7 +3695,6 @@ mod tests {
     /// goes as it unwinds, and a later `receive` finds the channel closed.
     /// Later detached fibers join a fresh group and run.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_reload_tears_down_a_parked_sender_and_unlinks_its_node() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3918,13 +3902,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_redefinitions_under_a_detached_caller_at_two_threads() {
         redefinitions_under_a_detached_caller(2);
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_redefinitions_under_a_detached_caller_at_four_threads() {
         redefinitions_under_a_detached_caller(4);
     }

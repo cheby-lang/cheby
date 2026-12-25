@@ -166,7 +166,6 @@ fn on_thread_backend<T: Send + 'static>(body: impl FnOnce(&ExecCtx) -> T + Send 
 /// The wall clock reads the system's clock, as the whole seconds since the
 /// Unix epoch and the nanoseconds after them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_kernel_wall_clock_is_the_system_clock() {
     let (before, read, after) = on_root(1, |me| {
         let before = since_epoch(SystemTime::now());
@@ -208,7 +207,6 @@ fn time_kernel_wall_clock_before_1970_is_normalized() {
 /// `Instant`, the timer heap's clock: readings taken in two runtimes are
 /// comparable, and never go backwards (D-1021).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_kernel_monotonic_counts_from_one_process_origin() {
     assert_eq!(since_origin(origin()), (0, 0));
     assert_eq!(
@@ -261,7 +259,6 @@ fn both_readings(me: &ExecCtx, clock: Word) -> [(i64, i64); 2] {
 /// with none, they read the clock again. The unrelated key has the
 /// clock's hash, so the probe compares the texts.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_kernel_clock_in_context_reads_unless_the_clock_is_provided() {
     for threads in THREADS {
         let readings = on_root(threads, |me| {
@@ -445,7 +442,6 @@ fn time_kernel_declarations_match_std() {
 /// A span of zero or less returns at once: the fiber does not park and no
 /// timer is armed (D-652).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_sleep_of_zero_or_less_returns_at_once() {
     for threads in THREADS {
         let (raised, parked, armed) = on_root(threads, |me| {
@@ -494,7 +490,6 @@ fn time_sleep_in_a_case_on_the_thread_backend_panics_with_the_timer_text() {
 /// An expired sleep wakes its fiber, never before its span, and leaves no
 /// timer behind.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_sleep_an_expired_sleep_wakes() {
     const SPAN: Duration = Duration::from_millis(20);
     for threads in THREADS {
@@ -515,7 +510,6 @@ fn time_sleep_an_expired_sleep_wakes() {
 /// and cancels its timer: here a timed scope of 10 ms around a sleep of an
 /// hour, and around an endless one (D-983, D-891).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_sleep_a_cancelled_sleep_returns_at_once() {
     const LIMIT: Duration = Duration::from_millis(10);
     for threads in THREADS {
@@ -549,7 +543,6 @@ fn time_sleep_a_cancelled_sleep_returns_at_once() {
 /// and a deadline ahead is reached on the monotonic clock when the fiber
 /// wakes, because the timers use the same clock (D-1021, D-1057).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_sleep_until_a_deadline_on_the_monotonic_clock() {
     const AHEAD: i128 = 20_000_000;
     for threads in THREADS {
@@ -738,7 +731,6 @@ const CASE_ORIGIN: i64 = 946_684_800;
 /// of zero or less is a decision point that arms nothing and never parks;
 /// the case's timers are gone at its end.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_a_sleep_waits_on_the_cases_clock_and_heap() {
     for threads in THREADS {
         let (seen, before) = on_root(threads, |me| {
@@ -801,7 +793,6 @@ fn time_case_a_sleep_waits_on_the_cases_clock_and_heap() {
 /// no real time, each starts at its own origin, and none leaves a timer on
 /// the runtime's heap.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_a_hundred_sleeps_of_an_hour_take_no_real_time() {
     let (took, clocks, left) = on_root(2, |me| {
         let before = pending_timers(me);
@@ -839,7 +830,6 @@ fn time_case_a_hundred_sleeps_of_an_hour_take_no_real_time() {
 /// `monotonic_on` read it too. Outside the case the same kernels read the
 /// system's clocks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_the_system_clock_is_the_cases_clock() {
     let (inside, outside) = on_root(2, |me| {
         let clock = identity(0x5EED_C10C, "std::time::clock", "std::time::Clock");
@@ -888,7 +878,6 @@ fn time_case_the_system_clock_is_the_cases_clock() {
 /// the body waiting on a channel of the case, the case ends as a deadlock
 /// whose lines name the sleep.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_an_endless_sleep_is_a_deadlock_and_a_pending_one_is_not() {
     for threads in THREADS {
         let (pending, endless) = on_root(threads, |me| {
@@ -944,7 +933,6 @@ fn time_case_an_endless_sleep_is_a_deadlock_and_a_pending_one_is_not() {
 /// woken after at least 50 ms of real time, with the case's clock at
 /// 50 ms; the wake from outside then lets the reader finish.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_a_wait_on_the_system_holds_a_timer_for_its_span_in_real_time() {
     const SPAN: Duration = Duration::from_millis(50);
     for threads in THREADS {
@@ -1090,7 +1078,6 @@ fn timed_receiver(
 /// its loop because the timeout fired, not after [`testing::hang`]. At
 /// eight workers, with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_a_timeout_fires_while_a_member_is_woken_often_from_outside() {
     const LIMIT: Duration = Duration::from_millis(50);
     for stress in [false, true] {
@@ -1171,7 +1158,6 @@ fn failure_kind(me: &ExecCtx) -> i64 {
 /// left on either heap. The monitor then still judges the test: a later
 /// real deadlock of its root is reported.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_cancelled_from_outside_fires_no_timer_and_leaves_none() {
     let runtime = testing::tuned_detecting(2, false, true);
     let domain = Domain::new();
@@ -1271,7 +1257,6 @@ fn time_case_cancelled_from_outside_fires_no_timer_and_leaves_none() {
 /// deadline. A total that counted every idle since the clock last moved
 /// would fire both sleeps at once.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_an_idle_before_a_timer_is_armed_is_no_part_of_its_real_wait() {
     const SPAN: Duration = Duration::from_millis(50);
     const IDLE: Duration = Duration::from_millis(150);
@@ -1371,7 +1356,6 @@ type Drained = (bool, i128, usize, bool, usize);
 /// both the receive gets its message, the case's clock stays at its
 /// origin, and the timeout stays pending until it closes unfired.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_a_draining_case_fires_no_timer() {
     for external in [false, true] {
         let seen = draining_case_fires_nothing(external);
@@ -1491,7 +1475,6 @@ fn draining_case_fires_nothing(external: bool) -> Drained {
 /// reading alone when the deadline has passed. Its kernels are called as
 /// std's `sleep_until` calls them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn time_case_sleep_until_counts_two_decisions_ahead_and_one_after() {
     let (counts, _) = on_root(2, |me| {
         in_case_scope(me, |me, _, case| {

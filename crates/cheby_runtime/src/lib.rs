@@ -108,6 +108,8 @@ pub mod sched;
 pub mod stats;
 pub mod string;
 mod symbols;
+#[cfg(test)]
+mod test_child;
 mod text;
 mod time;
 #[cfg(test)]

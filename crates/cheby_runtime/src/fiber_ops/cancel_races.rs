@@ -92,7 +92,6 @@ fn race(rounds: usize, settings: &[(usize, bool)], round: fn(&ExecCtx, usize)) {
 /// published before the walk is woken by it, one that publishes after
 /// finds its target, so none waits for ever.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_races_park() {
     race(50, &SETTINGS, |me, round| {
         let (tx, rx) = channel(me, 0);
@@ -120,7 +119,6 @@ fn cancel_races_park() {
 /// fiber spawned after the walk never calls its function, releases it
 /// (D-670) and joins as failed (D-666).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_races_spawn() {
     race(50, &SETTINGS, |me, round| {
         let (tx, rx) = channel(me, 0);
@@ -152,7 +150,6 @@ fn cancel_races_spawn() {
 /// scope's close. Each member's close passes the cancellation through
 /// (D-667).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_races_scope_open() {
     race(50, &SETTINGS, |me, round| {
         let (tx, rx) = channel(me, 0);
@@ -192,7 +189,6 @@ fn cancel_races_scope_open() {
 /// stress mode on (D-687, what `CHEBY_RT_STRESS_MIGRATE=1` sets), and at
 /// 1 worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_races_member_exit() {
     race(200, &[(1, false), (2, true), (4, true)], |me, round| {
         let scope = open(me);
@@ -243,7 +239,6 @@ fn cancel_races_member_exit() {
 /// The owner's unwinding passes through the nested scope's close and ends
 /// at the outer scope, whose `Err` is `stack overflow`; nothing leaks.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "reads the stack below the current frame")]
 fn cancel_overflow_walk_within_the_raise_bound() {
     for threads in [1, 2] {

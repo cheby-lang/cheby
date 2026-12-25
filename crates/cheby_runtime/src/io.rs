@@ -2102,7 +2102,6 @@ mod tests {
     /// stress mode off and on, and in every round; another world gives
     /// another order of the same lines.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn prints_of_two_members_interleave_as_their_world_says() {
         let switching = vec![1; 16];
         let first = two_members_print(1, false, Vec::new());

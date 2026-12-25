@@ -27,8 +27,14 @@ fn slot(bytes: usize) -> StackSlot {
     StackPool::global().take(bytes).unwrap()
 }
 
-/// Gives a slot back, releasing everything below its warm top.
+/// Gives a slot back, releasing everything below its warm top. On Windows
+/// it is quarantined: the pool does not know how low the test's context grew
+/// the stack.
 fn give_back(slot: StackSlot) {
+    if cfg!(windows) {
+        StackPool::global().quarantine(slot);
+        return;
+    }
     let bottom = slot.bottom();
     StackPool::global().give_back(slot, bottom);
 }
@@ -79,7 +85,6 @@ unsafe fn start_on(
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn million_switches() {
     let stack = slot(1 << 20);
     let pair = Box::into_raw(Box::default());
@@ -306,9 +311,153 @@ mod regs {
     }
 }
 
+#[cfg(all(target_arch = "x86_64", windows))]
+mod regs {
+    use super::Saved;
+
+    /// rbx, rbp, rdi, rsi, r12 to r15, and the low halves of xmm6 to xmm15.
+    pub(super) const COUNT: usize = 18;
+
+    /// Loads `seed + 1` to `seed + 18` into the callee-saved registers,
+    /// calls `switch(from, to, msg)`, stores those registers into `*out`
+    /// and returns the switch's result, restoring the caller's registers.
+    ///
+    /// # Safety
+    ///
+    /// As for `switch`; `out` is valid for a write of `COUNT` words.
+    #[unsafe(naked)]
+    pub(super) unsafe extern "C" fn fill_switch_report(
+        from: *mut Saved,
+        to: Saved,
+        msg: usize,
+        seed: u64,
+        out: *mut [u64; COUNT],
+    ) -> usize {
+        core::arch::naked_asm!(
+            "push rbp",
+            "push rbx",
+            "push rdi",
+            "push rsi",
+            "push r12",
+            "push r13",
+            "push r14",
+            "push r15",
+            // 160 bytes for the vector registers above the 32 bytes of home
+            // space, and 8 that align the call.
+            "sub rsp, 200",
+            "movaps [rsp + 32], xmm6",
+            "movaps [rsp + 48], xmm7",
+            "movaps [rsp + 64], xmm8",
+            "movaps [rsp + 80], xmm9",
+            "movaps [rsp + 96], xmm10",
+            "movaps [rsp + 112], xmm11",
+            "movaps [rsp + 128], xmm12",
+            "movaps [rsp + 144], xmm13",
+            "movaps [rsp + 160], xmm14",
+            "movaps [rsp + 176], xmm15",
+            "lea rbx, [r9 + 1]",
+            "lea rbp, [r9 + 2]",
+            "lea rdi, [r9 + 3]",
+            "lea rsi, [r9 + 4]",
+            "lea r12, [r9 + 5]",
+            "lea r13, [r9 + 6]",
+            "lea r14, [r9 + 7]",
+            "lea r15, [r9 + 8]",
+            "lea rax, [r9 + 9]",
+            "movq xmm6, rax",
+            "lea rax, [r9 + 10]",
+            "movq xmm7, rax",
+            "lea rax, [r9 + 11]",
+            "movq xmm8, rax",
+            "lea rax, [r9 + 12]",
+            "movq xmm9, rax",
+            "lea rax, [r9 + 13]",
+            "movq xmm10, rax",
+            "lea rax, [r9 + 14]",
+            "movq xmm11, rax",
+            "lea rax, [r9 + 15]",
+            "movq xmm12, rax",
+            "lea rax, [r9 + 16]",
+            "movq xmm13, rax",
+            "lea rax, [r9 + 17]",
+            "movq xmm14, rax",
+            "lea rax, [r9 + 18]",
+            "movq xmm15, rax",
+            "call {switch}",
+            // The fifth argument: above this frame, the return address and
+            // the caller's home space.
+            "mov r8, [rsp + 304]",
+            "mov [r8], rbx",
+            "mov [r8 + 8], rbp",
+            "mov [r8 + 16], rdi",
+            "mov [r8 + 24], rsi",
+            "mov [r8 + 32], r12",
+            "mov [r8 + 40], r13",
+            "mov [r8 + 48], r14",
+            "mov [r8 + 56], r15",
+            "movq [r8 + 64], xmm6",
+            "movq [r8 + 72], xmm7",
+            "movq [r8 + 80], xmm8",
+            "movq [r8 + 88], xmm9",
+            "movq [r8 + 96], xmm10",
+            "movq [r8 + 104], xmm11",
+            "movq [r8 + 112], xmm12",
+            "movq [r8 + 120], xmm13",
+            "movq [r8 + 128], xmm14",
+            "movq [r8 + 136], xmm15",
+            "movaps xmm6, [rsp + 32]",
+            "movaps xmm7, [rsp + 48]",
+            "movaps xmm8, [rsp + 64]",
+            "movaps xmm9, [rsp + 80]",
+            "movaps xmm10, [rsp + 96]",
+            "movaps xmm11, [rsp + 112]",
+            "movaps xmm12, [rsp + 128]",
+            "movaps xmm13, [rsp + 144]",
+            "movaps xmm14, [rsp + 160]",
+            "movaps xmm15, [rsp + 176]",
+            "add rsp, 200",
+            "pop r15",
+            "pop r14",
+            "pop r13",
+            "pop r12",
+            "pop rsi",
+            "pop rdi",
+            "pop rbx",
+            "pop rbp",
+            "ret",
+            switch = sym super::switch,
+        )
+    }
+
+    /// Records the frame pointer, return address and stack pointer that
+    /// `start` sees into the first three words of `arg`, then continues
+    /// in `probe_continue`.
+    ///
+    /// # Safety
+    ///
+    /// Used only as a fiber's `start`, with `arg` a `Probe`.
+    #[unsafe(naked)]
+    pub(super) unsafe extern "C" fn probe_entry(arg: *mut core::ffi::c_void) -> ! {
+        core::arch::naked_asm!(
+            "mov rax, [rsp]",
+            "mov [rcx], rax",
+            "mov [rcx + 8], rbp",
+            "mov [rcx + 16], rsp",
+            "jmp {next}",
+            next = sym super::probe_continue,
+        )
+    }
+
+    /// The stack pointer `start` sees, from the prepared stack top: below
+    /// the 32 bytes of home space and the return address.
+    pub(super) fn entry_sp(stack_top: usize) -> usize {
+        stack_top - 40
+    }
+}
+
 /// Stand-ins where there is no switch; the tests that use them are
 /// ignored there.
-#[cfg(any(windows, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
 mod regs {
     use super::Saved;
 
@@ -386,7 +535,6 @@ unsafe extern "C" fn filler(arg: *mut c_void) -> ! {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn switch_preserves_callee_saved() {
     let stack = slot(1 << 20);
     let pair = Box::into_raw(Box::default());
@@ -445,7 +593,6 @@ unsafe extern "C" fn probe_continue(arg: *mut c_void) -> ! {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_first_frame_has_a_null_return_address_and_frame_pointer() {
     let mut stack = slot(1 << 20);
     stack.reserve_top(100, 64).unwrap();
@@ -524,7 +671,6 @@ fn deep(depth: usize) -> usize {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_runs_deep_rust_code() {
     // About 4 MiB of an 8 MiB slot, far above its hard limit.
     let sum = on_fiber(8 << 20, || deep(4096));
@@ -535,7 +681,6 @@ fn a_fiber_runs_deep_rust_code() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_backtrace_in_a_fiber_ends_at_its_first_frame() {
     let text = on_fiber(1 << 20, || {
         std::backtrace::Backtrace::force_capture().to_string()
@@ -599,7 +744,6 @@ unsafe extern "C" fn fiber_b(arg: *mut c_void) -> ! {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn two_fibers_switch_to_each_other() {
     let (stack_a, stack_b) = (slot(1 << 20), slot(1 << 20));
     let trio = Box::into_raw(Box::<Trio>::default());
@@ -627,7 +771,6 @@ struct SendPair(*mut Pair);
 unsafe impl Send for SendPair {}
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_resumes_on_another_thread() {
     let stack = slot(1 << 20);
     let pair = SendPair(Box::into_raw(Box::default()));
@@ -666,9 +809,9 @@ fn saved_contexts_move_out() {
     assert!(Saved::EMPTY.is_empty());
     assert_eq!(
         SUPPORTED,
-        cfg!(all(
-            not(windows),
-            any(target_arch = "aarch64", target_arch = "x86_64")
+        cfg!(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", not(windows))
         ))
     );
 }

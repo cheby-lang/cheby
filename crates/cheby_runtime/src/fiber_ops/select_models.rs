@@ -411,19 +411,11 @@ fn three_way_race(settle: Settle) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn select_model_shared_header_has_one_winner() {
     three_way_race(Settle::Swap);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "twice")]
 fn select_model_settling_without_a_swap_loses_the_value() {
     three_way_race(Settle::LoadThenStore);

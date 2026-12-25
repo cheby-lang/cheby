@@ -68,7 +68,6 @@ unsafe extern "C" fn parks_on_the_gate(ctx: *mut ExecCtx, _: u64, a: u64, b: u64
 /// waited in its worker's targeted queue, which no other worker reads,
 /// until the busy fiber gave up: D-1321's first limit.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fiber_parked_inside_a_callback_resumes_on_another_worker() {
     let runtime = tuned(1, false, true);
     let gave_up = Arc::new(AtomicBool::new(false));
@@ -240,7 +239,6 @@ unsafe extern "C" fn yielding_debug(ctx: *mut ExecCtx, _: u64, value: u64) -> u6
 /// one and with one that differs last, and printed, on a lone fiber in the
 /// migration stress mode, which moves it at every yield.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn walks_that_call_hooks_resume_on_another_worker() {
     const LEN: u64 = 16;
     let runtime = tuned(4, true, true);

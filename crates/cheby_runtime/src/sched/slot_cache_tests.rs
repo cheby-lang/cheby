@@ -107,7 +107,6 @@ fn fill_cache(shared: &Shared, me: &ExecCtx) -> u64 {
 /// fibers it retires, at most four (the rest go to the global pool), and a
 /// fiber running on it spawns on one of them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_keeps_retired_slots_for_the_worker_s_spawns() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -140,7 +139,6 @@ fn slot_cache_keeps_retired_slots_for_the_worker_s_spawns() {
 /// global pool, never from a worker's cache, even when it runs on that
 /// worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_a_root_started_by_the_host_uses_the_global_pool() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -166,7 +164,6 @@ fn slot_cache_a_root_started_by_the_host_uses_the_global_pool() {
 /// 64 MiB main stack, which no spawn would take): after four roots, the
 /// cache is empty and still serves this worker's spawns.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_keeps_no_root_slot() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -199,7 +196,6 @@ fn slot_cache_keeps_no_root_slot() {
 /// D-825, D-708: a stop drains every worker's cache to the
 /// global pool before the worker's thread ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_is_empty_after_a_stop() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -217,7 +213,6 @@ fn slot_cache_is_empty_after_a_stop() {
 /// cache to the global pool, and the slot of the fiber it froze is never
 /// retired, so it enters no cache.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_is_empty_after_a_halt() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -259,7 +254,6 @@ const NO_REPORT: u64 = u64::MAX;
 /// root keeps its own worker busy meanwhile, so the fiber, once woken,
 /// resumes on the other worker too.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn slot_cache_is_drained_when_its_worker_retires() {
     let runtime = runtime(2);
     let shared = Arc::clone(&runtime.shared);
