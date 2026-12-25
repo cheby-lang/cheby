@@ -879,6 +879,10 @@ type Reading {
   Reading { value: Float, at: Int },
 }
 
+type Small {
+  Small { value: F32, at: Int },
+}
+
 const own: Float = -(0.0 / 0.0)
 
 const again: Float = own + 1.0
@@ -887,19 +891,29 @@ const all: List<Float> = [0.0 / 0.0, float::sqrt(-1.0)]
 
 const reading: Reading = Reading { value: float::infinity - float::infinity, at: 1 }
 
+const zero: F32 = 0.0
+
+const own_small: F32 = zero / zero
+
+const all_small: List<F32> = [-(zero / zero), f32::infinity - f32::infinity]
+
+const small: Small = Small { value: zero / zero, at: 1 }
+
 fn main() {
   let floats = [float::nan, own, again, reading.value, ..all]
   let shown = list::map(floats, bits)
   io::println("{shown:?}")
-  let small = bits32(f32::nan)
-  io::println("{small}")
+  let small_floats = [f32::nan, own_small, small.value, ..all_small]
+  let small_shown = list::map(small_floats, bits32)
+  io::println("{small_shown:?}")
 }
 "#;
 
 /// A NaN of a constant has the bits 0x7ff8000000000000, and 0x7fc00000 as an
 /// `F32`, on every host, under `cheby run` and in an executable, in both
-/// profiles (D-3245). Only C code can tell.
-// @decisions: D-3245
+/// profiles (D-3245), in a box and in a record's field (D-3250). Only C code
+/// can tell.
+// @decisions: D-3245, D-3250
 #[test]
 fn native_ffi_sees_one_nan_of_constants() {
     let tmp = FreshDir::create("cheby-native-nan").unwrap();
@@ -914,7 +928,7 @@ fn native_ffi_sees_one_nan_of_constants() {
         ],
     );
     let nan = 0x7ff8_0000_0000_0000_u64;
-    let expected = format!("{:?}\n{}\n", [nan; 6], 0x7fc0_0000_u32);
+    let expected = format!("{:?}\n{:?}\n", [nan; 6], [0x7fc0_0000_u32; 5]);
     for flags in [&[][..], &["--release"]] {
         let run = cheby(&root, &[&["run"], flags].concat(), &[], None);
         assert_eq!(run.stderr, "", "{flags:?}");
