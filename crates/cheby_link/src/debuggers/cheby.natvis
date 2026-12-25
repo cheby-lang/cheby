@@ -74,7 +74,12 @@
         <Size>*(unsigned __int64*)(word + 8) &gt;&gt; 1</Size>
         <ValuePointer>(cheby_value*)(word + 16)</ValuePointer>
       </ArrayItems>
-      <!-- A list: what is left of the head leaf, a part of the tree, and the tail leaf. -->
+      <!--
+        A list: what is left of the head leaf, a part of the tree, and the tail
+        leaf. A node has at most 32 children and a tree 13 levels. A stale word
+        may lead to a node with other sizes or to itself, so both loops have a
+        bound of their own, and the list ends where the way leads to no element.
+      -->
       <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 26 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 29)">
         <Variable Name="i" InitialValue="(unsigned __int64)0" />
         <Variable Name="head" InitialValue="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 29 ? *(unsigned __int64*)(word + 32) : (unsigned __int64)0" />
@@ -85,6 +90,7 @@
         <Variable Name="node" InitialValue="(unsigned __int64)0" />
         <Variable Name="at" InitialValue="(unsigned __int64)0" />
         <Variable Name="child" InitialValue="(unsigned __int64)0" />
+        <Variable Name="level" InitialValue="(unsigned __int64)0" />
         <Size>*(unsigned __int64*)(word + 24)</Size>
         <If Condition="head != 0">
           <Exec>before = *(unsigned int*)(head + 8) - first</Exec>
@@ -102,9 +108,11 @@
           <Else>
             <Exec>node = *(unsigned __int64*)(word + 8)</Exec>
             <Exec>at = *(unsigned __int64*)(word + 16) + i - before</Exec>
-            <Loop Condition="(*(unsigned int*)(node + 4) &gt;&gt; 8) == 28">
+            <Exec>level = 0</Exec>
+            <Loop Condition="level &lt; 16 &amp;&amp; (*(unsigned int*)(node + 4) &gt;&gt; 8) == 28">
+              <Exec>level = level + 1</Exec>
               <Exec>child = 0</Exec>
-              <Loop Condition="*(unsigned __int64*)(node + 272 + 8 * child) &lt;= at">
+              <Loop Condition="child &lt; 31 &amp;&amp; *(unsigned __int64*)(node + 272 + 8 * child) &lt;= at">
                 <Exec>child = child + 1</Exec>
               </Loop>
               <If Condition="child != 0">
@@ -112,7 +120,12 @@
               </If>
               <Exec>node = *(unsigned __int64*)(node + 16 + 8 * child)</Exec>
             </Loop>
-            <Item>*(cheby_value*)(node + 16 + 8 * at)</Item>
+            <If Condition="(*(unsigned int*)(node + 4) &gt;&gt; 8) == 27 &amp;&amp; at &lt; *(unsigned int*)(node + 8)">
+              <Item>*(cheby_value*)(node + 16 + 8 * at)</Item>
+            </If>
+            <Else>
+              <Exec>i = *(unsigned __int64*)(word + 24)</Exec>
+            </Else>
           </Else>
           <Exec>i = i + 1</Exec>
         </Loop>
