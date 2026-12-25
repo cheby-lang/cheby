@@ -653,7 +653,10 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
             LldLine::MachO => {
                 macho::lld_command(lld, job, &objects.path, &staged, &names, &stub_files)
             }
-            LldLine::Coff => windows::lld_command(lld, job, &objects.path, &staged),
+            LldLine::Coff => {
+                let native = windows::native_libraries(job).map_err(LinkError::Io)?;
+                windows::lld_command(lld, job, &objects.path, &staged, &native)
+            }
         };
         let output = cmd.output().map_err(|e| LinkError::NoLld {
             lld: lld.to_owned(),

@@ -31,9 +31,6 @@
 //! of a milestone later than `tests/milestone` that the override made
 //! pending (`Setting::expectation`).
 //!
-//! On Windows the run trials and the `::test` trials of an example with
-//! `[native]` code are ignored until that works there (D-1202).
-//!
 //! Thread variants (D-722, `cheby_test_support::threads`): the run trial
 //! and the `::test` trial of every example that is run also run as
 //! `<name>@threads=1`, `<name>@threads=2`, `<name>::test@threads=1` and
@@ -152,7 +149,7 @@ use cheby_test_support::git_fixture::Repositories;
 use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, Setting, Verdicts};
 use cheby_test_support::threads::{self, Variant};
-use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root, session};
+use cheby_test_support::{aot, bless_enabled, golden, process, repo_root, session};
 use libtest_mimic::{Arguments, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -356,14 +353,13 @@ fn aot_trial(
     let milestone = aot::milestone(ex.config.milestone);
     let expectation = current.expectation(milestone);
     let name = aot::trial_name(&ex.name);
-    let waits = platform::waits_for_native(&ex.dir);
     Trial::test(name.clone(), move || {
         let result = check_executable(&ex, &variants, &base);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(bless || waits)
+    .with_ignored_flag(bless)
 }
 
 /// Builds the example with `cheby build -o` into a temporary directory
@@ -480,7 +476,6 @@ fn check_bundles(ex: &Example, host: JsHost, run: &Run) -> Result<(), String> {
 /// goldens, or blesses them; or only checks a `skip-run` example.
 fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run: Run) -> Trial {
     let expectation = ex.check_only_expectation(current);
-    let waits = platform::waits_for_native(&ex.dir);
     let name = run.variant.trial_name(&ex.name);
     Trial::test(name.clone(), move || {
         let result = if bless && expectation != Expectation::Fail {
@@ -492,7 +487,6 @@ fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(waits)
 }
 
 /// What the harness expects of the example's `test` blocks. An example
@@ -523,7 +517,6 @@ fn test_expectation(ex: &Example, current: Setting) -> Expectation {
 /// fixture (see [`test_expectation`]).
 fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Trial {
     let expectation = test_expectation(&ex, current);
-    let waits = platform::waits_for_native(&ex.dir);
     let name = run.variant.trial_name(&format!("{}::test", ex.name));
     Trial::test(name.clone(), move || {
         let result = check_tests(&ex, &[], &run);
@@ -531,7 +524,6 @@ fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Tr
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(waits)
 }
 
 /// Runs `cheby test` with `flags` in the example's directory. It must pass.
@@ -579,14 +571,12 @@ fn session_trial(
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
     let name = format!("{}@session", ex.name);
-    let waits = platform::waits_for_native(&ex.dir);
     Trial::test(name.clone(), move || {
         let result = check_session(&ex, &run, bless && expectation != Expectation::Fail);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(waits)
 }
 
 fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {

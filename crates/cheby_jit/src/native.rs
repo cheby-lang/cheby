@@ -38,8 +38,7 @@ impl NativeLibrary {
     ///
     /// # Errors
     ///
-    /// The loader's message when the library cannot be opened; on Windows
-    /// always, since native code there is M6's (D-935).
+    /// The loader's message when the library cannot be opened.
     pub fn open(path: &Path) -> Result<Self, String> {
         let handle = loader::open(path)?;
         let library = Self {
@@ -214,12 +213,14 @@ mod loader {
 #[cfg(windows)]
 mod loader {
     use std::ffi::{CStr, CString};
+    use std::os::windows::ffi::OsStrExt as _;
     use std::path::Path;
     use std::sync::OnceLock;
 
     use windows_sys::Win32::Foundation::HMODULE;
     use windows_sys::Win32::System::LibraryLoader::{
-        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_WITH_ALTERED_SEARCH_PATH,
+        LoadLibraryExA, LoadLibraryExW,
     };
 
     /// The system's libraries that stand for the process (D-3142): those
@@ -235,11 +236,29 @@ mod loader {
         c"bcrypt.dll",
     ];
 
+    /// Loads the library at `path`, an absolute path. The DLLs behind it are
+    /// found as an executable's are: in the system's directory and in `PATH`.
     pub(super) fn open(path: &Path) -> Result<usize, String> {
-        Err(format!(
-            "{}: native code on Windows is M6 (D-935)",
-            path.display()
-        ))
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `name` is NUL-terminated and outlives the call, and the
+        // reserved file handle is null. The library is the package's own
+        // native code, which the program asked for (D-941); running its
+        // initializers is what loading it means, as for a linked executable.
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_WITH_ALTERED_SEARCH_PATH,
+            )
+        };
+        if module.is_null() {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(module.expose_provenance())
     }
 
     pub(super) fn lookup(handle: usize, symbol: &str) -> Option<*const u8> {

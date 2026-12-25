@@ -3133,6 +3133,7 @@ dependencies = [
  "cheby_syntax",
  "cheby_test_support",
  "clap",
+ "find-msvc-tools",
  "flate2",
  "libmimalloc-sys",
  "object",

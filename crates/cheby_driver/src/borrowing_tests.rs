@@ -129,7 +129,6 @@ impl Seen {
 /// functions whose masks only the entries unit's facts decide are listed
 /// (D-1194).
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn unit_facts_every_example() {
     let mut seen = Seen::default();
     let mut lowered_examples = 0_usize;

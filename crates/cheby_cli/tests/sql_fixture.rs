@@ -13,7 +13,6 @@ const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn the_sql_fixture_passes_its_tests() {
     let cache = HarnessCache::create("cli-sql-fixture").unwrap();
     for args in [

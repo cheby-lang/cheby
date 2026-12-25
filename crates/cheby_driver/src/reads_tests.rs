@@ -277,7 +277,6 @@ fn hidden_reads_lowering_records_what_only_it_reads() {
 /// A direct import and std modules are never recorded, in any phase, for
 /// any example that builds.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn hidden_reads_never_record_imports_or_std() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)

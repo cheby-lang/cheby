@@ -19,11 +19,12 @@
 //! - [`REMOVED_VARS`] never reach `lld-link`, which would read options and
 //!   directories from them (D-264).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::link::{LLD_REMOVED_VARS, LinkJob};
 use crate::linker::{self, Flavor};
+use crate::msvc;
 
 /// The flags before the output and the inputs.
 pub const FLAGS: [&str; 5] = [
@@ -66,11 +67,33 @@ pub fn response(names: &[String]) -> String {
         .collect()
 }
 
+/// The files of the package's `libraries` for `job`, from the directories of
+/// `LIB` (D-3166), and for C objects the old names of C functions, such as
+/// `strdup`, when a directory there has them: they come with the compiler.
+///
+/// # Errors
+///
+/// The message for a library that no directory has.
+pub fn native_libraries(job: &LinkJob<'_>) -> Result<Vec<PathBuf>, String> {
+    let dirs = msvc::lib_dirs();
+    let mut files = msvc::library_files(job.libraries, &dirs)?;
+    if !job.c_objects.is_empty() {
+        files.extend(msvc::library_files(&["oldnames".to_owned()], &dirs).unwrap_or_default());
+    }
+    Ok(files)
+}
+
 /// The command that links the objects in `objects` with `job`'s archive and
 /// Microsoft's libraries into `staged` with `lld` alone (module
-/// documentation).
+/// documentation). `native` are the files of [`native_libraries`].
 #[must_use]
-pub fn lld_command(lld: &Path, job: &LinkJob<'_>, objects: &Path, staged: &Path) -> Command {
+pub fn lld_command(
+    lld: &Path,
+    job: &LinkJob<'_>,
+    objects: &Path,
+    staged: &Path,
+    native: &[PathBuf],
+) -> Command {
     let mut out = std::ffi::OsString::from("/out:");
     out.push(staged);
     let mut cmd = linker::command(lld, Flavor::Coff);
@@ -83,6 +106,7 @@ pub fn lld_command(lld: &Path, job: &LinkJob<'_>, objects: &Path, staged: &Path)
         .arg(out)
         .arg(format!("@{RESPONSE_FILE}"))
         .arg(job.archive)
+        .args(native)
         .args(job.system);
     cmd
 }

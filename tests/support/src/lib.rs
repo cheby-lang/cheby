@@ -21,7 +21,6 @@ pub mod http_fixture;
 pub mod js;
 pub mod lsp;
 pub mod milestone;
-pub mod platform;
 pub mod process;
 pub mod progen;
 pub mod proofgen;

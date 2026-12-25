@@ -437,13 +437,6 @@ impl UiTest {
             .collect()
     }
 
-    /// Whether the test waits for `[native]` on this platform
-    /// ([`crate::platform::waits_for_native`]).
-    #[must_use]
-    pub fn waits_for_native(&self) -> bool {
-        self.header.mode.runs() && crate::platform::waits_for_native(&self.path)
-    }
-
     /// Whether the test builds an executable with `cheby build`
     /// (`// @command: build`, D-1026), so that it is never blessed.
     #[must_use]

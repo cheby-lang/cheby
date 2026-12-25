@@ -1,12 +1,13 @@
 //! Tests `native_cc_*` of the C compile (D-942) and `native_shlib_*` of a
-//! package's shared library (D-941). They run `cc`, which Windows has
-//! only from M6 (D-935).
+//! package's shared library (D-941). They run the platform's C
+//! compiler.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::cc::{
-    CcError, CompileJob, Dependency, HEADER, HEADER_NAME, classify, compile, parse_depfile,
+    CcError, CompileJob, Dependency, HEADER, HEADER_NAME, classify, compile, compiler_name,
+    parse_depfile,
 };
 #[cfg(unix)]
 use crate::shlib::FFI_TABLE;
@@ -27,7 +28,11 @@ impl TestDir {
         std::fs::create_dir_all(&dir).unwrap();
         // The compile's paths are compared as given, so resolve the
         // temporary directory's links (`/var` is `/private/var` on macOS).
-        Self(std::fs::canonicalize(&dir).unwrap())
+        Self(if cfg!(windows) {
+            crate::msvc::real_path(&dir)
+        } else {
+            std::fs::canonicalize(&dir).unwrap()
+        })
     }
 
     fn path(&self) -> &Path {
@@ -124,7 +129,6 @@ fn native_forwarder_follows_the_headers_order() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_compiles_and_records_what_it_read() {
     let (root, headers) = package("deps");
     let compiled = compile(&job(&root, &headers, "src/app.c")).unwrap();
@@ -159,7 +163,6 @@ fn native_cc_compiles_and_records_what_it_read() {
 /// directories gives the same object bytes, and no root reaches them.
 // @decisions: D-942
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_two_paths_give_one_object() {
     let (a, a_headers) = package("path-a");
     let (b, b_headers) = package("path-b-longer");
@@ -181,7 +184,6 @@ fn native_cc_two_paths_give_one_object() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_failure_names_the_source() {
     let root = TestDir::new("bad");
     root.write("src/bad.c", "int broken( { return 0; }\n");
@@ -195,7 +197,10 @@ fn native_cc_failure_names_the_source() {
     assert!(output.contains("bad.c"), "{output}");
     let text = err.to_string();
     assert!(
-        text.starts_with("compiling `src/bad.c` with `cc` failed (") && text.contains("):\n"),
+        text.starts_with(&format!(
+            "compiling `src/bad.c` with `{}` failed (",
+            compiler_name()
+        )) && text.contains("):\n"),
         "{text}"
     );
 }
@@ -287,6 +292,7 @@ fn native_shlib_links_the_objects_and_the_forwarder() {
         package: "app",
         objects: &objects,
         libraries: &[],
+        names: &[],
     })
     .unwrap();
     let out = TestDir::new("shlib-out");
@@ -299,6 +305,7 @@ fn native_shlib_links_the_objects_and_the_forwarder() {
         package: "app",
         objects: &objects,
         libraries: &[],
+        names: &[],
     })
     .unwrap();
     assert_eq!(bytes, again);
@@ -315,6 +322,7 @@ fn native_forwarder_calls_through_the_table() {
         package: "app",
         objects: &[],
         libraries: &[],
+        names: &[],
     })
     .unwrap();
     let out = TestDir::new("forwarder");
@@ -359,6 +367,7 @@ fn native_shlib_libraries_only() {
         package: "app",
         objects: &[],
         libraries: &["m".to_owned()],
+        names: &[],
     })
     .unwrap();
     let out = TestDir::new("shlib-libs");
@@ -369,7 +378,6 @@ fn native_shlib_libraries_only() {
 /// D-941: an undefined name in the package's C code fails the link at
 /// once (`-z defs`, ld64's default), as a tool error naming the package.
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_shlib_undefined_name_fails_the_link() {
     let root = TestDir::new("undef");
     root.write(
@@ -383,13 +391,16 @@ fn native_shlib_undefined_name_fails_the_link() {
         package: "app",
         objects: &objects,
         libraries: &[],
+        names: &[],
     })
     .unwrap_err();
     assert!(matches!(err, ShlibError::Failed { .. }), "{err:?}");
     let text = err.to_string();
     assert!(
-        text.starts_with("linking the native code of package `app` with `cc` failed (")
-            && text.contains("app_nowhere"),
+        text.starts_with(&format!(
+            "linking the native code of package `app` with `{}` failed (",
+            compiler_name()
+        )) && text.contains("app_nowhere"),
         "{text}"
     );
 }

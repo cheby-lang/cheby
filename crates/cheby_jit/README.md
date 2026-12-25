@@ -26,7 +26,7 @@ The JIT: a Cranelift `JITModule` that compiles batches of MIR units, the runtime
 | `tests/`              | End-to-end tests that compile and run small programs: scalars, objects, control, closures, literals, reuse, borrowing, unwinding, large frames, `@blocking`, `@std_context` and REPL redefinition |
 | `start_root_tests.rs` | Running entries as root fibers                                                                                                                                                                    |
 
-Tests that build or run JIT code carry `#[cfg_attr(windows, ignore = …)]` until M6 (D-545, D-641).
+The tests build and run JIT code on every platform.
 
 ## Read more
 

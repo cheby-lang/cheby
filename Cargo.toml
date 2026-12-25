@@ -53,6 +53,7 @@ crossbeam-channel = "0.5"
 crossbeam-deque = "0.8"
 crossbeam-utils = "0.8"
 # `cargo xtask dist` compresses the release archive (D-2118).
+find-msvc-tools = "0.1.16"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4"
 # DWARF line tables in replayed objects (D-938); the version Cranelift

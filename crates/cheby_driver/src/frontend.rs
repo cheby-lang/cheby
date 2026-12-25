@@ -320,6 +320,15 @@ pub(crate) struct Checked {
 }
 
 impl Frontend {
+    /// The names that the modules' `@external`s bind (§12.5.1).
+    pub(crate) fn native_names(&self) -> BTreeSet<String> {
+        self.module_natives
+            .iter()
+            .flatten()
+            .map(|(symbol, _)| symbol.to_string())
+            .collect()
+    }
+
     pub(crate) fn checked(&self, module: ModuleId) -> Option<&Checked> {
         let found = self.checked_quiet(module);
         if found.is_none() && self.warm.contains_key(&module) {
@@ -3068,14 +3077,15 @@ pub(crate) fn run_cached(
         && !diagnostics.iter().any(Diagnostic::is_error)
     {
         let cache = cache.map(|use_| use_.cache);
+        let bound = front.native_names();
         let mut shown = Vec::with_capacity(dependency_native.len());
         for (root, name, table, shown_name) in dependency_native {
-            let prepared = crate::native::prepare(&root, &name, &table, cache)?;
+            let prepared = crate::native::prepare(&root, &name, &table, &bound, cache)?;
             front.dependency_native.push(prepared);
             shown.push(shown_name);
         }
         if let Some((root, name, table)) = native {
-            front.native = crate::native::prepare(&root, &name, &table, cache)?;
+            front.native = crate::native::prepare(&root, &name, &table, &bound, cache)?;
         }
         let names = shown.iter().chain(std::iter::once(&front.package_name));
         crate::native::check_packages(names.map(String::as_str).zip(front.all_native()))?;

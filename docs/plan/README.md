@@ -1078,6 +1078,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3163 | `cheby build` on Windows links with `lld` alone, and names the file `.exe`                |
 | D-3164 | E0053 on Windows asks the DLLs behind the libraries of the link                           |
 | D-3165 | `CHEBY_WINDOWS_LIBS` names fetched libraries, for the tests and CI                        |
+| D-3166 | The C compiler's line on Windows, `clang-cl` or `cl`                                      |
+| D-3167 | A package's DLL exports names from a list                                                 |
+| D-3168 | Files of loaded DLLs stay                                                                 |
+| D-3169 | The tests of C code find Visual Studio, and SQLite is Windows's own                       |
 
 ## Open questions
 

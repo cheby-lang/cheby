@@ -1583,7 +1583,7 @@ impl Session {
         // again beside the old, and the modules that bind native symbols
         // get new versions that call it; old code keeps the old library
         // (D-1197).
-        match self.reload_native() {
+        match self.reload_native(&reloaded) {
             Ok(true) => self.add_native_modules(&mut reloaded)?,
             Ok(false) => {}
             Err(e) => {
@@ -1621,12 +1621,21 @@ impl Session {
     /// # Errors
     ///
     /// The tool error of a failed compile or link (D-942).
-    fn reload_native(&mut self) -> Result<bool, Error> {
+    fn reload_native(&mut self, reloaded: &[Reloaded]) -> Result<bool, Error> {
         let Some((root, package, table)) = self.front.native.source.clone() else {
             return Ok(false);
         };
         let known = self.front.native.inputs;
-        let Some(native) = crate::native::prepare_unless(&root, &package, &table, None, known)?
+        // The new texts are not checked yet, so every string in them may be a
+        // name that they bind: the library exports a name only if one of the
+        // package's `libraries` defines it.
+        let mut bound = self.front.native_names();
+        for module in reloaded {
+            let text = String::from_utf8_lossy(&module.bytes);
+            bound.extend(text.split('"').skip(1).step_by(2).map(str::to_owned));
+        }
+        let Some(native) =
+            crate::native::prepare_unless(&root, &package, &table, &bound, None, known)?
         else {
             return Ok(false);
         };
