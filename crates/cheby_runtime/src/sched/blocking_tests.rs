@@ -35,7 +35,7 @@ use crate::fiber_ops::cancel::{self, Cancelled};
 use crate::fiber_ops::detached_tests::{
     config, detach, new_channel, receive_on, release, runtime, unwinding,
 };
-use crate::pool::{Pool, THREAD_NAME};
+use crate::pool::{Pool, on_pool_thread};
 use crate::values;
 
 /// Waits on the host until `ready` holds, or panics after
@@ -92,7 +92,7 @@ struct Recorded {
 
 impl Drop for Recorded {
     fn drop(&mut self) {
-        let pool = thread::current().name() == Some(THREAD_NAME);
+        let pool = on_pool_thread();
         self.on_pool.store(pool, Ordering::SeqCst);
         self.drops.fetch_add(1, Ordering::SeqCst);
     }
