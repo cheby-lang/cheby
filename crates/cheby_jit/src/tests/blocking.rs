@@ -255,10 +255,7 @@ extern "C" fn blocking_t1_kernel(n: i64, x: f64) -> i64 {
 /// arguments in their registers and runs on a thread other than the
 /// worker's, one that runs no fiber: a pool thread (D-683).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_int_float_runs_on_a_pool_thread() {
     let mut p = Prog::default();
     let f = blocking_item(
@@ -309,10 +306,7 @@ extern "C" fn blocking_t2_kernel(n: i64, x: f64) -> i64 {
 /// 0 does not unwind, and its caller sees 0. The edge tests the flag at
 /// `ctx+12`, never the result (D-734), on a runtime and inline alike.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_returns_zero() {
     let mut p = Prog::default();
     let f = blocking_item(
@@ -354,10 +348,7 @@ extern "C" fn blocking_t3_length(text: u64) -> i64 {
 /// the parked fiber holds it, so the kernel on the pool thread reads it
 /// (D-187), and the wrapper drops it after the call.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_borrowed_string_length() {
     let mut p = Prog::default();
     let s = |n: u32| Operand::Const(Const::Str(StrId::from_u32(n)));
@@ -460,10 +451,7 @@ extern "C" fn blocking_t4_f32(x: f32, n: i64) -> f32 {
 /// and an `f32` result come back as their bit patterns (aarch64 here; the
 /// gate's emulated amd64 leg checks the `SysV` registers).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_float_and_narrow_arguments_and_results() {
     let mut p = Prog::default();
     let mixed = blocking_item(
@@ -566,10 +554,7 @@ extern "C" fn blocking_t5_signal() {
 /// sends, and it comes. Inline, the second fiber could not run until the
 /// kernel gave up after [`PATIENCE`], and the kernel would return 0.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_lets_another_fiber_run() {
     let mut p = Prog::default();
     let wait = blocking_item(
@@ -800,10 +785,7 @@ fn timed_call() -> Function {
 /// timeout's scope, which catches it. The kernel saw the request while it
 /// ran, the pad found it returned, and nothing leaks.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn blocking_cancellation_unwinds_after_the_return() {
     let mut p = Prog::default();
     p.functions.push(timed_call());
@@ -862,10 +844,6 @@ extern "C" fn blocking_t7_kernel(n: i64, x: f64) -> i64 {
 /// An isolated entry has no runtime: the call runs its kernel inline on
 /// the entry's thread (D-692), with the same shim and result.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn blocking_runs_inline_without_a_runtime() {
     let mut p = Prog::default();
     let f = blocking_item(

@@ -95,10 +95,6 @@ fn entries(dir: &Path) -> Vec<String> {
 /// own directory passed.
 // @decisions: D-1067, D-1206
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn temp_root_a_failed_test_leaves_nothing_behind() {
     let (dir, tmp) = package("failing", FAILING_IN_A_SCRATCH_DIRECTORY);
     let cache = HarnessCache::create("cli-temp-root").unwrap();
@@ -106,7 +102,9 @@ fn temp_root_a_failed_test_leaves_nothing_behind() {
     cmd.args(["--color=never", "test"])
         .current_dir(&dir)
         .env("NO_COLOR", "1")
-        .env("TMPDIR", &tmp);
+        .env("TMPDIR", &tmp)
+        // Where Windows looks.
+        .env("TMP", &tmp);
     cache.apply(&mut cmd);
     let output = process::run(cmd, None, PATIENCE).unwrap();
     let shown = format!("{}{}", output.stdout, output.stderr);

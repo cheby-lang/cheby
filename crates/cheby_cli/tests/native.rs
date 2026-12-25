@@ -89,10 +89,7 @@ fn cheby(dir: &Path, args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) 
 /// D-941: the C function runs under `cheby run`, `cheby test` and the REPL,
 /// each loading the package's shared library.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_runs_under_run_test_and_the_repl() {
     let tmp = FreshDir::create("cheby-native-jit").unwrap();
     let root = twice_package(tmp.path(), "app");
@@ -231,10 +228,7 @@ fn native_pkg_missing_symbols_same_under_run_and_build() {
 /// and reports the failure as a tool error that names the source, with the
 /// compiler's output (D-942, plan §7 Q6 (4)).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_cc_check_compiles_nothing() {
     let tmp = FreshDir::create("cheby-native-check").unwrap();
     let root = package(
@@ -265,10 +259,7 @@ fn native_cc_check_compiles_nothing() {
 /// Plan §7 Q6 (4): without `cc` in `PATH`, `cheby run` stops with a tool
 /// error before anything runs.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_cc_missing_cc_is_a_tool_error() {
     let tmp = FreshDir::create("cheby-native-no-cc").unwrap();
     let root = twice_package(tmp.path(), "app");

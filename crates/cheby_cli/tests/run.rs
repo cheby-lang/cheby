@@ -1875,10 +1875,6 @@ fn e0076(stderr: &str) -> Option<String> {
 /// fresh cache (D-1128); until K5b caches results, the two orders are the
 /// two command orders.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_verdict_near_the_memory_limit_is_one_across_commands() {
     for (n, over) in [(VERDICT_UNDER, false), (VERDICT_OVER, true)] {
         let main = format!(
@@ -3152,10 +3148,6 @@ const FOLDED_CONSTANTS_OUT: &str = "1776.5287921960844\n3.141592653589793\nNaN\n
 /// print the same.
 // @decisions: D-257, D-1782
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn release_reads_scalar_constants_as_their_values() {
     let dir = folded_package("folded_constants");
     let cache = fresh_cache();

@@ -190,10 +190,6 @@ fn compile_count_with(codegen: CodegenOptions, n: i64, boxes: bool) -> (Jit, Vec
 /// entry check runs in every iteration, and ten million iterations run in
 /// constant stack.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_self_tail_call_jumps_to_the_entry_check() {
     let n = 10_000_000;
     let (jit, clif, target) = compile_count(CodegenOptions::default(), n);
@@ -210,10 +206,6 @@ fn a_self_tail_call_jumps_to_the_entry_check() {
 /// self tail call is still a jump to the loop header, at Cranelift's
 /// `speed` too.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_self_tail_call_jumps_in_release_code() {
     let n = 10_000_000;
     let (jit, clif, target) = compile_count(direct_calls::release(), n);
@@ -230,10 +222,6 @@ fn a_self_tail_call_jumps_in_release_code() {
 /// through the slot, so a redefinition reaches a running loop (D-043);
 /// the loop gives the same result.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_repl_session_keeps_self_calls_on_the_slot() {
     let n = 1_000_000;
     let (jit, clif, target) = compile_count(
@@ -257,10 +245,6 @@ fn a_repl_session_keeps_self_calls_on_the_slot() {
 /// An item with a session name keeps its self calls on its slot even
 /// without `slot_self_calls`: a redefinition may take the slot over.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_session_item_keeps_self_calls_on_the_slot() {
     let (p, count) = count_prog(false);
     let mut jit = Jit::with_options(CodegenOptions {
@@ -288,10 +272,6 @@ fn a_session_item_keeps_self_calls_on_the_slot() {
 /// the callee's slot, and a function without a self call gets no loop
 /// header: its entry block makes the check itself.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_tail_call_of_another_function_is_unchanged() {
     let (mut p, count) = count_prog(false);
     p.item(
@@ -332,10 +312,6 @@ fn a_tail_call_of_another_function_is_unchanged() {
 /// which leads through the outer function's check; the loop still runs in
 /// constant stack.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_large_frame_keeps_self_calls_on_the_outer_check() {
     let n = 1_000_000;
     let (jit, clif, target) = compile_count_with(
@@ -564,10 +540,6 @@ fn permute_prog(expected: State) -> (Prog, DefId) {
 /// cycle and Floats, Bools and uniform words in swaps, arrive in place
 /// after any number of jumps, as they do through the slot.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_self_tail_call_permutes_its_parameters() {
     let word = |n: i64| Operand::Const(Const::Int(n));
     for slot_self_calls in [false, true] {
@@ -710,10 +682,6 @@ fn closure_loop(key: FnKey, callee: Callee) -> Function {
 /// header, in a REPL session too, since no slot is involved; a closure's
 /// tail call of another closure value keeps `return_call_indirect`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_local_function_jumps_on_its_own_self_only() {
     for slot_self_calls in [false, true] {
         let mut p = Prog::default();
@@ -1129,10 +1097,7 @@ fn spin_root(p: &mut Prog, index: u32, root: u32, spin: DefId) -> DefId {
 /// cannot let a root end unpreempted, and every round ends with the state
 /// the same steps give in Rust.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn a_float_loop_survives_preemption() {
     const K: u32 = 3_000_000;
     let mut p = Prog::default();

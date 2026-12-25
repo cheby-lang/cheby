@@ -212,10 +212,6 @@ fn cranelift_call_sites(m: &JITModule, func: ir::Function) -> Vec<u32> {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn call_tags_pair_with_return_offsets_and_leave_the_code_alone() {
     let (m, _decls, funcs) = translated();
     let tagged = funcs[0].clone();
@@ -254,10 +250,6 @@ fn call_tags_pair_with_return_offsets_and_leave_the_code_alone() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn clif_dumps_leave_out_call_tags() {
     let (_m, decls, funcs) = translated();
     let tagged = funcs[0].clone();
@@ -269,10 +261,6 @@ fn clif_dumps_leave_out_call_tags() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn wait_frame_stores_precede_waiting_kernels_only() {
     let (_m, decls, funcs) = translated();
     let text = decls.describe(&funcs[0]);

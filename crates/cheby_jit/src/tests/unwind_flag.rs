@@ -86,10 +86,6 @@ fn touch(dst: u32, held: u32) -> Stmt {
 /// A Cheby call: `g` panics, and `f` holds an object across the call:
 /// `f() { s = alloc Some(Nil); r = call g(); drop s; return r }`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_cheby_call() {
     let mut p = Prog::default();
     let g = p.item(1, "g", &[], &[], vec![block(Vec::new(), boom())], &BOOM);
@@ -130,10 +126,6 @@ fn unwind_flag_through_a_cheby_call() {
 /// `f() { s = alloc Some(Nil); k = alloc closure(code);
 /// e = equal(k, k, LOC); drop k; drop s; return box e }`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_c_call() {
     let mut p = Prog::default();
     let owner = def(1, 0);
@@ -198,10 +190,6 @@ fn unwind_flag_through_a_c_call() {
 /// `f() { a = alloc (Nil, Nil); b = alloc (a, Nil); return b }`, 24 bytes
 /// each under a budget of 32.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_an_allocation_failure() {
     let mut p = Prog::default();
     let f = p.item(
@@ -230,10 +218,6 @@ fn unwind_flag_through_an_allocation_failure() {
 /// return box n }`. The panic block calls `cheby_rt_panic`, which returns
 /// under the flag, and jumps to the pad.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_checked_overflow() {
     let mut p = Prog::default();
     let f = p.item(
@@ -279,10 +263,6 @@ fn unwind_flag_through_a_checked_overflow() {
 /// An explicit panic: `f(x) { s = alloc (x, Nil); panic "boom" }`, whose
 /// pad drops `s` (and with it the argument).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_an_explicit_panic() {
     let mut p = Prog::default();
     let f = p.item(
@@ -379,10 +359,6 @@ fn deep_program() -> (Prog, DefId) {
 /// A stack overflow at the entry check (D-124, D-700).
 // @decisions: D-124
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_stack_overflow() {
     let (p, target) = deep_program();
     let jit = compile_flag(p);
@@ -394,10 +370,6 @@ fn unwind_flag_through_a_stack_overflow() {
 /// and its large-frame body (D-679, threshold 0): the outer function's
 /// own pad drops the parameter.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_stack_overflow_of_a_large_frame() {
     let (p, target) = deep_program();
     let options = CodegenOptions {
@@ -442,10 +414,6 @@ fn trampoline_2() -> Function {
 /// and `f`'s pad drops the two values:
 /// `f() { a = H(Nil); b = H(Nil); r = equal(a, b); drop b; drop a; return r }`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_through_a_trampoline() {
     let mut p = Prog::default();
     // `equal(a, b) { panic "boom" }`, and its value, the hook.
@@ -532,10 +500,6 @@ fn unwind_flag_through_a_trampoline() {
 /// thunk returns 0 as well. `thunk() { r = call main(); drop r;
 /// return 0 }`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_flag_main_returning_zero_is_not_an_unwinding() {
     for panics in [false, true] {
         let mut p = Prog::default();

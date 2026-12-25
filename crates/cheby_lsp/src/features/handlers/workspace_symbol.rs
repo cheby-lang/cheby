@@ -425,7 +425,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn package_items_on_clean_text() {
         check_package(
             "symbols_clean",
@@ -434,7 +433,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn package_items_with_a_type_error() {
         check_package(
             "symbols_type_error",
@@ -443,7 +441,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn package_items_with_a_grammar_error() {
         check_package(
             "symbols_grammar_error",
@@ -452,7 +449,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn packages_merge_and_the_list_is_capped() {
         let many = (0..150).fold(String::new(), |mut text, n| {
             writeln!(text, "pub fn item_{n:03}() -> Int {{\n  {n}\n}}\n").unwrap();
@@ -479,7 +475,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn std_comes_after_the_package_and_needs_two_characters() {
         let temp = Temp::package(
             "symbols_std",
@@ -490,7 +485,11 @@ mod tests {
         );
         let analyzed = analyze(&temp.0, &[]);
         let base = StdBase::build(Arc::new(Globals::new())).expect("std checks");
-        let dir = Path::new("/std-src");
+        let dir = Path::new(if cfg!(windows) {
+            "C:\\std-src"
+        } else {
+            "/std-src"
+        });
         let std = StdSymbols {
             index: base.index(),
             dir,

@@ -110,10 +110,6 @@ fn overflow_releases_everything(k: u32, large_frame_threshold: u32) -> String {
 /// up to four go through `cheby_rt_stack_slow_unwind`, which released
 /// them; five keep `cheby_rt_stack_slow` and the translated chain.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn entry_unwind_releases_the_counted_parameters_on_overflow() {
     for k in COUNTS {
         let rec = overflow_releases_everything(k, LARGE_FRAME_THRESHOLD);
@@ -137,10 +133,7 @@ fn entry_unwind_releases_the_counted_parameters_on_overflow() {
 /// arguments travel in registers on aarch64 and on System V x86-64 alike,
 /// so its frame is empty and it is not split.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn entry_unwind_releases_the_counted_parameters_of_a_large_frame() {
     for k in COUNTS {
         let outer = overflow_releases_everything(k, 0);

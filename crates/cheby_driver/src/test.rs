@@ -2828,10 +2828,6 @@ mod stack_tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runtime_stacks_reach_run_and_test() {
         let dir = package("set", "fiber-stack = \"3MiB\"\nmain-stack = \"5MiB\"\n");
         let (main, fiber, at_exit, stacks) = stacks_of(&dir);
@@ -2848,10 +2844,6 @@ mod stack_tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runtime_stacks_default_without_the_table() {
         let dir = package("default", "");
         let (main, fiber, _, stacks) = stacks_of(&dir);
@@ -2893,10 +2885,6 @@ mod stuck_tests {
     /// release charges "a"'s, so "b"'s check runs and finds its leak, and
     /// only "a"'s is skipped and counted.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn lifecycle_a_later_test_is_checked_while_a_skipped_fiber_lives() {
         let dir = std::env::temp_dir().join(format!("cheby_stuck_tests_{}", std::process::id()));
         if dir.exists() {
@@ -3113,10 +3101,6 @@ mod runner_tests {
     /// the next one still runs.
     // @decisions: D-836
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_retries_a_start_refused_a_stack_and_fails_it_alone() {
         let (dir, retried) = program("retry", "", TWO_TESTS, 2);
         let mut first = true;
@@ -3178,10 +3162,6 @@ mod runner_tests {
     /// starts, so a test that lowers it holds back the tests that start
     /// after it, while those already running go on.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_bound_is_read_when_each_test_starts() {
         // "a" waits first, so that "b" to "d" start under the first count.
         let body = "test \"a lowers the count\" {\n  pause(100)\n  runtime::set_thread_count(1)\n}\n\n\
@@ -3223,10 +3203,6 @@ mod runner_tests {
     /// strings, and that test passes.
     // @decisions: D-691
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_checks_each_test_on_its_own_domain() {
         let body = format!(
             "{MAIL}fn churn(n: Int, total: Int) -> Int {{\n  case n {{\n    0 => total\n    \
@@ -3269,10 +3245,6 @@ mod runner_tests {
     /// counted; a test running beside it that leaks still fails, and a
     /// clean one is checked.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_skips_only_the_check_of_the_test_refused_memory() {
         let body = format!(
             "{MAIL}@target(native)\nfn ask(done: channel::Sender<Nil>) -> Int {{\n  let _ = done\n  \
@@ -3316,10 +3288,6 @@ mod runner_tests {
     /// and "b" then passes. "a"'s failure block is the report, with the
     /// location of its receive, and no leak check runs for it (D-541).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn deadlock_of_a_test_is_reported_while_a_sibling_runs() {
         let marker = std::env::temp_dir().join(format!(
             "cheby_runner_{}_deadlock_marker",
@@ -3478,10 +3446,6 @@ mod std_session_tests {
     /// seed changes the cases, and so does the test's full name: two tests
     /// with one body draw other cases (D-1983, D-1807).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_std_test_property_sees_its_seed_and_full_name() {
         let seven = last_lines(7);
         let zero = last_lines(0);
@@ -3803,10 +3767,6 @@ mod failure_file_tests {
     /// notes, though its property failed (D-1985), also when only the
     /// summary's write fails; the same run that ends writes the entry.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_terminated_run_writes_no_failure_file() {
         let dir = package("terminated", FAILS, None);
         let report = run_into(&dir, &mut Broken);
@@ -3835,10 +3795,6 @@ mod failure_file_tests {
     /// text is stale, with a note that names its token, and the file is
     /// left as it was (D-1829, D-1973, D-1974, D-1989, D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn an_entry_runs_first_and_is_judged_by_its_end() {
         let dir = package("entry", FAILS, None);
         let (report, _) = run(&dir);
@@ -3884,10 +3840,6 @@ mod failure_file_tests {
     /// A property failure that the test catches, so that the test passes,
     /// writes no entry (D-1973).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_caught_failure_writes_no_entry() {
         let source = "//! Root.\n\nimport std::fiber\nimport std::gen\nimport std::property\n\n\
             test \"caught\" {\n  let outcome = {\n    use _ <- fiber::scope()\n    \
@@ -3940,10 +3892,7 @@ mod failure_file_tests {
     /// which got no verdict, are left alone, and no entry is added. The
     /// marker, not a fixed sleep, orders the exit after entry 5's replay.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn entries_an_exit_outside_a_case_cut_off_are_left_alone() {
         let [five, seven, three] = tokens();
         let header = "[app \"exits outside\" 1]";
@@ -3997,10 +3946,7 @@ mod failure_file_tests {
     /// property runs its own entry (D-1985, D-1989). An entry whose replay
     /// is not deterministic stays as it was, and no entry is added (D-1995).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn entries_a_property_did_not_reach_are_left_alone() {
         let [five, seven, three] = tokens();
         let entries = |header: &str, tokens: &[&String]| {
@@ -4081,10 +4027,6 @@ mod failure_file_tests {
     /// A property that fails on its `with_replay` token adds no entry: the
     /// test fails with the token's report, and no file is written (D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_failing_with_replay_token_adds_no_entry() {
         let [five, _, _] = tokens();
         let source = format!(
@@ -4151,10 +4093,6 @@ mod failure_file_tests {
     /// note `note: cannot write cheby.failures: line <N>: <message>`, keeps
     /// the status and leaves the file as it is (D-1975, D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_failure_file_that_no_longer_parses_is_a_note() {
         let dir = package("reread", "", None);
         let path = dir.join(failures::FILE_NAME);

@@ -1054,6 +1054,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3136 | `cargo xtask windows-link` links the runtime archive against the real libraries |
 | D-3140 | Equality, hashing and debug printing stay one runtime routine in 1.0 |
 | D-3141 | The Windows packages are worked on at the Windows host itself |
+| D-3142 | On Windows the process that native symbols resolve in is a fixed list of system libraries |
+| D-3143 | Generated code for Windows probes large frames                                            |
+| D-3144 | Windows runs the tests of generated code that starts no fiber                             |
+| D-3145 | The dumps name a module's file with `-` for `::`                                          |
 
 ## Open questions
 

@@ -389,10 +389,6 @@ macro_rules! programs {
         // @decisions: D-3056, D-3057, D-3058, D-3070, D-3074, D-3085
         // @decisions: D-3090, D-3091, D-3092, D-3093, D-3094, D-3095, D-3098
         #[test]
-        #[cfg_attr(
-            windows,
-            ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-        )]
         fn $name() {
             check(stringify!($name));
         })*
@@ -415,50 +411,30 @@ macro_rules! programs {
 
 // @decisions: D-3056, D-3057, D-3058
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn forms_that_a_clause_calls() {
     check_forms("forms_that_a_clause_calls", Use::Calls);
 }
 
 // @decisions: D-3056, D-3057, D-3058
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn verified_forms_that_a_clause_calls() {
     check_forms("verified_forms_that_a_clause_calls", Use::CallsVerified);
 }
 
 // @decisions: D-3056, D-3057, D-3058
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn forms_in_a_clause() {
     check_forms("forms_in_a_clause", Use::Holds);
 }
 
 // @decisions: D-3046, D-3049, D-3056, D-3057, D-3058
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn forms_in_a_pair() {
     check_forms_in_pairs("forms_in_a_pair", "");
 }
 
 // @decisions: D-3046, D-3049, D-3056, D-3057, D-3058
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn verified_forms_in_a_pair() {
     check_forms_in_pairs("verified_forms_in_a_pair", " (verified)");
 }

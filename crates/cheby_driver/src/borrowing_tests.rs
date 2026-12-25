@@ -129,10 +129,7 @@ impl Seen {
 /// functions whose masks only the entries unit's facts decide are listed
 /// (D-1194).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn unit_facts_every_example() {
     let mut seen = Seen::default();
     let mut lowered_examples = 0_usize;
@@ -408,10 +405,6 @@ const MODULES: [&str; 3] = ["app", "app::other", "app::util"];
 /// A cold run writes a facts and a masks record per module, logged as
 /// misses; the next run finds them all.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn masks_record_written_then_hit() {
     let mut p = three("written");
     let cold = p.run().unwrap();
@@ -450,10 +443,6 @@ fn masks_record_written_then_hit() {
 /// D-1131's pattern: a masks record that hits but says other masks than
 /// the fresh inference is an internal error naming the module.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn masks_record_difference_is_an_internal_error() {
     let mut p = three("difference");
     p.run().unwrap();
@@ -493,10 +482,6 @@ fn masks_record_difference_is_an_internal_error() {
 /// hold the same records byte for byte, and log the same keys.
 // @decisions: D-972
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn masks_record_identical_from_two_paths() {
     let mut a = three("path_a");
     let mut b = three("path_b_longer_name");
@@ -519,10 +504,6 @@ fn masks_record_identical_from_two_paths() {
 /// module's code key; an edit that changes a callee's mask changes its
 /// callers' keys too; keys are the same from two package paths.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_key_follows_bodies_and_callees_masks() {
     let mut p = three("edits");
     let first = keys(&p.run().unwrap(), "code.run");
@@ -547,10 +528,6 @@ fn code_key_follows_bodies_and_callees_masks() {
 /// gets another key than the run build gives it, and its tests unit gets
 /// a key of its own.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_key_kind_changes_every_key() {
     let mut p = three("kinds");
     p.write("util.cheby", &format!("{UTIL}{TESTS}"));
@@ -753,10 +730,6 @@ const LMAIN: &str = "//! Root.\n\nimport app::b\n\n\
 /// interface leaves the root's front record a hit (its imports' interfaces
 /// did not change) and changes the root's code key.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lowering_reads_enter_the_code_identity() {
     let mut p = Pkg::new(
         "lowering",

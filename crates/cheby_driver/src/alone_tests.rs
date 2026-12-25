@@ -69,10 +69,6 @@ fn own_items(unit: &MirModule) -> Vec<String> {
 /// local and imports `main`'s slot, which `hello_world` defines hidden;
 /// every import word is local in the unit that uses it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn alone_001_units() {
     let (front, units) = units_of_001();
     // What the front end says (D-1110): an item other

@@ -174,10 +174,6 @@ fn r_program() -> (Prog, DefId, DefId, DefId, DefId) {
 /// layouts carry the record's facts and free-shape words (D-907); the
 /// code then allocates and returns objects with those ids.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn jit_records_layout_words_and_statics_written_before_the_entry_runs() {
     let (p, _, _, run_p, run_q) = r_program();
     let jit = p.compile();
@@ -251,10 +247,6 @@ fn hook_fn(p: &mut Prog, index: u32, item: &str) -> DefId {
 /// gets one hook entry, and the routine sets its words on every one of
 /// its constructors (D-482, D-585); the other type gets none.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn jit_records_hooks_on_every_constructor_of_a_hooked_type() {
     let (hooked, x, y) = (def(1, 700), def(1, 701), def(1, 702));
     let (plain, z) = (def(1, 710), def(1, 711));
@@ -348,10 +340,6 @@ fn repl_unit(module: u32, ty: DefId, ctor: DefId, f: DefId, item: &str) -> MirMo
 /// with new ids, and the old static keeps the old id, so values of the
 /// old definition stay what they were.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn jit_records_repl_redefinition() {
     let (ty, a, f) = (def(1, 0), def(1, 1), def(1, 2));
     let mut jit = Jit::new().unwrap();
@@ -397,10 +385,6 @@ fn first_block(code: &mut MirModule) -> &mut Block {
 /// defines and registers no record and no range (D-867); the corrected
 /// batch registers its type.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn jit_records_failing_batch_registers_nothing() {
     let mut jit = Jit::new().unwrap();
     let owner = jit.keep_alive.code_owner;
@@ -452,10 +436,6 @@ fn jit_records_failing_batch_registers_nothing() {
 /// functions are registered under the JIT's owner, which is unregistered
 /// when the `Jit` drops (D-712, D-867).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn jit_records_entry_thunks_are_in_no_range() {
     let (p, _, _, run_p, run_q) = r_program();
     let jit = p.compile();

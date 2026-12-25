@@ -194,10 +194,6 @@ fn eight_checks(dir: &Path, cache: &Path, gate: &Path) -> Vec<RunOutput> {
 /// D-960: eight `cheby check` processes on one cold cache, five times on
 /// fresh caches; then a ninth `cheby check` and a `cheby run` on the last.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_stress_eight_checks() {
     let scratch = Scratch::new("eight-checks");
     let dir = package(&scratch);

@@ -3466,10 +3466,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_session_runs_entries_and_redefinitions() {
         let printed = session(&[
             "let x = 20",
@@ -3500,10 +3496,6 @@ mod tests {
     /// static, and nothing of the evaluations stays in the session's
     /// domain (R-1).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn repl_constants_share_earlier_installed_constants() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3575,10 +3567,6 @@ mod tests {
     /// borrows under these options would be an internal error.
     // @decisions: D-808
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn borrow_off_in_every_unit_a_session_lowers() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3609,10 +3597,6 @@ mod tests {
     /// borrow); the first entry that needs std compiles all of them, and
     /// the session's package code stays `plain`.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn kinds_repl_runs_std_borrowed_and_package_plain() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3654,10 +3638,6 @@ mod tests {
 
     /// `--deny-warnings` refuses an entry with a warning (D-549).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn denied_warnings_refuse_the_entry() {
         let options = SessionOptions {
             deny_warnings: true,
@@ -3701,10 +3681,6 @@ mod tests {
     /// before it is bound as a session value, so its count is negative and
     /// it is never updated or reused in place (D-716).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn session_values_are_marked_shared_before_they_are_bound() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3734,10 +3710,7 @@ mod tests {
     /// goes as it unwinds, and a later `receive` finds the channel closed.
     /// Later detached fibers join a fresh group and run.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_reload_tears_down_a_parked_sender_and_unlinks_its_node() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3945,19 +3918,13 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_redefinitions_under_a_detached_caller_at_two_threads() {
         redefinitions_under_a_detached_caller(2);
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
+    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn session_redefinitions_under_a_detached_caller_at_four_threads() {
         redefinitions_under_a_detached_caller(4);
     }
@@ -4000,10 +3967,6 @@ mod tests {
     /// `:type` checks without running or keeping anything, and E0054
     /// counts only live bindings (§13.5.3, D-475).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn types_and_live_native_bindings() {
         let printed = std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -4051,10 +4014,6 @@ mod tests {
     /// the module declares it or the prompt does, so a value provided for
     /// the old key is not seen and the new key's default is read.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_reload_makes_new_keys_of_the_reloaded_types() {
         const DB: &str = "//! Keys.\n\nimport std::context\n\n/// An item.\npub type Item {\n  \
                           Item(Int),\n}\n\n/// The item in use.\npub const item: \
@@ -4234,10 +4193,6 @@ mod tests {
     /// (D-1540). A transcript cannot hold one, since its last line would be
     /// fed.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn unfinished_entries_never_show_the_wrapper() {
         let printed = session(&[
             "let x = {\n  let n: Int",

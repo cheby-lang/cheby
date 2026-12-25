@@ -458,10 +458,7 @@ fn check_formatted_example(ex: &Example, cache: &Path) -> Result<(), String> {
 /// unchanged. Examples that wait for real time (D-725) run after the
 /// others, one at a time.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn fmt_examples_keep_their_output() {
     let examples = example::all(&repo_root()).unwrap();
     let harness_cache = HarnessCache::create("fmt-examples").unwrap();

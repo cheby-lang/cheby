@@ -101,10 +101,6 @@ fn main() {
 /// only the reached one.
 // @decisions: D-966
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn whole_module_compiles_its_unreached_function() {
     let dir = package("unreached", &[("main.cheby", MAIN), ("util.cheby", UTIL)]);
     let (front, out) = front(&dir);
@@ -160,10 +156,7 @@ fn whole_module_compiles_its_unreached_function() {
 /// D-554) and evaluates the same constants as D-510's build, with the same
 /// outcome.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn whole_every_example_builds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -360,10 +353,6 @@ test \"third\" {
 /// tests in source order, whatever the filter selects; only the selected
 /// test gets an entry thunk. D-510's view numbered the selected ones.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn tests_unit_numbering_ignores_the_filter() {
     let dir = package("numbering", &[("main.cheby", THREE_TESTS)]);
     let (front, out) = front(&dir);
@@ -419,10 +408,6 @@ fn tests_unit_numbering_ignores_the_filter() {
 /// D-970: `cheby test` with a filter runs only the selected test and
 /// reports the others as filtered out, over a whole tests unit.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn tests_unit_filter_selects_only_entries() {
     let dir = package("filter", &[("main.cheby", THREE_TESTS)]);
     let options = crate::TestOptions {
@@ -447,10 +432,6 @@ fn tests_unit_filter_selects_only_entries() {
 /// whole-module build infers no masks; `cheby run`'s build borrows where
 /// it may (D-787).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn kinds_check_evaluates_constants_on_plain_code() {
     let main = "//! A constant and a function a build may borrow in.
 
@@ -537,10 +518,6 @@ fn e0053(dir: &Path, scope: Scope) -> Option<BTreeSet<String>> {
 /// (b7160e4's rule: the externals of reached functions), and
 /// `unreached_native_symbol` reports only its reached one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unreached_e0053_set_is_d510s_on_the_ffi_packages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/12-targets-and-ffi");
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&root)

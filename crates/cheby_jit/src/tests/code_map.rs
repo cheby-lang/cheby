@@ -142,10 +142,6 @@ fn assert_disjoint(ranges: &[CodeRangeDesc]) {
 /// Cranelift's call sites of the same function, in order, with its
 /// location; the range has the function's address and length.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_map_offsets_are_return_addresses_of_calls() {
     let (p, target) = program();
     let units = p.units();
@@ -197,10 +193,6 @@ fn code_map_offsets_are_return_addresses_of_calls() {
 /// unit defines and no module record lists, is in no range, as in an
 /// executable (D-1111, D-1169).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_map_tail_calls_and_thunks_have_no_sites() {
     let (p, target) = program();
     let jit = p.compile();
@@ -254,10 +246,6 @@ fn extra_batch(index: u32, base: u32, stmts: Vec<Stmt>) -> Prog {
 /// them, as a REPL session's batches do (D-712): the first batch's code
 /// stays where it was.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_map_second_batch_adds_ranges_and_moves_none() {
     let (p, _) = program();
     let mut jit = p.compile();
@@ -276,10 +264,6 @@ fn code_map_second_batch_adds_ranges_and_moves_none() {
 
 /// A batch that fails registers nothing, and the corrected batch does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_map_failed_batch_adds_none() {
     let (p, _) = program();
     let mut jit = p.compile();
@@ -324,10 +308,6 @@ fn code_map_failed_batch_adds_none() {
 /// A large frame (D-679): the outer function, which tail-calls its inner
 /// body, has no site; the inner body has the calls' sites.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_map_large_frame_inner_body_has_the_sites() {
     let (p, target) = program();
     let mut jit = Jit::with_options(CodegenOptions {
@@ -449,10 +429,7 @@ fn deadlocking() -> (Prog, DefId) {
 /// wrapper's frame record and this JIT's code map (D-856, D-858). In test
 /// mode the deadlocked root is cancelled and unwinds (D-859).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn code_map_locates_a_blocked_receive() {
     let (p, target) = deadlocking();
     let [mut code, mut entries] = p.units();

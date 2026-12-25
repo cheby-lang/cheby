@@ -20,10 +20,6 @@ extern "C" fn cheby_test_ctx_kernel(ctx: *mut ExecCtx, n: i64) -> i64 {
 /// `f() { r = call_foreign cheby_test_ctx_kernel(ctx, 41); b = box r;
 /// return b }`: the kernel finds the running entry's context.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_ctx_operand_is_the_running_context() {
     let mut p = Prog::default();
     let f = p.item(
@@ -78,10 +74,6 @@ fn std_ctx_operand_is_the_running_context() {
 /// to a cold pad. Nothing unwinds, so the function runs as if the pads
 /// were not there.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lowered_edges_lead_to_untaken_pads() {
     let mut p = Prog::default();
     let f = p.item(

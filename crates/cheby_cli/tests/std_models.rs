@@ -667,7 +667,7 @@ const OTHERS: [&str; 5] = ["bigint", "bool", "option", "result", "string"];
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_the_modules_with_few_cases() {
     calls(|case| OTHERS.contains(&module(case)));
@@ -676,7 +676,7 @@ fn calls_of_the_modules_with_few_cases() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_bytes() {
     calls(|case| module(case) == "bytes");
@@ -696,7 +696,7 @@ fn calls_of_list(start: usize) {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_list_1() {
     calls_of_list(0);
@@ -705,7 +705,7 @@ fn calls_of_list_1() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_list_2() {
     calls_of_list(1);
@@ -714,7 +714,7 @@ fn calls_of_list_2() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_list_3() {
     calls_of_list(2);
@@ -723,7 +723,7 @@ fn calls_of_list_3() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_map() {
     calls(|case| module(case) == "map");
@@ -732,7 +732,7 @@ fn calls_of_map() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn calls_of_set() {
     calls(|case| module(case) == "set");
@@ -741,7 +741,7 @@ fn calls_of_set() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_int() {
     integers("int");
@@ -750,7 +750,7 @@ fn numbers_of_int() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_i8() {
     integers("i8");
@@ -759,7 +759,7 @@ fn numbers_of_i8() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_i16() {
     integers("i16");
@@ -768,7 +768,7 @@ fn numbers_of_i16() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_i32() {
     integers("i32");
@@ -777,7 +777,7 @@ fn numbers_of_i32() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_i64() {
     integers("i64");
@@ -786,7 +786,7 @@ fn numbers_of_i64() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_u8() {
     integers("u8");
@@ -795,7 +795,7 @@ fn numbers_of_u8() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_u16() {
     integers("u16");
@@ -804,7 +804,7 @@ fn numbers_of_u16() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_u32() {
     integers("u32");
@@ -813,7 +813,7 @@ fn numbers_of_u32() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn numbers_of_u64() {
     integers("u64");
@@ -890,7 +890,7 @@ fn false_claims_are_not_proved() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn a_fold_over_a_list_of_ports_verifies() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {

@@ -352,10 +352,6 @@ fn front_key_of(front: &Frontend, path: &str, text: &str) -> cache::Key {
 /// `cheby run` hit every front lookup, miss none, and print byte for byte
 /// what the first printed and what the cacheless build prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_second_run() {
     let mut f = several("second_run");
     let first = f.check_counted();
@@ -396,10 +392,6 @@ fn cache_hit_second_run() {
 /// and every code record, std's included, parses no package module, and
 /// prints and exits as the cacheless build does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_second_run_run() {
     let mut f = several("second_run_run");
     let (fresh, fresh_exit) = f.cold_run();
@@ -522,10 +514,6 @@ fn cache_hit_moved_item() {
 /// misses both; the replayed label lies on the span the fresh front end
 /// gives `target` now, and the program runs from `a`'s cached code.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_moved_item_run() {
     const A: &str = "//! A.\n\nimport app::b\n\npub fn use_it() -> Int {\n  b::target()\n}\n";
     const B0: &str = "//! B.\n\npub fn target() -> Int {\n  1\n}\n";
@@ -1331,10 +1319,6 @@ fn cache_hit_interface_edit() {
 /// `b` (a hidden read); `d` reads nothing of `c` and hits. The program
 /// prints and exits as the cacheless build does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_interface_edit_run() {
     let mut f = several("interface_edit_run");
     let cold = f.run_logged();
@@ -1592,10 +1576,6 @@ fn cache_hit_constants_body_edit_fails_evaluation() {
 /// each package module once and a warm one checks none (D-1250, K4d); the
 /// build-mode front end of `cheby build` checks each package module once.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_no_module_checked_twice() {
     let mut f = several("checked_once");
     f.check();
@@ -1840,10 +1820,6 @@ fn infers_masks() -> bool {
 /// Cache-hit test 1 (D-973, D-1193): a body edit that changes no mask
 /// misses only its module's code record; every other module's hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_body_edit_misses_only_its_module() {
     let mut f = Fixture::new(
         "hit_body",
@@ -1868,10 +1844,6 @@ fn cache_hit_body_edit_misses_only_its_module() {
 /// module of the package that calls it (`app`), and nothing else: `other`
 /// and `lone` call nothing of `util`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_mask_edit_misses_the_callers() {
     if !infers_masks() {
         return;
@@ -1906,10 +1878,6 @@ fn cache_hit_mask_edit_misses_the_callers() {
 /// one (`second_check.rs`).
 // @decisions: D-1256
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_refused_second_check_starts_again() {
     const MAIN: &str = "//! Root.\n\nimport std::io\n\nimport app::lone\nimport app::refused_by_test\n\n\
         fn main() {\n  let ok = refused_by_test::known()\n  let n = lone::add(1, 2)\n  io::println(\"{ok} {n}\")\n}\n";
@@ -1947,10 +1915,6 @@ fn cache_hit_refused_second_check_starts_again() {
 /// leaves `app`'s front record a hit and misses its code: its code identity
 /// holds `c`'s interface hash. `lone` reads nothing of `c` and hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_reader_lowering_edit_misses_the_reader() {
     const MAIN: &str = "//! Root.\n\nimport app::b\nimport app::lone\n\n\
         fn keep(w: b::Wrapper) -> b::Wrapper {\n  w\n}\n\n\

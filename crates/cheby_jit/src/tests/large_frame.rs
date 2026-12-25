@@ -263,10 +263,6 @@ fn assert_overflows(outcome: EntryOutcome) {
 /// the split, one of these runs (the seventh, when this test was written)
 /// aborts the process on the thread's guard page.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn large_frame_of_300_kib_overflows_with_a_panic() {
     let width = 38_400;
     let d = compile_deep(width, 3, 1_000_000, CodegenOptions::default());
@@ -293,10 +289,6 @@ fn large_frame_of_300_kib_overflows_with_a_panic() {
 /// (a frame of about 1.6 KiB) is split, returns the right value, and its
 /// deep recursion stops with a stack-overflow panic.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn large_frame_threshold_lowered_to_1_kib() {
     let width = 200;
     let d = compile_deep(
@@ -333,10 +325,6 @@ fn large_frame_threshold_lowered_to_1_kib() {
 /// function, and no `cb$big$` body. Its deep recursion still stops at the
 /// ordinary entry check (D-124).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn large_frame_split_leaves_small_functions_unchanged() {
     let width = 200;
     let build = |threshold: u32| {
@@ -375,10 +363,6 @@ fn large_frame_split_leaves_small_functions_unchanged() {
 /// The split is deterministic (D-264): two builds give the same CLIF, with
 /// the same names and function ids, and the same code size.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn large_frame_split_is_deterministic() {
     let options = CodegenOptions {
         large_frame_threshold: 1 << 10,
@@ -395,10 +379,6 @@ fn large_frame_split_is_deterministic() {
 
 /// Without the entry check (`stack_check: false`) nothing is split.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn large_frame_needs_the_entry_check() {
     let d = compile_deep(
         200,

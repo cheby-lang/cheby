@@ -179,10 +179,6 @@ fn same_output(first: &Ran, second: &Ran) {
 /// every `const` line hits, and no evaluation module looks up `plain`
 /// code (D-1187's second compile gone); the output is the cold one's.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_warm_run_evaluates_nothing() {
     let scratch = Scratch::new("run");
     let dir = package(&scratch.path().join("app"), MAIN);
@@ -202,10 +198,6 @@ fn const_cache_warm_run_evaluates_nothing() {
 /// constant hits (K4d checks a module for constant evaluation only when
 /// one of its constants misses, from `consts::misses_before_check`).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_warm_run_parses_no_constant_module() {
     let scratch = Scratch::new("parse");
     let dir = package(&scratch.path().join("app"), MAIN);
@@ -228,10 +220,6 @@ fn const_cache_warm_run_parses_no_constant_module() {
 /// hits its own records. Every run prints what the first printed.
 // @decisions: D-1767
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_release_shares_constants_and_not_code() {
     let scratch = Scratch::new("release");
     let dir = package(&scratch.path().join("app"), MAIN);
@@ -288,10 +276,6 @@ fn const_cache_release_shares_constants_and_not_code() {
 /// lever is a tool error of a release run, and a debug run ignores it.
 // @decisions: D-1767
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_release_levers_are_read_only_with_release() {
     let scratch = Scratch::new("levers");
     let dir = package(&scratch.path().join("app"), MAIN);
@@ -325,10 +309,6 @@ fn const_cache_release_levers_are_read_only_with_release() {
 
 /// A warm `cheby test` installs the cached images as `cheby run` does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_warm_test_installs_cached_images() {
     let scratch = Scratch::new("test");
     let dir = package(&scratch.path().join("app"), MAIN);
@@ -377,10 +357,6 @@ fn const_cache_build_takes_cached_images() {
 /// warm `cheby run`.
 // @decisions: D-965
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_warm_check_prints_cached_diagnostics() {
     const BROKEN: &str = "//! A constant that panics.
 
@@ -432,10 +408,6 @@ fn main() {
 /// `CHEBY_DUMP_DIR` bypasses reads (D-965): a warm run with it evaluates
 /// every constant again and writes `consts.txt` whole.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_dump_dir_bypasses_reads() {
     let scratch = Scratch::new("dump");
     let dir = package(&scratch.path().join("app"), MAIN);

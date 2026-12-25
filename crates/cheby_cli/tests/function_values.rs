@@ -607,7 +607,7 @@ fn table(layout: Layout) {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn both_modules_are_verified() {
     table(Layout::Both);
@@ -616,7 +616,7 @@ fn both_modules_are_verified() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn one_module_is_verified() {
     table(Layout::Lib);
@@ -625,7 +625,7 @@ fn one_module_is_verified() {
 #[test]
 #[cfg_attr(
     windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
+    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
 )]
 fn a_dependency_is_verified() {
     table(Layout::Package);

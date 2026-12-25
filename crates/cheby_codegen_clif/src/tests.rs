@@ -363,10 +363,6 @@ fn unit() -> MirModule {
 /// Translation reads only `&Decls`, gives the same text twice, and the
 /// result compiles.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn translation_is_pure_and_deterministic() {
     let mut m = module();
     let mut decls = Decls::new(Module::isa(&m)).unwrap();
@@ -393,10 +389,6 @@ fn translation_is_pure_and_deterministic() {
 
 /// Declaring the same function twice is an ICE, not a silent redefinition.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_function_is_declared_once() {
     let mut m = module();
     let mut decls = Decls::new(Module::isa(&m)).unwrap();
@@ -501,10 +493,6 @@ fn labs_unit(index: u32, params: &[CType]) -> MirModule {
 /// may (D-455 counts only the current definitions). Under
 /// `ForeignImport::Function` a module keeps one signature per symbol.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn foreign_imports_by_address_allow_new_signatures() {
     let cx = CodegenCx {
         layouts: &BuiltinLayouts,
@@ -666,10 +654,6 @@ fn blocking_fn(index: u32, symbol: &str, params: &[CType], ret: CType) -> MirMod
 /// without a blocking call never declares `cheby_rt_blocking_call`.
 // @decisions: D-818
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn blocking_calls_go_through_one_shim_per_symbol_and_signature() {
     let cx = CodegenCx {
         layouts: &BuiltinLayouts,
@@ -1187,10 +1171,6 @@ fn slice_forms_unit() -> MirModule {
 /// scope helpers are declared on demand with their C signatures; the
 /// result compiles.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn slice_forms_translate_with_their_edges() {
     let mut m = module();
     let mut decls = Decls::new(Module::isa(&m)).unwrap();
@@ -1229,10 +1209,6 @@ fn slice_forms_translate_with_their_edges() {
 /// The scope helpers, declared on demand, do not shift the function ids
 /// of a unit that does not use them, so its CLIF stays as before.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn units_without_the_slice_forms_keep_their_function_ids() {
     let mut m = module();
     let mut decls = Decls::new(Module::isa(&m)).unwrap();
@@ -1260,10 +1236,6 @@ fn units_without_the_slice_forms_keep_their_function_ids() {
 /// reports the frame size Cranelift laid out, which is small for a small
 /// function.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn default_options_and_the_frame_size() {
     let opts = CodegenOptions::default();
     assert!(opts.unwind_edges);
@@ -1288,10 +1260,6 @@ fn default_options_and_the_frame_size() {
 /// line and `resume` returns 0. The same function without the pads has
 /// none of it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unwind_pads_are_translated_as_cold_blocks() {
     let cx = CodegenCx {
         layouts: &BuiltinLayouts,
@@ -1505,10 +1473,6 @@ fn edges_unit_without_edges() -> MirModule {
 /// same MIR without edges lowers with none of it: no flag load, no pad,
 /// and a trap after each `cheby_rt_panic`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn the_flag_lowers_every_edge() {
     let opts = CodegenOptions::default();
     let flag = clif_of(&[edges_unit()], &opts);
@@ -1594,10 +1558,6 @@ fn counted_params_unit(n: u32) -> MirModule {
 /// line. Both helpers are called with `preserve_all` where the runtime's
 /// stubs save every register, and return nothing.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn entry_unwind_through_the_releasing_slow_path() {
     let opts = CodegenOptions::default();
     let load_flag = format!(
@@ -1683,10 +1643,6 @@ fn entry_unwind_through_the_releasing_slow_path() {
 /// it: a pad's drop of a local defined in that block compiles (the
 /// verifier checks dominance).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn flag_pads_follow_their_sources() {
     let opts = CodegenOptions {
         checked_rc: true,
@@ -1718,10 +1674,6 @@ fn flag_pads_follow_their_sources() {
 /// (D-739). Every call of it passes the entry block's `ctx`: the pads'
 /// drops, and with `checked_rc` every drop.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn drops_pass_their_functions_ctx() {
     let cx = CodegenCx {
         layouts: &BuiltinLayouts,
@@ -1965,10 +1917,6 @@ fn call_and_next(text: &str) -> (String, String, String) {
 /// never branches on the result, which can be 0 legitimately. A call of
 /// the uniform-word entry keeps the result test (D-733).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unboxed_result_call_tests_the_flag_not_the_result() {
     let load_flag = format!(
         "load.i32 notrap aligned v0+{}",
@@ -2043,10 +1991,6 @@ fn placeholder_unit(arity: u32) -> MirModule {
 /// arity, then a plain store of the field at its offset, after the
 /// escaped count above 254 fields (D-279, D-555).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn placeholder_tuples_fill_in_a_loop_and_store_fields_in_place() {
     let opts = CodegenOptions::default();
     let small = clif_of(&[placeholder_unit(40)], &opts);
@@ -2160,10 +2104,6 @@ fn owned_step_unit(front: bool) -> MirModule {
 /// walk over a list the caller still uses. With `checked_rc` only the
 /// call is left.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn owned_list_steps_are_written_inline() {
     use cheby_runtime::abi::{list, sym};
     for front in [true, false] {
@@ -2236,10 +2176,6 @@ fn owned_list_steps_are_written_inline() {
 /// (D-910), and a pattern step passes the address of one stack slot that
 /// the head is then loaded from (D-909).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn list_lengths_load_and_steps_pass_a_slot() {
     let text = clif_of(&[uncons_unit()], &CodegenOptions::default());
     let off = cheby_runtime::abi::list::ROOT_LEN_OFFSET;
@@ -2312,10 +2248,6 @@ fn clif_constant(word: u64) -> String {
 /// the helper's call in a cold block for every other list; no count and
 /// no counting flag is read. With `checked_rc` only the call is left.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn list_reads_at_an_index_are_written_inline() {
     use cheby_mir::RuntimeFn;
     use cheby_runtime::abi::{list, sym};
@@ -2446,10 +2378,6 @@ fn loads_through(before: &str, load: &str) -> bool {
 /// reads the slot, unboxes and drops, as a head and its `unbox` and
 /// `drop` would.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn float_steps_read_the_number_without_a_count() {
     use cheby_runtime::abi::sym;
     for (repr, ty) in [(Repr::Float, "f64"), (Repr::F32, "f32")] {
@@ -2524,10 +2452,6 @@ fn float_steps_read_the_number_without_a_count() {
 /// unboxes the word the helper returns and drops it. With `checked_rc`
 /// only that path is left.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn float_index_reads_load_the_number() {
     use cheby_runtime::abi::{list, sym};
     for (repr, ty) in [(Repr::Float, "f64"), (Repr::F32, "f32")] {
@@ -2586,10 +2510,6 @@ fn float_index_reads_load_the_number() {
 /// helper's call in a cold block for every other list. With `checked_rc`
 /// only the call is left.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn list_writes_at_an_index_are_written_inline() {
     use cheby_mir::RuntimeFn;
     use cheby_runtime::abi::{list, sym};
@@ -2685,10 +2605,6 @@ fn upsert_runtime_functions() {
 /// for an empty map; with `checked_rc` the value is taken by the runtime's
 /// call.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn upsert_steps_are_inline() {
     use cheby_mir::{Local, RuntimeFn, Rvalue};
     use cheby_runtime::abi::sym;
@@ -2774,10 +2690,6 @@ fn upsert_steps_are_inline() {
 /// `map_value_at` is a load at the address `map_find` gave and an inline
 /// `dup`; with `checked_rc` it is the runtime's call of the address.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn map_values_are_read_inline() {
     use cheby_mir::RuntimeFn;
     use cheby_runtime::abi::sym;
