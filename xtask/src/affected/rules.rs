@@ -582,6 +582,9 @@ impl Rules<'_> {
             // The installer, and its tests in `xtask` (D-2121).
             plan.ask(Check::Shellcheck, path);
             plan.package(path, "xtask");
+        } else if path == "dist/install.ps1" {
+            // Its tests in `xtask` run on Windows only (D-3242).
+            plan.package(path, "xtask");
         } else if path.starts_with("dist/") {
             // `cargo-about`'s configuration, which only `cargo xtask dist`
             // reads (D-2118).

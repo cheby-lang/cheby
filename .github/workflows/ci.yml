@@ -339,6 +339,10 @@ jobs:
         run: actionlint
       - name: install.sh (D-2121)
         run: shellcheck --shell=sh dist/install.sh
+      # The image has the module. The script writes to the console on purpose.
+      - name: install.ps1 (D-3242)
+        shell: pwsh
+        run: Invoke-ScriptAnalyzer dist/install.ps1 -ExcludeRule PSAvoidUsingWriteHost -EnableExit
       - name: Advisories, licences and sources (deny.toml)
         run: cargo deny --locked check
 

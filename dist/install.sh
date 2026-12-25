@@ -70,6 +70,7 @@ fi
 case $(uname -s) in
   Darwin) os=apple-darwin ;;
   Linux) os=unknown-linux-gnu ;;
+  MINGW* | MSYS* | CYGWIN*) fail "on Windows, install with install.ps1 in PowerShell: irm $releases/latest/download/install.ps1 | iex" ;;
   *) fail "there is no release for $(uname -s): releases are for macOS on Apple silicon and for Linux on x86-64 and aarch64" ;;
 esac
 case $(uname -m) in

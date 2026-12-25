@@ -15,8 +15,8 @@
 //! 3. `THIRD-PARTY-LICENSES` from `cargo about` and `dist/about.toml`,
 //!    and, with `--lld`, lld's licence after them.
 //! 4. `cheby-<target>.tar.gz`, holding `cheby-<version>-<target>/` with
-//!    `bin/cheby`, the licences, the notices and the README: sorted
-//!    entries, owned by user and group 0, dated by the commit, and a gzip
+//!    `bin/cheby` or `bin/cheby.exe`, the licences, the notices and the README:
+//!    sorted entries, owned by user and group 0, dated by the commit, and a gzip
 //!    header without a time or a name. `version.txt` beside it holds what
 //!    the new `cheby --version` prints (D-2114).
 //!
@@ -30,9 +30,20 @@
 //! `/cheby`, `CARGO_HOME` to `/cargo` and the toolchain's
 //! `lib/rustlib/src/rust` to `/rustc/<commit-hash>`, so no path of this
 //! machine reaches `cheby` or an executable it links (D-1162, D-1174,
-//! D-2118). `RUSTFLAGS` from the environment is kept, before them. On
-//! Windows the C flags are left out, since `cl` does not know them, and the
-//! archive is not stripped (D-3190).
+//! D-2118). `RUSTFLAGS` from the environment is kept, before them.
+//!
+//! On Windows (D-3240, D-3241) the C flags are left out, since `cl` does not
+//! know them. The runtime archive loses its debug sections, where `cl`
+//! writes paths, by [`strip`], and the build fails when the archive or
+//! `cheby.exe` still holds a path of this machine ([`build_paths`]).
+//! `cheby.exe` has the C runtime in it, and importing one from a DLL is an
+//! error.
+
+mod build_paths;
+#[cfg(test)]
+#[cfg(windows)]
+mod install_ps1_tests;
+mod strip;
 
 use std::fs;
 use std::io::Write as _;
@@ -43,12 +54,10 @@ use cheby_driver::Platform;
 use cheby_driver::proofs::sha256_hex;
 use cheby_link::archive::archive_file;
 
-/// The targets that have releases (D-2114, D-892).
-const TARGETS: [&str; 3] = [
-    "aarch64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
-];
+/// The Rust flags of `cheby.exe` (D-3240): the C runtime in the executable,
+/// since a Windows without Visual Studio has no `vcruntime140.dll`, and a
+/// hash of the contents where the linker writes a time.
+const WINDOWS_FLAGS: [&str; 2] = ["-Ctarget-feature=+crt-static", "-Clink-arg=/Brepro"];
 
 /// The files of the checkout that each archive holds beside `bin/cheby`.
 const DOCS: [&str; 3] = ["LICENSE-APACHE", "LICENSE-MIT", "README.md"];
@@ -107,13 +116,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     if args.pack {
         return pack(root, &context);
     }
-    if !TARGETS.contains(&context.target.as_str()) {
-        return Err(format!(
-            "releases are built for {}, not for this host's `{}` (D-2114)",
-            TARGETS.join(", "),
-            context.target
-        ));
-    }
+    let platform = platform_of(&context.target)?;
     let dirty = git(root, &["status", "--porcelain", "--untracked-files=no"])?;
     if !dirty.trim().is_empty() {
         eprintln!("note: the working tree has changes; the release is stamped with HEAD");
@@ -127,6 +130,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 
     // 2. `cheby` with the archive and the stamp.
     let mut cheby_env = env;
+    if platform.is_windows() {
+        add_rust_flags(&mut cheby_env, &WINDOWS_FLAGS);
+    }
     if let Some(packs) = &packs {
         cheby_env.push(("CHEBY_BUNDLE_PACKS".to_owned(), path_text(packs)?));
     }
@@ -153,7 +159,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         .join("target")
         .join(&context.target)
         .join("dist")
-        .join("cheby");
+        .join(cheby_file(platform));
+    check_cheby(root, &context, &cheby)?;
     let version_line = version_of(&cheby)?;
     let short = context.commit.get(..8).unwrap_or(&context.commit);
     if !version_line.contains(short)
@@ -190,6 +197,65 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         bytes.len()
     );
     Ok(())
+}
+
+/// The file name of `cheby` for `platform`.
+const fn cheby_file(platform: Platform) -> &'static str {
+    if platform.is_windows() {
+        "cheby.exe"
+    } else {
+        "cheby"
+    }
+}
+
+/// Adds `flags` to the Rust flags of `env`, as cargo separates them.
+fn add_rust_flags(env: &mut [(String, String)], flags: &[&str]) {
+    if let Some((_, value)) = env
+        .iter_mut()
+        .find(|(name, _)| name == "CARGO_ENCODED_RUSTFLAGS")
+    {
+        for flag in flags {
+            if !value.is_empty() {
+                value.push('\u{1f}');
+            }
+            value.push_str(flag);
+        }
+    }
+}
+
+/// Checks the new `cheby`: it is for the target, and on Windows it imports
+/// no DLL of a C runtime and holds no path of this machine (D-3240, D-3241).
+fn check_cheby(root: &Path, context: &Context, cheby: &Path) -> Result<(), String> {
+    crate::native_build::check_executable(cheby, &context.target)?;
+    if context.target.contains("-windows-") {
+        no_build_paths(root, context, cheby)?;
+    }
+    Ok(())
+}
+
+/// Fails when `file` holds a path of this machine: of the checkout, of
+/// `CARGO_HOME`, of the toolchain or of the user's home directory (D-3241).
+fn no_build_paths(root: &Path, context: &Context, file: &Path) -> Result<(), String> {
+    let roots: Vec<String> = [
+        Some(root.to_path_buf()),
+        Some(context.cargo_home.clone()),
+        Some(context.sysroot.clone()),
+        std::env::home_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|path| path.display().to_string())
+    .collect();
+    let found = build_paths::find(&read(file)?, &roots);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} holds paths of this machine (D-3241):\n  {}",
+            file.display(),
+            found.join("\n  ")
+        ))
+    }
 }
 
 /// The runtime archive that `cheby` embeds, in `out`: the one of the host's
@@ -234,7 +300,12 @@ fn release_archive(
         release_version(version_line)?,
         context.target
     );
-    let mut entries = vec![Entry::file(format!("{top}/bin/cheby"), read(cheby)?, 0o755)];
+    let program = cheby_file(platform_of(&context.target)?);
+    let mut entries = vec![Entry::file(
+        format!("{top}/bin/{program}"),
+        read(cheby)?,
+        0o755,
+    )];
     for doc in DOCS {
         entries.push(Entry::file(
             format!("{top}/{doc}"),
@@ -267,7 +338,14 @@ fn runtime_archive(
         .join(file);
     let archive = out.join(file);
     fs::copy(&built, &archive).map_err(|e| format!("{}: {e}", built.display()))?;
-    strip_debug_info(&archive, &context.target)?;
+    if context.target.contains("-windows-") {
+        let bytes = strip::strip_archive(&read(&archive)?)
+            .map_err(|e| format!("{}: {e}", archive.display()))?;
+        fs::write(&archive, bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
+        no_build_paths(root, context, &archive)?;
+    } else {
+        strip_debug_info(&archive, &context.target)?;
+    }
     Ok(archive)
 }
 
@@ -444,10 +522,9 @@ fn context(root: &Path) -> Result<Context, String> {
     );
     let cargo_home = match std::env::var_os("CARGO_HOME").filter(|home| !home.is_empty()) {
         Some(home) => PathBuf::from(home),
-        None => {
-            PathBuf::from(std::env::var_os("HOME").ok_or("neither CARGO_HOME nor HOME is set")?)
-                .join(".cargo")
-        }
+        None => std::env::home_dir()
+            .ok_or("CARGO_HOME is not set, and there is no home directory")?
+            .join(".cargo"),
     };
     let commit = git(root, &["rev-parse", "HEAD"])?.trim().to_owned();
     let time = git(root, &["show", "-s", "--format=%ct", "HEAD"])?;
@@ -585,12 +662,10 @@ fn cargo_build(
     }
 }
 
-/// Strips the archive's debug info in place, keeping its symbols. On Windows
-/// it stays (D-3190).
+/// Strips the archive's debug info in place, keeping its symbols, with the
+/// system's `strip`. An archive for Windows goes through
+/// [`strip::strip_archive`].
 fn strip_debug_info(archive: &Path, target: &str) -> Result<(), String> {
-    if target.contains("-windows-") {
-        return Ok(());
-    }
     let mut strip = Command::new("strip");
     if target.ends_with("-apple-darwin") {
         strip.arg("-S").env("ZERO_AR_DATE", "1");

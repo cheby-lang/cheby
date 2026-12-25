@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; refined by D-3240
 date: 2026-11-30
 log: D-2114
 ---
