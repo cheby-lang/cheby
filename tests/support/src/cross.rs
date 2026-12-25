@@ -20,11 +20,20 @@
 //! on only where `CHEBY_WINDOWS_LIBS` names a directory that has them
 //! ([`has_windows_libs`]). The run is ignored when the host handed over
 //! nothing for the platform ([`Exchange::has`]).
+//!
+//! A build also hands over `<example>.parts`, the hashes of the executable's
+//! parts ([`parts`]), and `<example>@cross=<platform>@release` those of a
+//! release build, as `<example>@release.parts`, and nothing else. `cargo xtask
+//! same-bytes` compares the lists of the hosts (D-3246).
+
+pub mod parts;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::process::RunOutput;
+
+use self::parts::Part;
 
 /// Names the directory that the build trials write into.
 pub const BUILD_ENV: &str = "CHEBY_CROSS_BUILD";
@@ -81,7 +90,12 @@ impl Exchange {
             .transpose()
     }
 
-    fn new(dir: PathBuf) -> Result<Self, String> {
+    /// The directory `dir`.
+    ///
+    /// # Errors
+    ///
+    /// A relative path.
+    pub fn new(dir: PathBuf) -> Result<Self, String> {
         if dir.is_absolute() {
             Ok(Self { dir })
         } else {
@@ -133,13 +147,57 @@ impl Exchange {
         build: &RunOutput,
     ) -> Result<(), String> {
         let dir = self.pair(host, platform);
-        let [program, stdout, stderr] = files(example).map(|name| dir.join(name));
+        let [program, stdout, stderr, _] = files(example).map(|name| dir.join(name));
         for (path, text) in [(stdout, &build.stdout), (stderr, &build.stderr)] {
             fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         fs::copy(executable, &program)
             .map(drop)
             .map_err(|e| format!("{}: {e}", program.display()))
+    }
+
+    /// Hands the hashes of the parts of `executable` over under `name`, an
+    /// example or its release build (D-3246).
+    ///
+    /// # Errors
+    ///
+    /// A file that is no executable, or a failed write.
+    pub fn put_parts(
+        &self,
+        host: &str,
+        platform: &str,
+        name: &str,
+        executable: &Path,
+    ) -> Result<(), String> {
+        let path = self.parts_file(host, platform, name);
+        fs::write(&path, parts::write(&parts::of(executable)?))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The parts that `host` handed over for `platform` under `name`; `None`
+    /// when it handed over none.
+    ///
+    /// # Errors
+    ///
+    /// A list that cannot be read.
+    pub fn parts(
+        &self,
+        host: &str,
+        platform: &str,
+        name: &str,
+    ) -> Result<Option<Vec<Part>>, String> {
+        let path = self.parts_file(host, platform, name);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let error = |e: String| format!("{}: {e}", path.display());
+        let text = fs::read_to_string(&path).map_err(|e| error(e.to_string()))?;
+        parts::read(&text).map(Some).map_err(error)
+    }
+
+    fn parts_file(&self, host: &str, platform: &str, name: &str) -> PathBuf {
+        let [_, _, _, parts] = files(name);
+        self.pair(host, platform).join(parts)
     }
 
     /// Copies the executable of `example` that `host` built for `platform` to
@@ -158,7 +216,7 @@ impl Exchange {
         to: &Path,
     ) -> Result<RunOutput, String> {
         let dir = self.pair(host, platform);
-        let [program, stdout, stderr] = files(example).map(|name| dir.join(name));
+        let [program, stdout, stderr, _] = files(example).map(|name| dir.join(name));
         if !program.is_file() {
             return Err(format!(
                 "{host} handed over no executable of {example} for {platform}: its build failed \
@@ -184,13 +242,14 @@ impl Exchange {
     }
 }
 
-/// The names of what a build of `example` hands over: the executable, and
-/// what `cheby build` printed. No example's name has a dot.
-fn files(example: &str) -> [String; 3] {
+/// The names of what a build of `example` hands over: the executable, what
+/// `cheby build` printed, and the parts. No example's name has a dot.
+fn files(example: &str) -> [String; 4] {
     [
         example.to_owned(),
         format!("{example}.stdout"),
         format!("{example}.stderr"),
+        format!("{example}.parts"),
     ]
 }
 
@@ -235,6 +294,15 @@ mod tests {
         assert!(exchange.has(host, platform));
         assert!(!exchange.has(platform, host));
 
+        assert_eq!(exchange.parts(host, platform, name), Ok(None));
+        let this = std::env::current_exe().unwrap();
+        exchange.put_parts(host, platform, name, &this).unwrap();
+        assert_eq!(
+            exchange.parts(host, platform, name).unwrap(),
+            Some(parts::of(&this).unwrap())
+        );
+        assert!(exchange.put_parts(host, platform, name, &program).is_err());
+
         let copy = scratch.path().join("copy");
         let taken = exchange.take(host, platform, name, &copy).unwrap();
         assert_eq!(taken.stderr, "warning\n");
@@ -248,6 +316,7 @@ mod tests {
 
         exchange.clear(host, platform, name).unwrap();
         assert!(exchange.has(host, platform));
+        assert_eq!(exchange.parts(host, platform, name), Ok(None));
         let error = exchange.take(host, platform, name, &copy).unwrap_err();
         assert!(error.contains("handed over no executable"), "{error}");
         assert!(Exchange::new(PathBuf::from("shared")).is_err());

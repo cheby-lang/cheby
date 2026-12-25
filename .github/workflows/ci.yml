@@ -74,7 +74,8 @@
 #   write compared byte for byte (D-972). Every runnable example (no
 #   `skip-run` in its `test.toml`) is also built into an executable from
 #   the two paths under one basename, and the two executables are compared
-#   byte for byte; each one must build (D-934, D-1164). The runtime archive
+#   byte for byte; each one must build (D-934, D-1164). One of the two names
+#   its own platform with `--platform` (D-3249). The runtime archive
 #   is built before any executable (D-929). Every `.cheby` file of `std/`
 #   and of the examples' `src/` must be in `cheby fmt`'s form at its width
 #   of 100 columns: `cheby fmt --check` fails on any file it would change
@@ -87,9 +88,12 @@
 #   D-3197). The first job builds the five runtime archives, and an artifact
 #   takes the executables to their platform. The trials are pending while M6
 #   is in progress, so they are reported, but for 001 from Linux x86-64 on
-#   Linux arm64 and macOS, which must pass (D-3187). Every host
-#   builds for Windows too, with Microsoft's libraries, whose terms the owner
-#   of the repository accepted for these jobs (D-3232).
+#   Linux arm64 and macOS, which must pass (D-3187). Each host also builds
+#   the examples in the release profile and hands over the hashes of every
+#   executable's parts, and `cross-run` on Linux x86-64 checks that the
+#   hosts built the same bytes (D-2491, D-3246), which must hold. Every
+#   host builds for Windows too, with Microsoft's libraries, whose terms the
+#   owner of the repository accepted for these jobs (D-3232).
 # - `bench`: generates benchmark projects and reports, never enforces, the
 #   results (D-247), and times the compiler on them (I1): checking, checking
 #   with code generation, and the edit-to-run latency, in the step summary.
@@ -636,12 +640,13 @@ jobs:
           echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
         env:
           CHEBY_MICROSOFT_LICENSE: accept
-      - name: This host's runtime archive
-        run: cargo build -p cheby_rt_exe --locked
       - uses: actions/download-artifact@v7
         with:
           pattern: archive-*
           path: target/archives
+      # A build for this host's own platform links the archive that the other
+      # hosts link, not one built again here, which has the time of its own
+      # build in it (D-3246).
       - name: The packs, and the directory of the executables
         run: |
           mkdir -p target/packs target/cross
@@ -650,12 +655,15 @@ jobs:
           done
           packs="$PWD/target/packs"
           cross="$PWD/target/cross"
+          own="$packs/${{ matrix.name }}/libcheby_rt_exe.a"
           if [ "$RUNNER_OS" = Windows ]; then
+            own=$(cygpath -w "$packs/${{ matrix.name }}/cheby_rt_exe.lib")
             packs=$(cygpath -w "$packs")
             cross=$(cygpath -w "$cross")
           fi
           {
             echo "CHEBY_PACKS=$packs"
+            echo "CHEBY_RT_ARCHIVE=$own"
             echo "CHEBY_CROSS_BUILD=$cross"
           } >> "$GITHUB_ENV"
       # Reported while they are pending (D-288).
@@ -725,6 +733,11 @@ jobs:
         env:
           CHEBY_PENDING: require
           TESTS: binary_id(cheby_cli::conformance) & test(/ 001_hello_world@cross-run=linux-x86_64$/)
+      # Once: the hashes are the same everywhere. A pair that is missing fails
+      # it.
+      - name: The same bytes from every host (D-2491, D-3246)
+        if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
+        run: cargo xtask same-bytes target/cross | tee -a "$GITHUB_STEP_SUMMARY"
 
   bench:
     runs-on: ubuntu-24.04

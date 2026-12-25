@@ -6,5 +6,3 @@
 # has no such package or its `Status` section says that it is done, with a
 # sentence that starts as `F19 is done:` or `F19 and F20 are done:`. A new
 # decision gets a line only when its package brings the test.
-
-D-2491 = "L7"

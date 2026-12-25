@@ -574,7 +574,9 @@ version = "0.1.0"
 dependencies = [
  "cheby_diag",
  "cheby_syntax",
+ "object",
  "serde_json",
+ "siphasher",
  "toml",
  "windows-sys 0.101.0",
 ]

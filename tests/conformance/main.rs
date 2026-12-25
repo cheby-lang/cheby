@@ -102,20 +102,25 @@
 //! `@aot` trial of an executable that `cheby build --release` built. They
 //! expect what the debug trials do, since a program does the same in both
 //! profiles (D-1771), and nothing blesses them. Their milestone is M6 or the
-//! example's, whichever is later. On JS the bundle trial builds with
-//! `--release`.
+//! example's, whichever is later. On JS there are `<name>@release@js` and
+//! `<name>::test@release@js`, and the bundle trial builds with `--release`
+//! (D-3248). An example that serves has `<name>@session@release` and
+//! `<name>::test@release`.
 //!
 //! Builds for other platforms (D-3197, `cheby_test_support::cross`): every
 //! example that is run and has no C code has a trial
 //! `<name>@cross=<platform>` for each platform, which builds it with `cheby
 //! build --platform` and leaves the executable in the directory that
-//! `CHEBY_CROSS_BUILD` names, and a trial `<name>@cross-run=<host>` for each
+//! `CHEBY_CROSS_BUILD` names, a trial `<name>@cross=<platform>@release`,
+//! which builds it in the release profile and leaves the hashes of the
+//! executable's parts (D-3246), and a trial `<name>@cross-run=<host>` for each
 //! platform as the host, which runs what that host left for this platform
 //! in the directory that `CHEBY_CROSS_RUN` names, as the `@aot` trial runs
 //! its own. Without the variable they are ignored. So are the builds for
 //! Windows where `CHEBY_WINDOWS_LIBS` names no libraries for it, and the
 //! runs of a pair that was not built. CI's jobs `cross-build` and
-//! `cross-run` run them. Their milestone is M6 too.
+//! `cross-run` run them, and `cargo xtask same-bytes` compares what the
+//! hosts left. Their milestone is M6 too.
 //!
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
@@ -164,9 +169,7 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cheby_driver::Platform;
 use cheby_test_support::cache::{FreshDir, HarnessCache};
-use cheby_test_support::cross::{self, Exchange};
 use cheby_test_support::example::{self, Example};
 use cheby_test_support::git_fixture::Repositories;
 use cheby_test_support::js::{self, JsHost};
@@ -175,6 +178,8 @@ use cheby_test_support::threads::{self, Variant};
 use cheby_test_support::ui::{RELEASE_FLAG, RELEASE_MILESTONE, release_trial_name};
 use cheby_test_support::{aot, bless_enabled, golden, process, repo_root, session};
 use libtest_mimic::{Arguments, Trial};
+
+mod cross;
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 /// Before `CHEBY_HARNESS_SCALE` (D-722).
@@ -262,7 +267,7 @@ fn main() -> ExitCode {
                 .map(|trial| trial.with_ignored_flag(bless)),
         );
     }
-    match cross_trials(&examples, current, &verdicts, &variants, &release) {
+    match cross::trials(&examples, current, &verdicts, &variants, &release) {
         Ok(cross) => trials.extend(cross),
         Err(message) => {
             eprintln!("conformance harness: {message}");
@@ -359,8 +364,14 @@ fn example_trials(
             current,
             verdicts.clone(),
             bless,
-            base,
+            base.clone(),
         ));
+        trials.extend(
+            session_release_trials(ex, current, verdicts, &base).map(|trial| {
+                // Blessing writes from the debug trial.
+                trial.with_ignored_flag(bless)
+            }),
+        );
     }
     if !ex.config.skip_run {
         let base = Run {
@@ -466,113 +477,6 @@ fn later_trial(
     .with_kind(expectation.kind())
 }
 
-/// The `@cross` and `@cross-run` trials of `examples` (D-3197,
-/// `cheby_test_support::cross`). The pairs that are off are ignored here,
-/// and nowhere else.
-///
-/// # Errors
-///
-/// A variable that names a relative path, and a host that is no platform.
-fn cross_trials(
-    examples: &[Example],
-    current: Setting,
-    verdicts: &Verdicts,
-    variants: &[Variant],
-    run: &Run,
-) -> Result<Vec<Trial>, String> {
-    let build = Exchange::from_env(cross::BUILD_ENV)?;
-    let runs = Exchange::from_env(cross::RUN_ENV)?;
-    let Some(here) = Platform::host() else {
-        return Ok(Vec::new());
-    };
-    let libs = std::env::var_os(cross::WINDOWS_LIBS_ENV).map(PathBuf::from);
-    let mut trials = Vec::new();
-    for other in Platform::ALL {
-        let builds = !other.is_windows() || cross::has_windows_libs(libs.as_deref(), other.name());
-        let handed = runs
-            .as_ref()
-            .is_some_and(|exchange| exchange.has(other.name(), here.name()));
-        if build.is_some() && !builds {
-            eprintln!("conformance harness: no builds for {other}: no libraries of Microsoft");
-        }
-        if runs.is_some() && !handed {
-            eprintln!("conformance harness: {other} built nothing for {here}");
-        }
-        for ex in examples.iter().filter(|ex| ex.runs_from_elsewhere()) {
-            let milestone = ex.config.milestone.max(RELEASE_MILESTONE);
-            let trial = |name, check: Check, on: bool| {
-                later_trial(name, milestone, current, verdicts, check).with_ignored_flag(!on)
-            };
-            let (example, base, exchange) = (ex.clone(), run.clone(), build.clone());
-            trials.push(trial(
-                cross::build_trial_name(&ex.name, other.name()),
-                Box::new(move || {
-                    let exchange = exchange.ok_or("CHEBY_CROSS_BUILD is not set")?;
-                    build_for(&example, here, other, &exchange, &base)
-                }),
-                build.is_some() && builds,
-            ));
-            let (example, base, exchange) = (ex.clone(), run.clone(), runs.clone());
-            let variants = aot::variants(variants);
-            trials.push(trial(
-                cross::run_trial_name(&ex.name, other.name()),
-                Box::new(move || {
-                    let exchange = exchange.ok_or("CHEBY_CROSS_RUN is not set")?;
-                    run_from(&example, other, here, &exchange, &variants, &base)
-                }),
-                handed,
-            ));
-        }
-    }
-    Ok(trials)
-}
-
-/// What a trial runs.
-type Check = Box<dyn FnOnce() -> Result<(), String> + Send>;
-
-/// Builds `ex` on `host` for `platform` and hands the executable over.
-fn build_for(
-    ex: &Example,
-    host: Platform,
-    platform: Platform,
-    exchange: &Exchange,
-    base: &Run,
-) -> Result<(), String> {
-    let (host, platform) = (host.name(), platform.name());
-    exchange.clear(host, platform, &ex.name)?;
-    let out_dir = FreshDir::create(&format!("cheby-cross-{}", ex.name))?;
-    let executable = out_dir.path().join(&ex.name);
-    let output = executable.to_string_lossy().into_owned();
-    let env = ex.run_args(&ex.goldens()?)?.env;
-    let args = ["build", "--platform", platform, "-o", &output];
-    let build = cheby(&ex.dir, &args, &env, None, base)?;
-    if !aot::built(&build) {
-        return Err(format!(
-            "`cheby build --platform {platform}` failed ({})\nstdout:\n{}\nstderr:\n{}",
-            build.describe_status(),
-            build.stdout,
-            build.stderr
-        ));
-    }
-    exchange.put(host, platform, &ex.name, &executable, &build)
-}
-
-/// Runs the executable of `ex` that `host` built for `here` at each of
-/// `variants`.
-fn run_from(
-    ex: &Example,
-    host: Platform,
-    here: Platform,
-    exchange: &Exchange,
-    variants: &[Variant],
-    base: &Run,
-) -> Result<(), String> {
-    let out_dir = FreshDir::create(&format!("cheby-cross-run-{}", ex.name))?;
-    let executable = out_dir.path().join(&ex.name);
-    let build = exchange.take(host.name(), here.name(), &ex.name, &executable)?;
-    run_executable(ex, &executable, variants, base, |_| Ok(build))
-}
-
 /// Builds the example with `cheby build -o` and `flags` into a temporary
 /// directory that is removed at the end, and runs the executable at each of
 /// `variants`.
@@ -630,36 +534,48 @@ fn run_executable(
 }
 
 /// The trials `<name>@js` and `<name>::test@js` (D-2286), the base trials on
-/// the JS host `host`, and `<name>::bundle@js` ([`check_bundles`]).
+/// the JS host `host`, and `<name>::bundle@js` ([`check_bundles`]). Then
+/// `<name>@release@js` and `<name>::test@release@js`, the first two with
+/// `--release` (D-3248), whose milestone is M6 at the earliest.
 fn js_trials(
     ex: &Example,
     host: JsHost,
     current: Setting,
     verdicts: &Verdicts,
     run: &Run,
-) -> [Trial; 3] {
-    let milestone = js::milestone(ex.config.milestone);
-    let expectation = current.expectation(milestone);
-    let trial = |name: String, check: fn(&Example, JsHost, &Run) -> Result<(), String>| {
-        let (ex, verdicts, run) = (ex.clone(), verdicts.clone(), run.clone());
-        Trial::test(name.clone(), move || {
-            let result = check(&ex, host, &run);
-            verdicts.judge(&name, milestone, expectation, result)?;
-            Ok(())
+) -> [Trial; 5] {
+    let debug = js::milestone(ex.config.milestone);
+    let release = debug.max(RELEASE_MILESTONE);
+    let trial = |name: String,
+                 milestone: Milestone,
+                 check: fn(&Example, JsHost, &Run) -> Result<(), String>| {
+        let (ex, run) = (ex.clone(), run.clone());
+        later_trial(name, milestone, current, verdicts, move || {
+            check(&ex, host, &run)
         })
-        .with_kind(expectation.kind())
     };
+    let test = format!("{}::test", ex.name);
     [
-        trial(js::trial_name(&ex.name), |ex, host, run| {
+        trial(js::trial_name(&ex.name), debug, |ex, host, run| {
             check_run(ex, &host.flags(), run)
         }),
-        trial(
-            js::trial_name(&format!("{}::test", ex.name)),
-            |ex, host, run| check_tests(ex, &host.flags(), run),
-        ),
+        trial(js::trial_name(&test), debug, |ex, host, run| {
+            check_tests(ex, &host.flags(), run)
+        }),
         trial(
             js::trial_name(&format!("{}::bundle", ex.name)),
+            debug,
             check_bundles,
+        ),
+        trial(
+            js::trial_name(&release_trial_name(&ex.name)),
+            release,
+            |ex, host, run| check_run(ex, &[&host.flags()[..], &[RELEASE_FLAG]].concat(), run),
+        ),
+        trial(
+            js::trial_name(&release_trial_name(&test)),
+            release,
+            |ex, host, run| check_tests(ex, &[&host.flags()[..], &[RELEASE_FLAG]].concat(), run),
         ),
     ]
 }
@@ -795,14 +711,37 @@ fn session_trial(
     let expectation = current.expectation(milestone);
     let name = format!("{}@session", ex.name);
     Trial::test(name.clone(), move || {
-        let result = check_session(&ex, &run, bless && expectation != Expectation::Fail);
+        let result = check_session(&ex, &[], &run, bless && expectation != Expectation::Fail);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
 }
 
-fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {
+/// The trials `<name>@session@release` and `<name>::test@release` of an
+/// example that serves (D-3248): what its debug trials do, with `--release`.
+fn session_release_trials(
+    ex: &Example,
+    current: Setting,
+    verdicts: &Verdicts,
+    run: &Run,
+) -> [Trial; 2] {
+    let milestone = ex.config.milestone.max(RELEASE_MILESTONE);
+    let trial = |name: &str, check: fn(&Example, &Run) -> Result<(), String>| {
+        let (ex, run) = (ex.clone(), run.clone());
+        let name = release_trial_name(&format!("{}{name}", ex.name));
+        later_trial(name, milestone, current, verdicts, move || check(&ex, &run))
+    };
+    [
+        trial("@session", |ex, run| {
+            check_session(ex, &[RELEASE_FLAG], run, false)
+        }),
+        trial("::test", |ex, run| check_tests(ex, &[RELEASE_FLAG], run)),
+    ]
+}
+
+/// Runs the session of `ex`, whose programs `flags` build.
+fn check_session(ex: &Example, flags: &[&str], run: &Run, bless: bool) -> Result<(), String> {
     if bless {
         let cache = FreshDir::create("cheby-bless-lock")?;
         Repositories::create()?.cheby(Path::new(CHEBY), "update", &ex.dir, cache.path())?;
@@ -812,7 +751,8 @@ fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {
     let requests = read("session")?.ok_or("missing session")?;
     let tmp = FreshDir::create("cheby-session")?;
     let executable = tmp.path().join("server").to_string_lossy().into_owned();
-    succeeds(&ex.dir, &["build", "-o", &executable], &[], &run)?;
+    let build = [&["build", "-o", &executable], flags].concat();
+    succeeds(&ex.dir, &build, &[], &run)?;
     let setup = format!(
         "{}::setup",
         ex.name
@@ -830,7 +770,7 @@ fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {
         let answers = session::run(&requests, |port| {
             let mut cmd = if served == "run" {
                 let mut cmd = Command::new(CHEBY);
-                cmd.args(["--color=never", "run"]);
+                cmd.args(["--color=never", "run"]).args(flags);
                 cmd
             } else {
                 Command::new(&executable)

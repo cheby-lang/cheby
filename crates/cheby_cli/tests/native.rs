@@ -841,3 +841,89 @@ fn native_blocking_kept_sender_ends_in_a_deadlock() {
         assert_eq!(ran.status, Some(103), "{}", ran.stderr);
     }
 }
+
+/// C functions that show the bits of a float.
+const BITS_C: &str = "#include <stdint.h>
+#include <string.h>
+
+int64_t app_bits(double x) {
+    int64_t bits;
+    memcpy(&bits, &x, sizeof bits);
+    return bits;
+}
+
+int64_t app_bits32(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof bits);
+    return bits;
+}
+";
+
+/// Constants with NaNs: std's, the module's own, and in a list, a record and
+/// a constant that reads another. The operands of the module's own have
+/// other signs, which hardware may give the result.
+const BITS_MAIN: &str = r#"//! Shows the bits of constants.
+
+import std::f32
+import std::float
+import std::io
+import std::list
+
+@external(native, "app_bits")
+fn bits(x: Float) -> Int
+
+@external(native, "app_bits32")
+fn bits32(x: F32) -> Int
+
+type Reading {
+  Reading { value: Float, at: Int },
+}
+
+const own: Float = -(0.0 / 0.0)
+
+const again: Float = own + 1.0
+
+const all: List<Float> = [0.0 / 0.0, float::sqrt(-1.0)]
+
+const reading: Reading = Reading { value: float::infinity - float::infinity, at: 1 }
+
+fn main() {
+  let floats = [float::nan, own, again, reading.value, ..all]
+  let shown = list::map(floats, bits)
+  io::println("{shown:?}")
+  let small = bits32(f32::nan)
+  io::println("{small}")
+}
+"#;
+
+/// A NaN of a constant has the bits 0x7ff8000000000000, and 0x7fc00000 as an
+/// `F32`, on every host, under `cheby run` and in an executable, in both
+/// profiles (D-3245). Only C code can tell.
+// @decisions: D-3245
+#[test]
+fn native_ffi_sees_one_nan_of_constants() {
+    let tmp = FreshDir::create("cheby-native-nan").unwrap();
+    let manifest = MANIFEST.replace("twice.c", "bits.c");
+    let root = package(
+        tmp.path(),
+        "app",
+        &[
+            ("cheby.toml", &manifest),
+            ("src/bits.c", BITS_C),
+            ("src/main.cheby", BITS_MAIN),
+        ],
+    );
+    let nan = 0x7ff8_0000_0000_0000_u64;
+    let expected = format!("{:?}\n{}\n", [nan; 6], 0x7fc0_0000_u32);
+    for flags in [&[][..], &["--release"]] {
+        let run = cheby(&root, &[&["run"], flags].concat(), &[], None);
+        assert_eq!(run.stderr, "", "{flags:?}");
+        assert_eq!(run.stdout, expected, "{flags:?}");
+        let exe = tmp.path().join("exe").join("app");
+        let args = [&["build", "-o", exe.to_str().unwrap()], flags].concat();
+        let build = cheby(&root, &args, &[], None);
+        assert_eq!(build.status, Some(0), "{}", build.stderr);
+        let ran = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
+        assert_eq!(ran.stdout, expected, "{flags:?}");
+    }
+}

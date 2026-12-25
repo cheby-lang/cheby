@@ -43,7 +43,7 @@
 //! | ---- | --------------------------- | ------------------------------------------------------------ |
 //! | 1    | `String`                    | its bytes (a string)                                         |
 //! | 2    | `Bytes`                     | its length (a number), its bytes                             |
-//! | 3-6  | boxed `Int`, `Float`, `F32`, `U64` | its payload's bits as a `u64`                         |
+//! | 3-6  | boxed `Int`, `Float`, `F32`, `U64` | its payload's bits as a `u64`, one pattern for each NaN |
 //! | 7    | tuple                       | the arity (a number), the elements' references               |
 //! | 8-10 | `Some`, `Ok`, `Err`         | the field's reference                                        |
 //! | 11   | user constructor            | type key (`u64`, D-559), constructor index (a number), field count (a number), then each field in declaration order: its kind (one byte, an index into `FIELD_KINDS`), then a reference for a uniform field or the raw bits as a `u64` |
@@ -522,8 +522,8 @@ impl Scalar {
                 Some(word) => (Ref::Imm(word), None),
                 None => boxed(kind::BOXED_U64, n),
             },
-            Self::Float(bits) => boxed(kind::BOXED_FLOAT, bits),
-            Self::F32(bits) => boxed(kind::BOXED_F32, u64::from(bits)),
+            Self::Float(bits) => boxed(kind::BOXED_FLOAT, float_bits(bits)),
+            Self::F32(bits) => boxed(kind::BOXED_F32, f32_bits(u64::from(bits))),
             Self::Nil => (Ref::Static(Static::Nil), None),
             Self::Bool(false) => (Ref::Static(Static::False), None),
             Self::Bool(true) => (Ref::Static(Static::True), None),
@@ -857,7 +857,15 @@ unsafe fn write_object(
         Shape::Boxed(k) => {
             out.push(*k);
             // SAFETY: a live box, whose payload is at offset 8.
-            put_u64(out, unsafe { read_field(obj, FIELD0) });
+            let bits = unsafe { read_field(obj, FIELD0) };
+            put_u64(
+                out,
+                match *k {
+                    kind::BOXED_FLOAT => float_bits(bits),
+                    kind::BOXED_F32 => f32_bits(bits),
+                    _ => bits,
+                },
+            );
         }
         Shape::Tuple => {
             out.push(kind::TUPLE);
@@ -885,6 +893,8 @@ unsafe fn write_object(
                         return Err(malformed(path, "a constructor whose fields changed"));
                     };
                     put_ref(out, reference(child)?, roots);
+                } else if field_kind == FieldKind::Float {
+                    put_u64(out, float_bits(raw));
                 } else {
                     put_u64(out, raw);
                 }
@@ -906,6 +916,28 @@ unsafe fn write_object(
         }
     }
     Ok(())
+}
+
+/// The bits of a `Float` as an image holds them (D-3245): every NaN has the
+/// same ones. The NaN that `0.0 / 0.0` gives has its sign bit set on x86-64
+/// and not on arm64, and the bytes of an executable do not depend on the
+/// machine that evaluated its constants (D-2491). No Cheby code tells two
+/// NaNs apart (§3.3.2).
+const fn float_bits(bits: u64) -> u64 {
+    if f64::from_bits(bits).is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        bits
+    }
+}
+
+/// [`float_bits`] of the payload of a boxed `F32`, whose bits are the low
+/// ones.
+const fn f32_bits(payload: u64) -> u64 {
+    match payload {
+        0x7f80_0001..=0x7fff_ffff | 0xff80_0001..=0xffff_ffff => 0x7fc0_0000,
+        _ => payload,
+    }
 }
 
 /// The index of `kind` in [`FIELD_KINDS`].
