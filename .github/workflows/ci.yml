@@ -208,7 +208,14 @@ jobs:
         shell: bash
         run: |
           export CHEBY_CACHE="$PWD/target/z3-cache"
-          if [ "$RUNNER_OS" = Windows ]; then CHEBY_CACHE=$(cygpath -w "$CHEBY_CACHE"); fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            CHEBY_CACHE=$(cygpath -w "$CHEBY_CACHE")
+            # A restored directory inherits the drive's access list, which
+            # lets every user write it, and `cheby` refuses that (D-3171).
+            if [ -d "$CHEBY_CACHE" ]; then
+              MSYS_NO_PATHCONV=1 icacls "$CHEBY_CACHE" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F"
+            fi
+          fi
           cheby="$PWD/target/debug/cheby"
           mkdir -p "$RUNNER_TEMP/z3/src"
           (

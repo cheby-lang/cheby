@@ -138,9 +138,11 @@ fn output(cmd: Command) -> RunOutput {
 }
 
 /// `cheby check` that reads no cache entry: `CHEBY_DUMP_DIR` bypasses
-/// every read (D-965), on a cache of its own.
+/// every read (D-965), on a cache of its own. `cheby` makes the cache's
+/// directory: one that the test makes inherits who may write it, which on a
+/// drive of Windows can be everyone (D-3171).
 fn cacheless_check(dir: &Path, scratch: &Scratch) -> RunOutput {
-    let mut cmd = cheby(dir, &scratch.dir("cacheless-cache"));
+    let mut cmd = cheby(dir, &scratch.path().join("cacheless-cache"));
     cmd.arg("check")
         .env("CHEBY_DUMP_DIR", scratch.dir("cacheless-dump"));
     output(cmd)
