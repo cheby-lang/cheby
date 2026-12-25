@@ -2,12 +2,13 @@
 //! and executables build their ISA with [`host_isa`], from [`flags`] and
 //! one fixed feature set per target. A release build uses
 //! [`host_isa_with`] and [`OptLevel::Speed`]; everything else is the same.
+//! An executable for another platform takes [`isa_of`] (D-2475).
 
 use cranelift_codegen::ir::LibCall;
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_codegen::settings::{self, Configurable};
 
-use crate::{CodegenError, OptLevel};
+use crate::{CodegenError, CodegenOptions, OptLevel};
 
 /// The shared Cranelift flags of a debug build: [`flags_with`] at
 /// [`OptLevel::None`].
@@ -182,12 +183,25 @@ pub fn host_isa_with(opt: OptLevel) -> Result<OwnedTargetIsa, CodegenError> {
     isa_with(triple, opt)
 }
 
+/// The ISA of the code that `options` ask for: the platform's, or the
+/// host's without one ([`CodegenOptions::platform`]).
+///
+/// # Errors
+///
+/// As [`host_isa`].
+pub fn isa_of(options: &CodegenOptions) -> Result<OwnedTargetIsa, CodegenError> {
+    match options.platform {
+        Some(platform) => isa_with(platform.triple(), options.opt_level),
+        None => host_isa_with(options.opt_level),
+    }
+}
+
 /// The ISA for `triple` (D-921): [`flags`] and the target's one fixed CPU
 /// feature set, written here, never the features the host detects. Code
 /// compiled on one machine then runs on every machine of the target, and
-/// the build ID covers the set because it is in the source. Only the
-/// host's architecture is compiled into Cranelift (D-936), so a triple of
-/// another architecture is an error here, never a panic.
+/// the build ID covers the set because it is in the source. Both
+/// architectures are compiled into Cranelift, so every host builds for
+/// every platform (D-3183).
 ///
 /// D-1103: the exact Cranelift ISA flags per target, every
 /// other ISA flag at its default (off):

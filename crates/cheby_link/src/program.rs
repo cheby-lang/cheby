@@ -127,6 +127,9 @@ pub struct ProgramSpec<'a> {
     /// The entry thunk of `main`, `cb$entry$main$<path>`, which the
     /// entries unit defines.
     pub entry: &'a str,
+    /// The runtime ID's symbol of the platform's archive, which the object
+    /// imports (D-930, D-3183).
+    pub runtime_id: &'a str,
     /// The root package's `[runtime]` stacks in bytes, as `cheby run`
     /// passes them to the runtime, which rounds them up to its page size
     /// (D-660, D-796, D-927).
@@ -277,7 +280,7 @@ fn fill(
     }
     define_image(module, image, spec, &records, &bounds)?;
     let rt_main = import_word(module, RT_MAIN, true)?;
-    let runtime_id = import_word(module, abi::sym::RUNTIME_ID_SYMBOL, false)?;
+    let runtime_id = import_word(module, spec.runtime_id, false)?;
     unwind.push(define_main(module, image, rt_main, runtime_id)?);
     // After everything else, so a program without stubs keeps its bytes.
     if !spec.stubs.is_empty() {

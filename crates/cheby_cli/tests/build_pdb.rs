@@ -154,11 +154,12 @@ fn cdb() -> Option<PathBuf> {
         .map(|dir| dir.join("cdb.exe"))
         .find(|cdb| cdb.is_file());
     if cdb.is_none() {
-        assert!(
-            std::env::var_os("CI").is_none(),
-            "CI has no cdb.exe in {dirs:?}"
+        let missing = format!(
+            "no cdb.exe on this machine: the Debugging Tools for Windows ({arch}) are neither in \
+             `Windows Kits\\10\\Debuggers\\{arch}` nor on PATH"
         );
-        eprintln!("skipped: no cdb.exe, which comes with the Debugging Tools for Windows");
+        assert!(std::env::var_os("CI").is_none(), "{missing}");
+        eprintln!("skipped: {missing}");
     }
     cdb
 }

@@ -122,36 +122,24 @@ fn msvc_finds_compilers_and_libraries() {
 }
 
 /// The DLL's line and its list of exports.
-// @decisions: D-3167
+// @decisions: D-3167, D-3182
 #[test]
 fn msvc_dll_line() {
-    let line = |compiler: &str| {
-        let cmd = msvc::dll_command(
-            Path::new(compiler),
-            Path::new("/out"),
-            &["forwarder.o".to_owned(), "native0.o".to_owned()],
-            &[PathBuf::from("/sdk/winmm.lib")],
-            "exports.def",
-            "app.dll",
-        );
-        assert_eq!(cmd.get_current_dir(), Some(Path::new("/out")));
-        format!(
-            "{} {}",
-            cmd.get_program().to_str().unwrap(),
-            args(&cmd).join(" ")
-        )
-    };
-    let rest = "/dll /Brepro /nodefaultlib /noimplib /noexp /incremental:no /def:exports.def \
-                /out:app.dll /sdk/winmm.lib msvcrt.lib vcruntime.lib ucrt.lib kernel32.lib \
-                oldnames.lib";
-    assert_eq!(
-        line("/llvm/clang-cl.exe"),
-        format!("/llvm/clang-cl.exe /nologo /LD forwarder.o native0.o /link {rest}")
+    let cmd = msvc::dll_command(
+        Path::new("/bin/lld"),
+        Path::new("/out"),
+        &["forwarder.o".to_owned(), "native0.o".to_owned()],
+        &[PathBuf::from("/sdk/winmm.lib")],
+        "exports.def",
+        "app.dll",
     );
-    let linked = line("/vc/cl.exe").replace('\\', "/");
+    assert_eq!(cmd.get_program(), "/bin/lld");
+    assert_eq!(cmd.get_current_dir(), Some(Path::new("/out")));
     assert_eq!(
-        linked,
-        format!("/vc/link.exe /nologo forwarder.o native0.o {rest}")
+        args(&cmd).join(" "),
+        "-flavor link forwarder.o native0.o /nologo /dll /Brepro /nodefaultlib /noimplib \
+         /def:exports.def /out:app.dll /sdk/winmm.lib msvcrt.lib vcruntime.lib ucrt.lib \
+         kernel32.lib oldnames.lib"
     );
     let names = BTreeMap::from([("app_twice".to_owned(), false), ("app_x".to_owned(), true)]);
     assert_eq!(

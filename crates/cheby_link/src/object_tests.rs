@@ -1,6 +1,6 @@
 //! Replay tests `link_replay_*` (D-915): code records of hand-built units
-//! replayed into ELF, Mach-O and COFF objects for the host architecture
-//! (D-936), read back with the `object` crate. Mach-O is replayed on aarch64
+//! replayed into ELF, Mach-O and COFF objects for the host architecture,
+//! read back with the `object` crate. Mach-O is replayed on aarch64
 //! hosts only: macOS is aarch64 only (D-892), so on an x86-64 host the tests
 //! cover ELF and COFF.
 //!
@@ -54,8 +54,8 @@ impl Format {
         &[Self::Elf, Self::Coff]
     };
 
-    /// The host architecture's triple of this format (D-936: only the
-    /// host's backend is compiled in).
+    /// The host architecture's triple of this format, which
+    /// is enough: a record's relocations are the architecture's.
     fn triple(self) -> String {
         let arch = std::env::consts::ARCH;
         match self {

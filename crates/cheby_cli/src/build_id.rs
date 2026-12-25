@@ -212,6 +212,63 @@ mod tests {
     }
 }
 
+/// The packs that a release holds (D-3191), from the build script's
+/// function.
+#[cfg(test)]
+mod packs_tests {
+    use super::script::{PLATFORMS, held_packs};
+
+    /// A pack of each platform, whose archive defines the symbol of the ID
+    /// that the release expects; a missing one and one of other sources
+    /// fail the build.
+    // @decisions: D-3191
+    #[test]
+    fn a_release_holds_five_packs_of_its_sources() {
+        let dir = std::env::temp_dir().join(format!("cheby-held-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut sums = Vec::new();
+        let mut ids = Vec::new();
+        for (n, (platform, target)) in PLATFORMS.into_iter().enumerate() {
+            std::fs::create_dir_all(dir.join(platform)).unwrap();
+            let file = if target.contains("windows") {
+                "cheby_rt_exe.lib"
+            } else {
+                "libcheby_rt_exe.a"
+            };
+            let archive = format!("..cheby_rt_id$id{n}..");
+            std::fs::write(dir.join(platform).join(file), archive).unwrap();
+            let sum = n.to_string().repeat(64);
+            let short = n.to_string().repeat(16);
+            sums.push(format!("{sum}  pack-{platform}-{short}.tar.gz\n"));
+            ids.push(format!("{target}=id{n}"));
+        }
+        std::fs::write(dir.join("SHA256SUMS"), sums.concat()).unwrap();
+        let code = held_packs(&dir, &ids.join(";")).unwrap();
+        assert_eq!(code.matches("cheby_driver::packs::Pack {").count(), 5);
+        assert!(code.contains(&format!(
+            "platform: \"linux-x86_64\", sum: \"{}\", len: 19",
+            "1".repeat(64)
+        )));
+
+        let other = ids.join(";").replace("darwin=id0", "darwin=id9");
+        let error = held_packs(&dir, &other);
+        assert!(error.unwrap_err().contains("cheby_rt_id$id9"));
+
+        let four = sums[1..].concat();
+        std::fs::write(dir.join("SHA256SUMS"), four).unwrap();
+        let error = held_packs(&dir, &ids.join(";")).unwrap_err();
+        assert!(error.ends_with("has no pack for macos-aarch64"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The build script's platforms are those of `cheby build --platform`.
+    #[test]
+    fn the_platforms_are_those_of_cheby_build() {
+        let all = cheby_driver::Platform::ALL.map(|p| (p.name(), p.triple()));
+        assert_eq!(all, PLATFORMS);
+    }
+}
+
 /// The version text of `cheby --version` (D-2117), from the build
 /// script's function.
 #[cfg(test)]

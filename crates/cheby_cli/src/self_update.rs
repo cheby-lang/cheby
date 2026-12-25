@@ -31,6 +31,41 @@ pub(crate) enum Channel {
     Nightly,
 }
 
+/// The releases that this `cheby` fetches from: `CHEBY_RELEASES_URL`'s, or
+/// the repository's.
+pub(crate) fn releases() -> String {
+    std::env::var(RELEASES_VAR)
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_RELEASES.to_owned())
+}
+
+/// The directory under `releases` of the release that a `cheby` of
+/// `channel` came with, whose workspace version is `version` (D-3192).
+fn own_release(releases: &str, channel: Channel, version: &str) -> String {
+    let releases = releases.trim_end_matches('/');
+    match channel {
+        Channel::Stable => format!("{releases}/download/v{version}"),
+        Channel::Nightly => format!("{releases}/download/nightly"),
+    }
+}
+
+/// Registers `packs`, those that the running `cheby` holds, with the release
+/// it came with (D-3191, D-3192). A build from source came with none.
+pub(crate) fn hold_packs(packs: &'static [cheby_driver::packs::Pack]) {
+    let Some(channel) = Current::running().channel else {
+        return;
+    };
+    if packs.is_empty() {
+        return;
+    }
+    cheby_driver::packs::hold(cheby_driver::packs::Packs {
+        release: own_release(&releases(), channel, env!("CARGO_PKG_VERSION")),
+        nightly: channel == Channel::Nightly,
+        packs,
+    });
+}
+
 /// What the command line asked for: a channel, or one stable release.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Request {

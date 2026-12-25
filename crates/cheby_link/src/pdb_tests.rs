@@ -201,13 +201,13 @@ fn build_calling(
         archive: &library,
         system: &[],
         output: &output,
-        lld: None,
+        lld: &rust_lld(),
         debug: Some(DebugRecords {
             records: &[],
             level,
         }),
     };
-    link_with(&job, Some((LldLine::Coff, &rust_lld()))).unwrap();
+    link_with(&job, LldLine::Coff).unwrap();
     (
         std::fs::read(&output).unwrap(),
         std::fs::read(dir.join("app.pdb")).unwrap(),
@@ -473,6 +473,8 @@ fn pdb_archive_without_codeview() {
         .map(|(a, b)| (*a, *b))
         .collect();
     assert_eq!(changed, [(b'S', b'X')]);
+    // Nothing is left to do, so a link takes the archive as it is.
+    assert_eq!(pdb::without_codeview(&mut one), Ok(false));
     let mut none = archive(&[(b"text", &[])]);
     assert_eq!(pdb::without_codeview(&mut none), Ok(false));
 }

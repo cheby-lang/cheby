@@ -443,13 +443,13 @@ fn link_program(dir: &Path, name: &str, level: DebugInfo) -> (Vec<u8>, Vec<u8>) 
         archive: &archive,
         system: &[],
         output: &output,
-        lld: Some(&lld),
+        lld: &lld,
         debug: Some(DebugRecords {
             records: &records,
             level,
         }),
     };
-    link::link_with(&job, Some((LldLine::MachO, lld.as_path()))).unwrap();
+    link::link_with(&job, LldLine::MachO).unwrap();
     std::fs::remove_file(&archive).unwrap();
     let bundle = output.with_file_name(bundle_name(name.as_ref()));
     let dsym = bundle.join("Contents/Resources/DWARF").join(name);
@@ -867,13 +867,13 @@ fn dsym_failure_changes_nothing() {
         archive: &archive,
         system: &[],
         output: &dir.path().join("prog"),
-        lld: Some(&lld),
+        lld: &lld,
         debug: Some(DebugRecords {
             records: &records,
             level: DebugInfo::Full,
         }),
     };
-    let failed = link::link_with(&job, Some((LldLine::MachO, lld.as_path())));
+    let failed = link::link_with(&job, LldLine::MachO);
     assert!(matches!(failed, Err(LinkError::Object(_))), "{failed:?}");
     std::fs::remove_file(&archive).unwrap();
     assert_eq!(tree(dir.path()), before);

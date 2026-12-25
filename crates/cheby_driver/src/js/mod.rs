@@ -310,7 +310,7 @@ fn compile_once(
         root: origin.root(),
         front: &front,
         out: &out,
-        mir: crate::backend::mir_options_for(profile)?,
+        mir: crate::backend::mir_options_for(profile, None)?,
         wanted,
         cache: Some(cache),
     };
@@ -396,7 +396,7 @@ pub(crate) fn check_constants(
         root,
         front,
         out,
-        mir: crate::backend::mir_options_for(Profile::Debug)?,
+        mir: crate::backend::mir_options_for(Profile::Debug, None)?,
         wanted: Wanted {
             library: false,
             js: JsOutput::default(),

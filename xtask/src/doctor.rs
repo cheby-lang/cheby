@@ -196,8 +196,8 @@ fn output(root: &Path, command: &[&str]) -> Option<String> {
     })
 }
 
-/// Each tool of CI's list, and a C compiler, which `cheby build` links
-/// with (D-1112).
+/// Each tool of CI's list, and a C compiler, which builds mimalloc
+/// (D-890) and compiles `[native]` sources (D-2477).
 fn tools(root: &Path) -> Result<Vec<Finding>, String> {
     let path = root.join(".github/workflows/ci.yml");
     let workflow =
@@ -221,10 +221,10 @@ fn tools(root: &Path) -> Result<Vec<Finding>, String> {
         out.push(tool_finding(tool, pinned, installed.as_deref()));
     }
     out.push(match output(root, &["cc", "--version"]) {
-        Some(_) => Finding::new(Level::Ok, "cc, which `cheby build` links with"),
+        Some(_) => Finding::new(Level::Ok, "cc, which compiles C sources"),
         None => Finding::new(
             Level::Note,
-            "no `cc` on PATH: `cheby build` and the tests that build executables need one",
+            "no `cc` on PATH: the workspace's build and packages with C code need one",
         ),
     });
     Ok(out)

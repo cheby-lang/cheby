@@ -3,7 +3,10 @@
 //!
 //! 1. `cheby_rt_exe` with `--locked`, `--target` and the profile `dist`,
 //!    and its debug info stripped by the platform's `strip`, which keeps
-//!    the symbols `cc` links against.
+//!    the symbols that the link needs. With `--packs <dir>`, the archive of
+//!    the host's pack in its place, and `cheby` also gets the sums of the
+//!    other platforms' packs (D-3191); the release workflow always passes
+//!    it.
 //! 2. `cheby_cli` with the feature `bundled-runtime`, which embeds that
 //!    archive (D-2115), and the stamp of D-2117: the channel, `HEAD` and the
 //!    date of `HEAD` in UTC. With `--lld <file>`, the `lld` that `cargo
@@ -17,16 +20,30 @@
 //!    header without a time or a name. `version.txt` beside it holds what
 //!    the new `cheby --version` prints (D-2114).
 //!
+//! `cargo xtask dist --pack` builds only the host's pack (D-2476, D-3190),
+//! on each of the five platforms: `pack-<platform>-<sum>.tar.gz`, where
+//! `<sum>` is the first 16 hex digits of the asset's SHA-256, holding
+//! `pack-<platform>/` with the runtime archive of step 1, the licences and
+//! the notices, in the form of step 4.
+//!
 //! Both builds get Rust flags and C flags that map the checkout to
 //! `/cheby`, `CARGO_HOME` to `/cargo` and the toolchain's
 //! `lib/rustlib/src/rust` to `/rustc/<commit-hash>`, so no path of this
 //! machine reaches `cheby` or an executable it links (D-1162, D-1174,
-//! D-2118). `RUSTFLAGS` from the environment is kept, before them.
+//! D-2118). `RUSTFLAGS` from the environment is kept, before them. On
+//! Windows the C flags are left out, since `cl` does not know them, and the
+//! archive's debug info is not removed but hidden from the links that take
+//! the archive (D-3190, D-3216).
 
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use cheby_driver::Platform;
+use cheby_driver::proofs::sha256_hex;
+use cheby_link::archive::archive_file;
+use cheby_link::pdb::without_codeview;
 
 /// The targets that have releases (D-2114, D-892).
 const TARGETS: [&str; 3] = [
@@ -63,6 +80,13 @@ pub(crate) struct Args {
     /// `LICENSE.TXT` beside it (D-2599, D-2603)
     #[arg(long)]
     lld: Option<PathBuf>,
+    /// The directory of the five platforms' packs, as `dist --pack` writes them:
+    /// `cheby` embeds the host's archive and holds the sums (D-3191)
+    #[arg(long)]
+    packs: Option<PathBuf>,
+    /// Build only the host's pack (D-2476)
+    #[arg(long, conflicts_with_all = ["channel", "lld", "packs"])]
+    pack: bool,
 }
 
 /// What the build needs to know about the toolchain and the commit.
@@ -82,6 +106,9 @@ struct Context {
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let context = context(root)?;
+    if args.pack {
+        return pack(root, &context);
+    }
     if !TARGETS.contains(&context.target.as_str()) {
         return Err(format!(
             "releases are built for {}, not for this host's `{}` (D-2114)",
@@ -97,19 +124,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let env = build_env(root, &context);
 
-    // 1. The runtime archive, stripped of its debug info.
-    cargo_build(root, &context, &env, &["--package", "cheby_rt_exe"])?;
-    let built = root
-        .join("target")
-        .join(&context.target)
-        .join("dist")
-        .join("libcheby_rt_exe.a");
-    let archive = out.join("libcheby_rt_exe.a");
-    fs::copy(&built, &archive).map_err(|e| format!("{}: {e}", built.display()))?;
-    strip_debug_info(&archive, &context.target)?;
+    // 1. The runtime archive, stripped of its debug info, or the host's pack's.
+    let (archive, packs) = archive_and_packs(root, &context, &env, args, &out)?;
 
     // 2. `cheby` with the archive and the stamp.
     let mut cheby_env = env;
+    if let Some(packs) = &packs {
+        cheby_env.push(("CHEBY_BUNDLE_PACKS".to_owned(), path_text(packs)?));
+    }
     cheby_env.push(("CHEBY_BUNDLE_RT_ARCHIVE".to_owned(), path_text(&archive)?));
     cheby_env.push((
         "CHEBY_DIST_CHANNEL".to_owned(),
@@ -146,35 +168,19 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 
     // 3. The notices.
     let notices = out.join("THIRD-PARTY-LICENSES");
-    third_party_notices(root, &context, &notices)?;
+    third_party_notices(
+        root,
+        &context,
+        &["--manifest-path", "crates/cheby_cli/Cargo.toml"],
+        &["--features", "bundled-runtime"],
+        &notices,
+    )?;
     if let Some(lld) = &lld {
         append_lld_licence(lld, &notices)?;
     }
 
     // 4. The archive.
-    let top = format!(
-        "cheby-{}-{}",
-        release_version(&version_line)?,
-        context.target
-    );
-    let mut entries = vec![Entry::file(
-        format!("{top}/bin/cheby"),
-        read(&cheby)?,
-        0o755,
-    )];
-    for doc in DOCS {
-        entries.push(Entry::file(
-            format!("{top}/{doc}"),
-            read(&root.join(doc))?,
-            0o644,
-        ));
-    }
-    entries.push(Entry::file(
-        format!("{top}/THIRD-PARTY-LICENSES"),
-        read(&notices)?,
-        0o644,
-    ));
-    let bytes = tarball(&top, entries, context.time)?;
+    let bytes = release_archive(root, &context, &cheby, &notices, &version_line)?;
     let path = out.join(asset_name(&context.target));
     fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let version = out.join("version.txt");
@@ -186,6 +192,223 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         bytes.len()
     );
     Ok(())
+}
+
+/// The runtime archive that `cheby` embeds, in `out`: the one of the host's
+/// pack with `--packs`, so that every host links the same bytes for a
+/// platform (D-3191), and otherwise one built here. With `--packs`, also the
+/// absolute path of what [`open_packs`] wrote.
+fn archive_and_packs(
+    root: &Path,
+    context: &Context,
+    env: &[(String, String)],
+    args: &Args,
+    out: &Path,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let Some(dir) = &args.packs else {
+        eprintln!(
+            "note: no --packs, so this `cheby` builds for its own platform only; `cargo xtask dist \
+             --pack` builds a platform's pack (D-3191)"
+        );
+        return Ok((runtime_archive(root, context, env, out)?, None));
+    };
+    let packs = open_packs(dir, &out.join("packs"))?;
+    let host = platform_of(&context.target)?;
+    let file = archive_file(host.is_windows());
+    let archive = out.join(file);
+    let from = packs.join(host.name()).join(file);
+    fs::copy(&from, &archive).map_err(|e| format!("{}: {e}", from.display()))?;
+    let packs = std::path::absolute(&packs).map_err(|e| format!("{}: {e}", packs.display()))?;
+    Ok((archive, Some(packs)))
+}
+
+/// The bytes of the release archive with the executable `cheby`, which
+/// prints `version_line`, the licences, `notices` and the README.
+fn release_archive(
+    root: &Path,
+    context: &Context,
+    cheby: &Path,
+    notices: &Path,
+    version_line: &str,
+) -> Result<Vec<u8>, String> {
+    let top = format!(
+        "cheby-{}-{}",
+        release_version(version_line)?,
+        context.target
+    );
+    let mut entries = vec![Entry::file(format!("{top}/bin/cheby"), read(cheby)?, 0o755)];
+    for doc in DOCS {
+        entries.push(Entry::file(
+            format!("{top}/{doc}"),
+            read(&root.join(doc))?,
+            0o644,
+        ));
+    }
+    entries.push(Entry::file(
+        format!("{top}/THIRD-PARTY-LICENSES"),
+        read(notices)?,
+        0o644,
+    ));
+    tarball(&top, entries, context.time)
+}
+
+/// Builds `cheby_rt_exe` for the host's target and copies the archive into
+/// `out`, stripped of its debug info.
+fn runtime_archive(
+    root: &Path,
+    context: &Context,
+    env: &[(String, String)],
+    out: &Path,
+) -> Result<PathBuf, String> {
+    cargo_build(root, context, env, &["--package", "cheby_rt_exe"])?;
+    let file = archive_file(context.target.contains("-windows-"));
+    let built = root
+        .join("target")
+        .join(&context.target)
+        .join("dist")
+        .join(file);
+    let archive = out.join(file);
+    fs::copy(&built, &archive).map_err(|e| format!("{}: {e}", built.display()))?;
+    strip_debug_info(&archive, &context.target)?;
+    Ok(archive)
+}
+
+/// The platform of the Rust target `target`.
+fn platform_of(target: &str) -> Result<Platform, String> {
+    Platform::ALL
+        .into_iter()
+        .find(|platform| platform.triple() == target)
+        .ok_or_else(|| format!("`{target}` is the target of no platform of §13.1 (D-2475)"))
+}
+
+/// Builds the host's pack into `target/dist/` (D-2476, D-3190), in place of
+/// an earlier one.
+fn pack(root: &Path, context: &Context) -> Result<(), String> {
+    let platform = platform_of(&context.target)?;
+    let out = root.join("target/dist");
+    fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let env = build_env(root, context);
+    let archive = runtime_archive(root, context, &env, &out)?;
+    let notices = out.join("THIRD-PARTY-LICENSES");
+    third_party_notices(
+        root,
+        context,
+        &["--manifest-path", "crates/cheby_rt_exe/Cargo.toml"],
+        &[],
+        &notices,
+    )?;
+    let mut files = vec![
+        (
+            archive_file(platform.is_windows()).to_owned(),
+            read(&archive)?,
+        ),
+        ("THIRD-PARTY-LICENSES".to_owned(), read(&notices)?),
+    ];
+    for licence in ["LICENSE-APACHE", "LICENSE-MIT"] {
+        files.push((licence.to_owned(), read(&root.join(licence))?));
+    }
+    let (name, bytes) = pack_asset(platform, files, context.time)?;
+    for old in packs_of(&out, platform)? {
+        fs::remove_file(&old).map_err(|e| format!("{}: {e}", old.display()))?;
+    }
+    let path = out.join(name);
+    fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!(
+        "{}: {} bytes",
+        path.strip_prefix(root).unwrap_or(&path).display(),
+        bytes.len()
+    );
+    Ok(())
+}
+
+/// The name and the bytes of the pack of `platform` that holds `files`
+/// (D-3190). The name has the sum, so an asset never changes under its name.
+fn pack_asset(
+    platform: Platform,
+    files: Vec<(String, Vec<u8>)>,
+    time: u64,
+) -> Result<(String, Vec<u8>), String> {
+    let top = format!("pack-{platform}");
+    let entries = files
+        .into_iter()
+        .map(|(name, bytes)| Entry::file(format!("{top}/{name}"), bytes, 0o644))
+        .collect();
+    let bytes = tarball(&top, entries, time)?;
+    let sum = sha256_hex(&bytes);
+    let short = sum.get(..16).unwrap_or(&sum);
+    Ok((format!("{top}-{short}.tar.gz"), bytes))
+}
+
+/// The packs of `platform` in `dir`.
+fn packs_of(dir: &Path, platform: Platform) -> Result<Vec<PathBuf>, String> {
+    let error = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(&format!("pack-{platform}-")) && name.ends_with(".tar.gz") {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Checks the five packs in `dir` against the sums in their names, and
+/// writes into `to`, which is made anew, what `cheby_cli`'s build script
+/// reads (D-3191): `SHA256SUMS`, and each runtime archive in `<platform>/`.
+/// Returns `to`.
+fn open_packs(dir: &Path, to: &Path) -> Result<PathBuf, String> {
+    if to.exists() {
+        fs::remove_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    let mut sums = String::new();
+    for platform in Platform::ALL {
+        let found = packs_of(dir, platform)?;
+        let [path] = found.as_slice() else {
+            return Err(format!(
+                "{} has {} packs for {platform}, and a release needs one (D-3191)",
+                dir.display(),
+                found.len()
+            ));
+        };
+        let bytes = read(path)?;
+        let sum = sha256_hex(&bytes);
+        let name = format!("pack-{platform}-{}.tar.gz", sum.get(..16).unwrap_or(&sum));
+        if path.file_name() != Some(std::ffi::OsStr::new(&name)) {
+            return Err(format!(
+                "{} has the SHA-256 `{sum}`, which is not the one in its name",
+                path.display()
+            ));
+        }
+        let file = archive_file(platform.is_windows());
+        let archive = unpacked(&bytes, &format!("pack-{platform}/{file}"))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let place = to.join(platform.name());
+        fs::create_dir_all(&place).map_err(|e| format!("{}: {e}", place.display()))?;
+        let place = place.join(file);
+        fs::write(&place, archive).map_err(|e| format!("{}: {e}", place.display()))?;
+        sums.extend([sum.as_str(), "  ", name.as_str(), "\n"]);
+    }
+    let list = to.join("SHA256SUMS");
+    fs::write(&list, sums).map_err(|e| format!("{}: {e}", list.display()))?;
+    Ok(to.to_owned())
+}
+
+/// The file `name` of the gzipped tar archive `bytes`.
+fn unpacked(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    for entry in archive.entries().map_err(|e| e.to_string())? {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        if entry.path().is_ok_and(|path| path == Path::new(name)) {
+            let mut out = Vec::new();
+            entry.read_to_end(&mut out).map_err(|e| e.to_string())?;
+            return Ok(out);
+        }
+    }
+    Err(format!("it holds no `{name}`"))
 }
 
 /// The archive's name on a release, which holds no version, so that
@@ -295,12 +518,15 @@ fn build_env(root: &Path, context: &Context) -> Vec<(String, String)> {
         .iter()
         .map(|(from, to)| format!("-ffile-prefix-map={from}={to}"))
         .collect();
-    vec![
+    let mut env = vec![
         ("CARGO_ENCODED_RUSTFLAGS".to_owned(), rust.join("\u{1f}")),
-        ("CFLAGS".to_owned(), c.join(" ")),
         // Apple's `ar`, `ranlib` and `strip` write zero dates.
         ("ZERO_AR_DATE".to_owned(), "1".to_owned()),
-    ]
+    ];
+    if !context.target.contains("-windows-") {
+        env.push(("CFLAGS".to_owned(), c.join(" ")));
+    }
+    env
 }
 
 /// The prefixes D-2118 maps, from the machine's to the release's.
@@ -361,8 +587,14 @@ fn cargo_build(
     }
 }
 
-/// Strips the archive's debug info in place, keeping its symbols.
+/// Strips the archive's debug info in place, keeping its symbols. On Windows
+/// it stays in the file under names that no link reads (D-3190, D-3216).
 fn strip_debug_info(archive: &Path, target: &str) -> Result<(), String> {
+    if target.contains("-windows-") {
+        let mut bytes = read(archive)?;
+        without_codeview(&mut bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
+        return fs::write(archive, bytes).map_err(|e| format!("{}: {e}", archive.display()));
+    }
     let mut strip = Command::new("strip");
     if target.ends_with("-apple-darwin") {
         strip.arg("-S").env("ZERO_AR_DATE", "1");
@@ -383,14 +615,22 @@ fn strip_debug_info(archive: &Path, target: &str) -> Result<(), String> {
     }
 }
 
-/// Writes `THIRD-PARTY-LICENSES` with `cargo about` for `cheby_cli` with
-/// `bundled-runtime`, whose dependencies include the runtime archive's.
-fn third_party_notices(root: &Path, context: &Context, path: &Path) -> Result<(), String> {
+/// Writes `THIRD-PARTY-LICENSES` to `path` with `cargo about` for the crate of
+/// `manifest` with `features`: `cheby_cli` with `bundled-runtime`, whose
+/// dependencies include the runtime archive's, or for a pack the archive's
+/// crate alone.
+fn third_party_notices(
+    root: &Path,
+    context: &Context,
+    manifest: &[&str],
+    features: &[&str],
+    path: &Path,
+) -> Result<(), String> {
     let mut about = Command::new("cargo");
     about
         .args(["about", "generate", "--locked", "--fail"])
-        .args(["--manifest-path", "crates/cheby_cli/Cargo.toml"])
-        .args(["--features", "bundled-runtime"])
+        .args(manifest)
+        .args(features)
         .args(["--target", &context.target])
         .args(["--config", "dist/about.toml", "--output-file"])
         .arg(path)
@@ -550,7 +790,10 @@ mod tests {
     use std::io::Read as _;
     use std::path::{Path, PathBuf};
 
-    use super::{Context, Entry, path_maps, release_version, tarball};
+    use cheby_driver::Platform;
+    use cheby_link::archive::archive_file;
+
+    use super::{Context, Entry, open_packs, pack_asset, path_maps, release_version, tarball};
 
     fn entries() -> Vec<Entry> {
         vec![
@@ -631,6 +874,61 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// The five packs of a release: named by their sums, the same bytes every
+    /// time, and refused when one is missing or changed.
+    // @decisions: D-3190, D-3191
+    #[test]
+    fn packs_of_a_release() {
+        let dir = std::env::temp_dir().join(format!("cheby-dist-packs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut names = Vec::new();
+        for platform in Platform::ALL {
+            let files = || {
+                vec![
+                    (
+                        archive_file(platform.is_windows()).to_owned(),
+                        platform.name().into(),
+                    ),
+                    ("LICENSE-MIT".to_owned(), b"MIT".to_vec()),
+                ]
+            };
+            let (name, bytes) = pack_asset(platform, files(), 7).unwrap();
+            assert_eq!(
+                pack_asset(platform, files(), 7).unwrap(),
+                (name.clone(), bytes.clone())
+            );
+            std::fs::write(dir.join(&name), bytes).unwrap();
+            names.push(name);
+        }
+        let to = dir.join("open");
+        open_packs(&dir, &to).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(to.join("linux-aarch64/libcheby_rt_exe.a")).unwrap(),
+            "linux-aarch64"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.join("windows-x86_64/cheby_rt_exe.lib")).unwrap(),
+            "windows-x86_64"
+        );
+        let sums = std::fs::read_to_string(to.join("SHA256SUMS")).unwrap();
+        for (line, name) in sums.lines().zip(&names) {
+            let (sum, asset) = line.split_once("  ").unwrap();
+            assert_eq!(asset, name);
+            assert!(name.contains(sum.get(..16).unwrap()));
+        }
+        assert_eq!(sums.lines().count(), 5);
+
+        let first = names.first().unwrap();
+        std::fs::write(dir.join(first), "other").unwrap();
+        let error = open_packs(&dir, &to).unwrap_err();
+        assert!(error.contains("not the one in its name"), "{error}");
+        std::fs::remove_file(dir.join(first)).unwrap();
+        let error = open_packs(&dir, &to).unwrap_err();
+        assert!(error.contains("has 0 packs for macos-aarch64"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

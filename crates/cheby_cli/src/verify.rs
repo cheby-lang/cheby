@@ -131,8 +131,7 @@ fn with_solver(
     check: bool,
     run: impl FnOnce(prove::Asked<'_>) -> ExitCode,
 ) -> ExitCode {
-    let releases = std::env::var(crate::self_update::RELEASES_VAR)
-        .unwrap_or_else(|_| crate::self_update::DEFAULT_RELEASES.to_owned());
+    let releases = crate::self_update::releases();
     let dir = cache.solver_dir();
     let mirror = solver::Mirror {
         releases: &releases,

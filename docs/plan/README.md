@@ -1085,14 +1085,32 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3170 | Windows on aarch64 runs programs: its switch, the stubs, and Armv8.0                      |
 | D-3171 | The cache's owner and access list on Windows                                              |
 | D-3172 | Sweeps of temporary directories on Windows                                                |
+| D-3180 | L4: `lld` is the only linker; a development `cheby` uses the toolchain's `rust-lld`       |
+| D-3181 | L4: a link with C code takes the host's own libraries, where `cc` says they are           |
+| D-3182 | L4: the shared library of a package's C code is linked by `lld` too                       |
+| D-3183 | L5: every `cheby` generates code for the five platforms, each with its own runtime ID     |
+| D-3184 | L5: `CHEBY_PACKS` names the other platforms' runtime archives until L6                    |
+| D-3185 | L5: the functions of glibc are a pinned list, the same on every host                      |
+| D-3186 | L5: what a build for another platform refuses, and when                                   |
+| D-3187 | L5: CI runs 001 on Linux arm64 and macOS, built on Linux x86-64                           |
 | D-3200 | A blocking-pool job goes to the thread that became idle last, in a seat of its own        |
 | D-3201 | The scheduler's model checks the code with `Fix`; only the limit checks go without it     |
+| D-3230 | TLC pinned at 1.7.4, whose files do not change                                            |
+| D-3188 | `cargo xtask lld` builds with Visual Studio's tools on Windows, each named by path        |
+| D-3189 | `release.yml` has a dry run from any branch that publishes nothing                        |
+| D-3190 | L6: a pack is a release asset with a platform's runtime archive and its notices           |
+| D-3191 | L6: a released `cheby` holds the sums of its own five packs                               |
+| D-3192 | L6: a build fetches a missing pack from its own release, once                             |
+| D-3193 | L6: tests fetch packs by a `file:` URL, and the release's smoke test fetches real ones    |
+| D-3194 | Z3 for Windows is built by Visual Studio's tools; its machine and imports are checked     |
+| D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
 | D-3210 | D4: code for Windows has unwind data, which code records hold                             |
 | D-3211 | D4: every Windows executable gets a PDB beside it, with lines, or full debug info when asked |
 | D-3212 | D4: the CodeView of a function is in the function's group, and rows have no columns       |
 | D-3213 | D4: `lld-link` runs on relative names, and the runtime archive's own CodeView is left out |
 | D-3214 | D4: the runtime's assembly stubs describe their frames to Windows                         |
 | D-3215 | D5: numbers have built-in types in CodeView, and other values a structure with their name |
+| D-3216 | The CodeView of a packaged runtime archive is hidden once, not at each link               |
 
 ## Open questions
 

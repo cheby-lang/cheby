@@ -80,6 +80,11 @@
 #   of 100 columns: `cheby fmt --check` fails on any file it would change
 #   (D-1029, D-1252). This job runs it because it already builds
 #   `cheby_cli`. On Linux x86-64 and macOS.
+# - `platform-archives`, `platforms` and `platforms-run`: 001 built on Linux
+#   x86-64 with `cheby build --platform` for Linux arm64 and macOS, and run
+#   there (D-2475, D-3187). The first job builds the two runtime archives. The
+#   Windows platforms wait for the owner's word on Microsoft's terms in a job
+#   on Linux.
 # - `bench`: generates benchmark projects and reports, never enforces, the
 #   results (D-247), and times the compiler on them (I1): checking, checking
 #   with code generation, and the edit-to-run latency, in the step summary.
@@ -106,8 +111,8 @@
 # - The C compiler: `cheby_cli` links mimalloc as its global allocator
 #   (D-890), which libmimalloc-sys compiles from C during the build, as
 #   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `std-tests`,
-#   `rc-naive`, `js`, `browsers`, `examples`, `bench`, `bench-gate` and
-#   `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
+#   `rc-naive`, `js`, `browsers`, `examples`, `platforms`, `bench`,
+#   `bench-gate` and `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
 #   installs nothing: it names the image's compiler (gcc on Ubuntu, Xcode's
 #   clang on macOS, MSVC's `cl.exe` for the runner's architecture on
 #   Windows, found through vswhere as the `cc` crate finds it) and fails
@@ -168,19 +173,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
@@ -515,19 +507,6 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive
@@ -540,6 +519,90 @@ jobs:
           | xargs -0 cargo run --locked -q -p cheby_cli -- fmt --check
       - name: Deterministic builds across thread counts and paths
         run: cargo xtask check-determinism
+
+  # The runtime archives that `platforms` links.
+  platform-archives:
+    name: platform-archives (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-aarch64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - name: The runtime archive
+        run: cargo build -p cheby_rt_exe --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.name }}
+          path: target/debug/libcheby_rt_exe.a
+          if-no-files-found: error
+          retention-days: 1
+
+  platforms:
+    needs: platform-archives
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/download-artifact@v7
+        with:
+          name: archive-linux-aarch64
+          path: target/packs/linux-aarch64
+      - uses: actions/download-artifact@v7
+        with:
+          name: archive-macos-aarch64
+          path: target/packs/macos-aarch64
+      - run: cargo build -p cheby_cli --locked
+      - name: 001 for each other platform (D-2475)
+        run: |
+          set -euo pipefail
+          export CHEBY_PACKS="$PWD/target/packs"
+          cd docs/examples/001_hello_world
+          for platform in linux-aarch64 macos-aarch64; do
+            ../../../target/debug/cheby build --platform "$platform" \
+              -o "../../../target/platforms/$platform/hello_world"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: platform-executables
+          path: target/platforms
+          if-no-files-found: error
+          retention-days: 1
+
+  platforms-run:
+    name: platforms-run (${{ matrix.name }})
+    needs: platforms
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-aarch64, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: platform-executables
+          path: target/platforms
+      # An artifact keeps no executable bit.
+      - name: 001, built on Linux x86-64, runs here (D-2475)
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          program="target/platforms/$PLATFORM/hello_world"
+          chmod +x "$program"
+          "./$program" > stdout.txt
+          diff docs/examples/001_hello_world/expected.stdout stdout.txt
 
   bench:
     runs-on: ubuntu-24.04

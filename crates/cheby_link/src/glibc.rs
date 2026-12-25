@@ -20,6 +20,8 @@
 //!   back, as it does when the archive is linked with `cc` against glibc
 //!   2.28 (D-2757).
 //! - [`LINKER_DEFINED`] are the names `lld` defines itself.
+//! - [`names`] lists every function of glibc, for what a package's
+//!   `@external`s name beyond the table (D-3185).
 //!
 //! `cargo xtask check-native-libs` checks the table against an archive
 //! and against the host's glibc ([`check_archive`], `host`, D-2758).
@@ -28,6 +30,7 @@ use std::collections::BTreeMap;
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub mod host;
+pub mod names;
 
 use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
@@ -479,6 +482,9 @@ pub const LINKER_DEFINED: &[&str] = &[
 /// The glibc whose versions the stubs carry (D-2473).
 pub const GLIBC_FLOOR: (u32, u32) = (2, 28);
 
+/// The oldest glibc that executables run on (D-2767).
+pub const OLDEST_SUPPORTED: (u32, u32) = (2, 36);
+
 /// The row of `name` in [`STUB_SYMBOLS`].
 #[must_use]
 pub fn stub_symbol(name: &str) -> Option<&'static StubSymbol> {
@@ -486,6 +492,13 @@ pub fn stub_symbol(name: &str) -> Option<&'static StubSymbol> {
         .binary_search_by(|row| row.name.cmp(name))
         .ok()
         .and_then(|index| STUB_SYMBOLS.get(index))
+}
+
+/// Whether a link for `arch` finds the C name `name`: a row of
+/// [`STUB_SYMBOLS`] or a function of [`names`] there.
+#[must_use]
+pub fn defines(name: &str, arch: Arch) -> bool {
+    stub_symbol(name).is_some() || names::function(name, arch).is_some()
 }
 
 /// The numbers of a version name such as `GLIBC_2.3.4` or `GCC_4.2.0`,

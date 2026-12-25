@@ -13,7 +13,8 @@
 //! - The runtime archive is linked without its own `CodeView`
 //!   ([`without_codeview`]), which has the paths of the machine that built it:
 //!   its functions have names in the PDB and no lines, as in a `.dSYM`
-//!   (D-2924).
+//!   (D-2924). `cargo xtask dist` does this to the archive of a release or a
+//!   pack (D-3216), so only a link with a development build's copies it.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -111,8 +112,14 @@ impl<'a> Inputs<'a> {
 /// `lld-link` keeps every `.debug$` section out of the executable, and
 /// writes only the kinds it knows into the PDB. Nothing moves, so the
 /// archive's index stays right.
-pub(crate) fn without_codeview(bytes: &mut [u8]) -> Result<bool, String> {
+///
+/// # Errors
+///
+/// What is wrong with bytes that are no archive, or with a member's sections.
+pub fn without_codeview(bytes: &mut [u8]) -> Result<bool, String> {
     const MARK: &[u8] = b".debug$";
+    /// The name's last letter, which stands for no kind.
+    const HIDDEN: u8 = b'X';
     let mut marks = Vec::new();
     let archive = ArchiveFile::parse(&*bytes).map_err(|e| e.to_string())?;
     for member in archive.members() {
@@ -132,7 +139,7 @@ pub(crate) fn without_codeview(bytes: &mut [u8]) -> Result<bool, String> {
         }
         let sections = header.sections(data, offset).map_err(|e| e.to_string())?;
         for (at, section) in (0_u64..).zip(sections.iter()) {
-            if section.name.starts_with(MARK) {
+            if section.name.starts_with(MARK) && !section.name.ends_with(&[HIDDEN]) {
                 let size = u64::try_from(size_of::<pe::ImageSectionHeader>()).unwrap_or(u64::MAX);
                 // Where the name's last letter is.
                 let mark = at
@@ -146,7 +153,7 @@ pub(crate) fn without_codeview(bytes: &mut [u8]) -> Result<bool, String> {
     }
     for &mark in &marks {
         if let Some(byte) = bytes.get_mut(mark) {
-            *byte = b'X';
+            *byte = HIDDEN;
         }
     }
     Ok(!marks.is_empty())

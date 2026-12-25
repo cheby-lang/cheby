@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::link::{OBJECTS_PREFIX, STAGING_PREFIX, sweep_dead};
+use crate::link::{OBJECTS_PREFIX, STAGING_PREFIX, object_file, sweep_dead};
 
 /// A fresh directory, deleted with everything in it when dropped.
 struct TestDir(PathBuf);
@@ -182,4 +182,63 @@ fn link_sweep_ignores_an_unreadable_or_missing_parent() {
     std::fs::write(&file, b"not a directory").unwrap();
     sweep_dead(&file, OBJECTS_PREFIX);
     assert!(file.is_file());
+}
+
+/// The files of the objects have names that Windows takes, a device's module
+/// path and a git package's URL among them, each module another (D-3183).
+#[test]
+fn link_object_files_suit_every_host() {
+    let names = ["aux", "std::io", "std/io", "https://host/repo::a"].map(object_file);
+    assert_eq!(
+        names,
+        [
+            "m.aux.o",
+            "m.std%%%%io.o",
+            "m.std%sio.o",
+            "m.https%%%s%shost%srepo%%%%a.o"
+        ]
+    );
+}
+
+/// The archive of another platform's pack (D-3184), and the errors without
+/// one.
+// @decisions: D-3184
+#[test]
+fn link_pack_archives() {
+    use crate::LinkError;
+    use crate::archive::pack_archive;
+    let dir = TestDir::new("packs");
+    let packs = dir.path().join("packs");
+    let find = |platform: &str, windows| {
+        pack_archive(Some(packs.as_os_str()), platform, windows).map_err(|e| e.to_string())
+    };
+    let linux = packs.join("linux-aarch64/libcheby_rt_exe.a");
+    let windows = packs.join("windows-x86_64/cheby_rt_exe.lib");
+    for file in [&linux, &windows] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"archive").unwrap();
+    }
+    assert_eq!(find("linux-aarch64", false), Ok(linux));
+    assert_eq!(find("windows-x86_64", true), Ok(windows));
+    assert_eq!(
+        find("macos-aarch64", false).unwrap_err(),
+        format!(
+            "`{}`, which CHEBY_PACKS names, has no runtime for `macos-aarch64`: there is no \
+             `macos-aarch64/libcheby_rt_exe.a`",
+            packs.display()
+        )
+    );
+    for none in [None, Some(std::ffi::OsStr::new(""))] {
+        assert_eq!(
+            pack_archive(none, "windows-x86_64", true)
+                .unwrap_err()
+                .to_string(),
+            "this `cheby` has no runtime for `windows-x86_64`; CHEBY_PACKS can name a directory \
+             that holds it as `windows-x86_64/cheby_rt_exe.lib`"
+        );
+    }
+    assert!(matches!(
+        pack_archive(Some("packs".as_ref()), "linux-x86_64", false),
+        Err(LinkError::RelativePacksVar(_))
+    ));
 }

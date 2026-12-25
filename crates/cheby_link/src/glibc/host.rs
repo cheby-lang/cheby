@@ -15,7 +15,7 @@ use object::elf;
 use object::read::elf::{ElfFile64, Sym as _};
 use object::{Endianness, SymbolIndex};
 
-use super::{Arch, Library, StubSymbol, at_floor, version_numbers};
+use super::{Arch, Library, OLDEST_SUPPORTED, StubSymbol, at_floor, names, version_numbers};
 
 /// One definition of a name in a library: its version, if any, whether
 /// it is the default one, and a data object's size.
@@ -278,4 +278,51 @@ pub fn check_row(row: &StubSymbol, arch: Arch) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Checks `name`, the function `function` of [`names`], against the host's
+/// glibc (D-3185): its version is the newest of the name's versions there
+/// that is no newer than [`OLDEST_SUPPORTED`], or the oldest where every one
+/// is newer. A function newer than the host's glibc is not checked.
+///
+/// # Errors
+///
+/// What does not hold.
+pub fn check_function(name: &str, function: names::Function, arch: Arch) -> Result<(), String> {
+    let Some(version) = function.version(arch) else {
+        return Ok(());
+    };
+    let numbers = |version: &str| match version_numbers(version) {
+        Some(("GLIBC", numbers)) => Some(numbers),
+        _ => None,
+    };
+    let library = host_libraries()
+        .get(&function.library)
+        .ok_or_else(|| format!("{} cannot be read", function.library.soname(arch)))?;
+    let newest = host_libraries()
+        .get(&Library::C)
+        .and_then(|lib| lib.versions.iter().filter_map(|v| numbers(v)).max());
+    if numbers(&version) > newest {
+        return Ok(());
+    }
+    let versions: BTreeSet<Vec<u32>> = library
+        .names
+        .get(name)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| numbers(d.version.as_deref()?))
+        .collect();
+    let (major, minor) = OLDEST_SUPPORTED;
+    let expected = versions
+        .iter()
+        .rfind(|v| v.as_slice() <= [major, minor].as_slice())
+        .or_else(|| versions.first());
+    if expected == numbers(&version).as_ref() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name}@{version}: {} has the versions {versions:?}",
+            library.path.display()
+        ))
+    }
 }

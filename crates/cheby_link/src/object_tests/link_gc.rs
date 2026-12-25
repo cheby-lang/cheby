@@ -1,8 +1,7 @@
 //! Tests `link_gc_*` (D-1253, `crate::gc`): a replayed module record keeps
 //! no function table of its own; each function's entry, its name still an
 //! offset into the record's string table, and its call sites go to a part
-//! of the object tied to the function, and the Linux link line holds
-//! `-z start-stop-gc`.
+//! of the object tied to the function.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,9 +14,8 @@ use cheby_codegen_clif::record::{RecordContents, SymbolKind};
 
 use super::{Format, code_model_unit, record_for, replayed};
 use crate::gc;
-use crate::link::{
-    LinkHost, LinkJob, SANITIZER_RUNTIME, START_STOP_GC, command, flags_for, sanitizer_args,
-};
+use crate::glibc::Arch;
+use crate::link::{LldLine, SANITIZER_RUNTIME, sanitizer_args};
 
 /// The module record's bytes and relocation offsets in `record`.
 fn module_record(
@@ -223,75 +221,27 @@ fn link_gc_entries_are_tied_to_their_functions() {
     }
 }
 
-/// D-1253 with D-1112: the Linux link line the driver runs holds
-/// `-Wl,-z,start-stop-gc` after `--gc-sections`, checked on the command
-/// itself on every host; the macOS line holds `-dead_strip` and not the
-/// ELF flag.
-#[test]
-fn link_gc_linux_link_line_has_start_stop_gc() {
-    let objects = vec![("app".to_owned(), Vec::new())];
-    let job = LinkJob {
-        objects: &objects,
-        c_objects: &[],
-        libraries: &[],
-        archive: Path::new("/archive/libcheby_rt_exe.a"),
-        system: &[],
-        output: Path::new("/out/app"),
-        lld: None,
-        debug: None,
-    };
-    let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
-    let cmd = command(
-        LinkHost::Linux,
-        &job,
-        Path::new("/objects"),
-        Path::new("/out/.stage/app"),
-        &names,
-    );
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let gc = args.iter().position(|a| a == "-Wl,--gc-sections").unwrap();
-    let start_stop = args.iter().position(|a| a == START_STOP_GC).unwrap();
-    assert!(gc < start_stop, "{args:?}");
-    assert_eq!(START_STOP_GC, "-Wl,-z,start-stop-gc");
-    let output = args.iter().position(|a| a == "-o").unwrap();
-    assert!(start_stop < output, "{args:?}");
-    assert!(
-        !flags_for(LinkHost::MacOs)
-            .iter()
-            .any(|a| a == START_STOP_GC)
-    );
-    assert!(
-        flags_for(LinkHost::MacOs)
-            .iter()
-            .any(|a| a == "-Wl,-dead_strip")
-    );
-    if LinkHost::current() == LinkHost::Linux {
-        assert!(crate::link::flags().iter().any(|a| a == START_STOP_GC));
-    }
-}
-
 /// D-1337: a sanitizer's runtime comes whole and ahead of libc on Linux and
 /// through an rpath on macOS, and without one the line is D-933's. A
 /// build without the cfg names no runtime, so what ships links as before;
 /// a sanitized build names a file of its toolchain.
 #[test]
 fn link_sanitizer_runtime_joins_only_a_sanitized_link() {
-    assert_eq!(sanitizer_args(LinkHost::Linux, None), Vec::<String>::new());
-    assert_eq!(sanitizer_args(LinkHost::MacOs, None), Vec::<String>::new());
+    let elf = LldLine::Elf(Arch::X86_64);
+    for line in [elf, LldLine::MachO, LldLine::Coff] {
+        assert_eq!(sanitizer_args(line, None), Vec::<String>::new());
+    }
     assert_eq!(
-        sanitizer_args(LinkHost::Linux, Some("/rt/librustc-nightly_rt.asan.a")),
+        sanitizer_args(elf, Some("/rt/librustc-nightly_rt.asan.a")),
         [
-            "-Wl,--whole-archive",
+            "--whole-archive",
             "/rt/librustc-nightly_rt.asan.a",
-            "-Wl,--no-whole-archive"
+            "--no-whole-archive"
         ]
     );
     assert_eq!(
-        sanitizer_args(LinkHost::MacOs, Some("/rt/librustc-nightly_rt.asan.dylib")),
-        ["/rt/librustc-nightly_rt.asan.dylib", "-Wl,-rpath,/rt"]
+        sanitizer_args(LldLine::MachO, Some("/rt/librustc-nightly_rt.asan.dylib")),
+        ["/rt/librustc-nightly_rt.asan.dylib", "-rpath", "/rt"]
     );
     if cfg!(any(cheby_sanitize = "address", cheby_sanitize = "thread")) {
         assert!(SANITIZER_RUNTIME.is_some_and(|path| Path::new(path).is_file()));

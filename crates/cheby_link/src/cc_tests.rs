@@ -293,6 +293,7 @@ fn native_shlib_links_the_objects_and_the_forwarder() {
         objects: &objects,
         libraries: &[],
         names: &[],
+        lld: &crate::macho_tests::rust_lld(),
     })
     .unwrap();
     let out = TestDir::new("shlib-out");
@@ -306,6 +307,7 @@ fn native_shlib_links_the_objects_and_the_forwarder() {
         objects: &objects,
         libraries: &[],
         names: &[],
+        lld: &crate::macho_tests::rust_lld(),
     })
     .unwrap();
     assert_eq!(bytes, again);
@@ -323,6 +325,7 @@ fn native_forwarder_calls_through_the_table() {
         objects: &[],
         libraries: &[],
         names: &[],
+        lld: &crate::macho_tests::rust_lld(),
     })
     .unwrap();
     let out = TestDir::new("forwarder");
@@ -368,6 +371,7 @@ fn native_shlib_libraries_only() {
         objects: &[],
         libraries: &["m".to_owned()],
         names: &[],
+        lld: &crate::macho_tests::rust_lld(),
     })
     .unwrap();
     let out = TestDir::new("shlib-libs");
@@ -392,15 +396,14 @@ fn native_shlib_undefined_name_fails_the_link() {
         objects: &objects,
         libraries: &[],
         names: &[],
+        lld: &crate::macho_tests::rust_lld(),
     })
     .unwrap_err();
     assert!(matches!(err, ShlibError::Failed { .. }), "{err:?}");
     let text = err.to_string();
     assert!(
-        text.starts_with(&format!(
-            "linking the native code of package `app` with `{}` failed (",
-            compiler_name()
-        )) && text.contains("app_nowhere"),
+        text.starts_with("linking the native code of package `app` with `lld` failed (")
+            && text.contains("app_nowhere"),
         "{text}"
     );
 }

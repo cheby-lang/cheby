@@ -138,6 +138,7 @@ pub(crate) fn spec(records: &[String]) -> ProgramSpec<'_> {
     ProgramSpec {
         module_records: records,
         entry: ENTRY,
+        runtime_id: abi::sym::RUNTIME_ID_SYMBOL,
         main_stack: 8 << 20,
         fiber_stack: 1 << 20,
         unwind_edges: true,
@@ -538,18 +539,14 @@ fn archive_of_stub(dir: &Path) -> std::path::PathBuf {
     archive
 }
 
-/// What a link of this host needs besides its objects: on Windows the
-/// toolchain's `lld`, which `cargo xtask test` names, and the C runtime and
-/// the system's libraries of Visual Studio.
-fn host_link() -> (Option<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+/// What a link of this host needs besides its objects: on Windows the C
+/// runtime and the system's libraries of Visual Studio.
+fn system_libraries() -> Vec<std::path::PathBuf> {
     if !cfg!(windows) {
-        return (None, Vec::new());
+        return Vec::new();
     }
     let names = ["libcmt", "libvcruntime", "libucrt", "kernel32", "ntdll"].map(str::to_owned);
-    (
-        std::env::var_os(crate::linker::LLD_VAR).map(Into::into),
-        crate::msvc::library_files(&names, &crate::msvc::lib_dirs()).unwrap(),
-    )
+    crate::msvc::library_files(&names, &crate::msvc::lib_dirs()).unwrap()
 }
 
 /// The program object imports the runtime ID's symbol, so a link against
@@ -565,7 +562,8 @@ fn link_program_imports_runtime_id() {
     let no_records: Vec<String> = Vec::new();
     let object = program_object(format.isa(), &spec(&no_records), &entries(&[0])).unwrap();
     let objects = vec![("cb$program".to_owned(), object)];
-    let (lld, system) = host_link();
+    let lld = crate::macho_tests::rust_lld();
+    let system = system_libraries();
     let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
 
     let stale = stub_archive(&dir, false);
@@ -576,13 +574,11 @@ fn link_program_imports_runtime_id() {
         archive: &stale,
         system: &system,
         output: &output,
-        lld: lld.as_deref(),
+        lld: &lld,
         debug: None,
     })
     .unwrap_err();
-    let (LinkError::LinkFailed { output: text, .. } | LinkError::LldFailed { output: text, .. }) =
-        &err
-    else {
+    let LinkError::LldFailed { output: text, .. } = &err else {
         panic!("not a failed link: {err:?}");
     };
     assert!(text.contains("cheby_rt_id$"), "{text}");
@@ -596,7 +592,7 @@ fn link_program_imports_runtime_id() {
         archive: &good,
         system: &system,
         output: &output,
-        lld: lld.as_deref(),
+        lld: &lld,
         debug: None,
     })
     .unwrap();
@@ -982,7 +978,8 @@ fn program_stubs_link_and_reach_unresolved() {
     );
     std::fs::write(dir.join("stub.c"), c).unwrap();
     let archive = archive_of_stub(&dir);
-    let (lld, system) = host_link();
+    let lld = crate::macho_tests::rust_lld();
+    let system = system_libraries();
     let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
     crate::link::link(&crate::link::LinkJob {
         objects: &objects,
@@ -991,7 +988,7 @@ fn program_stubs_link_and_reach_unresolved() {
         archive: &archive,
         system: &system,
         output: &output,
-        lld: lld.as_deref(),
+        lld: &lld,
         debug: None,
     })
     .unwrap();

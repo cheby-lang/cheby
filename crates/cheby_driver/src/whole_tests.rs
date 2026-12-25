@@ -37,18 +37,7 @@ fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
 
 /// The toolchain's `rust-lld`, beside its `libLLVM`.
 pub(crate) fn rust_lld() -> PathBuf {
-    let out = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let libdir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
-    let lld = libdir
-        .parent()
-        .unwrap()
-        .join(format!("bin/rust-lld{}", std::env::consts::EXE_SUFFIX));
-    assert!(lld.is_file(), "{}", lld.display());
-    lld
+    cheby_link::linker::toolchain_lld().expect("the Rust toolchain has a rust-lld")
 }
 
 /// The front end of the package at `dir`, which has no error.
@@ -641,10 +630,9 @@ fn unreached_build_links_and_hides_the_stub() {
         .unwrap()
         .join("cheby");
     let archive = cheby_link::archive::find_archive(None, &target).unwrap();
-    cheby_link::archive::check_runtime_id(&archive).unwrap();
-    // On Windows a link takes an `lld` and Microsoft's libraries (D-3163,
-    // D-3165).
-    let lld = cfg!(windows).then(rust_lld);
+    cheby_link::archive::check_runtime_id(&archive, cheby_runtime::abi::sym::RUNTIME_ID_SYMBOL)
+        .unwrap();
+    // On Windows a link takes Microsoft's libraries (D-3163, D-3165).
     let system = crate::windows_libs::Arch::host().map_or_else(Vec::new, |arch| {
         use crate::windows_libs::{LIBS_VAR, List, PINNED, named};
         let libs = std::env::var_os(LIBS_VAR).expect("`cargo xtask test` names the libraries");
@@ -659,7 +647,7 @@ fn unreached_build_links_and_hides_the_stub() {
         archive: &archive,
         system: &system,
         output: &exe,
-        lld: lld.as_deref(),
+        lld: &rust_lld(),
         debug: None,
     })
     .unwrap();

@@ -79,6 +79,10 @@ pub(crate) const SOLVER_DIR: &str = "solver";
 /// `runtime/`.
 pub(crate) const WINDOWS_DIR: &str = "windows";
 
+/// Where the packs of other platforms are kept, one directory per platform
+/// and sum (D-3192). Trimming never enters it, as `runtime/`.
+pub(crate) const PACKS_DIR: &str = "packs";
+
 /// A read touches an entry older than this (D-961).
 const TOUCH_AFTER: Duration = Duration::from_hours(1);
 

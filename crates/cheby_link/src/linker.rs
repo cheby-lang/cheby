@@ -10,13 +10,12 @@
 //! - [`named_lld`] reads `CHEBY_LLD`, an absolute path to an `lld`
 //!   executable of any name, and [`lld_on_path`] looks for the host's
 //!   flavor name in `PATH` (D-2601).
+//! - [`toolchain_lld`] is the `rust-lld` of the Rust toolchain that built
+//!   a `cheby` without the feature, so that a development build links with
+//!   nothing set (D-3180).
 //! - [`Flavor`] names lld's three drivers. lld picks one from the name it
 //!   is run under or from a leading `-flavor <name>`, so one executable
 //!   links ELF, Mach-O and COFF (D-2472).
-//!
-//! Until the `cc` line goes (D-2474), the link runs `cc` with `-B`, which
-//! finds lld under the linker's usual names in a directory of the link's
-//! own (`crate::link`, D-2602).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -176,6 +175,16 @@ pub fn named_lld(value: Option<&OsStr>) -> Result<Option<PathBuf>, LinkError> {
     }
 }
 
+/// The `rust-lld` of the Rust toolchain that built this `cheby` for its own
+/// host, from `build.rs` (D-3180): `None` with the feature
+/// `bundled-linker`, for a toolchain without the file, and when it is gone.
+#[must_use]
+pub fn toolchain_lld() -> Option<PathBuf> {
+    option_env!("CHEBY_TOOLCHAIN_LLD")
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+}
+
 /// The first file named [`Flavor::file_name`] in the directories of
 /// `path`, the value of `PATH` (D-2601). Relative and empty entries are
 /// skipped, so the result never depends on the working directory.
@@ -189,8 +198,7 @@ pub fn lld_on_path(path: Option<&OsStr>, flavor: Flavor) -> Option<PathBuf> {
 }
 
 /// A command that runs `lld` at `path` as `flavor`'s driver, whatever
-/// the file is named: `-flavor` comes first (D-2472). The ELF and Mach-O
-/// lines of the lane's later packages start here (D-2473, D-2474).
+/// the file is named: `-flavor` comes first (D-2472).
 #[must_use]
 pub fn command(lld: &Path, flavor: Flavor) -> Command {
     let mut cmd = Command::new(lld);
