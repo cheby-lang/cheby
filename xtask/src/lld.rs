@@ -25,12 +25,13 @@
 //!    dist` adds to the archive's notices.
 //!
 //! The build takes about an hour on four cores. The release workflow
-//! keeps its output in GitHub's cache under the hash of this file, so it
-//! runs again only when this file changes.
+//! keeps its output in GitHub's cache under the hash of this file and of
+//! `native_build.rs`, so it runs again only when one of them changes.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::native_build::{Msvc, check_executable};
 
 /// The LLVM release the bundled `lld` is built from (D-2598).
 pub(crate) const LLVM_VERSION: &str = "23.1.8";
@@ -119,82 +120,9 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
     options
 }
 
-/// The tools of Visual Studio that build `lld` on Windows (D-3188).
-struct Msvc {
-    /// `INCLUDE`, `LIB` and `PATH` of a Visual Studio prompt; empty inside
-    /// one.
-    env: Vec<(OsString, OsString)>,
-    /// The `cmake` cache entries that name each tool.
-    options: Vec<String>,
-}
-
-impl Msvc {
-    /// The tools for `target`, found as `cc` finds them, without a prompt.
-    fn find(target: &str) -> Result<Self, String> {
-        let cl = find_msvc_tools::find_tool(target, "cl.exe").ok_or_else(|| {
-            format!("Visual Studio's C++ tools for {target} were not found (D-3188)")
-        })?;
-        let env: Vec<(OsString, OsString)> = cl.env().into_iter().cloned().collect();
-        let path = env
-            .iter()
-            .find(|(name, _)| name == "PATH")
-            .map(|(_, value)| value.clone())
-            .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_default();
-        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        let options = msvc_options(target, cl.path(), &dirs)?;
-        Ok(Self { env, options })
-    }
-}
-
-/// The `cmake` cache entries that name every tool of a build with `cl`, by
-/// path, so that no tool of another toolchain on `PATH` is taken: MinGW's
-/// `cc` and `windres`, or the `link` of Git's `usr\bin`. The compiler's own
-/// tools are beside it, and those of the Windows SDK are in the first of
-/// `dirs` that has them.
-fn msvc_options(target: &str, cl: &Path, dirs: &[PathBuf]) -> Result<Vec<String>, String> {
-    let beside: &[(&str, &str)] = &[
-        ("CMAKE_C_COMPILER", "cl.exe"),
-        ("CMAKE_CXX_COMPILER", "cl.exe"),
-        ("CMAKE_LINKER", "link.exe"),
-        ("CMAKE_AR", "lib.exe"),
-    ];
-    // BLAKE3's x86-64 code is in MASM; its arm64 code is in C.
-    let masm: &[(&str, &str)] = if target.starts_with("x86_64-") {
-        &[("CMAKE_ASM_MASM_COMPILER", "ml64.exe")]
-    } else {
-        &[]
-    };
-    let sdk = [("CMAKE_RC_COMPILER", "rc.exe"), ("CMAKE_MT", "mt.exe")];
-    let mut options = Vec::new();
-    let mut add = |name: &str, tool: &str, path: Option<PathBuf>| {
-        let path = path
-            .filter(|path| path.is_file())
-            .ok_or_else(|| format!("Visual Studio's `{tool}` was not found (D-3188)"))?;
-        let path = path
-            .to_str()
-            .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
-        // `cmake` reads a backslash in some of these as an escape.
-        options.push(format!("{name}={}", path.replace('\\', "/")));
-        Ok::<(), String>(())
-    };
-    for (name, tool) in beside.iter().chain(masm) {
-        add(name, tool, cl.parent().map(|dir| dir.join(tool)))?;
-    }
-    for (name, tool) in sdk {
-        let found = dirs.iter().map(|dir| dir.join(tool)).find(|p| p.is_file());
-        add(name, tool, found)?;
-    }
-    Ok(options)
-}
-
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let target = host_target(root)?;
-    let msvc = if target.contains("-windows-") {
-        Some(Msvc::find(&target)?)
-    } else {
-        None
-    };
+    let msvc = Msvc::find(&target)?;
     let work = root.join("target").join("lld-build");
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let src = source(&work, args)?;
@@ -246,12 +174,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     .into_iter()
     .find(|path| path.is_file())
     .ok_or_else(|| format!("the build left no `{exe}` under {}", build.display()))?;
-    if msvc.is_some() {
-        let bytes =
-            std::fs::read(&executable).map_err(|e| format!("{}: {e}", executable.display()))?;
-        crate::windows_link::report_imports(&bytes)
-            .map_err(|e| format!("{}: {e} (D-2598)", executable.display()))?;
-    }
+    check_executable(&executable, &target)?;
     let out = args
         .out
         .clone()
@@ -368,55 +291,7 @@ pub(crate) fn status(command: &mut Command, what: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cmake_options, msvc_options};
-
-    /// Every tool of a build on Windows is Visual Studio's, by its path,
-    /// although another toolchain's comes first on `PATH`, and a missing one
-    /// is an error (D-3188).
-    // @decisions: D-3188
-    #[test]
-    fn lld_msvc_options() {
-        let top = std::env::temp_dir().join(format!("cheby-lld-msvc-{}", std::process::id()));
-        let dir = |name: &str, tools: &[&str]| {
-            let dir = top.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            for tool in tools {
-                std::fs::write(dir.join(tool), "").unwrap();
-            }
-            dir
-        };
-        let git = dir("git", &["link.exe", "cc.exe", "windres.exe"]);
-        let vc = dir("vc", &["cl.exe", "link.exe", "lib.exe", "ml64.exe"]);
-        let arm = dir("arm", &["cl.exe", "link.exe", "lib.exe"]);
-        let sdk = dir("sdk", &["rc.exe", "mt.exe"]);
-        let later = dir("later", &["rc.exe", "mt.exe"]);
-        let dirs = [git.clone(), vc.clone(), sdk.clone(), later];
-        let entry = |name: &str, dir: &std::path::Path, tool: &str| {
-            let path = dir.join(tool).to_str().unwrap().replace('\\', "/");
-            format!("{name}={path}")
-        };
-
-        let x86_64 = msvc_options("x86_64-pc-windows-msvc", &vc.join("cl.exe"), &dirs).unwrap();
-        assert_eq!(
-            x86_64,
-            [
-                entry("CMAKE_C_COMPILER", &vc, "cl.exe"),
-                entry("CMAKE_CXX_COMPILER", &vc, "cl.exe"),
-                entry("CMAKE_LINKER", &vc, "link.exe"),
-                entry("CMAKE_AR", &vc, "lib.exe"),
-                entry("CMAKE_ASM_MASM_COMPILER", &vc, "ml64.exe"),
-                entry("CMAKE_RC_COMPILER", &sdk, "rc.exe"),
-                entry("CMAKE_MT", &sdk, "mt.exe"),
-            ]
-        );
-        let arm64 = msvc_options("aarch64-pc-windows-msvc", &arm.join("cl.exe"), &dirs).unwrap();
-        assert!(!arm64.iter().any(|option| option.contains("MASM")));
-        assert!(arm64.contains(&entry("CMAKE_LINKER", &arm, "link.exe")));
-
-        let error = msvc_options("aarch64-pc-windows-msvc", &arm.join("cl.exe"), &[git]);
-        assert!(error.unwrap_err().contains("`rc.exe`"));
-        std::fs::remove_dir_all(&top).unwrap();
-    }
+    use super::cmake_options;
 
     /// Every platform builds `lld` with the two targets and nothing
     /// optional; the C++ and C runtimes are linked statically where the

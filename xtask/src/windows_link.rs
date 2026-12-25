@@ -22,13 +22,12 @@
 //! - On Windows of the same architecture the program runs, which also has
 //!   the loader find every import.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cheby_driver::windows_libs::{self as libs, Arch, List};
 use cheby_link::linker::{Flavor, command};
 use object::read::archive::ArchiveFile;
-use object::read::pe::PeFile64;
 use object::write::{Object, Relocation, StandardSection, Symbol, SymbolSection};
 use object::{
     Architecture, BinaryFormat, Endianness, Object as _, ObjectSymbol as _, RelocationFlags,
@@ -82,20 +81,6 @@ const MIMALLOC_CALLS: &[&str] = &[
     "VirtualUnlock",
     "WriteConsoleA",
     "WriteFile",
-];
-
-/// How the names of the DLLs of a C runtime start, in lower case.
-const RUNTIME_DLLS: &[&str] = &[
-    "api-ms-win-crt-",
-    "concrt",
-    // MinGW's.
-    "libgcc_s",
-    "libstdc++",
-    "libwinpthread",
-    "msvcp",
-    "msvcr",
-    "ucrtbase",
-    "vcruntime",
 ];
 
 #[derive(Debug, clap::Args)]
@@ -205,7 +190,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         first.len(),
         cheby_driver::proofs::sha256_hex(first)
     );
-    report_imports(first)?;
+    crate::native_build::report_imports(first)?;
     run_program(
         archive.arch,
         &base.join("one").join("program.exe"),
@@ -322,38 +307,6 @@ fn object(arch: Arch, functions: &[&str], calls: &[&str]) -> Result<Vec<u8>, Str
     object.write().map_err(|e| e.to_string())
 }
 
-/// Prints the DLLs that `program` imports from with the number of functions
-/// and their names, and fails on one of a redistributable C runtime.
-pub(crate) fn report_imports(program: &[u8]) -> Result<(), String> {
-    let error = |e: object::Error| format!("the program cannot be read: {e}");
-    let file = PeFile64::parse(program).map_err(error)?;
-    let mut imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for import in file.imports().map_err(error)? {
-        let import = import.map_err(error)?;
-        let name = import.name().name().map_or_else(
-            || "a function by its number".to_owned(),
-            |name| String::from_utf8_lossy(name).into_owned(),
-        );
-        imports
-            .entry(String::from_utf8_lossy(import.library()).to_ascii_lowercase())
-            .or_default()
-            .insert(name);
-    }
-    for (dll, names) in &imports {
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        println!("  {dll}: {}: {}", names.len(), names.join(", "));
-    }
-    match imports.keys().find(|dll| is_runtime_dll(dll)) {
-        Some(dll) => Err(format!("the program needs `{dll}`, a DLL of a C runtime")),
-        None => Ok(()),
-    }
-}
-
-/// Whether `dll`, in lower case, belongs to a C runtime.
-fn is_runtime_dll(dll: &str) -> bool {
-    RUNTIME_DLLS.iter().any(|start| dll.starts_with(start))
-}
-
 /// Runs `program` where that is possible.
 fn run_program(arch: Arch, program: &Path, whole: bool) -> Result<(), String> {
     let host = match arch {
@@ -385,7 +338,7 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arch, Archive, MIMALLOC_CALLS, is_runtime_dll, object};
+    use super::{Arch, Archive, MIMALLOC_CALLS, object};
 
     /// The stand-in defines and refers to what it is asked to, on both
     /// architectures.
@@ -402,28 +355,6 @@ mod tests {
             assert!(archive.roots.iter().eq(["cheby_rt_x"]));
             assert_eq!(archive.undefined.len(), MIMALLOC_CALLS.len());
             assert!(archive.undefined.contains("__imp_VirtualAlloc"));
-        }
-    }
-
-    // @decisions: D-3136
-    #[test]
-    fn windows_link_knows_the_dlls_of_a_c_runtime() {
-        for dll in [
-            "vcruntime140.dll",
-            "msvcp140.dll",
-            "ucrtbase.dll",
-            "api-ms-win-crt-heap-l1-1-0.dll",
-            "libstdc++-6.dll",
-            "libwinpthread-1.dll",
-        ] {
-            assert!(is_runtime_dll(dll), "{dll}");
-        }
-        for dll in [
-            "kernel32.dll",
-            "api-ms-win-core-synch-l1-2-0.dll",
-            "ntdll.dll",
-        ] {
-            assert!(!is_runtime_dll(dll), "{dll}");
         }
     }
 }

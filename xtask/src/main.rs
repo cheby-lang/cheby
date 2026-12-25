@@ -116,6 +116,7 @@ mod junit;
 mod link_env;
 mod lld;
 mod model_guard;
+mod native_build;
 mod native_libs;
 mod playground;
 mod sanitize;
