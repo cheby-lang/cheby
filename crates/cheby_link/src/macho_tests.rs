@@ -35,23 +35,9 @@ use crate::macho::{
 };
 use crate::native_libs;
 
-#[cfg_attr(
-    not(unix),
-    expect(
-        dead_code,
-        reason = "only the test that runs lld, which needs Unix, reads it"
-    )
-)]
 /// A fresh directory for one test, removed when dropped.
 pub(crate) struct TestDir(PathBuf);
 
-#[cfg_attr(
-    not(unix),
-    expect(
-        dead_code,
-        reason = "only the test that runs lld, which needs Unix, reads it"
-    )
-)]
 impl TestDir {
     pub(crate) fn new(name: &str) -> Self {
         static N: AtomicU32 = AtomicU32::new(0);
@@ -359,8 +345,8 @@ fn macho_lld_links_without_xcode() {
 }
 
 /// The toolchain's `rust-lld`, the one lld at hand on every machine that
-/// builds `cheby`, which runs as `ld64.lld` with `-flavor darwin`.
-#[cfg(unix)]
+/// builds `cheby`, which runs as `ld64.lld` with `-flavor darwin` and as
+/// `lld-link` with `-flavor link`.
 pub(crate) fn rust_lld() -> PathBuf {
     let libdir = std::process::Command::new("rustc")
         .args(["--print", "target-libdir"])
@@ -368,7 +354,11 @@ pub(crate) fn rust_lld() -> PathBuf {
         .unwrap();
     assert!(libdir.status.success(), "{libdir:?}");
     let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    let lld = libdir.parent().unwrap().join("bin/rust-lld");
+    let lld = libdir
+        .parent()
+        .unwrap()
+        .join("bin")
+        .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
     assert!(lld.is_file(), "{}", lld.display());
     lld
 }

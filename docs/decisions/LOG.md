@@ -6185,3 +6185,15 @@ Open:
 - Bun on Windows is not tested. Its CI job stays on Linux.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change, `docs/stdlib/process.md`. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, COFF objects
+
+Goal: settle how a code record becomes an object for Windows that `lld-link` accepts and can drop unreached functions from (W9).
+
+- **D-3160 COFF objects**: `cheby_link` writes COFF from a code record with the `object` crate itself, without `cranelift-object`. The program object is built as a code record first and takes the same path. Each function and each data object of a module gets a COMDAT section of its own that refuses a second definition. A function's entry goes into a section `.cbfns$m` and its call sites into a `.rdata`, both associative to the function's section, and the entry's `pad` word holds its record's tag, as on Mach-O (D-1288). The program object holds the two marks around all entries, `cb$fns$start` in `.cbfns$a` and `cb$fns$end` in `.cbfns$z`, and `ProgramImage`'s bounds name them. The first mark is an entry of zeros, whose tag no record has. An import that no relocation names is left out of the object. A module that needs more sections than an object's header counts, 65,279, gets one section per kind, and the linker then drops nothing of it. Symbol names stay D-456's. An object has no debug info until lane D writes CodeView (D-2480). Why: `/opt:ref` drops only COMDAT sections, and it keeps an associative one exactly while it keeps the function, which is what `SHF_LINK_ORDER` and a live-support atom do elsewhere. `cranelift-object` puts nothing into a COMDAT, writes a section's symbol after the names it defines, which `lld-link` then takes for a section without a leader, and has no COFF form of arm64's page relocations. `lld-link` reports an undefined name even when nothing refers to it. COFF allows any byte but 0 in a name, and `lld-link` gives `$` a meaning only in a section's name. Rejected: a section of entries per module, as on ELF, since an image's section names hold 8 bytes and the linker defines no bounds for them; changing the object after `cranelift-object` wrote it, which cannot reorder its symbols; the `/bigobj` form for a module of more sections, which `object` does not write and a module needs only past some 20,000 functions; keeping every function in v1, which makes executables a fifth to three fifths larger (D-1253). Refines D-915 and D-1288.
+
+Open:
+
+- None.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
