@@ -43,7 +43,7 @@ pub(crate) fn build(
         root,
         front,
         out,
-        mir: crate::backend::mir_options_for(profile)?,
+        mir: crate::backend::mir_options_for(profile, None)?,
         wanted: Wanted {
             library: false,
             js: JsOutput::default(),
@@ -82,7 +82,7 @@ pub(crate) fn build_page(
         root,
         front,
         out,
-        mir: crate::backend::mir_options_for(profile)?,
+        mir: crate::backend::mir_options_for(profile, None)?,
         wanted: Wanted {
             library: false,
             js: JsOutput {

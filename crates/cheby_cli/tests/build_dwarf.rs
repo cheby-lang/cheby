@@ -482,7 +482,7 @@ fn build_dwarf_linux_full_debug_info() {
     let root = probe_package(tmp.path());
     let dwarfdump = find_tool("llvm-dwarfdump", true);
     let archive = Path::new(CHEBY).with_file_name("libcheby_rt_exe.a");
-    // GNU's `objcopy` first: it comes with the `ld` that `cc` runs, and an
+    // GNU's `objcopy` first: it comes with GNU `ld`, and an
     // older `llvm-objcopy`, as on CI's Ubuntu, writes an archive that `ld`
     // does not recognise.
     let objcopy = find_tool("objcopy", false)

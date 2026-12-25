@@ -9,19 +9,28 @@ use std::sync::OnceLock;
 use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
 
-use cheby_runtime::abi;
-
 use crate::LinkError;
 
 /// The archive's file name, as cargo names a static library on the host.
-pub const ARCHIVE_FILE: &str = if cfg!(windows) {
-    "cheby_rt_exe.lib"
-} else {
-    "libcheby_rt_exe.a"
-};
+pub const ARCHIVE_FILE: &str = archive_file(cfg!(windows));
+
+/// The archive's file name, as cargo names a static library for a target
+/// that is Windows or not.
+#[must_use]
+pub const fn archive_file(windows: bool) -> &'static str {
+    if windows {
+        "cheby_rt_exe.lib"
+    } else {
+        "libcheby_rt_exe.a"
+    }
+}
 
 /// The hidden variable that names the archive instead (D-929).
 pub const ARCHIVE_VAR: &str = "CHEBY_RT_ARCHIVE";
+
+/// The hidden variable that names the directory of the other platforms' packs
+/// (D-3184): `<platform>/` holds each one's archive.
+pub const PACKS_VAR: &str = "CHEBY_PACKS";
 
 /// The archive embedded in `cheby` (D-2115), which `cheby_cli` registers
 /// as it starts.
@@ -82,8 +91,41 @@ pub fn find_archive(override_path: Option<&OsStr>, exe: &Path) -> Result<PathBuf
     }
 }
 
-/// Checks that `archive` defines this compiler's runtime ID's symbol
-/// `abi::sym::RUNTIME_ID_SYMBOL` (with Mach-O's leading underscore), so
+/// The archive of the pack for `platform`, which is Windows or not, in the
+/// directory `packs`, the value of [`PACKS_VAR`] (D-3184).
+///
+/// # Errors
+///
+/// [`LinkError::NoPack`] without a directory or without the file in it, and
+/// [`LinkError::RelativePacksVar`] for a relative one.
+pub fn pack_archive(
+    packs: Option<&OsStr>,
+    platform: &str,
+    windows: bool,
+) -> Result<PathBuf, LinkError> {
+    let file = format!("{platform}/{}", archive_file(windows));
+    let none = |packs| LinkError::NoPack {
+        platform: platform.to_owned(),
+        file: file.clone(),
+        packs,
+    };
+    let Some(packs) = packs.filter(|path| !path.is_empty()) else {
+        return Err(none(None));
+    };
+    let packs = Path::new(packs);
+    if !packs.is_absolute() {
+        return Err(LinkError::RelativePacksVar(packs.to_owned()));
+    }
+    let path = packs.join(&file);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(none(Some(packs.to_owned())))
+    }
+}
+
+/// Checks that `archive` defines `symbol`, the runtime ID's of its platform
+/// (`abi::sym::RUNTIME_ID_SYMBOL` for the host's; Mach-O adds an underscore), so
 /// it was built from the same runtime sources (D-930). It reads the
 /// archive's symbol index, and the members' symbol tables only when the
 /// archive has no index.
@@ -92,14 +134,13 @@ pub fn find_archive(override_path: Option<&OsStr>, exe: &Path) -> Result<PathBuf
 ///
 /// [`LinkError::BadArchive`] when the file cannot be read or is not an
 /// archive, and [`LinkError::StaleArchive`] when the symbol is missing.
-pub fn check_runtime_id(archive: &Path) -> Result<(), LinkError> {
+pub fn check_runtime_id(archive: &Path, symbol: &str) -> Result<(), LinkError> {
     let bad = |message: String| LinkError::BadArchive {
         path: archive.to_owned(),
         message,
     };
     let bytes = std::fs::read(archive).map_err(|e| bad(e.to_string()))?;
     let file = ArchiveFile::parse(&*bytes).map_err(|e| bad(e.to_string()))?;
-    let symbol = abi::sym::RUNTIME_ID_SYMBOL;
     let wanted = |name: &[u8]| {
         name == symbol.as_bytes() || name.strip_prefix(b"_") == Some(symbol.as_bytes())
     };

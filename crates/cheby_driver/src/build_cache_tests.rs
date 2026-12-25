@@ -145,9 +145,16 @@ impl Fixture {
 
     /// `cheby build` of the root module through the cache in `dir`.
     fn build_in(&mut self, dir: &Path) -> Build {
+        self.build_for(dir, None, Profile::Debug)
+    }
+
+    /// [`Fixture::build_in`] with `--platform` and in `profile`.
+    fn build_for(&mut self, dir: &Path, platform: Option<Platform>, profile: Profile) -> Build {
         let (cache, log) = self.open_in(dir);
         let options = BuildOptions {
             output: Some(self.cache.path().join("app-exe")),
+            platform,
+            profile,
             ..BuildOptions::default()
         };
         let built = match build_objects(self.dir(), &options, Some(&cache)).unwrap() {
@@ -429,4 +436,132 @@ fn build_cache_without_a_cache_builds_the_same_objects() {
     };
     assert_eq!(built.record_hashes, cached.hashes);
     assert!(built.objects == cached.objects, "the objects differ");
+}
+
+/// `cheby build --platform` for each platform on one cache (D-2475): the
+/// objects are of the platform's format and architecture, the program object
+/// names the platform's runtime ID, and each platform has code records of its
+/// own, which a second build reads. The host's records are `cheby run`'s with
+/// the host's name too, and the constant, which this machine evaluates, is
+/// evaluated once.
+// @decisions: D-2475, D-3183
+#[test]
+fn build_cache_platforms_have_their_own_code() {
+    use ::object::read::{Object as _, ObjectSymbol as _};
+    use ::object::{Architecture, BinaryFormat};
+
+    for profile in [Profile::Debug, Profile::Release] {
+        let mut f = three("platforms");
+        let dir = f.cache.path().to_path_buf();
+        let host = f.build_for(&dir, None, profile);
+        assert_ne!(host.log.misses("const"), Vec::<&str>::new());
+        let mut objects = Vec::new();
+        for platform in Platform::ALL {
+            let cold = f.build_for(&dir, Some(platform), profile);
+            let is_host = Platform::host() == Some(platform);
+            assert_eq!(
+                cold.log.misses("code.run").len(),
+                if is_host { 0 } else { MODULES.len() },
+                "{platform}: {:?}",
+                cold.log.lines
+            );
+            assert_eq!(cold.log.misses("const"), Vec::<&str>::new(), "{platform}");
+            let warm = f.build_for(&dir, Some(platform), profile);
+            assert_eq!(
+                warm.log.misses("code.run"),
+                Vec::<&str>::new(),
+                "{platform}"
+            );
+            assert_eq!(
+                warm.log.misses("code.std"),
+                Vec::<&str>::new(),
+                "{platform}"
+            );
+            assert!(warm.objects == cold.objects, "{platform}");
+            let format = match platform {
+                Platform::MacosAarch64 => BinaryFormat::MachO,
+                Platform::LinuxX86_64 | Platform::LinuxAarch64 => BinaryFormat::Elf,
+                Platform::WindowsX86_64 | Platform::WindowsAarch64 => BinaryFormat::Coff,
+            };
+            let architecture = match platform {
+                Platform::LinuxX86_64 | Platform::WindowsX86_64 => Architecture::X86_64,
+                Platform::MacosAarch64 | Platform::LinuxAarch64 | Platform::WindowsAarch64 => {
+                    Architecture::Aarch64
+                }
+            };
+            for (module, bytes) in &cold.objects {
+                let file = ::object::File::parse(bytes.as_slice()).unwrap();
+                assert_eq!(file.format(), format, "{platform}: {module}");
+                assert_eq!(file.architecture(), architecture, "{platform}: {module}");
+            }
+            let (_, program) = cold.objects.last().unwrap();
+            let file = ::object::File::parse(program.as_slice()).unwrap();
+            let id = cheby_runtime::abi::sym::runtime_id_symbol(platform.triple()).unwrap();
+            assert!(
+                file.symbols()
+                    .filter_map(|symbol| symbol.name().ok())
+                    .any(|name| name.strip_prefix('_').unwrap_or(name) == id),
+                "{platform}"
+            );
+            if is_host {
+                assert!(cold.objects == host.objects, "{platform}");
+            }
+            objects.push(cold.objects);
+        }
+        for (i, one) in objects.iter().enumerate() {
+            assert!(objects.iter().skip(i + 1).all(|other| other != one));
+        }
+        let again = f.build_for(&dir, None, profile);
+        assert_eq!(again.log.misses("code.run"), Vec::<&str>::new());
+        assert!(again.objects == host.objects, "the host's objects changed");
+    }
+}
+
+/// E0053 in a build for a Linux reads the list of glibc's functions for its
+/// architecture, never the host's libraries (D-3185): `arch_prctl` is a
+/// function of x86-64's alone, `labs` of both, and no glibc has the last.
+// @decisions: D-3185
+#[test]
+fn build_cache_foreign_names_are_the_platforms() {
+    use crate::Platform;
+
+    let main = |name: &str| {
+        format!(
+            "//! Calls C.\n\n@external(native, \"{name}\")\npriv fn call(n: Int) -> Int\n\n\
+             fn main() {{\n  let _ = call(1)\n  Nil\n}}\n"
+        )
+    };
+    for (name, on_x86_64, on_aarch64) in [
+        ("labs", true, true),
+        ("arch_prctl", true, false),
+        ("no_such_function", false, false),
+    ] {
+        for (platform, there) in [
+            (Platform::LinuxX86_64, on_x86_64),
+            (Platform::LinuxAarch64, on_aarch64),
+        ] {
+            // The host's own platform asks the host's glibc (D-943).
+            if Platform::host() == Some(platform) {
+                continue;
+            }
+            let f = Fixture::new("foreign", &[("main.cheby", &main(name))]);
+            std::fs::write(
+                f.dir().join("cheby.toml"),
+                "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n\
+                 capabilities = [\"foreign\"]\n",
+            )
+            .unwrap();
+            let options = BuildOptions {
+                platform: Some(platform),
+                ..BuildOptions::default()
+            };
+            match build_objects(f.dir(), &options, None).unwrap() {
+                Objects::Ready { .. } => assert!(there, "{name} on {platform}"),
+                Objects::CompileFailed(output) => {
+                    assert!(!there, "{name} on {platform}: {}", output.render());
+                    assert!(output.render().contains("E0053"), "{}", output.render());
+                }
+            }
+        }
+    }
 }

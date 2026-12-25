@@ -1,12 +1,12 @@
 //! Tests of the link for Windows (D-3163): its line, the names of the
-//! objects' files, and the build's error without an `lld`. The links
+//! objects' files. The links
 //! themselves are `cheby build`'s tests, since they need Microsoft's
 //! libraries.
 
 use std::path::{Path, PathBuf};
 
 use crate::link::LinkJob;
-use crate::windows::{RESPONSE_FILE, lld_command, object_file, response};
+use crate::windows::{RESPONSE_FILE, library_names, lld_command, object_file, response};
 
 /// A job with no object.
 fn job(system: &[PathBuf]) -> LinkJob<'_> {
@@ -17,7 +17,7 @@ fn job(system: &[PathBuf]) -> LinkJob<'_> {
         archive: Path::new("/rt/cheby_rt_exe.lib"),
         system,
         output: Path::new("/out/app.exe"),
-        lld: None,
+        lld: Path::new("/bin/lld"),
         debug: None,
     }
 }
@@ -33,7 +33,6 @@ fn windows_line() {
         PathBuf::from("/ms/kernel32.lib"),
     ];
     let command = lld_command(
-        Path::new("/bin/lld"),
         &job(&system),
         Path::new("/objects"),
         Path::new("/out/staged/app.exe"),
@@ -100,16 +99,28 @@ fn windows_object_files() {
     assert!(!RESPONSE_FILE.contains([':', '/', '\\']));
 }
 
-/// Windows has no other linker, so a build without an `lld` says how to
-/// name one.
-#[cfg(windows)]
+/// The names of libraries are those of their symbol indexes, whichever
+/// library has one (D-3185), and a file that is no archive is a tool error.
+// @decisions: D-3185
 #[test]
-fn windows_needs_an_lld() {
-    let error = crate::link::link(&job(&[])).unwrap_err();
-    assert!(error.is_tool_error());
-    assert_eq!(
-        error.to_string(),
-        "`cheby build` links with `lld`, but this `cheby` holds none, and `lld-link.exe` is not in \
-         PATH; CHEBY_LLD can name one, such as the `rust-lld` of a Rust toolchain"
-    );
+fn windows_library_names() {
+    let dir = std::env::temp_dir().join(format!("cheby-windows-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let library = |file: &str, names: &[&str]| {
+        let path = dir.join(file);
+        let bytes = crate::macho_tests::gnu_archive(&[("a.obj", b"object", names)]);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let files = [
+        library("one.lib", &["labs", "__imp_labs"]),
+        library("two.lib", &["Beep"]),
+    ];
+    let names: Vec<String> = library_names(&files).unwrap().into_iter().collect();
+    assert_eq!(names, ["Beep", "__imp_labs", "labs"]);
+    let text = dir.join("text.lib");
+    std::fs::write(&text, "no archive").unwrap();
+    let error = library_names(&[text]).unwrap_err();
+    assert!(matches!(error, crate::LinkError::BadArchive { .. }));
+    let _ = std::fs::remove_dir_all(&dir);
 }

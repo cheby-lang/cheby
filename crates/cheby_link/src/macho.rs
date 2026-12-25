@@ -30,6 +30,7 @@
 //! runtime archive gives (D-2797).
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -37,7 +38,7 @@ use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
 
 use crate::dsym::MAP_FILE;
-use crate::link::{LLD_REMOVED_VARS, LinkJob};
+use crate::link::{LLD_REMOVED_VARS, LinkJob, LldLine, sanitizer, sanitizer_args};
 use crate::linker::Flavor;
 use crate::{LinkError, native_libs};
 
@@ -138,30 +139,30 @@ pub fn lld_flags() -> Vec<String> {
 }
 
 /// The command that links `names` (the objects' files in `objects`, in
-/// order) with `job`'s archive into `staged` with `ld64.lld` alone
-/// (D-2792): the objects, the archive, then `stubs`, the stubs' files,
-/// each a relative path in `objects`.
+/// order) with `job`'s archive into `staged` (D-2792): the objects, the
+/// archive, then `system`, the stubs' files, each a relative path in
+/// `objects`, or what [`crate::host_libs::HostLibs::macho_args`] gives.
 #[must_use]
 pub fn lld_command(
-    lld: &Path,
     job: &LinkJob<'_>,
     objects: &Path,
     staged: &Path,
     names: &[String],
-    stubs: &[String],
+    system: &[OsString],
 ) -> Command {
-    let mut cmd = crate::linker::command(lld, Flavor::MachO);
+    let mut cmd = crate::linker::command(job.lld, Flavor::MachO);
     for var in REMOVED_VARS {
         cmd.env_remove(var);
     }
     cmd.current_dir(objects)
         .args(lld_flags())
+        .args(sanitizer_args(LldLine::MachO, sanitizer(LldLine::MachO)))
         .args(["-map", MAP_FILE])
         .arg("-o")
         .arg(staged)
         .args(names)
         .arg(job.archive)
-        .args(stubs);
+        .args(system);
     cmd
 }
 

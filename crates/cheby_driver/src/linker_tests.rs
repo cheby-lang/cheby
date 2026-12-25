@@ -3,7 +3,7 @@
 //! cache under its hash and links with that file, and a second build
 //! writes nothing. Linux and macOS: the stand-in for `lld` is a shell
 //! script that runs the toolchain's `rust-lld`, written as `ld.lld` or
-//! `ld64.lld`, and each links with `lld` alone (D-2759, D-2796).
+//! `ld64.lld`, and each links with `lld` alone (D-2754, D-2792).
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
@@ -51,7 +51,7 @@ fn build_001(cache: &Path, out: &Path) -> PathBuf {
 /// The embedded `lld` is written once, as an executable under its hash
 /// and the flavor's name, and the build links through that file, `lld`
 /// alone, which passes `-flavor gnu` or `-flavor darwin` first (D-2754,
-/// D-2759, D-2792); a second build finds it and writes nothing; a file of
+/// D-2792); a second build finds it and writes nothing; a file of
 /// another length is written again (D-2600).
 // @decisions: D-2472
 #[test]

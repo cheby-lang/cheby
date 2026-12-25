@@ -494,12 +494,12 @@ jobs:
             system: debian-12-x86_64
             runner: ubuntu-24.04
             container: debian:12
-            setup: apt-get update && apt-get install -y gcc curl ca-certificates
+            setup: apt-get update && apt-get install -y curl ca-certificates
           - target: aarch64-unknown-linux-gnu
             system: debian-12-aarch64
             runner: ubuntu-24.04-arm
             container: debian:12
-            setup: apt-get update && apt-get install -y gcc curl ca-certificates
+            setup: apt-get update && apt-get install -y curl ca-certificates
           - target: aarch64-apple-darwin
             system: macos-15
             runner: macos-15
@@ -553,7 +553,7 @@ jobs:
         run: |
           set -euo pipefail
           # D-2599: the first build wrote the embedded lld into the cache,
-          # and it linked alone (D-2759).
+          # and it linked alone (D-2474).
           ls "${XDG_CACHE_HOME:-$HOME/.cache}"/cheby/v1/linker/*/ld.lld
           LC_ALL=C grep -a -q 'Linker: LLD' "$RUNNER_TEMP/smoke/build/native/smoke"
       - name: Linked by the embedded lld (macOS)
@@ -561,16 +561,17 @@ jobs:
         run: |
           set -euo pipefail
           # D-2599: the first build wrote the embedded lld into the cache,
-          # and it linked alone with the ad-hoc signature (D-2795, D-2796).
+          # and it linked alone with the ad-hoc signature (D-2795).
           ls "$HOME"/Library/Caches/cheby/v1/linker/*/ld64.lld
           codesign --verify --verbose "$RUNNER_TEMP/smoke/build/native/smoke"
-      # Every example without native code builds with a `cc` that fails
-      # first on `PATH`, so `lld` links it alone against the stubs, and
-      # runs on glibc 2.36, the oldest Cheby supports, with its golden output
-      # (D-2473, D-2759, D-2767). On macOS `clang`, `ld` and `xcrun` fail
-      # too, and `DEVELOPER_DIR` names an empty directory, so that the shims
-      # in `/usr/bin` find no Xcode tools either (D-2471, D-2796). 031 needs
-      # the conformance harness's HTTP server, so it is only built.
+      # The Linux systems have no C compiler, and every example without
+      # native code builds with a `cc` that fails first on `PATH`, so
+      # `lld` links it alone against the stubs, and runs on glibc 2.36, the
+      # oldest Cheby supports, with its golden output (D-2473, D-2474,
+      # D-2767). On macOS `clang`, `ld` and `xcrun` fail too, and
+      # `DEVELOPER_DIR` names an empty directory, so that the shims in
+      # `/usr/bin` find no Xcode tools either (D-2471). 031 needs the
+      # conformance harness's HTTP server, so it is only built.
       - name: The examples with no C compiler
         run: |
           set -eu

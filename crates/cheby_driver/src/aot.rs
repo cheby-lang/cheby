@@ -14,8 +14,7 @@
 //! into one object under its module path, in build order (D-915), and the
 //! entries unit, compiled alone too and never stored (D-964), goes into
 //! the program object with `cb$image` and the C `main` (D-1111). `lld`
-//! alone links them with the runtime archive, and `cc` does for `[native]`
-//! code on macOS and Linux (D-929, D-933, D-2759), and the linker
+//! links them with the runtime archive (D-929, D-933, D-2474), and
 //! drops the functions nothing reaches with their record entries
 //! (D-1253, `cheby_link`).
 //!
@@ -53,6 +52,14 @@
 //! ([`crate::windows_libs`]), which the first build fetches once its program
 //! has compiled (D-3163).
 //!
+//! With `--platform` ([`BuildOptions::platform`], D-2475) for another platform
+//! than the host's, the units are compiled for that platform's fixed
+//! instruction set under keys of its own ([`cheby_mir::MirOptions::platform`]),
+//! while constants are evaluated here, on the host's code. The archive is the
+//! platform's ([`pack`], D-3184), and so are the C library's names that
+//! E0053 looks up ([`SystemNames`], D-3185) and the line of the link. A build
+//! with native code is refused by the front end (D-2477).
+//!
 //! User layouts and `@std_hooks` reach executables through the module
 //! records (D-919): each record lists its unit's types, constructors,
 //! layout words, constructor statics and hooks, and the executable's
@@ -65,12 +72,14 @@ use std::path::{Path, PathBuf};
 use cheby_codegen_clif::record::{CodeRecord, RecordingModule, SymbolLinkage};
 use cheby_codegen_clif::{UnitCx, compile_unit, isa, mangle};
 use cheby_iface::{DefId, Vis};
+use cheby_link::glibc;
+use cheby_link::link::LldLine;
 use cheby_link::program::{PROGRAM_OBJECT_NAME, ProgramSpec};
 use cheby_mir::{MirModule, UnitKind};
-use cheby_package::{Manifest, ModulePath, Target};
+use cheby_package::{Manifest, ModulePath, Platform, Target};
 use rayon::prelude::*;
 
-use crate::{Cache, CheckOutput, Error, backend, frontend, windows_libs};
+use crate::{Cache, CheckOutput, Error, backend, frontend, linker, windows_libs};
 
 /// What `cheby build` builds (D-937).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,6 +90,10 @@ pub struct BuildOptions {
     /// `-o PATH`, already absolute; `build/native/<name>` under the package
     /// root if `None`, with `.exe` on Windows (D-3163).
     pub output: Option<PathBuf>,
+    /// `--platform`: the platform that the executable is for, the host's if
+    /// `None` (D-2475). With one the default output is in
+    /// `build/<platform>/`, also for the host's (D-2570).
+    pub platform: Option<Platform>,
     /// `--deny-warnings`: a warning stops the build before anything is
     /// linked (D-549).
     pub deny_warnings: bool,
@@ -92,6 +105,15 @@ pub struct BuildOptions {
     /// types (D-2481, D-2644); line tables only by default (D-259). The
     /// records are the same either way, so it is in no cache key.
     pub debug_info: bool,
+}
+
+impl BuildOptions {
+    /// The platform of the build when it is not the host's: what changes the
+    /// code, its keys and the link.
+    fn other_platform(&self) -> Option<Platform> {
+        self.platform
+            .filter(|&platform| Platform::host() != Some(platform))
+    }
 }
 
 /// The outcome of [`build_cached`].
@@ -147,7 +169,7 @@ pub fn build_target(root: &Path, requested: Option<Target>) -> Result<Target, Er
 ///
 /// A tool error for a malformed or missing module path or `main` (as
 /// `prepare_run`), a missing or stale runtime archive (D-929, D-930), a
-/// missing `cc` or `lld` or a failed link (D-933, D-2754), a program `cheby build` cannot
+/// missing `lld` or a failed link (D-933, D-2754), a program `cheby build` cannot
 /// build yet (D-924: one that reaches a constant, until K5a), and on
 /// Windows Microsoft's libraries when their terms were not accepted
 /// (D-2479); an [`Error`] for internal failures. User layouts and
@@ -187,11 +209,16 @@ pub fn build_cached_with(
     }
     // The runtime archive first, before any work it would waste (D-929,
     // D-930).
-    let archive = runtime_archive(cache)?;
-    cheby_link::archive::check_runtime_id(&archive).map_err(link_error)?;
+    let other = options.other_platform();
+    let archive = match other {
+        Some(platform) => pack(platform)?,
+        None => runtime_archive(cache)?,
+    };
+    cheby_link::archive::check_runtime_id(&archive, runtime_id_symbol(other))
+        .map_err(link_error)?;
     // The linker too: writing the embedded one is part of the build's
     // setting (D-2601).
-    let lld = linker(cache)?;
+    let lld = linker::find(linker::Place::Cache(cache))?;
     let (output, built) = match build_objects(root, options, Some(cache))? {
         Objects::CompileFailed(output) => return Ok(BuildOutcome::CompileFailed(output)),
         Objects::Ready { output, built } => (output, built),
@@ -201,26 +228,30 @@ pub fn build_cached_with(
             .map_err(|e| Error::new(format!("cannot create `{}`: {e}", dir.display())))?;
     }
     before_link(&output);
-    let system = system_libraries(cache)?;
+    let system = system_libraries(cache, options.platform.or(Platform::host()))?;
     let _link = crate::phases::span(crate::phases::Phase::Link);
     let records: Vec<(&str, &CodeRecord)> = built
         .records
         .iter()
         .map(|(path, record)| (path.as_str(), record))
         .collect();
-    cheby_link::link::link(&cheby_link::link::LinkJob {
+    let job = cheby_link::link::LinkJob {
         objects: &built.objects,
         c_objects: &built.c_objects,
         libraries: &built.libraries,
         archive: &archive,
         system: &system,
         output: &built.executable,
-        lld: lld.as_deref(),
+        lld: &lld.path,
         debug: Some(cheby_link::dsym::DebugRecords {
             records: &records,
             level: built.debug,
         }),
-    })
+    };
+    match other {
+        Some(platform) => cheby_link::link::link_with(&job, link_line(platform)),
+        None => cheby_link::link::link(&job),
+    }
     .map_err(link_error)?;
     Ok(BuildOutcome::Linked {
         output,
@@ -257,44 +288,43 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
     cheby_link::archive::find_archive(None, &exe).map_err(link_error)
 }
 
-/// The `lld` a build links with (D-2601): the one `CHEBY_LLD` names, else
-/// the one embedded in `cheby` (D-2599), written into the cache under its
-/// hash (D-2600), else the host flavor's program in `PATH` (`ld.lld`,
-/// `ld64.lld`), else none, and `cc` links with its own linker until the
-/// lane's later packages make `lld` the only one (D-2474). On Linux and
-/// on macOS an `lld` links alone, with no `cc`, unless the package has
-/// `[native]` code (D-2759, D-2796).
-fn linker(cache: &Cache) -> Result<Option<PathBuf>, Error> {
-    let named = std::env::var_os(cheby_link::linker::LLD_VAR);
-    if let Some(path) = cheby_link::linker::named_lld(named.as_deref()).map_err(link_error)? {
-        return Ok(Some(path));
-    }
-    let flavor = cheby_link::linker::Flavor::host();
-    if let Some(lld) = cheby_link::linker::embedded() {
-        let file = flavor.file_name();
-        if let Some(path) = cache.store.linker(lld.hash, &file, lld.len) {
-            return Ok(Some(path));
-        }
-        let bytes = lld.decompress().map_err(link_error)?;
-        return cache
-            .store
-            .write_linker(lld.hash, &file, &bytes)
-            .map(Some)
-            .map_err(|e| Error::new(format!("cannot write the linker into the cache: {e}")));
-    }
-    Ok(cheby_link::linker::lld_on_path(
-        std::env::var_os("PATH").as_deref(),
-        flavor,
-    ))
+/// The runtime archive of `platform`, which is not the host's: the one in the
+/// directory that `CHEBY_PACKS` names (D-3184).
+fn pack(platform: Platform) -> Result<PathBuf, Error> {
+    let packs = std::env::var_os(cheby_link::archive::PACKS_VAR);
+    cheby_link::archive::pack_archive(packs.as_deref(), platform.name(), platform.is_windows())
+        .map_err(link_error)
 }
 
-/// The libraries of Microsoft that a link for Windows takes (D-2479),
-/// fetched the first time; none on another host.
-fn system_libraries(cache: &Cache) -> Result<Vec<PathBuf>, Error> {
-    match windows_libs::Arch::host() {
-        Some(arch) => Ok(windows_libs::windows_libs(cache, arch)?.files()),
-        None => Ok(Vec::new()),
+/// The symbol that the archive of a build for `other`, or for the host with
+/// `None`, must define (D-930, D-3183).
+fn runtime_id_symbol(other: Option<Platform>) -> &'static str {
+    other
+        .and_then(|platform| cheby_runtime::abi::sym::runtime_id_symbol(platform.triple()))
+        .unwrap_or(cheby_runtime::abi::sym::RUNTIME_ID_SYMBOL)
+}
+
+/// The line of a link for `platform`.
+const fn link_line(platform: Platform) -> LldLine {
+    match platform {
+        Platform::MacosAarch64 => LldLine::MachO,
+        Platform::LinuxX86_64 => LldLine::Elf(glibc::Arch::X86_64),
+        Platform::LinuxAarch64 => LldLine::Elf(glibc::Arch::Aarch64),
+        Platform::WindowsX86_64 | Platform::WindowsAarch64 => LldLine::Coff,
     }
+}
+
+/// The libraries of Microsoft that a link for `platform` takes when it is a
+/// Windows (D-2479), fetched the first time; none for another platform.
+fn system_libraries(cache: &Cache, platform: Option<Platform>) -> Result<Vec<PathBuf>, Error> {
+    let arch = match platform {
+        Some(Platform::WindowsX86_64) => windows_libs::Arch::X86_64,
+        Some(Platform::WindowsAarch64) => windows_libs::Arch::Aarch64,
+        Some(Platform::MacosAarch64 | Platform::LinuxX86_64 | Platform::LinuxAarch64) | None => {
+            return Ok(Vec::new());
+        }
+    };
+    Ok(windows_libs::windows_libs(cache, arch)?.files())
 }
 
 /// The name of the package at `root` if it is a library (D-1851). A manifest
@@ -317,6 +347,7 @@ fn build_library(
 ) -> Result<BuildOutcome, Error> {
     let mut out = CheckOutput {
         deny_warnings: options.deny_warnings,
+        platform: options.other_platform(),
         ..CheckOutput::default()
     };
     // Every module is checked: the build has no `main` to start from.
@@ -416,8 +447,10 @@ fn build_once(
     warm: bool,
 ) -> Result<Objects, crate::Restart> {
     let mark = crate::log_mark(cache);
+    let other = options.other_platform();
     let mut out = CheckOutput {
         deny_warnings: options.deny_warnings,
+        platform: other,
         ..CheckOutput::default()
     };
     let front = crate::front_end_family(
@@ -446,13 +479,9 @@ fn build_once(
         .ok_or_else(|| Error::new(format!("module `{path}` has no `main` function")))?;
     let executable = match &options.output {
         Some(output) => output.clone(),
-        None => root.join("build").join("native").join(executable_name(
-            &package,
-            options.module_path.is_some(),
-            &path,
-        )),
+        None => default_output(root, options, &package, &path),
     };
-    let mir = backend::mir_options_for(options.profile)?;
+    let mir = backend::mir_options_for(options.profile, other)?;
     // A warm build that wants a hit's body starts again (D-1256).
     let again = || warm && front.wanted_body();
     // D-914, D-1250 (N9): the units come through `cheby run`'s code records,
@@ -461,7 +490,8 @@ fn build_once(
     // lookup is logged as `cheby run`'s are. A record that imports a symbol
     // D-943's build resolver cannot find is lowered after all, so E0053 is
     // decided on its MIR. D-1285.
-    let build_resolver = BuildResolver::new(front.native_libraries());
+    let build_resolver =
+        BuildResolver::new(front.native_libraries(), SystemNames::new(other, cache));
     let found = |symbol: &str| build_resolver.resolves(symbol);
     let reading = backend::Reading {
         code: true,
@@ -497,13 +527,10 @@ fn build_once(
     // resolver cannot find; a stub in the program object for each one
     // only unreached functions of whole modules name.
     let reached = backend::reached_symbols(&lowered);
-    let (missing, stubs): (Vec<String>, Vec<String>) = unresolved_symbols(
-        &compiled.records,
-        &compiled.entries,
-        &front.native_libraries(),
-    )
-    .into_iter()
-    .partition(|symbol| reached.contains(symbol));
+    let (missing, stubs): (Vec<String>, Vec<String>) =
+        unresolved_symbols(&compiled.records, &compiled.entries, &build_resolver)
+            .into_iter()
+            .partition(|symbol| reached.contains(symbol));
     if !missing.is_empty() {
         let diagnostics = backend::unresolved(&front, &missing).map_err(Error::from)?;
         crate::report_back_end(&mut out, diagnostics);
@@ -535,7 +562,7 @@ fn build_once(
         main_stack: front.main_stack,
         fiber_stack: front.fiber_stack,
         unwind_edges: mir.unwind_edges,
-        opt_level: build_codegen(mir).opt_level,
+        codegen: build_codegen(mir),
         debug: if options.debug_info {
             cheby_link::object::DebugInfo::Full
         } else {
@@ -561,7 +588,7 @@ fn build_once(
             )
         })
         .collect();
-    let records = if cfg!(target_os = "macos") {
+    let records = if options.platform.or(Platform::host()) == Some(Platform::MacosAarch64) {
         compiled
             .code
             .iter()
@@ -762,7 +789,7 @@ pub(crate) fn fresh_records(
     if units.is_empty() {
         return Ok(Vec::new());
     }
-    let isa = isa::host_isa_with(codegen.opt_level).map_err(|e| Error::new(e.to_string()))?;
+    let isa = isa::isa_of(codegen).map_err(|e| Error::new(e.to_string()))?;
     let seed = cheby_codegen_clif::jit_unit::Seed::default();
     let jobs: Vec<(&MirModule, Option<&cheby_codegen_clif::jit_unit::Seed>)> =
         units.iter().map(|&unit| (unit, Some(&seed))).collect();
@@ -799,23 +826,27 @@ fn store_fresh(front: &frontend::Frontend, compiled: &Compiled<'_>) {
 
 /// D-943's build resolver over the program's records: the runtime's
 /// exported names, then the package's shared library, then the archive's
-/// system libraries ([`cheby_link::native_libs::undefined`]), each answer
-/// remembered.
-struct BuildResolver {
+/// system libraries ([`SystemNames`]), each answer remembered.
+struct BuildResolver<'a> {
     runtime: BTreeSet<&'static str>,
     /// The packages' shared libraries, in build order.
     packages: Vec<std::sync::Arc<cheby_jit::NativeLibrary>>,
+    system: SystemNames<'a>,
     known: std::sync::Mutex<std::collections::BTreeMap<String, bool>>,
 }
 
-impl BuildResolver {
-    fn new(packages: Vec<std::sync::Arc<cheby_jit::NativeLibrary>>) -> Self {
+impl<'a> BuildResolver<'a> {
+    fn new(
+        packages: Vec<std::sync::Arc<cheby_jit::NativeLibrary>>,
+        system: SystemNames<'a>,
+    ) -> Self {
         Self {
             runtime: cheby_runtime::symbols()
                 .iter()
                 .map(|(name, _)| *name)
                 .collect(),
             packages,
+            system,
             known: std::sync::Mutex::new(std::collections::BTreeMap::new()),
         }
     }
@@ -831,12 +862,12 @@ impl BuildResolver {
             return true;
         }
         let Ok(mut known) = self.known.lock() else {
-            return linked(symbol);
+            return self.system.defines(symbol);
         };
         if let Some(&found) = known.get(symbol) {
             return found;
         }
-        let found = linked(symbol);
+        let found = self.system.defines(symbol);
         known.insert(symbol.to_owned(), found);
         found
     }
@@ -847,6 +878,53 @@ impl BuildResolver {
 fn linked(symbol: &str) -> bool {
     cheby_runtime::c_library::supplied(symbol).is_some()
         || cheby_link::native_libs::undefined(&[symbol]).is_empty()
+}
+
+/// The C names that a link for a platform finds in the system's libraries:
+/// the last step of [`BuildResolver`].
+struct SystemNames<'a> {
+    /// The platform when it is not the host's.
+    other: Option<Platform>,
+    cache: Option<&'a Cache>,
+    /// The names of Microsoft's libraries, read for the first name that is
+    /// looked up in a build for Windows from another host.
+    windows: std::sync::OnceLock<Option<BTreeSet<String>>>,
+}
+
+impl<'a> SystemNames<'a> {
+    const fn new(other: Option<Platform>, cache: Option<&'a Cache>) -> Self {
+        Self {
+            other,
+            cache,
+            windows: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Whether the link finds `symbol`. For another platform this reads what
+    /// `cheby` knows of it (D-3185): glibc's list for a Linux, and Microsoft's
+    /// libraries for a Windows, where a set that cannot be had leaves the
+    /// error to the link, which needs it too. Nothing here lists the names of
+    /// macOS, so its loader reports a missing one when the program starts.
+    fn defines(&self, symbol: &str) -> bool {
+        let Some(platform) = self.other else {
+            return linked(symbol);
+        };
+        match platform {
+            Platform::MacosAarch64 => true,
+            Platform::LinuxX86_64 => glibc::defines(symbol, glibc::Arch::X86_64),
+            Platform::LinuxAarch64 => glibc::defines(symbol, glibc::Arch::Aarch64),
+            Platform::WindowsX86_64 | Platform::WindowsAarch64 => {
+                let names = self.windows.get_or_init(|| {
+                    let files = system_libraries(self.cache?, Some(platform)).ok()?;
+                    cheby_link::windows::library_names(&files).ok()
+                });
+                cheby_runtime::c_library::SUPPLIED
+                    .iter()
+                    .any(|(name, _)| *name == symbol)
+                    || names.as_ref().is_none_or(|names| names.contains(symbol))
+            }
+        }
+    }
 }
 
 /// The system libraries of every package, each once (D-1888), a package's
@@ -880,8 +958,9 @@ struct Stacks {
     main_stack: u64,
     fiber_stack: u64,
     unwind_edges: bool,
-    /// The build's Cranelift level, which every object is written with.
-    opt_level: cheby_codegen_clif::OptLevel,
+    /// The build's code generation options, whose platform and level every
+    /// object is written with.
+    codegen: cheby_codegen_clif::CodegenOptions,
     /// The DWARF each replayed record gets (D-2644, D-2645).
     debug: cheby_link::object::DebugInfo,
 }
@@ -910,11 +989,11 @@ fn write_objects(
     if cfg!(debug_assertions) {
         cheby_link::link::check_copies(&copies).map_err(link_error)?;
     }
-    let host_isa = || isa::host_isa_with(stacks.opt_level).map_err(|e| Error::new(e.to_string()));
+    let new_isa = || isa::isa_of(&stacks.codegen).map_err(|e| Error::new(e.to_string()));
     let mut objects = Vec::with_capacity(compiled.records.len().saturating_add(1));
     let mut module_records = Vec::with_capacity(compiled.records.len());
     for (unit, record) in compiled.code.iter().zip(&compiled.records) {
-        let isa = host_isa()?;
+        let isa = new_isa()?;
         let object = cheby_link::object::replay_with(record, isa, unit.path, stacks.debug)
             .map_err(link_error)?;
         objects.push((unit.path.to_owned(), object));
@@ -923,30 +1002,51 @@ fn write_objects(
     let spec = ProgramSpec {
         module_records: &module_records,
         entry,
+        runtime_id: runtime_id_symbol(stacks.codegen.platform),
         main_stack: stacks.main_stack,
         fiber_stack: stacks.fiber_stack,
         unwind_edges: stacks.unwind_edges,
         stubs,
         constants,
     };
-    let isa = host_isa()?;
+    let isa = new_isa()?;
     let program =
         cheby_link::program::program_object(isa, &spec, &compiled.entries).map_err(link_error)?;
     objects.push((PROGRAM_OBJECT_NAME.to_owned(), program));
     Ok(objects)
 }
 
+/// Where the executable goes without `-o`: `build/native/`, or
+/// `build/<platform>/` with `--platform` (D-937, D-2570).
+fn default_output(
+    root: &Path,
+    options: &BuildOptions,
+    package: &str,
+    path: &ModulePath,
+) -> PathBuf {
+    let platform = options.platform.or(Platform::host());
+    let name = executable_name(
+        package,
+        options.module_path.is_some(),
+        path,
+        platform.is_some_and(Platform::is_windows),
+    );
+    root.join("build")
+        .join(options.platform.map_or("native", Platform::name))
+        .join(name)
+}
+
 /// The executable's file name under `build/native/` (D-937): the
 /// package's name for the root module, else the module path with `::`
-/// replaced by `-`, which no path segment holds, and on Windows `.exe`
+/// replaced by `-`, which no path segment holds, and for Windows `.exe`
 /// (D-3163).
-fn executable_name(package: &str, module_given: bool, path: &ModulePath) -> String {
+fn executable_name(package: &str, module_given: bool, path: &ModulePath, windows: bool) -> String {
     let name = if module_given {
         path.to_string().replace("::", "-")
     } else {
         package.to_owned()
     };
-    name + std::env::consts::EXE_SUFFIX
+    name + if windows { ".exe" } else { "" }
 }
 
 /// The front end's answer of D-1110: an item that is
@@ -992,7 +1092,7 @@ fn entries_record(
     let ucx = UnitCx {
         named_outside: &|def: DefId| named.contains(def),
     };
-    let isa = isa::host_isa_with(codegen.opt_level).map_err(|e| Error::new(e.to_string()))?;
+    let isa = isa::isa_of(codegen).map_err(|e| Error::new(e.to_string()))?;
     let mut module = RecordingModule::new(isa);
     module.set_profile(codegen.profile);
     compile_unit(&mut module, unit, &ucx, codegen).map_err(|e| Error::new(e.to_string()))?;
@@ -1002,34 +1102,24 @@ fn entries_record(
 /// The native symbols the records import that D-943's build resolver
 /// cannot find, sorted: every imported name outside the generated ones
 /// (`cb$…`) is a runtime or foreign symbol, named only by an import word
-/// (D-917). The runtime's exported names come first, then the package's
-/// shared library (its C code and its `libraries`, through its `dlopen`
-/// handle, D-941), then the archive's system libraries (D-943, D-1113);
-/// never the `cheby` process.
+/// (D-917).
 fn unresolved_symbols(
     records: &[CodeRecord],
     entries: &CodeRecord,
-    packages: &[std::sync::Arc<cheby_jit::NativeLibrary>],
+    resolver: &BuildResolver<'_>,
 ) -> Vec<String> {
-    let runtime = cheby_runtime::symbols();
-    let mut foreign: BTreeSet<&str> = BTreeSet::new();
-    for record in records.iter().chain(std::iter::once(entries)) {
-        for symbol in &record.symbols {
-            if symbol.linkage == SymbolLinkage::Import
-                && !symbol.name.starts_with(mangle::PREFIX)
-                && !runtime.iter().any(|(name, _)| *name == symbol.name)
-                && cheby_runtime::c_library::supplied(&symbol.name).is_none()
-                && packages
-                    .iter()
-                    .all(|library| library.lookup(&symbol.name).is_none())
-            {
-                foreign.insert(&symbol.name);
-            }
-        }
-    }
-    let foreign: Vec<&str> = foreign.into_iter().collect();
-    cheby_link::native_libs::undefined(&foreign)
+    let foreign: BTreeSet<&str> = records
+        .iter()
+        .chain(std::iter::once(entries))
+        .flat_map(|record| &record.symbols)
+        .filter(|symbol| {
+            symbol.linkage == SymbolLinkage::Import && !symbol.name.starts_with(mangle::PREFIX)
+        })
+        .map(|symbol| symbol.name.as_str())
+        .collect();
+    foreign
         .into_iter()
+        .filter(|symbol| !resolver.resolves(symbol))
         .map(str::to_owned)
         .collect()
 }
@@ -1040,7 +1130,7 @@ fn unresolved_symbols(
     clippy::needless_pass_by_value,
     reason = "passed to `map_err`, which hands over the error"
 )]
-fn link_error(error: cheby_link::LinkError) -> Error {
+pub(crate) fn link_error(error: cheby_link::LinkError) -> Error {
     if error.is_tool_error() {
         Error::new(error.to_string())
     } else {

@@ -20,6 +20,7 @@ pub mod graph;
 mod manifest;
 mod names;
 mod paths;
+mod platform;
 mod url;
 
 use std::fmt;
@@ -34,6 +35,7 @@ pub use manifest::{
 };
 pub use names::{is_keyword_or_reserved, is_valid_name, suggest_name};
 pub use paths::canonicalize;
+pub use platform::Platform;
 pub use url::{GitUrl, is_valid_rev, is_valid_tag};
 
 /// A failure to read the package that is not a diagnostic: an I/O error

@@ -16,7 +16,7 @@ path = "src/main.rs"
 # embeds the `lld` that `CHEBY_BUNDLE_LLD` names (D-2472, D-2599).
 [features]
 bundled-runtime = []
-bundled-linker = ["dep:zstd"]
+bundled-linker = ["dep:zstd", "cheby_driver/bundled-linker"]
 
 [dependencies]
 clap.workspace = true
