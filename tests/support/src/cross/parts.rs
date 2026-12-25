@@ -107,14 +107,17 @@ fn of_bytes(bytes: &[u8]) -> Result<Vec<Part>, object::Error> {
         })
         .collect();
     // The bytes between two sections: headers, padding, and what only a
-    // segment has, such as the symbols and the signature of a Mach-O file.
-    let between = |start: usize, after: Option<&str>| match (
-        after,
-        segments.iter().find(|(from, _)| *from == start),
-    ) {
-        (None, _) => HEADERS.to_owned(),
-        (Some(_), Some((_, segment))) => format!("the segment {segment}"),
-        (Some(section), None) => format!("what follows {section}"),
+    // segment has, such as the symbols and the signature of a Mach-O file,
+    // which start at a page of their own.
+    let between = |start: usize, end: usize, after: Option<&str>| {
+        let segment = segments
+            .iter()
+            .find(|(from, _)| (start..end).contains(from));
+        match (after, segment) {
+            (None, _) => HEADERS.to_owned(),
+            (Some(_), Some((_, segment))) => format!("the segment {segment}"),
+            (Some(section), None) => format!("what follows {section}"),
+        }
     };
     let mut parts = vec![Part::new(WHOLE, bytes)];
     let mut at = 0;
@@ -122,7 +125,7 @@ fn of_bytes(bytes: &[u8]) -> Result<Vec<Part>, object::Error> {
     for (start, size, name) in &sections {
         if *start > at {
             let gap = bytes.get(at..*start).unwrap_or_default();
-            parts.push(Part::new(between(at, after), gap));
+            parts.push(Part::new(between(at, *start, after), gap));
         }
         let from = at.max(*start);
         let end = start.saturating_add(*size).min(bytes.len());
@@ -134,7 +137,7 @@ fn of_bytes(bytes: &[u8]) -> Result<Vec<Part>, object::Error> {
     }
     if at < bytes.len() {
         let rest = bytes.get(at..).unwrap_or_default();
-        parts.push(Part::new(between(at, after), rest));
+        parts.push(Part::new(between(at, bytes.len(), after), rest));
     }
     Ok(parts)
 }
@@ -149,7 +152,7 @@ pub fn write(parts: &[Part]) -> String {
     out
 }
 
-/// The parts that [`write`] wrote as `text`.
+/// The parts that [`write()`] wrote as `text`.
 ///
 /// # Errors
 ///

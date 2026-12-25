@@ -6488,7 +6488,7 @@ Goal: compare the executables that the five hosts build for one platform (L7), f
 
 Open:
 
-- The first run of CI with the comparison tells whether macOS's executables agree, and those of every release build. Nothing of either was seen before.
+- The first run of CI with the comparison tells what no run has shown yet: whether the executables that macOS builds agree with the others, those for Windows from Linux and macOS, every release build, the PDBs and the `.dSYM`s. In the debug builds of the two Linux and the two Windows hosts, the causes that D-3245 to D-3247 remove were the only ones.
 - Whether the `lld` that a release bundles writes the same bytes on every host. CI links with the toolchain's `rust-lld`.
 
 Plan: §1 and §6 of `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
