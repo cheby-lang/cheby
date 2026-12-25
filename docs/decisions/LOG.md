@@ -6617,3 +6617,15 @@ Open:
 - The indexes of a tuple with four elements or more and of a set are the debugger's own, and CI's log shows no such value yet.
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the checksum of zeroed data in a PDB
+
+Goal: find what still differs in the list of modules of a PDB between Windows's hosts and the others.
+
+- **D-3271 The list of modules of a PDB is taken apart too**: In the list of an executable's parts, stream 3 of the PDB is no longer one part. It has a part for the header, for the entry of each module, for the contributions of input sections, once by field, once by module and once for those of zeroed data, for each section, for the source files, for the names of edit and continue and for the numbers of further streams. A part has its numbers in its name where they are few, so `cargo xtask same-bytes` prints them as each host wrote them, and else their count. Why: after D-3258 this stream was the only part that differed, and its hash said nothing about the place. Rejected: a line for each contribution, which are more than ten thousand in a small program. Refines D-3270.
+
+Open:
+
+- A probe of CI compares `001_hello_world` from Linux and Windows. The reading of `lld`'s source is that the toolchain's `lld` has zlib on Linux and macOS and none on Windows, and that the two give the checksum of a section without bytes as `0xffffffff` and as 0.
+
+Plan: `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

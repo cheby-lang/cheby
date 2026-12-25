@@ -149,10 +149,12 @@ fn definition(name: &str) -> Vec<u8> {
     object.write().unwrap()
 }
 
-/// An object whose `mainCRTStartup` jumps to `main`, with its unwind data and
-/// with `CodeView` that has the path of a machine.
+/// An object whose `mainCRTStartup` jumps to `main`, with its unwind data,
+/// with zeroed data and with `CodeView` that has the path of a machine.
 fn start() -> Vec<u8> {
     let mut object = write::Object::new(BinaryFormat::Coff, arch(), Endianness::Little);
+    let zeroed = object.section_id(write::StandardSection::UninitializedData);
+    object.append_section_bss(zeroed, 8, 8);
     let text = object.section_id(write::StandardSection::Text);
     let (code, offset, encoding, size): (&[u8], _, _, _) = if cfg!(target_arch = "aarch64") {
         (&[0, 0, 0, 0x14], 0, RelocationEncoding::AArch64Call, 26)
@@ -730,7 +732,7 @@ fn pdb_names_nothing_of_the_host() {
 /// The comparison of executables between hosts takes a PDB apart: the parts
 /// name what `lld-link` wrote about itself, every module and every file, and a
 /// byte that changes is found in its part.
-// @decisions: D-3270
+// @decisions: D-3270, D-3271
 #[test]
 fn pdb_parts_for_the_comparison() {
     let dir = TestDir::new("pdb-parts");
@@ -747,7 +749,9 @@ fn pdb_parts_for_the_comparison() {
         "the PDB's module 1.cb$program.obj from 1.cb$program.obj",
         "the PDB's module Import:KERNEL32.dll from libs.1.kernel32.lib",
         "the PDB's header",
-        "the PDB's list of modules",
+        "the PDB's name for edit and continue app.pdb",
+        "the PDB's type server map",
+        "the PDB's list of modules: the rest",
         "the PDB's stream /names",
     ] {
         assert!(names.contains(&name), "{name}: {names:#?}");
@@ -775,11 +779,12 @@ fn pdb_parts_for_the_comparison() {
         "the PDB's module Import:KERNEL32.dll from libs.1.kernel32.lib in one is the PDB's \
          module Import:KERNEL32.dll from libs\\1.kernel32.lib in the other"
     );
-    assert!(
-        said[2].starts_with("the PDB's list of modules ("),
-        "{said:#?}"
-    );
     assert!(said[said.len() - 1].starts_with("the PDB ("), "{said:#?}");
+    // The one that zeroed data gets depends on the build of `lld`: zlib's
+    // checksum of no bytes, or LLVM's own.
+    let zeroed = "the PDB's 1 contributions of zeroed data, checksum of the data ";
+    let sum = names.iter().find_map(|part| part.strip_prefix(zeroed));
+    assert!(matches!(sum, Some("0xffffffff" | "0x0")), "{names:#?}");
     // One that is cut off is an error, wherever the end is.
     for len in (0..pdb.len()).step_by(977) {
         let _ = of(&pdb[..len]);

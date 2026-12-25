@@ -26,6 +26,7 @@
 //! release build, as `<example>@release.parts`, and nothing else. `cargo xtask
 //! same-bytes` compares the lists of the hosts (D-3246).
 
+mod dbi;
 pub mod parts;
 pub mod pdb;
 
