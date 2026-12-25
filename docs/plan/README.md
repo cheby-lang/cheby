@@ -1096,6 +1096,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3200 | A blocking-pool job goes to the thread that became idle last, in a seat of its own        |
 | D-3201 | The scheduler's model checks the code with `Fix`; only the limit checks go without it     |
 | D-3230 | TLC pinned at 1.7.4, whose files do not change                                            |
+| D-3188 | `cargo xtask lld` builds with Visual Studio's tools on Windows, each named by path        |
+| D-3189 | `release.yml` has a dry run from any branch that publishes nothing                        |
 
 ## Open questions
 
