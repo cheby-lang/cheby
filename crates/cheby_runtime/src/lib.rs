@@ -81,7 +81,6 @@ pub mod locate;
 mod locate_tests;
 mod log;
 mod net;
-#[cfg(not(windows))]
 mod net_tls;
 mod num;
 pub mod object;

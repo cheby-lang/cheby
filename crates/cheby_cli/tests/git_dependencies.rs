@@ -2,10 +2,6 @@
 //! and real repositories on disk. Git's `insteadOf` maps the host
 //! `packages.example` to a directory, so no test uses the network, and
 //! removing the mapping takes a test offline.
-//!
-//! Programs do not run on Windows until M6, and git dependencies wait for it
-//! too, so this file is not built there (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,8 +42,8 @@ impl World {
         self.write(
             "gitconfig",
             &format!(
-                "[url \"file://{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
-                self.dir.display()
+                "[url \"{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
+                git_fixture::file_url(&self.dir)
             ),
         );
     }
@@ -78,13 +74,14 @@ impl World {
     }
 
     #[expect(clippy::unwrap_used, reason = "a test helper")]
-    fn git(&self, repo: &str, args: &[&str]) {
+    fn git(&self, repo: &str, args: &[&str]) -> String {
         let mut cmd = Command::new("git");
         cmd.args(args)
             .current_dir(self.dir.join("repos").join(repo));
         self.env(&mut cmd);
         let out = process::run(cmd, None, TIMEOUT).unwrap();
         assert_eq!(out.status, Some(0), "git {args:?}: {}", out.stderr);
+        out.stdout
     }
 
     /// Commits the files to `repo`, made when it is new, and tags them.
@@ -151,7 +148,11 @@ impl World {
         let mut out = Vec::new();
         for url in std::fs::read_dir(src).unwrap() {
             for commit in std::fs::read_dir(url.unwrap().path()).unwrap() {
-                out.push(commit.unwrap().path());
+                // Not the list of its executable files (D-3155).
+                let path = commit.unwrap().path();
+                if path.is_dir() {
+                    out.push(path);
+                }
             }
         }
         out
@@ -204,6 +205,7 @@ fn at(tag: &str) -> String {
 /// network (D-1881, D-1882).
 // @decisions: D-1882
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_package_is_added_and_used_offline() {
     let world = with_shapes("add");
     world.app("", MAIN);
@@ -340,6 +342,7 @@ fn a_panic_names_the_url() {
 /// compare equal (D-192, D-238, D-1313).
 // @decisions: D-192
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn versions_and_majors() {
     let world = with_shapes("versions");
     world.commit(
@@ -427,12 +430,31 @@ fn a_build_says_what_to_run() {
     );
 }
 
+/// Lets this test change `file`, which the store made read-only.
+#[expect(clippy::unwrap_used, reason = "a test helper")]
+fn make_writable(file: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let mut permissions = std::fs::metadata(file).unwrap().permissions();
+        #[expect(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows has no other bit"
+        )]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(file, permissions).unwrap();
+    }
+}
+
 /// A changed file in the store, an added one, and a lockfile whose checksum is
 /// another's all fail (D-1878).
 // @decisions: D-1877, D-1878
 #[test]
 fn checksums_are_verified() {
-    use std::os::unix::fs::PermissionsExt as _;
     let world = with_shapes("checksum");
     world.app(&at("v1.0.0"), MAIN);
     world.prints(&["update"], "added packages.example/shapes@1.0.0\n");
@@ -444,9 +466,13 @@ fn checksums_are_verified() {
     let file = tree.join("src/point.cheby");
     assert!(std::fs::write(&file, "").is_err(), "the store is read-only");
     let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    make_writable(&file);
     std::fs::write(&file, text.replace("100", "666")).unwrap();
     for command in ["check", "run", "test", "build", "fetch"] {
+        // Windows has no executables until M6 (D-935).
+        if cfg!(windows) && command == "build" {
+            continue;
+        }
         world.fails(&[command], &[mismatch, "cheby fetch"]);
     }
     std::fs::write(&file, &text).unwrap();
@@ -673,8 +699,13 @@ fn refused_packages() {
         assert!(!world.dir.join("app/cheby.lock").exists());
     };
     world.commit("link", "v1.0.0", &[("cheby.toml", &good)]);
-    std::os::unix::fs::symlink("/etc/passwd", world.dir.join("repos/link/secret")).unwrap();
-    world.commit("link", "v1.0.1", &[]);
+    // Put in the index alone: a link needs a privilege on Windows.
+    world.write("repos/link/target", "/etc/passwd");
+    let hash = world.git("link", &["hash-object", "-w", "target"]);
+    let link = format!("120000,{},secret", hash.trim());
+    world.git("link", &["update-index", "--add", "--cacheinfo", &link]);
+    world.git("link", &["commit", "--quiet", "-m", "link"]);
+    world.git("link", &["tag", "v1.0.1"]);
     refused(
         "link",
         "`packages.example/link` has a symbolic link, `secret`",
@@ -775,6 +806,7 @@ fn refused_urls() {
 /// A package from git has C sources, compiled where the store keeps them,
 /// which changes none of its files (D-940, D-1878, D-1888).
 #[test]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn a_package_from_git_has_native_code() {
     let world = World::new("native");
     let manifest = library(
@@ -813,6 +845,10 @@ fn a_package_from_git_has_native_code() {
 /// Every name that a git tag may have can be required, one with a quotation
 /// mark too (D-1879, D-1880).
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "git keeps a tag in a file of its name, and Windows allows no quotation mark in one"
+)]
 fn a_tag_with_a_quotation_mark() {
     let world = with_shapes("quotation_mark");
     world.git("shapes", &["tag", "v1\"x", "v1.0.0"]);
@@ -882,12 +918,13 @@ fn a_missing_manifest_is_named() {
     std::fs::create_dir_all(world.dir.join("local")).unwrap();
     let out = world.cheby(&["update"]);
     assert_eq!(out.status, Some(1));
-    assert!(
-        out.stderr
-            .contains("missing_manifest/local/cheby.toml: No such file or directory"),
-        "{}",
-        out.stderr
-    );
+    let problem = if cfg!(windows) {
+        r"missing_manifest\local\cheby.toml: The system cannot find the file specified"
+    } else {
+        "missing_manifest/local/cheby.toml: No such file or directory"
+    };
+    assert!(out.stderr.contains(problem), "{}", out.stderr);
+    assert!(!out.stderr.contains(r"\\?\"), "{}", out.stderr);
 }
 
 /// An override gives a directory the identity of a git package, so its types

@@ -1067,6 +1067,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3152 | Children on Windows: handles, thread-pool waits, three ways to end one                    |
 | D-3153 | Console events interrupt a program on Windows                                             |
 | D-3154 | The tests find Unix's tools in Git for Windows                                            |
+| D-3155 | The store of git packages on Windows lists its executable files                           |
+| D-3156 | Paths without `\\?\` on Windows                                                           |
+| D-3157 | CP1 does not stop the Windows lane                                                        |
 
 ## Open questions
 

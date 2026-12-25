@@ -744,11 +744,11 @@ fn stays_inside(path: &Path) -> bool {
 /// disk: missing, not a regular file, or outside the package once
 /// symbolic links are resolved; `None` when it is a file inside.
 fn source_on_disk(root: &Path, path: &Path) -> Option<SourceProblem> {
-    let Ok(full) = std::fs::canonicalize(root.join(path)) else {
+    let Ok(full) = crate::canonicalize(root.join(path)) else {
         return Some(SourceProblem::Missing);
     };
     // A root that cannot be resolved has no file inside it.
-    let Ok(root) = std::fs::canonicalize(root) else {
+    let Ok(root) = crate::canonicalize(root) else {
         return Some(SourceProblem::Missing);
     };
     if !full.starts_with(&root) {

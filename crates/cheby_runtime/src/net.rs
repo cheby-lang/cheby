@@ -132,7 +132,6 @@ pub(crate) const KIND_INVALID_INPUT: i64 = 13;
 /// `open` maps to the error for which `is_tls` holds; a failed system call
 /// keeps D-981's kinds and is an IO failure. Outside `std::io`'s codes, as
 /// `std::http`'s parse kernels' 400 and 431 are.
-#[cfg(not(windows))]
 const KIND_TLS: i64 = 100;
 
 /// The listen backlog (D-1183): Rust's `std` and `mio`'s
@@ -406,7 +405,6 @@ pub(crate) struct OsConnection {
     pub(crate) socket: NetSocket<mio::net::TcpStream>,
     /// The TLS session, through which every read, write and
     /// `shutdown_write` goes; `None` for a plain connection.
-    #[cfg(not(windows))]
     pub(crate) tls: Option<crate::net_tls::TlsClient>,
 }
 
@@ -476,14 +474,10 @@ impl HandlePayload for ListenerState {
 /// A `Connection`'s payload: the operating system's connection, or one of a
 /// case's network.
 #[derive(Debug)]
-#[cfg_attr(
-    not(windows),
-    expect(
-        clippy::large_enum_variant,
-        reason = "only the inline TLS session, which Windows lacks, makes `Os` large; the handle \
-                  boxes its payload already, so a second box would cost every connection outside \
-                  a case an allocation and a load"
-    )
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only the inline TLS session makes `Os` large; the handle boxes its payload already, \
+              so a second box would cost every connection outside a case an allocation and a load"
 )]
 pub(crate) enum ConnectionState {
     /// The operating system's.
@@ -643,11 +637,7 @@ pub(crate) fn accept_on(
 /// A connection's state over `stream`, registered on the poller.
 fn connection(runtime: &Shared, stream: mio::net::TcpStream) -> Result<OsConnection, NetError> {
     NetSocket::new(runtime, stream)
-        .map(|socket| OsConnection {
-            socket,
-            #[cfg(not(windows))]
-            tls: None,
-        })
+        .map(|socket| OsConnection { socket, tls: None })
         .map_err(|error| NetError::of(&error, Op::Other))
 }
 
@@ -794,7 +784,6 @@ pub(crate) fn read_on(
 ) -> Result<Result<Option<Vec<u8>>, NetError>, Cancelled> {
     let size = usize::try_from(limit.max(1)).map_or(BLOCK, |limit| limit.min(BLOCK));
     let mut buffer = vec![0_u8; size];
-    #[cfg(not(windows))]
     let read = match &connection.tls {
         Some(tls) => tls_serialized(me, &connection.socket, Direction::Read, &mut |socket| {
             let mut socket = socket;
@@ -807,13 +796,6 @@ pub(crate) fn read_on(
                 socket.read(&mut buffer)
             })?,
     };
-    #[cfg(windows)]
-    let read = connection
-        .socket
-        .serialized(me, Direction::Read, &mut |socket| {
-            let mut socket = socket;
-            socket.read(&mut buffer)
-        })?;
     Ok(read.map(|count| {
         (count > 0).then(|| {
             buffer.truncate(count);
@@ -836,7 +818,6 @@ pub(crate) fn write_on(
         Err(TurnError::Cancelled) => return Err(Cancelled),
         Err(TurnError::Closed) => return Ok(Err(closed())),
     };
-    #[cfg(not(windows))]
     if let Some(tls) = &connection.tls {
         return tls_write(me, socket, tls, data);
     }
@@ -882,7 +863,6 @@ pub(crate) fn shutdown_on(
     };
     // A TLS session sends `close_notify` first, after every record a write
     // queued (D-1290).
-    #[cfg(not(windows))]
     if let Some(tls) = &connection.tls {
         tls.close_notify();
         let sent = tls_wait(me, socket, Direction::Write, &mut |stream| {
@@ -903,7 +883,6 @@ pub(crate) fn shutdown_on(
 }
 
 /// Why a run of TLS steps failed: as a failed system call, or as TLS.
-#[cfg(not(windows))]
 #[derive(Debug)]
 enum TlsError {
     /// A system call failed, or the handle was closed.
@@ -913,7 +892,6 @@ enum TlsError {
 }
 
 /// A connection that cannot be secured (D-1291).
-#[cfg(not(windows))]
 fn not_secured(text: String) -> NetError {
     NetError {
         kind: KIND_TLS,
@@ -926,7 +904,6 @@ fn not_secured(text: String) -> NetError {
 /// `first` (`net_tls.rs`). A cancellation interrupts every wait at once
 /// (D-984). The caller holds the turn of each direction the step uses for
 /// its own ends, or is the only user of the socket.
-#[cfg(not(windows))]
 fn tls_steps<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -970,7 +947,6 @@ fn tls_steps<T>(
 
 /// [`tls_steps`] on a secured connection: records that are not valid TLS
 /// are kind 0 with `rustls`'s text (D-1291).
-#[cfg(not(windows))]
 fn tls_wait<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -989,7 +965,6 @@ fn tls_wait<T>(
 
 /// [`tls_wait`] under the turn of `dir`, as [`NetSocket::serialized`] runs
 /// a plain socket's call.
-#[cfg(not(windows))]
 fn tls_serialized<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -1011,7 +986,6 @@ fn tls_serialized<T>(
 /// sent. A cancellation between two waits leaves a prefix sent and may
 /// leave records queued, which the next write or `shutdown_write` sends
 /// first (D-1000).
-#[cfg(not(windows))]
 fn tls_write(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -1041,7 +1015,6 @@ fn tls_write(
 /// server name. Nobody else has the socket during the handshake, so it
 /// takes no turn. A failed handshake or a cancellation drops the
 /// connection, which closes it; no plain connection is ever handed out.
-#[cfg(not(windows))]
 pub(crate) fn connect_tls_to(
     me: &ExecCtx,
     runtime: &Shared,
@@ -1468,9 +1441,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_close_listener(
 /// socket kernel makes (D-1182). Kind 100 for a connection that cannot be
 /// secured (D-1291). Inside a case on a runtime it takes the decision of a
 /// connect and then fails with kind 100, with no listener needed and
-/// nothing sent, since nothing in a case speaks TLS (D-2226). On Windows
-/// it ends the program with a fatal runtime error, as every socket kernel
-/// there does (D-983).
+/// nothing sent, since nothing in a case speaks TLS (D-2226).
 ///
 /// # Safety
 ///
@@ -1489,31 +1460,21 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
         let (me, runtime) = unsafe { scheduled(ctx, "net::connect_tls") };
         // SAFETY: forwarded from the caller.
         let host = unsafe { str_arg(host) };
-        #[cfg(windows)]
-        {
-            let _ = (me, runtime, host, port);
-            needs_scheduler("net::connect_tls")
+        // SAFETY: forwarded from the caller; no handle is read.
+        unsafe { decision_point(ctx, me, None, "net::connect") };
+        if case_hooks::of(me).is_some() {
+            let refused = not_secured(String::from("nothing in a case speaks TLS"));
+            return refused.word();
         }
-        #[cfg(not(windows))]
-        {
-            // SAFETY: forwarded from the caller; no handle is read.
-            unsafe { decision_point(ctx, me, None, "net::connect") };
-            if case_hooks::of(me).is_some() {
-                let refused = not_secured(String::from("nothing in a case speaks TLS"));
-                return refused.word();
-            }
-            let result = match crate::net_tls::config() {
-                Ok(config) => connect_tls_to(me, runtime, host, port, config),
-                Err(crate::net_tls::Failure::Tls(text)) => Ok(Err(not_secured(text))),
-                Err(crate::net_tls::Failure::Io(error)) => Ok(Err(NetError::of(&error, Op::Other))),
-            };
-            outcome(ctx, result, |state| {
-                // SAFETY: the running fiber's context.
-                unsafe {
-                    handles::new_handle(ctx, HandleKind::Connection, ConnectionState::Os(state))
-                }
-            })
-        }
+        let result = match crate::net_tls::config() {
+            Ok(config) => connect_tls_to(me, runtime, host, port, config),
+            Err(crate::net_tls::Failure::Tls(text)) => Ok(Err(not_secured(text))),
+            Err(crate::net_tls::Failure::Io(error)) => Ok(Err(NetError::of(&error, Op::Other))),
+        };
+        outcome(ctx, result, |state| {
+            // SAFETY: the running fiber's context.
+            unsafe { handles::new_handle(ctx, HandleKind::Connection, ConnectionState::Os(state)) }
+        })
     })
 }
 

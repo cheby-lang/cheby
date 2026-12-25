@@ -47,13 +47,13 @@ A1 is done when this is green on the host.
 1. **W1, the JIT.** Done: `cheby run` prints from example 001 (D-3142 to D-3145).
 2. **W2, fibers.** Done: every program runs on them (D-3146 to D-3148).
    **W3**, the backtrace's walk. Done: the slow-path stubs are System V's (D-3149).
-3. **W4**, sockets and timers. Done, with `mio`'s poller (D-3150, D-3151). **W5**, files, processes and console events. Done (D-3152 to D-3154). **W6**: TLS.
+3. **W4**, sockets and timers. Done, with `mio`'s poller (D-3150, D-3151). **W5**, files, processes and console events. Done (D-3152 to D-3154). **W6**, TLS, hashes and git dependencies. Done (D-3155, D-3156).
 4. **W7, the tests come back.** 714 tests carry `#[cfg_attr(windows, ignore = …)]` before W1, 523 of them for fibers. Take an
    attribute off in the package that makes its test pass, and leave W7 the rest.
 5. **W9 and W11**, executables. The entry for W11 is `cheby_driver::windows_libs::windows_libs`. A link names each library
    in full and passes `/nodefaultlib` (D-3134). `cargo xtask windows-link` links the runtime archive as W11 will, and on
    Windows it also runs the program (D-3136). It needs `cargo xtask windows-libs` first.
-6. The rest follows the tables of `m6-v1.md`. Checkpoint CP1 is reached with W7, and it is a stop for the user's review.
+6. The rest follows the tables of `m6-v1.md`. Checkpoint CP1 is reached with W7. The user waived its stop (D-3157).
 
 W1 to W7 depend on each other, so they are one after another.
 

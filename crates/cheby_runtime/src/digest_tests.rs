@@ -24,10 +24,6 @@ fn take(word: Word) -> Vec<u8> {
     out
 }
 
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 #[test]
 fn the_kernels_give_the_standard_vectors() {
     let abc = bytes(b"abc");
@@ -56,10 +52,6 @@ fn the_kernels_give_the_standard_vectors() {
 
 /// D-525 and D-2133: at count one `sys_update` returns the same handle,
 /// changed; when shared it returns a new one and leaves the old state.
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 #[test]
 fn update_is_in_place_only_at_count_one() {
     let a = bytes(b"a");

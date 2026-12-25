@@ -23,9 +23,12 @@ httparse.workspace = true
 memchr.workspace = true
 mio = { workspace = true, features = ["net", "os-ext"] }
 parking_lot.workspace = true
+ring.workspace = true
+rustls.workspace = true
 ryu.workspace = true
 siphasher.workspace = true
 unicode-segmentation.workspace = true
+webpki-roots.workspace = true
 
 [target.'cfg(not(windows))'.dependencies.libc]
 workspace = true
@@ -46,13 +49,6 @@ windows-sys = { workspace = true, features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
 ] }
-
-# TLS for `std::http`'s client (D-1011): not on Windows until M6, where
-# `ring` needs `clang` for arm64 and sockets are fatal anyway (D-983).
-[target.'cfg(not(windows))'.dependencies]
-ring.workspace = true
-rustls.workspace = true
-webpki-roots.workspace = true
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 socket2.workspace = true

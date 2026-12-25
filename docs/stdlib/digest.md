@@ -20,7 +20,6 @@ pub type Hasher
 - **Results are `Bytes`.** Write them with [`hex::encode`](hex.md#encode) or [`base64::encode`](base64.md#encode). Compare a code that comes from outside with [`equal`](#equal), never `==` (D-2132, D-2134).
 - **Kernels.** The module's public functions are Cheby over eight private kernels, which use `ring` on native and the host's `crypto` on JS, `node:crypto` on Node and Bun and `crypto.subtle` in browsers, in `./digest.mjs` (D-986, D-2130). The kernels are effect-free and give the same bytes on every target, so constants may run them (D-537, D-2136).
 - **In a browser.** `crypto.subtle` exists only on a page served over HTTPS or from the machine itself. On any other page every function that hashes panics with a message that says so, while `crc32`, `crc32_update`, `equal` and `output_length` work (D-2302). Hashing suspends the fiber there, since the browser answers with a `Promise`, and a `Hasher` keeps its bytes until `finish`.
-- **Windows.** Until M6, every function that hashes ends the program on Windows with a fatal runtime error, as `std::net` and `std::http` do there (D-714, D-983, D-2130). `crc32`, `crc32_update`, `equal` and `output_length` work.
 - **Tier.** The module is in tier 4, and shipped on native before M4's JS side (D-2130).
 
 The costs are informative. Hashing costs O(n) in the length of the data.

@@ -605,28 +605,16 @@ fn table(layout: Layout) {
 
 // @decisions: D-3020, D-3021, D-3022, D-3023
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn both_modules_are_verified() {
     table(Layout::Both);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn one_module_is_verified() {
     table(Layout::Lib);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn a_dependency_is_verified() {
     table(Layout::Package);
 }

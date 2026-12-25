@@ -245,10 +245,6 @@ fn number(name: &str) -> Option<u64> {
 
 // @decisions: D-3077, D-3087, D-3096
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn proofs_change_nothing_that_a_program_does() {
     let Some(z3) = real_z3(CHEBY, env!("CARGO_TARGET_TMPDIR")) else {
         return;

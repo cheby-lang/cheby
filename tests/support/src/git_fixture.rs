@@ -48,6 +48,16 @@ pub fn isolate(cmd: &mut Command, config: &Path) {
     cmd.envs(FIXED_ENV).env("GIT_CONFIG_GLOBAL", config);
 }
 
+/// The `file://` URL of the directory `dir`, without a `/` at its end.
+#[must_use]
+pub fn file_url(dir: &Path) -> String {
+    if cfg!(windows) {
+        format!("file:///{}", dir.display().to_string().replace('\\', "/"))
+    } else {
+        format!("file://{}", dir.display())
+    }
+}
+
 /// The fixture repositories, deleted when dropped.
 #[derive(Debug)]
 pub struct Repositories {
@@ -65,12 +75,12 @@ impl Repositories {
             dir: FreshDir::create("cheby-git-fixture")?,
         };
         let config = format!(
-            "[url \"file://{}/\"]\n\tinsteadOf = https://github.com/example/\n\
+            "[url \"{}/\"]\n\tinsteadOf = https://github.com/example/\n\
              [user]\n\tname = Cheby\n\temail = cheby@example.com\n\
              [core]\n\tautocrlf = false\n\tfileMode = true\n\
              [commit]\n\tgpgSign = false\n[tag]\n\tgpgSign = false\n\
              [init]\n\tdefaultBranch = main\n",
-            repositories.dir.path().display()
+            file_url(repositories.dir.path())
         );
         write(&repositories.config(), config.as_bytes())?;
         let sql = repositories.dir.path().join("cheby-sql");

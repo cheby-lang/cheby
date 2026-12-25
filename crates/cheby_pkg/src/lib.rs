@@ -21,16 +21,14 @@ pub mod store;
 
 use std::fmt;
 
+pub use cheby_package::canonicalize;
 pub use lock::{LOCK_FILE, LockedPackage, Lockfile};
 pub use store::Store;
 
 /// The lowercase hex SHA-256 of `bytes`, for `cheby self update`'s check of
 /// a release against its `SHA256SUMS` (D-2122).
-///
-/// # Errors
-///
-/// On Windows, where `ring` is not built until M6 (D-1011).
-pub fn sha256_hex(bytes: &[u8]) -> Result<String, PkgError> {
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
     hash::sha256(&[bytes])
 }
 

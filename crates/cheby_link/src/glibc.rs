@@ -22,7 +22,7 @@
 //! - [`LINKER_DEFINED`] are the names `lld` defines itself.
 //!
 //! `cargo xtask check-native-libs` checks the table against an archive
-//! and against the host's glibc ([`check_archive`], [`host`], D-2758).
+//! and against the host's glibc ([`check_archive`], `host`, D-2758).
 
 use std::collections::BTreeMap;
 
