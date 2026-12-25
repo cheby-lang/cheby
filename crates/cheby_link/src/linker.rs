@@ -178,11 +178,18 @@ pub fn named_lld(value: Option<&OsStr>) -> Result<Option<PathBuf>, LinkError> {
 /// The `rust-lld` of the Rust toolchain that built this `cheby` for its own
 /// host, from `build.rs` (D-3180): `None` with the feature
 /// `bundled-linker`, for a toolchain without the file, and when it is gone.
+/// On Windows it is the build's copy under the name [`COFF_NAME`] (D-3254)
+/// while that is there, which it is not after `cargo install`.
 #[must_use]
 pub fn toolchain_lld() -> Option<PathBuf> {
-    option_env!("CHEBY_TOOLCHAIN_LLD")
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
+    [
+        option_env!("CHEBY_TOOLCHAIN_LLD_COPY"),
+        option_env!("CHEBY_TOOLCHAIN_LLD"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(PathBuf::from)
+    .find(|path| path.is_file())
 }
 
 /// The first file named [`Flavor::file_name`] in the directories of
@@ -206,9 +213,16 @@ pub fn command(lld: &Path, flavor: Flavor) -> Command {
     cmd
 }
 
+/// The name of `lld` in every PDB (D-3254), that of [`Embedded`] in the cache
+/// on Windows, where `lld` reads its name from the system.
+pub const COFF_NAME: &str = "lld-link.exe";
+
 /// [`command`] for COFF that tells `lld` a bare name as its own, since
-/// `lld-link` writes that into a PDB (D-3213). Windows finds the program of a
-/// bare name in the `PATH` that the command sets, which `lld` does not read.
+/// `lld-link` writes that into a PDB (D-3213). Elsewhere than on Windows it
+/// is [`COFF_NAME`]. Windows gives a program the name of its file, which is
+/// that name but for an `lld` of another name, from `CHEBY_LLD` for example,
+/// and finds the program of a bare name in the `PATH` that the command sets,
+/// which `lld` does not read.
 #[must_use]
 pub fn nameless_command(lld: &Path) -> Command {
     #[cfg(windows)]
@@ -221,7 +235,7 @@ pub fn nameless_command(lld: &Path) -> Command {
     #[cfg(unix)]
     let cmd = {
         let mut cmd = cmd;
-        std::os::unix::process::CommandExt::arg0(&mut cmd, Flavor::Coff.program());
+        std::os::unix::process::CommandExt::arg0(&mut cmd, COFF_NAME);
         cmd
     };
     cmd

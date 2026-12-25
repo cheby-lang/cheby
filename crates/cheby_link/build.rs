@@ -15,11 +15,13 @@
 //!
 //! Without the feature `bundled-linker` it also names the toolchain's
 //! `rust-lld`, `CHEBY_TOOLCHAIN_LLD`, which `linker::toolchain_lld` reads
-//! (D-3180). A release has the feature, so no path of the machine that
-//! built it is in `cheby`.
+//! (D-3180), and on Windows `CHEBY_TOOLCHAIN_LLD_COPY`, the same file under
+//! the name that a PDB holds (D-3254). A release has the feature, so no path
+//! of the machine that built it is in `cheby`.
 
 use std::env;
 use std::error::Error;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,6 +31,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         && let Some(lld) = rust_lld()?
     {
         println!("cargo::rustc-env=CHEBY_TOOLCHAIN_LLD={}", lld.display());
+        if env::var("HOST")?.contains("windows") {
+            let copy = named_copy(&lld)?;
+            println!(
+                "cargo::rustc-env=CHEBY_TOOLCHAIN_LLD_COPY={}",
+                copy.display()
+            );
+        }
     }
     let Ok(sanitizer) = env::var("CARGO_CFG_CHEBY_SANITIZE") else {
         return Ok(());
@@ -77,6 +86,21 @@ fn rust_lld() -> Result<Option<PathBuf>, Box<dyn Error>> {
         .join("bin")
         .join(name);
     Ok(lld.is_file().then_some(lld))
+}
+
+/// `lld` under the name `linker::COFF_NAME`: on Windows it writes the name of
+/// its file into a PDB, and every host has to write the same one (D-3254).
+fn named_copy(lld: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let copy = PathBuf::from(env::var("OUT_DIR")?).join("lld-link.exe");
+    let length = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
+    // One that is there may run, and Windows then replaces no file.
+    if length(&copy) != length(lld) {
+        let _ = fs::remove_file(&copy);
+        if fs::hard_link(lld, &copy).is_err() {
+            fs::copy(lld, &copy)?;
+        }
+    }
+    Ok(copy)
 }
 
 /// The directory of the toolchain that builds this crate.

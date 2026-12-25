@@ -1170,18 +1170,27 @@ fn build_warm_identical() {
 
 /// D-934's basename: a build under another basename differs from the
 /// first only in `LC_UUID` and the code signature on macOS (ld64 derives
-/// both from the output's name); on Linux the bytes are the same. The
+/// both from the output's name), and on Windows only in the PDB's name and
+/// the hashes that follow from it (D-3255); on Linux the bytes are the same.
+/// The
 /// signature holds the name, so a longer name gives a longer signature:
 /// its size, in `LC_CODE_SIGNATURE` and in `__LINKEDIT`'s segment
 /// command, may differ too, and everything before the signature is
 /// compared.
+// @decisions: D-934, D-3255
 #[test]
 fn build_other_basename() {
     let tmp = FreshDir::create("cheby-build-basename").unwrap();
     let root = tmp.path().join("hello_world");
     copy_dir(&example_001(), &root);
     let (_, first) = built(&root, tmp.path(), "hello_world");
-    let (_, other) = built(&root, tmp.path(), "greeting_program");
+    // On Windows a name of another length moves what lies behind it.
+    let name = if cfg!(windows) {
+        "other_world"
+    } else {
+        "greeting_program"
+    };
+    let (_, other) = built(&root, tmp.path(), name);
     let (x, y) = (std::fs::read(first).unwrap(), std::fs::read(other).unwrap());
     if cfg!(target_os = "macos") {
         let (allowed, signature) = macho_name_dependent(&x);
@@ -1197,6 +1206,11 @@ fn build_other_basename() {
                 "byte {at} differs outside LC_UUID and the code signature"
             );
         }
+    } else if cfg!(windows) {
+        assert_eq!(
+            cheby_test_support::pe::same_but_for_the_name(&x, &y),
+            Ok(())
+        );
     } else {
         assert!(
             x == y,

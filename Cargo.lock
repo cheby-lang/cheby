@@ -442,6 +442,7 @@ dependencies = [
  "cheby_iface",
  "cheby_mir",
  "cheby_runtime",
+ "cheby_test_support",
  "cranelift-codegen",
  "cranelift-frontend",
  "cranelift-module",

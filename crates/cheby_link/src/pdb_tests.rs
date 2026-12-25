@@ -30,15 +30,18 @@ use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData, TypeData};
 
 use cheby_codegen_clif::record::{CodeRecord, SymbolLinkage};
 use cheby_codegen_clif::{SourceRow, mangle};
+use cheby_test_support::pe::same_but_for_the_name;
 
 use crate::coff_tests::{arch, entries_calling, runtime, windows_isa};
 use crate::dsym::DebugRecords;
 use crate::dwarf::DebugInfo;
 use crate::dwarf_full_tests::constants_record;
 use crate::link::{LinkJob, LldLine, link_with};
+use crate::linker::COFF_NAME;
 use crate::macho_tests::{TestDir, rust_lld};
 use crate::object::replay_with;
 use crate::object_tests::{code_model_unit, coff_record};
+use crate::pdb::Inputs;
 use crate::program::{PROGRAM_OBJECT_NAME, program_object};
 use crate::program_tests::{entries, spec};
 use crate::strip::strip_archive;
@@ -90,6 +93,23 @@ pub(crate) fn archive(members: &[(&[u8], &[&str])]) -> Vec<u8> {
     out.extend(member("/", &index));
     out.extend(bodies);
     out
+}
+
+/// What `object` defines for other objects: its part of an [`archive`]'s
+/// index.
+fn defined(object: &[u8]) -> Vec<String> {
+    let file: CoffFile<'_> = CoffFile::parse(object).unwrap();
+    file.symbols()
+        .filter(|s| s.is_global() && s.is_definition())
+        .map(|s| s.name().unwrap().to_owned())
+        .collect()
+}
+
+/// An [`archive`] of `object` alone.
+pub(crate) fn archive_of(object: &[u8]) -> Vec<u8> {
+    let names = defined(object);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    archive(&[(object, &names)])
 }
 
 /// An object whose `mainCRTStartup` jumps to `main`, with its unwind data and
@@ -202,15 +222,17 @@ fn build_calling(
     level: DebugInfo,
     callee: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>) {
-    build_against(dir, record, level, callee, |archive| archive)
+    build_against(dir, record, level, callee, "app", |archive| archive)
 }
 
-/// [`build_calling`] against what `packaged` makes of the runtime archive.
+/// [`build_calling`] into `<stem>.exe` against what `packaged` makes of the
+/// runtime archive.
 fn build_against(
     dir: &Path,
     record: &CodeRecord,
     level: DebugInfo,
     callee: Option<&str>,
+    stem: &str,
     packaged: impl Fn(Vec<u8>) -> Vec<u8>,
 ) -> (Vec<u8>, Vec<u8>) {
     let module = replay_with(record, windows_isa(), "app", level).unwrap();
@@ -235,13 +257,7 @@ fn build_against(
     } else {
         runtime(&[&module, &program, &start])
     };
-    let names: Vec<String> = {
-        let file: CoffFile<'_> = CoffFile::parse(&*runtime).unwrap();
-        file.symbols()
-            .filter(|s| s.is_global() && s.is_definition())
-            .map(|s| s.name().unwrap().to_owned())
-            .collect()
-    };
+    let names = defined(&runtime);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let library = dir.join("runtime.lib");
     std::fs::write(
@@ -256,7 +272,7 @@ fn build_against(
         ("app".to_owned(), module),
         (PROGRAM_OBJECT_NAME.to_owned(), program),
     ];
-    let output = dir.join("app.exe");
+    let output = dir.join(format!("{stem}.exe"));
     let job = LinkJob {
         objects: &objects,
         c_objects: &[],
@@ -273,7 +289,7 @@ fn build_against(
     link_with(&job, LldLine::Coff).unwrap();
     (
         std::fs::read(&output).unwrap(),
-        std::fs::read(dir.join("app.pdb")).unwrap(),
+        std::fs::read(dir.join(format!("{stem}.pdb"))).unwrap(),
     )
 }
 
@@ -603,6 +619,87 @@ fn pdb_file_names() {
     }
 }
 
+/// What `lld-link` says of itself in the PDB `bytes`, names and values, after
+/// the name and the file of each object.
+fn environment(bytes: &[u8]) -> Vec<String> {
+    let mut pdb = PDB::open(Cursor::new(bytes)).unwrap();
+    let debug = pdb.debug_information().unwrap();
+    let mut modules = debug.modules().unwrap();
+    let mut found = Vec::new();
+    while let Some(module) = modules.next().unwrap() {
+        found.push(module.module_name().into_owned());
+        found.push(module.object_file_name().into_owned());
+        if module.module_name() != "* Linker *" {
+            continue;
+        }
+        let info = pdb.module_info(&module).unwrap().unwrap();
+        let mut symbols = info.symbols().unwrap();
+        while let Some(symbol) = symbols.next().unwrap() {
+            if let Ok(SymbolData::EnvBlock(block)) = symbol.parse() {
+                found.extend(block.rgsz.iter().map(|text| text.to_string().into_owned()));
+            }
+        }
+    }
+    found
+}
+
+/// The PDB's names of the linker, its directory and its inputs are the same
+/// ones on every host, so an executable, which holds a hash of its PDB, is
+/// the same bytes (D-2491).
+// @decisions: D-3254
+#[test]
+fn pdb_names_nothing_of_the_host() {
+    let dir = TestDir::new("pdb-host");
+    let (_, pdb) = build(dir.path(), &record(), DebugInfo::Full);
+    let found = environment(&pdb);
+    let linker = found.iter().position(|name| name == "* Linker *").unwrap();
+    // `lld-link` writes the names of files with `\` on every host.
+    let expected = [
+        "0.app.obj",
+        "0.app.obj",
+        "1.cb$program.obj",
+        "1.cb$program.obj",
+        "cb$debug.o",
+        "cb$debug.o",
+        "0.obj",
+        "libs\\0.runtime.lib",
+        "1.obj",
+        "libs\\0.runtime.lib",
+    ];
+    assert_eq!(found[..linker], expected);
+    let block = &found[linker + 2..];
+    let expected = ["cwd", ".", "exe", COFF_NAME, "pdb", "app.pdb", "cmd"];
+    assert_eq!(block[..7], expected);
+    assert!(block[7].ends_with(" /pdb:app.pdb /natvis:cheby.natvis"));
+    // It gets the names spelled the same way on every host too.
+    let dir = TestDir::new("pdb-inputs");
+    let mut inputs = Inputs::new(dir.path()).unwrap();
+    let library = dir.path().join("kernel32.lib");
+    std::fs::write(&library, "a library").unwrap();
+    inputs.library(&library).unwrap();
+    assert_eq!(inputs.names[0].to_str(), Some("libs/0.kernel32.lib"));
+}
+
+/// Under another name of the same length an executable differs only in the
+/// PDB's name and what follows from it.
+// @decisions: D-3255
+#[test]
+fn pdb_of_another_name() {
+    let record = record();
+    let callee = record.symbol_at(record.functions[0].symbol).unwrap();
+    let dir = TestDir::new("pdb-name");
+    let link = |stem: &str| {
+        let (level, name) = (DebugInfo::Lines, Some(callee.name.as_str()));
+        build_against(dir.path(), &record, level, name, stem, |archive| archive).0
+    };
+    let (one, two) = (link("app"), link("two"));
+    assert_eq!(same_but_for_the_name(&one, &two), Ok(()));
+    assert!(same_but_for_the_name(&one, &one).is_err());
+    let mut changed = two;
+    *changed.last_mut().unwrap() ^= 1;
+    assert!(same_but_for_the_name(&one, &changed).is_err());
+}
+
 /// An archive that `cargo xtask dist` stripped links to the same executable
 /// and PDB as the one it was made from: the lines and the variables are those
 /// of the program's own objects, and the runtime's functions keep their names
@@ -615,7 +712,7 @@ fn pdb_of_a_stripped_archive() {
     let (raw, packaged) = (TestDir::new("pdb-raw"), TestDir::new("pdb-packaged"));
     let link = |dir: &TestDir, packaged: fn(Vec<u8>) -> Vec<u8>| {
         let (level, name) = (DebugInfo::Full, Some(callee.name.as_str()));
-        build_against(dir.path(), &record, level, name, packaged)
+        build_against(dir.path(), &record, level, name, "app", packaged)
     };
     let from_raw = link(&raw, |archive| archive);
     let (exe, pdb) = link(&packaged, |archive| {

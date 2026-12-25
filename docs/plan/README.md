@@ -1143,6 +1143,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3251 | Review: `pthread_create` starts a pool thread, which maps nothing after its start         |
 | D-3252 | Review: a nightly's packs first, its files by rename, sums and version last, then the tag |
 | D-3253 | Review: a pack's 30 days count from the nightly that replaced it, kept in its label       |
+| D-3254 | L7: every host writes `lld-link.exe` and the same input names into a PDB                  |
+| D-3255 | D4: an executable for Windows holds its PDB's name, so its own name shows in its bytes    |
+| D-3256 | L7: what a CI job downloads is outside `target/`, whose cache restores empty directories  |
+| D-3257 | L7: CI requires the `@cross` trials, and a summary says why pending tests failed          |
 
 ## Open questions
 

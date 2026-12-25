@@ -86,14 +86,15 @@
 #   code, built on each platform's runner for each platform with `cheby
 #   build --platform`, and run on the platform it was built for (D-2475,
 #   D-3197). The first job builds the five runtime archives, and an artifact
-#   takes the executables to their platform. The trials are pending while M6
-#   is in progress, so they are reported, but for 001 from Linux x86-64 on
-#   Linux arm64 and macOS, which must pass (D-3187). Each host also builds
-#   the examples in the release profile and hands over the hashes of every
-#   executable's parts, and `cross-run` on Linux x86-64 checks that the
-#   hosts built the same bytes (D-2491, D-3246), which must hold. Every
-#   host builds for Windows too, with Microsoft's libraries, whose terms the
-#   owner of the repository accepted for these jobs (D-3232).
+#   takes the executables to their platform. The jobs require these trials
+#   though M6 is in progress (D-3257). What the jobs download is in
+#   `RUNNER_TEMP`, since `rust-cache` restores the directories of `target/`
+#   without their files (D-3256). Each host also builds the examples in the
+#   release profile and hands over the hashes of every executable's parts,
+#   and `cross-run` on Linux x86-64 checks that the hosts built the same
+#   bytes (D-2491, D-3246), which must hold. Every host builds for Windows
+#   too, with Microsoft's libraries, whose terms the owner of the repository
+#   accepted for these jobs (D-3232).
 # - `bench`: generates benchmark projects and reports, never enforces, the
 #   results (D-247), and times the compiler on them (I1): checking, checking
 #   with code generation, and the edit-to-run latency, in the step summary.
@@ -214,10 +215,15 @@ jobs:
       # `cheby build` links Microsoft's libraries on Windows (D-3130). The
       # owner of the repository accepted their terms for these jobs on
       # 2026-12-25 (D-3165). They are downloaded in each run and never
-      # cached, since a cache would store a copy of Microsoft's files.
+      # cached, since a cache would store a copy of Microsoft's files. So
+      # they are outside `target/`, which `rust-cache` stores (D-3256).
       - name: Microsoft's libraries (D-2479, D-3165)
         if: runner.os == 'Windows'
-        run: cargo xtask windows-libs --pinned
+        shell: bash
+        run: |
+          libs=$(cygpath -w "$RUNNER_TEMP/windows-libs")
+          cargo xtask windows-libs --pinned --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
         env:
           CHEBY_MICROSOFT_LICENSE: accept
       # The prover's tests fail without Z3 in CI (D-2890). `cheby verify`
@@ -549,10 +555,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
       # As in `test`: the owner accepted Microsoft's terms for the jobs on
-      # Windows, and the files are never cached (D-3165).
+      # Windows, and the files are never cached (D-3165, D-3256).
       - name: Microsoft's libraries (D-3165)
         if: runner.os == 'Windows'
-        run: cargo xtask windows-libs --pinned
+        run: |
+          libs=$(cygpath -w "$RUNNER_TEMP/windows-libs")
+          cargo xtask windows-libs --pinned --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
         env:
           CHEBY_MICROSOFT_LICENSE: accept
       # `check-determinism` builds executables (D-929, D-934); its own
@@ -631,30 +640,34 @@ jobs:
       # Every host builds for Windows too. The owner of the repository
       # accepted Microsoft's terms for these jobs on Linux and macOS as well
       # (D-3232). The files are downloaded in each run and never cached or
-      # uploaded.
+      # uploaded, so they are outside `target/` (D-3256).
       - name: Microsoft's libraries (D-3165, D-3232)
         run: |
-          cargo xtask windows-libs --pinned --both
-          libs="$PWD/target/windows-libs"
+          libs="$RUNNER_TEMP/windows-libs"
           if [ "$RUNNER_OS" = Windows ]; then libs=$(cygpath -w "$libs"); fi
+          cargo xtask windows-libs --pinned --both --dir "$libs"
           echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
         env:
           CHEBY_MICROSOFT_LICENSE: accept
       - uses: actions/download-artifact@v7
         with:
           pattern: archive-*
-          path: target/archives
+          path: ${{ runner.temp }}/archives
       # A build for this host's own platform links the archive that the other
       # hosts link, not one built again here, which has the time of its own
-      # build in it (D-3246).
+      # build in it (D-3246). None of this is in `target/`: `rust-cache` would
+      # restore the packs' directories there without the archives, and `mv`
+      # would then put an archive a level too deep (D-3256).
       - name: The packs, and the directory of the executables
         run: |
-          mkdir -p target/packs target/cross
-          for archive in target/archives/archive-*; do
-            mv "$archive" "target/packs/${archive##*/archive-}"
+          temp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+          packs="$temp/packs"
+          cross="$temp/cross"
+          mkdir "$packs" "$cross"
+          for archive in "$temp"/archives/archive-*; do
+            mv "$archive" "$packs/${archive##*/archive-}"
           done
-          packs="$PWD/target/packs"
-          cross="$PWD/target/cross"
           own="$packs/${{ matrix.name }}/libcheby_rt_exe.a"
           if [ "$RUNNER_OS" = Windows ]; then
             own=$(cygpath -w "$packs/${{ matrix.name }}/cheby_rt_exe.lib")
@@ -666,21 +679,18 @@ jobs:
             echo "CHEBY_RT_ARCHIVE=$own"
             echo "CHEBY_CROSS_BUILD=$cross"
           } >> "$GITHUB_ENV"
-      # Reported while they are pending (D-288).
+      # Required, though the trials are of M6 (D-3257).
       - name: Every example for each platform (D-3197)
         run: cargo xtask test --profile ci -E "$TESTS"
         env:
-          TESTS: binary_id(cheby_cli::conformance) & test(/@cross=/)
-      - name: 001 for Linux arm64 and macOS, required (D-3187)
-        if: matrix.name == 'linux-x86_64'
-        run: cargo xtask test --profile ci -E "$TESTS"
-        env:
           CHEBY_PENDING: require
-          TESTS: binary_id(cheby_cli::conformance) & test(/ 001_hello_world@cross=(linux|macos)-aarch64$/)
+          TESTS: binary_id(cheby_cli::conformance) & test(/@cross=/)
+      # What was built still runs when a trial failed.
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: cross-${{ matrix.name }}
-          path: target/cross
+          path: ${{ runner.temp }}/cross
           if-no-files-found: error
           retention-days: 1
 
@@ -716,28 +726,23 @@ jobs:
         with:
           pattern: cross-*
           merge-multiple: true
-          path: target/cross
+          path: ${{ runner.temp }}/cross
       - name: The directory of the executables
         run: |
-          cross="$PWD/target/cross"
+          cross="$RUNNER_TEMP/cross"
           if [ "$RUNNER_OS" = Windows ]; then cross=$(cygpath -w "$cross"); fi
           echo "CHEBY_CROSS_RUN=$cross" >> "$GITHUB_ENV"
-      # Reported while they are pending (D-288).
+      # Required, though the trials are of M6 (D-3257).
       - name: Every example that a host built for this platform (D-3197)
         run: cargo xtask test --profile ci -E "$TESTS"
         env:
-          TESTS: binary_id(cheby_cli::conformance) & test(/@cross-run=/)
-      - name: 001 from Linux x86-64, required (D-3187)
-        if: matrix.name == 'linux-aarch64' || matrix.name == 'macos-aarch64'
-        run: cargo xtask test --profile ci -E "$TESTS"
-        env:
           CHEBY_PENDING: require
-          TESTS: binary_id(cheby_cli::conformance) & test(/ 001_hello_world@cross-run=linux-x86_64$/)
+          TESTS: binary_id(cheby_cli::conformance) & test(/@cross-run=/)
       # Once: the hashes are the same everywhere. A pair that is missing fails
       # it.
       - name: The same bytes from every host (D-2491, D-3246)
         if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
-        run: cargo xtask same-bytes target/cross | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo xtask same-bytes "$CHEBY_CROSS_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
 
   bench:
     runs-on: ubuntu-24.04
