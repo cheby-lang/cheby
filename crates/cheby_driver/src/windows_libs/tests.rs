@@ -3,7 +3,6 @@
 //! real ones are never fetched, and nothing of them is in the repository.
 
 #![expect(
-    clippy::unwrap_used,
     clippy::arithmetic_side_effects,
     reason = "test helpers: a failed setup fails the test"
 )]
@@ -29,7 +28,13 @@ impl TestDir {
             std::env::temp_dir().join(format!("cheby-windows-libs-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
+        // macOS keeps its temporary directory behind a link; a resolved path
+        // of Windows has a prefix that `lld` does not take.
+        Self(if cfg!(windows) {
+            dir
+        } else {
+            dir.canonicalize().unwrap()
+        })
     }
 
     /// The names in the directory `sub`, sorted.
@@ -240,6 +245,34 @@ fn request<'a>(list: &'a List, dir: &'a Path, variable: Option<&str>) -> Request
     }
 }
 
+/// `CHEBY_WINDOWS_LIBS` names a fetched set: it is taken as it is, and a
+/// relative path, another platform, a missing record and a missing library
+/// are errors that name the variable.
+// @decisions: D-3165
+#[test]
+fn windows_libs_named_by_a_variable() {
+    let root = TestDir::new("named");
+    let (list, bodies) = packages(text);
+    let server = Server::new(bodies);
+    let list = list(&server.url);
+    let libs = locate(request(&list, &root.0, Some("accept"))).unwrap();
+    assert_eq!(named(&list, Arch::X86_64, &root.0).unwrap(), libs);
+    let refused = |arch, dir: &Path| {
+        let error = named(&list, arch, dir).unwrap_err().to_string();
+        assert!(error.contains(LIBS_VAR), "{error}");
+    };
+    refused(Arch::X86_64, Path::new("target/windows-libs"));
+    refused(Arch::Aarch64, &root.0);
+    let record = root.0.join(RECORD);
+    let accepted = fs::read(&record).unwrap();
+    fs::remove_file(&record).unwrap();
+    refused(Arch::X86_64, &root.0);
+    fs::write(&record, accepted).unwrap();
+    assert_eq!(named(&list, Arch::X86_64, &root.0).unwrap(), libs);
+    fs::remove_file(libs.dir.join("bcrypt.lib")).unwrap();
+    refused(Arch::X86_64, &root.0);
+}
+
 /// The variable accepts the terms, the record names them, the libraries are
 /// kept in lower case, and the second build needs neither the variable nor
 /// the server. Only the platform's own packages are fetched.
@@ -445,7 +478,7 @@ fn windows_libs_take_the_pinned_package_only() {
 /// Every file of the real list comes from a host of Microsoft, over HTTPS,
 /// and is one the link names. The text is what `cargo xtask windows-libs`
 /// would write.
-// @decisions: D-3130, D-3131
+// @decisions: D-3130, D-3131, D-3162
 #[test]
 fn windows_pinned_list_is_well_formed() {
     let list = List::parse(PINNED).unwrap();
@@ -455,6 +488,7 @@ fn windows_pinned_list_is_well_formed() {
         .flat_map(|line| [line, "\n"])
         .collect();
     assert_eq!(list.to_text(), records);
+    assert!(LIBRARIES.contains(&"bcrypt.lib"));
     assert!(
         list.terms
             .iter()

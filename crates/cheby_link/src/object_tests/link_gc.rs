@@ -235,6 +235,7 @@ fn link_gc_linux_link_line_has_start_stop_gc() {
         c_objects: &[],
         libraries: &[],
         archive: Path::new("/archive/libcheby_rt_exe.a"),
+        system: &[],
         output: Path::new("/out/app"),
         lld: None,
         debug: None,

@@ -14,6 +14,7 @@
 //! - An archive built where Microsoft's headers are missing has no mimalloc.
 //!   A stand-in then defines its functions and refers to what mimalloc's
 //!   source calls (`src/prim/windows/prim.c`). It links and does not work.
+//! - The flags are those of `cheby build` (`cheby_link::windows`, D-3163).
 //! - The link runs twice, from two directories that each hold every input,
 //!   and must write the same bytes (D-264).
 //! - The executable may import nothing from a DLL of a redistributable C
@@ -122,7 +123,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     })?;
     let lld = match &args.lld {
         Some(path) => path.clone(),
-        None => rust_lld()?,
+        None => crate::link_env::rust_lld()?,
     };
 
     let mut inputs = vec![("main.obj".to_owned(), object(archive.arch, &["main"], &[])?)];
@@ -157,7 +158,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         copy(&args.archive, &dir.join("runtime.lib"))?;
         let mut line = command(&lld, Flavor::Coff);
         line.current_dir(&dir)
-            .args(["/nologo", "/nodefaultlib", "/Brepro", "/subsystem:console"])
+            .args(cheby_link::windows::FLAGS)
             .args(["/out:program.exe", "/map:program.map", "main.obj"]);
         if !missing.is_empty() {
             line.arg("mimalloc.obj");
@@ -376,21 +377,6 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::hard_link(from, to)
         .or_else(|_| std::fs::copy(from, to).map(drop))
         .map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))
-}
-
-/// The Rust toolchain's `rust-lld`.
-fn rust_lld() -> Result<PathBuf, String> {
-    let out = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .map_err(|e| format!("cannot run rustc: {e}"))?;
-    let libdir = String::from_utf8_lossy(&out.stdout);
-    let name = format!("rust-lld{}", std::env::consts::EXE_SUFFIX);
-    Path::new(libdir.trim())
-        .parent()
-        .map(|dir| dir.join("bin").join(name))
-        .filter(|path| path.is_file())
-        .ok_or_else(|| "the Rust toolchain has no rust-lld: name an lld with --lld".to_owned())
 }
 
 #[cfg(test)]

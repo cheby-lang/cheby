@@ -1407,7 +1407,6 @@ fn expect_check_in_run(package: &Package, runs: bool) {
 /// cache (D-2536, D-2551, D-2885).
 // @decisions: D-2536, D-2551, D-2558, D-2883, D-2885, D-2886
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_proved_check_leaves_every_build_until_an_edit() {
     let package = broken();
     let solver = Credulous::new();

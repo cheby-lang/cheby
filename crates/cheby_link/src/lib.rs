@@ -77,6 +77,9 @@ pub mod object;
 pub mod program;
 pub mod shlib;
 pub mod stubs;
+pub mod windows;
+#[cfg(test)]
+mod windows_tests;
 
 #[cfg(test)]
 mod cc_tests;
@@ -122,6 +125,8 @@ pub enum LinkError {
     NoCc(String),
     /// The link failed: `cc`'s status and its output, unparsed (D-933).
     LinkFailed { status: String, output: String },
+    /// No `lld` was found for a link that has no other linker (D-3163).
+    NoLinker,
     /// `lld` could not be started for a link without `cc` (D-2754).
     NoLld { lld: PathBuf, message: String },
     /// A link without `cc` failed: `lld`'s status and its output,
@@ -202,6 +207,12 @@ impl fmt::Display for LinkError {
                 write!(f, "linking with `cc` failed ({status})")?;
                 linker_output(f, output)
             }
+            Self::NoLinker => write!(
+                f,
+                "`cheby build` links with `lld`, but this `cheby` holds none, and `{}` is not in PATH; \
+                 CHEBY_LLD can name one, such as the `rust-lld` of a Rust toolchain",
+                linker::Flavor::host().file_name()
+            ),
             Self::NoLld { lld, message } => write!(
                 f,
                 "`cheby build` links with `lld`, but `{}` could not be run: {message}",
@@ -240,6 +251,7 @@ impl std::error::Error for LinkError {
             | Self::MissingLld(_)
             | Self::BadEmbeddedLld(_)
             | Self::NoCc(_)
+            | Self::NoLinker
             | Self::LinkFailed { .. }
             | Self::NoLld { .. }
             | Self::LldFailed { .. }

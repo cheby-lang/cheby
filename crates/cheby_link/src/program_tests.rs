@@ -525,7 +525,7 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
 /// into an executable whose `main` returns `cheby_rt_main`'s status with
 /// the image (D-925).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn link_program_imports_runtime_id() {
     let dir = std::env::temp_dir().join(format!("cheby-link-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -541,6 +541,7 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &stale,
+        system: &[],
         output: &output,
         lld: None,
         debug: None,
@@ -558,6 +559,7 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &good,
+        system: &[],
         output: &output,
         lld: None,
         debug: None,
@@ -923,7 +925,7 @@ fn program_stubs_refuses_bad_names() {
 /// calls the archive's `cheby_rt_unresolved`, whose result `main`
 /// returns; and the executable exports neither stub.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn program_stubs_link_and_reach_unresolved() {
     let dir = std::env::temp_dir().join(format!("cheby-link-stubs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -958,6 +960,7 @@ fn program_stubs_link_and_reach_unresolved() {
         c_objects: &[],
         libraries: &[],
         archive: &dir.join("libstub.a"),
+        system: &[],
         output: &output,
         lld: None,
         debug: None,

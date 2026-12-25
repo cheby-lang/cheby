@@ -119,7 +119,6 @@ property::check(fn() { assert received() })\n}\n";
 /// The report of a case whose fibers lose an update has its one switch
 /// line and its token, in the executable as under `cheby run`.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_lost_update_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-race").unwrap();
     let run = same_as_run(tmp.path(), "lost_update", "[]", LOST_UPDATE);
@@ -142,7 +141,6 @@ fn property_build_finds_a_lost_update_as_run_does() {
 /// and reported by its early firing, in the executable as under `cheby
 /// run`, and the same property without the wrapper passes in both.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_timer_race_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-timer").unwrap();
     let run = same_as_run(tmp.path(), "timer_race", "[]", TIMER_RACE);
@@ -182,7 +180,6 @@ use <- property::with_network_faults()\n  property::check(greeting)\n}\n";
 /// under `cheby run`: the delay's timer is a timer of the case in both, and
 /// the same property without `with_network_faults` passes in both.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_network_delay_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-network").unwrap();
     let run = same_as_run(

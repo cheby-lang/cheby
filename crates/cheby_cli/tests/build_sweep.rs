@@ -60,7 +60,7 @@ fn names(dir: &Path) -> BTreeSet<String> {
 /// directory and its staging directory in the output directory, keeps a
 /// live process's, removes its own, and the executable runs.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "sweeps on Windows are M6 (D-1127)")]
 fn build_sweeps_dead_link_dirs() {
     let work = FreshDir::create("cheby-build-sweep").unwrap();
     let tmp = work.path().join("tmp");

@@ -33,6 +33,8 @@
 //!   [`LLD_REMOVED_VARS`] removed, and writes into the staged output
 //!   below, as `cc` does.
 //!
+//! `lld` alone on Windows, always: [`crate::windows`] has its line.
+//!
 //! `cc`, otherwise, with D-1112's line:
 //!
 //! D-1112:
@@ -109,7 +111,7 @@ use crate::dsym::{self, DebugRecords, MAP_FILE};
 use crate::glibc::{self, Arch, Library};
 use crate::linker::Flavor;
 use crate::stubs::{self, StubEntry};
-use crate::{LinkError, crt, macho, native_libs};
+use crate::{LinkError, crt, macho, native_libs, windows};
 
 /// The environment variables removed from `cc`'s environment (D-933).
 pub const REMOVED_VARS: [&str; 5] = ["CC", "LD", "CFLAGS", "LDFLAGS", "MACOSX_DEPLOYMENT_TARGET"];
@@ -142,6 +144,9 @@ pub struct LinkJob<'a> {
     /// The runtime archive, checked with
     /// [`crate::archive::check_runtime_id`] by the caller.
     pub archive: &'a Path,
+    /// The libraries of Microsoft that a link for Windows takes, each by
+    /// its path, in their order (D-3130); empty for every other link.
+    pub system: &'a [PathBuf],
     /// The executable to write: an absolute path whose directory exists.
     pub output: &'a Path,
     /// The `lld` that `cc` links with, of any file name, or `None` for
@@ -293,15 +298,20 @@ pub enum LldLine {
     /// macOS on arm64: D-2792's line, with the text stubs of
     /// [`crate::macho`].
     MachO,
+    /// Windows: D-3163's line, with [`LinkJob::system`].
+    Coff,
 }
 
 impl LldLine {
-    /// The host's line: macOS on arm64, or Linux with glibc on x86-64 or
-    /// aarch64; `None` on any other host.
+    /// The host's line: Windows, macOS on arm64, or Linux with glibc on
+    /// x86-64 or aarch64; `None` on any other host.
     #[must_use]
     pub const fn host() -> Option<Self> {
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             return Some(Self::MachO);
+        }
+        if cfg!(windows) {
+            return Some(Self::Coff);
         }
         match Arch::host() {
             Some(arch) => Some(Self::Elf(arch)),
@@ -314,11 +324,14 @@ impl LldLine {
 /// D-2796): an `lld` was found, the host has a line ([`LldLine::host`]),
 /// and the link has no `[native]` code and no sanitizer's runtime, which
 /// still link through `cc` until the lane's later packages (D-2474,
-/// D-2477). `None` for a link through `cc`.
+/// D-2477). `None` for a link through `cc`, which Windows never has.
 #[must_use]
 pub fn without_cc(job: &LinkJob<'_>) -> Option<LldLine> {
     job.lld?;
     let line = LldLine::host()?;
+    if line == LldLine::Coff {
+        return Some(line);
+    }
     (job.c_objects.is_empty() && job.libraries.is_empty() && SANITIZER_RUNTIME.is_none())
         .then_some(line)
 }
@@ -549,8 +562,12 @@ pub(crate) fn native_object_file(index: usize) -> String {
 ///
 /// # Errors
 ///
-/// As [`link_with`].
+/// As [`link_with`], and [`LinkError::NoLinker`] on Windows without an
+/// `lld`.
 pub fn link(job: &LinkJob<'_>) -> Result<(), LinkError> {
+    if cfg!(windows) && job.lld.is_none() {
+        return Err(LinkError::NoLinker);
+    }
     link_with(job, without_cc(job).zip(job.lld))
 }
 
@@ -582,22 +599,7 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
     let tmp = std::env::temp_dir();
     sweep_dead(&tmp, OBJECTS_PREFIX);
     let objects = PrivateDir::create(&tmp, OBJECTS_PREFIX)?;
-    let mut names = Vec::with_capacity(job.objects.len());
-    for (module, bytes) in job.objects {
-        let file = object_file(module);
-        let path = objects.path.join(&file);
-        std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
-        names.push(file);
-    }
-    // The package's C objects follow the program object, each under its
-    // place in `sources`: no module path holds `-`, so no name collides
-    // (D-1198).
-    for (index, (_, bytes)) in job.c_objects.iter().enumerate() {
-        let file = native_object_file(index);
-        let path = objects.path.join(&file);
-        std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
-        names.push(file);
-    }
+    let names = write_objects(job, alone.map(|(line, _)| line), &objects.path)?;
     let mut stub_files = Vec::new();
     match alone {
         Some((LldLine::Elf(arch), _)) => {
@@ -625,6 +627,10 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
                 stub_files.push(format!("{STUBS_DIR}/{file}"));
             }
         }
+        Some((LldLine::Coff, _)) => {
+            let path = objects.path.join(windows::RESPONSE_FILE);
+            std::fs::write(&path, windows::response(&names)).map_err(|e| io("write", &path, e))?;
+        }
         None => {
             if let Some(lld) = job.lld {
                 link_lld(&objects.path, lld)?;
@@ -647,6 +653,7 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
             LldLine::MachO => {
                 macho::lld_command(lld, job, &objects.path, &staged, &names, &stub_files)
             }
+            LldLine::Coff => windows::lld_command(lld, job, &objects.path, &staged),
         };
         let output = cmd.output().map_err(|e| LinkError::NoLld {
             lld: lld.to_owned(),
@@ -665,6 +672,39 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
         }
     }
     finish(job, &staged, &objects.path, alone.map(|(line, _)| line))
+}
+
+/// Writes `job`'s objects into the directory `objects` and returns their
+/// files' names in the link's order: the module objects and the program
+/// object, then the package's C objects.
+fn write_objects(
+    job: &LinkJob<'_>,
+    line: Option<LldLine>,
+    objects: &Path,
+) -> Result<Vec<String>, LinkError> {
+    let mut names = Vec::with_capacity(job.objects.len());
+    let mut write = |file: String, bytes: &[u8]| {
+        let path = objects.join(&file);
+        std::fs::write(&path, bytes)
+            .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", path.display())))?;
+        names.push(file);
+        Ok::<(), LinkError>(())
+    };
+    for (index, (module, bytes)) in job.objects.iter().enumerate() {
+        let file = if line == Some(LldLine::Coff) {
+            windows::object_file(index, module)
+        } else {
+            object_file(module)
+        };
+        write(file, bytes)?;
+    }
+    // The package's C objects follow the program object, each under its
+    // place in `sources`: no module path holds `-`, so no name collides
+    // (D-1198).
+    for (index, (_, bytes)) in job.c_objects.iter().enumerate() {
+        write(native_object_file(index), bytes)?;
+    }
+    Ok(names)
 }
 
 /// Moves the linked executable `staged` to the output of `job`, with its
@@ -716,8 +756,7 @@ fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
-/// Windows links no executables through `cc` (D-935), and its `lld` line
-/// comes with the lane's later packages (D-2474).
+/// Windows links no executable through `cc` (D-3163).
 #[cfg(not(unix))]
 fn symlink(target: &Path, link: &Path) -> std::io::Result<()> {
     std::fs::copy(target, link).map(|_| ())

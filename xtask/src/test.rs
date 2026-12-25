@@ -19,7 +19,9 @@
 //! `libcheby_rt_exe.a` in the run's profile and for its target (D-1950):
 //! `cheby build` links the archive next to `cheby` (D-929), nextest builds
 //! the workspace's tests but not this static library, and an archive of
-//! older runtime sources fails every test that builds an executable.
+//! older runtime sources fails every test that builds an executable. On
+//! Windows the tests also get an `lld` and Microsoft's libraries
+//! (`link_env`, D-3165).
 
 use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus};
@@ -67,6 +69,7 @@ pub(crate) fn nextest(
         .args(args)
         .env(KEEP_CACHE_ENV, cache.path())
         .env(VERDICTS_ENV, verdicts.path());
+    cmd.envs(crate::link_env::variables(root));
     for (key, value) in envs {
         cmd.env(key, value);
     }

@@ -451,6 +451,7 @@ dependencies = [
  "object",
  "ruzstd",
  "twox-hash",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

@@ -196,6 +196,15 @@ jobs:
       - name: The runtime archive
         run: cargo build -p cheby_rt_exe --locked
       - run: cargo clippy --workspace --all-targets --locked
+      # `cheby build` links Microsoft's libraries on Windows (D-3130). The
+      # owner of the repository accepted their terms for these jobs on
+      # 2026-12-25 (D-3165). They are downloaded in each run and never
+      # cached, since a cache would store a copy of Microsoft's files.
+      - name: Microsoft's libraries (D-2479, D-3165)
+        if: runner.os == 'Windows'
+        run: cargo xtask windows-libs --pinned
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
       # The prover's tests fail without Z3 in CI (D-2890). `cheby verify`
       # fetches the pinned one from its mirror and checks its sum (D-2540);
       # it is fetched here once, and not by each test.

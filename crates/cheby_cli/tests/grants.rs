@@ -117,10 +117,6 @@ impl World {
     /// Every command that builds fails with `stderr`, which it prints first.
     fn stops(&self, stderr: &str) {
         for args in [["check"].as_slice(), &["run"], &["test"], &["build"]] {
-            // Windows has no executables until M6 (D-935).
-            if cfg!(windows) && args == ["build"] {
-                continue;
-            }
             let out = self.cheby(args);
             assert_eq!(out.status, Some(1), "{args:?}: {}", out.stderr);
             assert!(

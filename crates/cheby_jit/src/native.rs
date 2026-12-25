@@ -223,14 +223,16 @@ mod loader {
     };
 
     /// The system's libraries that stand for the process (D-3142): those
-    /// behind the libraries of Microsoft that an executable links (D-3130).
+    /// behind the libraries of Microsoft that an executable links (D-3130,
+    /// D-3162).
     /// The C runtime is first, since `ntdll.dll` exports some of its names.
-    const SYSTEM: [&CStr; 5] = [
+    const SYSTEM: [&CStr; 6] = [
         c"ucrtbase.dll",
         c"kernel32.dll",
         c"ntdll.dll",
         c"advapi32.dll",
         c"userenv.dll",
+        c"bcrypt.dll",
     ];
 
     pub(super) fn open(path: &Path) -> Result<usize, String> {
@@ -287,7 +289,13 @@ mod loader {
         #[test]
         fn the_process_is_a_list_of_system_libraries() {
             assert!(SYSTEM.iter().all(|name| load(name).is_some()));
-            for name in ["labs", "strlen", "GetTickCount64", "RtlGetVersion"] {
+            for name in [
+                "labs",
+                "strlen",
+                "GetTickCount64",
+                "RtlGetVersion",
+                "BCryptGenRandom",
+            ] {
                 assert!(lookup_process(name).is_some(), "{name}");
             }
             let runtime = load(SYSTEM[0]).unwrap();

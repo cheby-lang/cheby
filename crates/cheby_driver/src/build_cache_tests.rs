@@ -268,7 +268,6 @@ const MODULES: [&str; 3] = ["app", "app::count", "app::label"];
 /// D-1262, D-1264); with no edit, a build parses nothing and misses
 /// nothing.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_one_body_edit_parses_and_compiles_one_module() {
     let mut f = three("one_body");
     let cold = f.build();
@@ -315,7 +314,6 @@ fn build_cache_one_body_edit_parses_and_compiles_one_module() {
 /// included, and `cheby run` after `cheby build` misses none either: both
 /// read and write one set of entries (D-914, D-924).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_shares_runs_records() {
     let mut f = three("shares");
     let run = f.run();
@@ -354,7 +352,6 @@ fn build_cache_shares_runs_records() {
 /// module is built, and the program object, whose table holds the
 /// entries' images (D-979, D-1261), is the cold build's byte for byte.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_constants_from_entries() {
     let mut f = three("consts");
     let cold = f.build();
@@ -388,7 +385,6 @@ fn build_cache_constants_from_entries() {
 /// cache compiles its own and finds the same hashes, std's included; and
 /// the objects of the three builds are the same.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_executable_code_is_runs_records() {
     let mut f = three("same_code");
     let run = f.run();
@@ -421,7 +417,6 @@ fn build_cache_executable_code_is_runs_records() {
 /// A build with no cache compiles the records a cache would hold: the
 /// same objects as a cold build through a cache.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_without_a_cache_builds_the_same_objects() {
     let mut f = three("no_cache");
     let cached = f.build();

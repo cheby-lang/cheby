@@ -218,19 +218,11 @@ const SIGNALS: &[&str] = if cfg!(windows) {
 };
 
 /// A command that runs the package `name` at `root`: its executable, built in
-/// `dir`, or on Windows, which has none until W11 (D-935), `cheby run`.
+/// `dir`.
 fn program(dir: &Path, root: &Path, name: &str, cache: &HarnessCache) -> impl Fn() -> Command {
     let exe = dir.join("exe").join(name);
-    if !cfg!(windows) {
-        build(root, &exe, cache);
-    }
-    move || {
-        if cfg!(windows) {
-            command(Path::new(CHEBY), &["--color=never", "run"])
-        } else {
-            command(&exe, &[])
-        }
-    }
+    build(root, &exe, cache);
+    move || command(&exe, &[])
 }
 
 /// A line of the program's output, by stream.
@@ -448,7 +440,6 @@ fn interrupt_once(cmd: Command, dir: &Path, cache: &HarnessCache, signal: &str, 
 /// `main`, which prints `interrupted` and returns `Ok(Nil)`: its output is
 /// flushed and its status is 0.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn until_interrupted_sigint_and_sigterm_end_an_executable_through_main() {
     let tmp = FreshDir::create("interrupt-exe").unwrap();
     let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();

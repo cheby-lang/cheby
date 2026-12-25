@@ -97,8 +97,7 @@
 //! is M3 for an example of M3 or earlier and the example's own otherwise,
 //! so `CHEBY_MILESTONE=M4 CHEBY_PENDING=require` checks M3's exit
 //! criterion. It runs in the `timing` group of a `timing` example (D-725,
-//! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853)
-//! and on Windows until M6's W11 (D-935).
+//! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853).
 //!
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
@@ -208,9 +207,6 @@ fn main() -> ExitCode {
         );
     }
     eprintln!("conformance harness: {}", cache.describe());
-    if let Some(reason) = platform::executable_skip_reason() {
-        eprintln!("conformance harness: the `@aot` trials are ignored: {reason}");
-    }
     if let Err(reason) = &js {
         eprintln!("conformance harness: the `@js` trials are ignored: {reason}");
     }
@@ -348,8 +344,7 @@ fn example_trials(
 /// The trial `<name>@aot` (D-1025, `cheby_test_support::aot`): build the
 /// example once into a fresh temporary directory, then run the executable
 /// at every thread variant in `variants`, each compared with the goldens.
-/// It is never blessed, so it is ignored under `CHEBY_BLESS=1` (D-853),
-/// and it is ignored on Windows until M6's W11 (D-935).
+/// It is never blessed, so it is ignored under `CHEBY_BLESS=1` (D-853).
 fn aot_trial(
     ex: Example,
     current: Setting,
@@ -361,13 +356,14 @@ fn aot_trial(
     let milestone = aot::milestone(ex.config.milestone);
     let expectation = current.expectation(milestone);
     let name = aot::trial_name(&ex.name);
+    let waits = platform::waits_for_native(&ex.dir);
     Trial::test(name.clone(), move || {
         let result = check_executable(&ex, &variants, &base);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(bless || platform::executables_skipped())
+    .with_ignored_flag(bless || waits)
 }
 
 /// Builds the example with `cheby build -o` into a temporary directory
@@ -583,13 +579,14 @@ fn session_trial(
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
     let name = format!("{}@session", ex.name);
+    let waits = platform::waits_for_native(&ex.dir);
     Trial::test(name.clone(), move || {
         let result = check_session(&ex, &run, bless && expectation != Expectation::Fail);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(platform::executables_skipped())
+    .with_ignored_flag(waits)
 }
 
 fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {
