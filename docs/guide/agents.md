@@ -668,6 +668,8 @@ dx @$debuggerRootNamespace.Debugger.Settings.EngineInitialization.ResolveAmbiguo
 bp `shapes!main.cheby:12`
 ```
 
+`dx -r2 items` then prints a list or a record with what it holds.
+
 ## The JavaScript target
 
 A package builds for native code and for JavaScript: Node 24 and later, Bun and browsers.

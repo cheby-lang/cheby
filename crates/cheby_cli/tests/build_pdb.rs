@@ -23,8 +23,9 @@ use cheby_test_support::{debugger, process};
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The probe: `main` calls `scaled` at line 6, and `scaled` has its
-/// parameters and locals live at line 14.
+/// The probe: `main` calls `scaled` at line 6. In `scaled` both parameters are
+/// live at line 12 and both locals at line 14, where the parameters have had
+/// their last use.
 const PROBE: &str = "//! A probe for debug info.
 
 import std::io
@@ -167,9 +168,11 @@ fn build_pdb_cdb_shows_the_stack() {
     assert!(below.contains("probe!"), "{text}");
 }
 
-/// D5's done-when: with `--debug-info`, at line 14 of `scaled`, `cdb`
-/// evaluates its parameters and its locals.
-// @decisions: D-2480, D-3215
+/// D5's done-when: with `--debug-info`, `cdb` evaluates the parameters of
+/// `scaled` at line 12 and its locals at line 14. A debugger finds a value from
+/// its `let` to its last use (§13.12.5), so at the other line it says that the
+/// value is unavailable and prints none.
+// @decisions: D-2480, D-2646, D-3215
 #[test]
 fn build_pdb_cdb_prints_locals() {
     let Some(cdb) = debugger::cdb() else {
@@ -181,47 +184,90 @@ fn build_pdb_cdb_prints_locals() {
     let exe = tmp.path().join("out/probe.exe");
     build(&root, &exe, &["--debug-info"]);
     let commands = [
-        "bp `probe!main.cheby:14`",
+        "bp `probe!main.cheby:12`",
         "g",
         "dv /t /v",
         "?? count",
-        "?? doubled",
         "?? factor",
+        "bc *",
+        "bp `probe!main.cheby:14`",
+        "g",
+        ".echo second stop",
+        "dv /t /v",
+        "?? doubled",
         "?? product",
         "q",
     ];
     let text = run_cdb(&cdb, &exe, &commands);
+    let (first, second) = text.rsplit_once("second stop").unwrap();
     // An integer is shown with the mark of a decimal number.
-    for want in ["int64 0n21", "int64 0n42", "double 1.5", "double 6"] {
-        assert!(
-            text.lines().any(|line| line.trim_end().ends_with(want)),
-            "no `{want}`:\n{text}"
-        );
+    for (stop, wants) in [
+        (
+            first,
+            [
+                "int64 count = 0n21",
+                "double factor = 1.5",
+                "int64 doubled = <value unavailable>",
+                "double product = <value unavailable>",
+                "int64 0n21",
+                "double 1.5",
+            ],
+        ),
+        (
+            second,
+            [
+                "int64 count = <value unavailable>",
+                "double factor = <value unavailable>",
+                "int64 doubled = 0n42",
+                "double product = 6",
+                "int64 0n42",
+                "double 6",
+            ],
+        ),
+    ] {
+        for want in wants {
+            assert!(
+                stop.lines().any(|line| line.trim_end().ends_with(want)),
+                "no `{want}`:\n{text}"
+            );
+        }
     }
 }
 
-/// Values for the natvis file, each in a local that is live at line 13.
+/// Values for the natvis file, each in a local that is live at the line of
+/// [`STOP`]. Every count and number is 10 or more, so that base 16 shows.
 const VALUES: &str = r#"//! Values for the formatters.
 
+import std::bytes
 import std::io
+import std::list
+import std::map
+import std::set
 
 type Shape {
-  Circle { center: (Int, Int), radius: Float },
+  Circle { center: (Int, Int), radius: Float, sides: Int, shade: U8 },
 }
 
 fn main() {
   let text = "plain"
-  let items = [1, 2, 3]
-  let record = Circle { center: (1, -2), radius: 0.5 }
+  let items = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, -120]
+  let record = Circle { center: (10, -12), radius: 0.5, sides: 14, shade: 65 }
+  let data = bytes::from_string("0123456789:;")
+  let same = map::from_list(list::zip(items, items))
+  let evens = set::from_list([10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32])
   io::println("stop here")
-  io::println("{text:?} {items:?} {record:?}")
+  io::println("{text:?} {items:?} {record:?} {data:?} {same:?} {evens:?}")
 }
 "#;
 
+/// The line of [`VALUES`] at which every value is live.
+const STOP: &str = "  io::println(\"stop here\")";
+
 /// D6's done-when on Windows: `cdb` takes the natvis file from the PDB and
 /// shows a string, and the size or the name of a list and a record with what
-/// they hold (D-3219).
-// @decisions: D-2481, D-3217, D-3219, D-3220
+/// they hold, one level below the value (D-3219). Its integers are decimal
+/// (D-3262).
+// @decisions: D-2481, D-3217, D-3219, D-3220, D-3262
 #[test]
 fn build_pdb_cdb_shows_values() {
     let Some(cdb) = debugger::cdb() else {
@@ -233,16 +279,43 @@ fn build_pdb_cdb_shows_values() {
     std::fs::write(root.join("src/main.cheby"), VALUES).unwrap();
     let exe = tmp.path().join("out/probe.exe");
     build(&root, &exe, &["--debug-info"]);
+    let (line, _) = (1..)
+        .zip(VALUES.lines())
+        .find(|(_, line)| *line == STOP)
+        .unwrap();
+    let stop = format!("bp `probe!main.cheby:{line}`");
     let commands = [
-        "bp `probe!main.cheby:13`",
+        stop.as_str(),
         "g",
         "dx text",
-        "dx -r1 items",
-        "dx -r1 record",
+        "dx -r2 items",
+        "dx -r2 record",
+        "dx -r2 data",
+        "dx same",
+        "dx evens",
         "q",
     ];
     let text = run_cdb(&cdb, &exe, &commands);
-    for want in ["\"plain\"", "list of 3", "Circle", "radius", "(1, -2)"] {
-        assert!(text.contains(want), "no `{want}`:\n{text}");
+    // `dx` prints a child as `name : value [Type: type]`, and the value of a
+    // variable as that of its base.
+    for (name, value) in [
+        ("cheby_value", "\"plain\" ["),
+        ("cheby_value", "list of 12 ["),
+        ("[0]", "10 ["),
+        ("[11]", "-120 ["),
+        ("cheby_value", "Circle ["),
+        ("center", "(10, -12) ["),
+        ("radius", "0.5"),
+        ("sides", "14 ["),
+        ("shade", "65 ["),
+        ("cheby_value", "12 bytes ["),
+        ("[11]", "59 ["),
+        ("cheby_value", "map of 12 ["),
+        ("cheby_value", "set of 12 ["),
+    ] {
+        assert!(
+            debugger::dx_shows(&text, name, value),
+            "no `{name} : {value}`:\n{text}"
+        );
     }
 }
