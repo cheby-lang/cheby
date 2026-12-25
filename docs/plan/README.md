@@ -1124,6 +1124,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3226 | In natvis the walk of a list's tree ends on a node that names itself                      |
 | D-3227 | A local that is a constant has the constant for its place in debug info                   |
 | D-3228 | In debug code a named value is computed at its `let`, not inside a later branch           |
+| D-3260 | A line keeps an entry for each of its stretches; a setting of `cdb` resolves breakpoints  |
 | D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
 | D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |

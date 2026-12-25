@@ -548,7 +548,10 @@ impl Code<'_> {
         (parts.next()? == self.source).then_some(line)
     }
 
-    /// Where the line changes in the code that belongs to `scope`.
+    /// Where the line changes in the code that belongs to `scope`. A line has
+    /// an entry for each of its stretches, though `cdb` then calls a
+    /// breakpoint there ambiguous: without them a frame in rare code, such as
+    /// the call that panics, has no line or a wrong one (D-3260).
     fn lines(&self, pieces: &[Piece], scope: u32) -> Vec<(u32, u32)> {
         let mut out: Vec<(u32, u32)> = Vec::new();
         for &piece in pieces {
