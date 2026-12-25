@@ -580,8 +580,9 @@ impl Decls {
 
     /// Whether the entry check's slow paths
     /// ([`RuntimeFunc::preserves_all`]) are called with Cranelift's
-    /// `preserve_all` convention: on x86-64 and aarch64, where the runtime's slow paths are naked stubs that save every
-    /// register generated code may use. Elsewhere they are plain C
+    /// `preserve_all` convention: on x86-64 and aarch64, where the
+    /// runtime's slow paths are naked stubs that save every register generated
+    /// code may use. Elsewhere they are plain C
     /// functions, called with the C convention.
     #[must_use]
     pub const fn saving_slow_paths(&self) -> bool {
