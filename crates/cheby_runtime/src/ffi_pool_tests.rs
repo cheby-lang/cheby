@@ -24,9 +24,9 @@ use crate::ffi::{
 };
 use crate::fiber_ops::detached_tests::{config, detach, runtime, unwinding};
 use crate::handles::{HandleKind, HandlePayload, new_handle};
-use crate::pool::on_pool_thread;
 use crate::sched::blocking::cheby_rt_blocking_call;
 use crate::sched::{DetachedGroup, testing};
+use crate::tls::on_pool_thread;
 use crate::{layout, list, rc, string, values};
 
 /// Waits on the host until `ready` holds, or panics after

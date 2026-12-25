@@ -58,19 +58,6 @@ pub(crate) const IDLE_EXIT: Duration = Duration::from_secs(10);
 /// The name of every pool thread.
 pub(crate) const THREAD_NAME: &str = "cheby-blocking";
 
-#[cfg(test)]
-thread_local! {
-    /// Whether this thread is one of a pool.
-    static ON_POOL_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Whether the caller runs on a pool thread, which `std` knows no name of
-/// (D-3251).
-#[cfg(test)]
-pub(crate) fn on_pool_thread() -> bool {
-    ON_POOL_THREAD.get()
-}
-
 /// A job: Rust code over Rust data that delivers its own result.
 pub(crate) type Job = Box<dyn FnOnce() + Send + 'static>;
 
@@ -317,7 +304,7 @@ impl Pool {
             stack,
             Box::new(move || {
                 #[cfg(test)]
-                ON_POOL_THREAD.set(true);
+                crate::tls::enter_pool_thread();
                 #[cfg(test)]
                 self.held();
                 let job = take(&handed);

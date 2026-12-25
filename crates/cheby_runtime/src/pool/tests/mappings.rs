@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::{Gate, child_with, wait_until};
-use crate::pool::{Pool, Submitted, on_pool_thread};
+use crate::pool::{Pool, Submitted};
 use crate::sched::testing;
+use crate::tls::on_pool_thread;
 
 /// Every mapping that the system lets this process have but a few, which
 /// [`Mappings::free`] gives back two at a time.

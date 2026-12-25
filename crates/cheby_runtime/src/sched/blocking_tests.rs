@@ -35,7 +35,8 @@ use crate::fiber_ops::cancel::{self, Cancelled};
 use crate::fiber_ops::detached_tests::{
     config, detach, new_channel, receive_on, release, runtime, unwinding,
 };
-use crate::pool::{Pool, on_pool_thread};
+use crate::pool::Pool;
+use crate::tls::on_pool_thread;
 use crate::values;
 
 /// Waits on the host until `ready` holds, or panics after

@@ -177,6 +177,10 @@ thread_local! {
     /// Tests force hash collisions in maps and sets by masking key hashes.
     #[cfg(test)]
     static HASH_MASK: Cell<u64> = const { Cell::new(u64::MAX) };
+    /// Whether this is a thread of a blocking pool, which `std` knows no
+    /// name of (D-3251).
+    #[cfg(test)]
+    static ON_POOL_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The control block of the fiber running on this thread, or null when the
@@ -378,6 +382,20 @@ pub(crate) fn set_hash_mask(mask: u64) -> u64 {
     HASH_MASK
         .try_with(|cell| cell.replace(mask))
         .unwrap_or(u64::MAX)
+}
+
+/// Whether the caller runs on a thread of a blocking pool (tests only).
+#[cfg(test)]
+#[inline(never)]
+pub(crate) fn on_pool_thread() -> bool {
+    ON_POOL_THREAD.try_with(Cell::get).unwrap_or(false)
+}
+
+/// Records that this is a thread of a blocking pool (tests only).
+#[cfg(test)]
+#[inline(never)]
+pub(crate) fn enter_pool_thread() {
+    ON_POOL_THREAD.try_with(|on_pool| on_pool.set(true)).ok();
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use super::{Pool, Submitted, on_pool_thread};
+use super::{Pool, Submitted};
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryConfig, EntryMode, EntryOutcome};
@@ -27,6 +27,7 @@ use crate::sched::blocking::{
 };
 use crate::sched::testing;
 use crate::sched::{AfterSwitch, CodeToken, DetachedGroup, FiberRef, park};
+use crate::tls::on_pool_thread;
 use crate::values;
 
 #[cfg(all(
