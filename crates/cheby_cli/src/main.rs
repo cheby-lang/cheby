@@ -260,7 +260,8 @@ enum Command {
         release: bool,
         /// For `native`: write full debug info, the inlined calls and, without `--release`, the
         /// parameters and locals with their types; line tables are always written, on Windows into
-        /// a PDB beside the executable (D-2644)
+        /// a PDB beside the executable (D-2644). `cheby debugger-script --help` tells what a
+        /// debugger needs
         #[arg(long)]
         debug_info: bool,
     },
@@ -438,6 +439,11 @@ enum Command {
     ///
     ///   cheby debugger-script lldb > ~/cheby.py
     ///   echo 'command script import ~/cheby.py' >> ~/.lldbinit
+    ///
+    /// cdb and `WinDbg` refuse a breakpoint on a line that has code in more than one place, as most
+    /// lines have. Type this before the first breakpoint of a session (D-3260):
+    ///
+    ///   dx @$debuggerRootNamespace.Debugger.Settings.EngineInitialization.ResolveAmbiguousBreakpoints = true
     #[command(verbatim_doc_comment)]
     DebuggerScript {
         /// The debugger to print the script for

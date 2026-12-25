@@ -650,6 +650,24 @@ An `@external(native, "<name>")` function calls the C library's function of that
 supports glibc 2.36 and later on Linux, and a C function newer than that makes the program stop at
 start on an older glibc. Use `std` when it has the function.
 
+## Debuggers
+
+```sh
+cheby build --debug-info                  # with the parameters, the locals and their types
+cheby debugger-script lldb                # the script for a debugger that did not find it
+```
+
+With `--debug-info`, `gdb`, `lldb` and the debuggers for Windows show values as `{value:?}` does.
+`gdb` and `lldb` say at the first start how to trust the script that the executable brings.
+
+`cdb` and WinDbg refuse a breakpoint on most lines, as a line has code in more than one place. Type
+this before the first one, in every session:
+
+```text
+dx @$debuggerRootNamespace.Debugger.Settings.EngineInitialization.ResolveAmbiguousBreakpoints = true
+bp `shapes!main.cheby:12`
+```
+
 ## The JavaScript target
 
 A package builds for native code and for JavaScript: Node 24 and later, Bun and browsers.
