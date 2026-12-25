@@ -11,8 +11,9 @@
 //!   [-o PATH]` builds an executable for the host, or for the platform that
 //!   the flag names (D-937, D-2475), linked with `lld` against the runtime
 //!   archive next to `cheby`, which `cargo build -p cheby_rt_exe` builds
-//!   (D-929), or the platform's from `CHEBY_PACKS` (D-3184); with `--target js` it writes a directory of ES modules
-//!   (D-2255).
+//!   (D-929), or the platform's pack, which a released `cheby` fetches once
+//!   (D-2476), or `CHEBY_PACKS` names (D-3184); with `--target js` it
+//!   writes a directory of ES modules (D-2255).
 //! - `cheby run --target js [--host node|bun]` runs the program on a
 //!   JavaScript host from `PATH` (D-2260).
 //! - `cheby check --target native|js` checks the code as it runs on that
@@ -587,6 +588,10 @@ const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runti
 const LINKER: Option<cheby_driver::EmbeddedLinker> =
     include!(concat!(env!("OUT_DIR"), "/linker.rs"));
 
+/// The packs of the release that this `cheby` came with (D-3191), from the
+/// build script; none in a build from source.
+const PACKS: &[cheby_driver::packs::Pack] = include!(concat!(env!("OUT_DIR"), "/packs.rs"));
+
 fn main() -> ExitCode {
     // Idle workers of the programs this process runs give memory back
     // through mimalloc's collect (D-2141).
@@ -621,6 +626,7 @@ fn run_command() -> ExitCode {
     if let Some(lld) = LINKER {
         cheby_driver::embed_linker(lld);
     }
+    self_update::hold_packs(PACKS);
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is
     // set from a scan of the raw arguments first.
@@ -1653,10 +1659,7 @@ fn self_update(out: Out, stable: bool, nightly: bool, version: Option<String>) -
         None
     };
     let request = self_update::Request { channel, version };
-    let releases = std::env::var(self_update::RELEASES_VAR)
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| self_update::DEFAULT_RELEASES.to_owned());
+    let releases = self_update::releases();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => return out.error(&format!("cannot find the running `cheby`: {e}")),

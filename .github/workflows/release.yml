@@ -36,21 +36,30 @@
 #   that `cheby` pins and run on `cheby verify`'s fixed query. A stable
 #   release fails when a sum is missing or differs, a nightly when one
 #   differs (D-2706).
-# - `build`: `cargo xtask dist --lld` on each platform (D-2118). Linux
-#   builds run in `manylinux_2_28`, so they bind no symbol newer than
+# - `packs`: `cargo xtask dist --pack` on each of the five platforms
+#   (D-2476, D-3190), Linux in `manylinux_2_28`: the runtime archive that a
+#   build for the platform links. Every `cheby` holds the sums of all five,
+#   so they are built before any `cheby`.
+# - `build`: `cargo xtask dist --lld --packs` on each platform (D-2118,
+#   D-3191). Linux builds run in `manylinux_2_28`, so they bind no symbol newer than
 #   glibc 2.28, while the release supports glibc 2.36 and later (D-2119,
 #   D-2767).
 # - `smoke`: each archive installed by dist/install.sh from the run's own
 #   files on a system with no Rust, Debian 12 on both architectures, with
 #   glibc 2.36, and macOS (D-2123, D-2767), where `cheby new`, `run`, `test`
 #   and `build` must work, the executable must run, and it must hold no
-#   absolute path of a build machine. One system's failure cancels no other.
+#   absolute path of a build machine. A build for another platform fetches
+#   its pack from the run's own files once, works without them afterwards,
+#   and refuses a changed one (D-3193). One system's failure cancels no
+#   other.
 # A manual dispatch with `mirror` set builds and publishes only Z3's
 # mirror, from any branch whose head ci.yml has passed, and makes no
 # toolchain release (D-2764).
 #
 # - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
-#   of the archives, and the release, once `z3-check` has passed.
+#   of the archives and the packs, and the release, once `z3-check` has
+#   passed. A nightly keeps the packs of earlier nightlies for 30 days, since
+#   a `cheby` fetches them from the release it came with (D-3192).
 
 name: release
 
@@ -221,6 +230,55 @@ jobs:
           path: target/lld/${{ matrix.target }}
           if-no-files-found: error
           # 0 is the repository's own number of days.
+          retention-days: ${{ inputs.dry_run && 3 || 0 }}
+
+  packs:
+    name: packs (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
+    strategy:
+      # Each platform reports its own result.
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            container: ""
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            container: ""
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            container: ""
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - name: Git in the container
+        if: matrix.container != ''
+        run: dnf install -y git-core
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Trust the checkout
+        if: matrix.container != ''
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: ./.github/actions/rust-toolchain
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: The platform's pack
+        run: cargo xtask dist --pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pack-${{ matrix.target }}
+          path: target/dist/pack-*.tar.gz
+          if-no-files-found: error
           retention-days: ${{ inputs.dry_run && 3 || 0 }}
 
   z3-plan:
@@ -464,7 +522,7 @@ jobs:
 
   build:
     name: build (${{ matrix.target }})
-    needs: [plan, lld]
+    needs: [plan, lld, packs]
     if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
     strategy:
       # Each platform reports its own result.
@@ -500,13 +558,18 @@ jobs:
         with:
           name: lld-${{ matrix.target }}
           path: target/lld/${{ matrix.target }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          merge-multiple: true
+          path: target/packs
       - name: Release archive
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
           TARGET: ${{ matrix.target }}
         run: |
           chmod +x "target/lld/$TARGET/lld"
-          cargo xtask dist --channel "$CHANNEL" --lld "target/lld/$TARGET/lld"
+          cargo xtask dist --channel "$CHANNEL" --lld "target/lld/$TARGET/lld" --packs target/packs
       # The table of the stub libraries against the archive this release
       # ships and against glibc 2.28 itself (D-2758).
       - name: The stubs' table at glibc 2.28
@@ -563,6 +626,12 @@ jobs:
         with:
           name: dist-${{ matrix.target }}
           path: releases/latest/download
+      # Where this `cheby` looks for its packs: the release it came with.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          merge-multiple: true
+          path: releases/download/${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.tag || 'nightly' }}
       - name: Install with install.sh
         run: |
           set -euo pipefail
@@ -663,6 +732,45 @@ jobs:
             exit 1
           fi
 
+      # Windows is left out: a link for it needs Microsoft's libraries, whose
+      # terms nobody has accepted for this job (D-3187).
+      - name: Builds for other platforms fetch their packs once
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          others="macos-aarch64 linux-x86_64 linux-aarch64"
+          case $TARGET in
+            aarch64-apple-darwin) host=macos-aarch64 ;;
+            x86_64-unknown-linux-gnu) host=linux-x86_64 ;;
+            aarch64-unknown-linux-gnu) host=linux-aarch64 ;;
+          esac
+          releases="$PWD/releases"
+          cd "$RUNNER_TEMP/smoke"
+          export CHEBY_CACHE="$RUNNER_TEMP/packs-cache"
+          for platform in $others; do
+            if [ "$platform" = "$host" ]; then continue; fi
+            other=$platform
+            CHEBY_RELEASES_URL="file://$releases" cheby build --platform "$platform"
+            ls -d "$CHEBY_CACHE"/v1/packs/"$platform"-*
+            rm "build/$platform/smoke"
+            # The pack is in the cache, so the release may be gone.
+            CHEBY_RELEASES_URL="file://$releases/gone" cheby build --platform "$platform"
+            [ -s "build/$platform/smoke" ]
+          done
+          # A changed pack is refused.
+          export CHEBY_CACHE="$RUNNER_TEMP/packs-cache-2"
+          cp -R "$releases" "$RUNNER_TEMP/changed"
+          for pack in "$RUNNER_TEMP"/changed/download/*/pack-"$other"-*.tar.gz; do
+            printf 'x' >> "$pack"
+          done
+          if CHEBY_RELEASES_URL="file://$RUNNER_TEMP/changed" cheby build --platform "$other" 2> "$RUNNER_TEMP/changed.txt"; then
+            echo "::error::cheby linked a changed pack (D-2476)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/changed.txt"
+          grep -q 'does not match the checksum' "$RUNNER_TEMP/changed.txt"
+
   publish:
     needs: [plan, build, smoke, z3-check]
     # Never in a dry run, whatever the jobs before it did, and never without
@@ -687,6 +795,11 @@ jobs:
         with:
           pattern: dist-*
           path: downloaded
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          merge-multiple: true
+          path: packs
       - name: Assets
         run: |
           set -euo pipefail
@@ -698,13 +811,21 @@ jobs:
             cat assets/version.txt
             exit 1
           fi
+          cp packs/pack-*.tar.gz assets/
+          count=$(find assets -name 'pack-*.tar.gz' | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::a release needs five packs, and the builds made $count"
+            exit 1
+          fi
           cp dist/install.sh assets/
           cd assets
-          sha256sum cheby-*.tar.gz install.sh version.txt > SHA256SUMS
+          sha256sum cheby-*.tar.gz pack-*.tar.gz install.sh version.txt > SHA256SUMS
           cat SHA256SUMS version.txt
       - uses: actions/attest-build-provenance@v3
         with:
-          subject-path: assets/cheby-*.tar.gz
+          subject-path: |
+            assets/cheby-*.tar.gz
+            assets/pack-*.tar.gz
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,6 +846,13 @@ jobs:
               gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true
               gh release upload nightly assets/* --clobber
               gh release edit nightly --notes "$notes"
+              # The packs of nightlies older than 30 days (D-3192).
+              before=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+              gh release view nightly --json assets \
+                --jq ".assets[] | select(.name | startswith(\"pack-\")) | select(.createdAt < \"$before\") | .name" |
+                while IFS= read -r old; do
+                  gh release delete-asset nightly "$old" --yes
+                done
             else
               gh release create nightly assets/* --prerelease --target "$SHA" --title "Nightly" --notes "$notes"
             fi
