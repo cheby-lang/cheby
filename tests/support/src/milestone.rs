@@ -543,7 +543,7 @@ impl Verdicts {
         let path = file.path().join("verdicts.tsv");
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         // The directory outlives this process: `xtask` reads and deletes it.
-        std::mem::forget(file);
+        file.keep();
         Ok(())
     }
 }
