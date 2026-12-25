@@ -6,6 +6,8 @@
 //! `miri.yml` on `main`, and counts for each the runs from the newest back to
 //! the first that did not end in success. A run that has not ended yet is left
 //! out. The count is the smaller of the two, since both must be green.
+//! A pause of more than `MAX_PAUSE` days between two runs, or since the newest one,
+//! ends the count too, and a shorter one is named (D-3234).
 //! `--since` leaves out the runs before a day, for the day from which the exit
 //! counts, M6's third checkpoint. `--require` fails below a number of nights.
 //!
@@ -15,12 +17,18 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::SystemTime;
 
 /// The workflows whose nights count.
 const WORKFLOWS: [&str; 2] = ["nightly.yml", "miri.yml"];
 
 /// How many runs of each workflow are read, more than any count needs.
 const RUNS: &str = "100";
+
+/// The most days between two nights in a row. GitHub sometimes drops a
+/// scheduled run, which says nothing about the code; a schedule that stood
+/// still for longer is not a row of nights.
+const MAX_PAUSE: i64 = 3;
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
@@ -66,39 +74,94 @@ impl Run {
     fn day(&self) -> &str {
         self.created.get(..10).unwrap_or(&self.created)
     }
+
+    /// The day as a number of days since 1970-01-01.
+    fn number(&self) -> Result<i64, String> {
+        let text = day(self.day())?;
+        let mut parts = text.split('-').map(str::parse::<i64>);
+        match (parts.next(), parts.next(), parts.next()) {
+            (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) => Ok(day_number(year, month, day)),
+            _ => Err(format!("a run has no day: {}", self.created)),
+        }
+    }
+}
+
+/// The days from 1970-01-01 to a day of the Gregorian calendar, from 1970 on.
+/// A year is counted from March, so that the leap day is its last.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "`day` checked that the year has four digits, and the month and the day two"
+)]
+fn day_number(year: i64, month: i64, day: i64) -> i64 {
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let leaps = year / 4 - year / 100 + year / 400;
+    year * 365 + leaps + (month * 153 + 2) / 5 + day - 1 - 719_468
+}
+
+/// Today, in UTC as GitHub's times are.
+fn today() -> Result<i64, String> {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|e| format!("the clock is before 1970: {e}"))?;
+    i64::try_from(now.as_secs() / 86_400).map_err(|e| e.to_string())
+}
+
+/// What ended a streak.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End<'a> {
+    /// A run that was not green.
+    Red(&'a Run),
+    /// No run in the days after this one, up to the streak or to today.
+    Pause(&'a Run),
 }
 
 /// What the runs of one workflow say.
 #[derive(Debug, PartialEq, Eq)]
 struct Streak<'a> {
-    /// The green runs since the last one that was not.
+    /// The green runs since the end of the streak before them.
     green: Vec<&'a Run>,
-    /// The run that ended the streak before them.
-    broken_by: Option<&'a Run>,
+    end: Option<End<'a>>,
+    /// The runs after which a night has no run.
+    skipped: Vec<&'a Run>,
 }
 
-/// The streak at the end of `runs`, given newest first, from the day `since`.
-fn streak<'a>(runs: &'a [Run], since: Option<&str>) -> Streak<'a> {
-    let mut green = Vec::new();
+/// The streak at the end of `runs`, given newest first, from the day `since`
+/// to the day `today`.
+fn streak<'a>(runs: &'a [Run], since: Option<&str>, today: i64) -> Result<Streak<'a>, String> {
+    let mut streak = Streak {
+        green: Vec::new(),
+        end: None,
+        skipped: Vec::new(),
+    };
+    let mut later = today;
     for run in runs {
         if since.is_some_and(|since| run.day() < since) {
             break;
         }
+        let number = run.number()?;
+        if later.saturating_sub(number) > MAX_PAUSE {
+            streak.end = Some(End::Pause(run));
+            break;
+        }
+        // Tonight's run may be still to come.
+        if later.saturating_sub(number) > 1 {
+            streak.skipped.push(run);
+        }
+        later = number;
         match run.conclusion.as_deref() {
             None => {}
-            Some("success") => green.push(run),
+            Some("success") => streak.green.push(run),
             Some(_) => {
-                return Streak {
-                    green,
-                    broken_by: Some(run),
-                };
+                streak.end = Some(End::Red(run));
+                break;
             }
         }
     }
-    Streak {
-        green,
-        broken_by: None,
-    }
+    Ok(streak)
 }
 
 /// Reads GitHub's list of a workflow's runs, newest first.
@@ -159,23 +222,32 @@ fn runs_of(root: &Path, workflow: &str) -> Result<Vec<Run>, String> {
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
+    let today = today()?;
     let mut nights = usize::MAX;
     for workflow in WORKFLOWS {
         let runs = runs_of(root, workflow)?;
-        let streak = streak(&runs, args.since.as_deref());
+        let streak = streak(&runs, args.since.as_deref(), today)?;
         nights = nights.min(streak.green.len());
         let from = streak
             .green
             .last()
             .map_or_else(String::new, |run| format!(" since {}", run.day()));
         println!("{workflow}: {} green in a row{from}", streak.green.len());
-        if let Some(run) = streak.broken_by {
-            println!(
+        match streak.end {
+            Some(End::Red(run)) => println!(
                 "  before them {}: {} {}",
                 run.day(),
                 run.conclusion.as_deref().unwrap_or_default(),
                 run.url
-            );
+            ),
+            Some(End::Pause(run)) => println!(
+                "  before them no run for more than {MAX_PAUSE} days after {}",
+                run.day()
+            ),
+            None => {}
+        }
+        for run in &streak.skipped {
+            println!("  a night without a run after {}", run.day());
         }
         for run in streak.green.iter().filter(|run| run.attempt > 1) {
             println!(
@@ -197,7 +269,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Run, day, parse, streak};
+    use super::{End, Run, day, day_number, parse, streak};
 
     fn run(day: &str, conclusion: Option<&str>) -> Run {
         Run {
@@ -220,13 +292,44 @@ mod tests {
             run("2027-01-02", Some("cancelled")),
             run("2027-01-01", Some("success")),
         ];
-        let all = streak(&runs, None);
+        let today = day_number(2027, 1, 5);
+        let all = streak(&runs, None, today).unwrap();
         assert_eq!(all.green, [&runs[1], &runs[2]]);
-        assert_eq!(all.broken_by, Some(&runs[3]));
-        let late = streak(&runs, Some("2027-01-04"));
+        assert_eq!(all.end, Some(End::Red(&runs[3])));
+        assert_eq!(all.skipped, Vec::<&Run>::new());
+        let late = streak(&runs, Some("2027-01-04"), today).unwrap();
         assert_eq!(late.green, [&runs[1]]);
-        assert_eq!(late.broken_by, None);
-        assert_eq!(streak(&[], None).green, Vec::<&Run>::new());
+        assert_eq!(late.end, None);
+        assert_eq!(streak(&[], None, today).unwrap().green, Vec::<&Run>::new());
+    }
+
+    /// Green runs with a pause between them are not a row of nights, and
+    /// neither are runs that ended long ago.
+    // @decisions: D-3234
+    #[test]
+    fn nights_end_at_a_pause() {
+        let runs = [
+            run("2027-01-09", Some("success")),
+            run("2027-01-07", Some("success")),
+            run("2027-01-04", Some("success")),
+            run("2026-12-31", Some("success")),
+        ];
+        let now = streak(&runs, None, day_number(2027, 1, 10)).unwrap();
+        assert_eq!(now.green, [&runs[0], &runs[1], &runs[2]]);
+        assert_eq!(now.end, Some(End::Pause(&runs[3])));
+        assert_eq!(now.skipped, [&runs[1], &runs[2]]);
+        let stale = streak(&runs, None, day_number(2027, 1, 13)).unwrap();
+        assert_eq!(stale.green, Vec::<&Run>::new());
+        assert_eq!(stale.end, Some(End::Pause(&runs[0])));
+    }
+
+    #[test]
+    fn nights_number_the_days() {
+        assert_eq!(day_number(1970, 1, 1), 0);
+        assert_eq!(day_number(2000, 3, 1), 11_017);
+        assert_eq!(day_number(2028, 3, 1).abs_diff(day_number(2028, 2, 28)), 2);
+        assert_eq!(day_number(2027, 1, 1).abs_diff(day_number(2026, 12, 31)), 1);
+        assert!(run("soon", None).number().is_err());
     }
 
     /// The runs are read as GitHub lists them, and sorted newest first.
