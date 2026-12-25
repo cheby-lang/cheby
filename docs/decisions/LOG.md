@@ -6578,3 +6578,15 @@ Open:
 - The next run of CI's `same-bytes` confirms D-3254: no host here can build for Windows as CI does, since Microsoft's libraries are needed.
 
 Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.6. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, constant addresses in LLDB
+
+Goal: show a constant string in LLDB. On CI's Linux arm64 job LLDB printed two of the formatters' test values as addresses in the file, while GDB printed them.
+
+- **D-3261 A constant address is computed from the module record's own pointer**: The place of a variable that is the address of an object (D-3227) is a DWARF expression: the pointer to its strings that the module record holds, plus the object's address, minus the strings' address, as a value. All three are addresses of the module's object, and in a `.dSYM` those that the linker gave. Why: executables are loaded at another address than the linker's. The loader corrects the pointer in memory, and the distance between two places of an executable never changes. LLDB, from version 18 to its current source, moves a `DW_OP_addr` only where the expression reads memory or gives a place in memory, and leaves it as it is before `DW_OP_stack_value`, which was D-3227's form. GDB moves every `DW_OP_addr`, both ends of the distance alike. The program's image names every module record, so the linker keeps it, and the executable has the same code and data as without debug info. Windows is as before, since there the constant is memory with a relocation. Rejected: 8 bytes in the executable for each such constant, as on Windows, which need rules for the linker to drop them with their function on ELF and on Mach-O; `DW_OP_implicit_pointer`, which LLDB does not evaluate; correcting the address in the formatters, which leaves the plain number wrong and guesses whether it was moved. Refines D-3227.
+
+Open:
+
+- LLDB 21 on Linux x86-64 shows the right addresses. CI's LLDB 18 on Linux, Xcode's on macOS and GDB confirm the values.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

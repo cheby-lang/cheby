@@ -468,6 +468,74 @@ fn dwarf_full_constants() {
     }
 }
 
+/// D-3261: a variable that is the address of an object is read from the
+/// module record, whose pointer to its strings the loader moves with the
+/// executable: that pointer, plus the distance from the strings to the
+/// object. LLDB does not move an address that is a value. The pointer is
+/// the one that the record has once its function table is gone.
+// @decisions: D-3227, D-3261
+#[test]
+fn dwarf_full_constants_move_with_the_program() {
+    let isa = isa::isa_for(&triple()).unwrap();
+    let mut record = constants_record();
+    let module = u32::try_from(record.symbols.len()).unwrap();
+    record.symbols.push(RecordSymbol {
+        name: "cb$mod$app".to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: SymbolLinkage::Hidden,
+    });
+    // One string of 8 bytes after the header and the entry of `f`.
+    let mut bytes = vec![0; 128 + 40 + 8];
+    bytes[0] = 8;
+    bytes[80] = 1;
+    let reloc = |offset, symbol, addend| RecordDataReloc {
+        offset,
+        symbol,
+        addend,
+    };
+    record.data.push(RecordData {
+        symbol: module,
+        align: Some(8),
+        contents: RecordContents::Bytes(bytes),
+        relocs: vec![
+            reloc(88, module, 128),
+            reloc(8, module, 128 + 40),
+            reloc(128, 0, 0),
+        ],
+    });
+    let bytes = replay_with(&record, isa, "app", DebugInfo::Full).unwrap();
+    let file = ::object::File::parse(&*bytes).unwrap();
+    let place = file.section_by_name(".debug_loc").unwrap();
+    // Each address of the one expression, by the section it is in.
+    let named = |name: &str| {
+        let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+        (symbol.section_index().unwrap(), symbol.address())
+    };
+    let ((text, text_at), (this, this_at)) = (named("cb$str$app$0"), named("cb$mod$app"));
+    let data = place.data().unwrap();
+    let address = |at: u64| {
+        let (_, reloc) = place.relocations().find(|(offset, _)| *offset == at)?;
+        let RelocationTarget::Symbol(index) = reloc.target() else {
+            return None;
+        };
+        let symbol = file.symbol_by_index(index).unwrap();
+        let value = symbol.address().cast_signed() + reloc.addend();
+        Some((symbol.section_index()?, value.cast_unsigned()))
+    };
+    let found = (0..data.len() - 31).any(|at| {
+        let ops = [0, 9, 10, 19, 20, 29, 30].map(|op| data[at + op]);
+        let places = [1, 11, 21].map(|op| address((at + op) as u64));
+        ops == [0x03, 0x06, 0x03, 0x22, 0x03, 0x1c, 0x9f]
+            && places
+                == [
+                    Some((this, this_at + 8)),
+                    Some((text, text_at)),
+                    Some((this, this_at + 128)),
+                ]
+    });
+    assert!(found, "{data:02x?}");
+}
+
 /// D-2644: line tables only by default, so the same record gives the
 /// object it gave before full debug info, and two full replays are the
 /// same bytes (D-264).

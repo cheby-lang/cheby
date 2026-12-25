@@ -104,7 +104,7 @@ pub(crate) fn write(
     let placements = link_map::placements(&text)?;
     let mut records = locate(debug.records, &placements, &object_file)?;
     if debug.level == DebugInfo::Full {
-        locate_data(&mut records, debug.records, &placements, &object_file);
+        locate_data(&mut records, debug.records, &placements, &object_file)?;
     }
     for address in records.iter().flat_map(|r| &r.addresses).flatten() {
         if !image.is_code(*address) {
@@ -192,6 +192,7 @@ fn locate<'a>(
             record,
             addresses,
             data: BTreeMap::new(),
+            pointer: None,
         });
     }
     let functions = records.iter().any(|(_, r)| !r.functions.is_empty());
@@ -206,13 +207,18 @@ fn locate<'a>(
 /// Gives each of `out`, which [`locate`] made from `records`, the addresses
 /// of its data objects, which a variable that is a constant names (D-3227):
 /// one that the record defines from its own object, and another from the
-/// object that has it, since such a name is one in the program.
+/// object that has it, since such a name is one in the program. With them
+/// goes the word that such a variable's place reads (D-3261).
+///
+/// # Errors
+///
+/// [`LinkError::Record`] when a module record is malformed.
 fn locate_data(
     out: &mut [LinkedRecord<'_>],
     records: &[(&str, &CodeRecord)],
     placements: &Placements<'_>,
     object_file: impl Fn(&str) -> String,
-) {
+) -> Result<(), LinkError> {
     let mut shared: BTreeMap<&str, u64> = BTreeMap::new();
     for (&(_, name), entry) in placements {
         shared.entry(name).or_insert(entry.address);
@@ -234,7 +240,10 @@ fn locate_data(
                 out.data.insert(index, address);
             }
         }
+        let split = crate::gc::split(record, module)?;
+        out.pointer = dwarf::pointer(split.as_ref().map_or(record, |split| &split.record));
     }
+    Ok(())
 }
 
 /// The `Info.plist` of the `.dSYM` of the executable `name`, as
