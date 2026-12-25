@@ -260,13 +260,8 @@ fn debuggers_cdb_steps_through_an_example() {
         "g".to_owned(),
         "q".to_owned(),
     ];
-    let mut cmd = Command::new(cdb);
-    cmd.args(["-lines", "-y"])
-        .arg(built.dir.path())
-        .args(["-c", &commands.join("; ")])
-        .arg(&built.exe)
-        .env_remove("_NT_SYMBOL_PATH")
-        .env_remove("_NT_ALT_SYMBOL_PATH");
+    let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
+    let cmd = debugger::cdb_command(&cdb, &built.exe, &commands).unwrap();
     let text = run(cmd, built.dir.path());
     let frames: Vec<&str> = text
         .lines()

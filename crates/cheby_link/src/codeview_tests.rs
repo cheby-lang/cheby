@@ -108,6 +108,36 @@ fn codeview_bytes() {
     }
 }
 
+/// D-3260: a line that comes back, as in the rare code behind the function's
+/// end, has an entry there too, which a stack trace reads.
+// @decisions: D-3260
+#[test]
+fn codeview_lines_that_come_back() {
+    let mut record = record();
+    record.functions[0].positions = [(0, 3), (8, 4), (32, 5), (40, 4), (48, 3)]
+        .map(|(offset, line)| SourceRow {
+            offset,
+            line,
+            column: 1,
+        })
+        .to_vec();
+    for level in [DebugInfo::Lines, DebugInfo::Full] {
+        let view = module(&record, "app", level, Architecture::X86_64);
+        let view = view.unwrap().unwrap();
+        let parts = subsections(&view.functions[0].as_ref().unwrap().bytes);
+        let entries: Vec<(u32, u32)> = parts[1].1[24..]
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&[a, b, c, d, e, f, g, h]| {
+                let line = u32::from_le_bytes([e, f, g, h]);
+                (u32::from_le_bytes([a, b, c, d]), line & !(1 << 31))
+            })
+            .collect();
+        assert_eq!(entries, [(0, 3), (8, 4), (32, 5), (40, 4), (48, 3)]);
+    }
+}
+
 /// D-3227: a variable that is a constant is a static of its function, which
 /// names memory with the value, and one that is so in a part of the code
 /// keeps its register.

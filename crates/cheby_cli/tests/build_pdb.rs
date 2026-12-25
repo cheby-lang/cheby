@@ -129,19 +129,10 @@ fn build_pdb_has_no_path_of_the_build() {
 }
 
 /// Runs `commands` in `cdb` on `exe` and gives what it printed. The program
-/// has one worker, so the fiber of `main` stays on one thread. `cdb` looks
-/// for symbols beside the executable alone, never on a server.
+/// has one worker, so the fiber of `main` stays on one thread.
 fn run_cdb(cdb: &Path, exe: &Path, commands: &[&str]) -> String {
-    let dir = exe.parent().unwrap();
-    let mut cmd = Command::new(cdb);
-    cmd.args(["-lines", "-y"])
-        .arg(dir)
-        .args(["-c", &commands.join("; ")])
-        .arg(exe)
-        .current_dir(dir)
-        .env("CHEBY_THREADS", "1")
-        .env_remove("_NT_SYMBOL_PATH")
-        .env_remove("_NT_ALT_SYMBOL_PATH");
+    let mut cmd = debugger::cdb_command(cdb, exe, commands).unwrap();
+    cmd.env("CHEBY_THREADS", "1");
     let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();
     format!("{}\n{}", out.stdout, out.stderr)
 }
@@ -150,7 +141,7 @@ fn run_cdb(cdb: &Path, exe: &Path, commands: &[&str]) -> String {
 /// caller `main`, each with its line, and the runtime that started the fiber
 /// below them, which it finds through the unwind data of generated code
 /// (D-3210).
-// @decisions: D-2480, D-3210, D-3211
+// @decisions: D-2480, D-3210, D-3211, D-3260
 #[test]
 fn build_pdb_cdb_shows_the_stack() {
     let Some(cdb) = debugger::cdb() else {

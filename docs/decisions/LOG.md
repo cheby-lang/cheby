@@ -6551,3 +6551,15 @@ Open:
 - A name that two arms bind with different types is one variable with the first type (D-2646), and has no place in the other arm.
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, breakpoints by line in cdb
+
+Goal: let a person stop at a line in `cdb` and WinDbg. On CI's first run with a debugger, `bp` with a line failed with "Ambiguous symbol error" on both Windows architectures.
+
+- **D-3260 A line keeps an entry for each of its stretches, and cdb's setting resolves it**: The CodeView of a function names the line of all its code, in both levels of debug info, also where a line comes back: in the rare code behind the function's end, such as a call that panics, a slow path or a cleanup, and in a loop. `cdb` and WinDbg refuse a breakpoint on such a line, and on a line with code in two functions, such as a closure's, until the person sets `Debugger.Settings.EngineInitialization.ResolveAmbiguousBreakpoints` to true. Then the breakpoint is at the line's lowest address in each function, which is the common code. §13.12.5 says so, and the tests with `cdb` set it. Why: a stack trace reads the same entries, and it must show a right line (D-2480). In a debug build almost every line has rare code, and most of that code makes calls, so it is in stack traces: the frame of the function that panicked is one. A probe on CI wrote the entries in nine ways. The breakpoint resolved in three, and each lost the line of the rare code: without an entry the code has the line of whatever stands before it, a wrong one, and with the line `0xfeefee` or `0xf00f00`, which debuggers hide, it has none. None of the three helped a line with code in two functions, so the setting would be needed all the same. The programs of `cl` and `clang-cl` get the same error, optimized ones of both and `clang-cl`'s debug builds. Rejected: those three, for both levels or for full debug info alone, where the person who debugs a panic needs the line most; the entry's statement bit, an end line, and a second block of lines for the rare code, which change nothing in `cdb`; rare code beside the common code of its line, which makes debug info change the code (D-2645) or slows every program. Refines D-3212.
+
+Open:
+
+- The probe read lines by address and set breakpoints, but `cdb` crashed before it stepped. The tests in CI step through example 012.
+
+Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5's note. No new diagnostic code. Tree-sitter: no change.
