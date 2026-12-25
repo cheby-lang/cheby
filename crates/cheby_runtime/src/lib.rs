@@ -95,6 +95,7 @@ pub mod property;
 mod random;
 pub mod rc;
 pub mod reuse;
+#[cfg(any(unix, windows))]
 pub mod rt_main;
 #[cfg(test)]
 mod rt_main_tests;
