@@ -206,9 +206,15 @@ pub fn needs_host_libs(job: &LinkJob<'_>, line: LldLine) -> bool {
 /// of a link without C code (D-2755).
 pub const STUBS_DIR: &str = "stubs";
 
-/// The variables removed from `lld`'s environment: each would change
-/// what it writes or where (D-264).
+/// The variables of `lld`'s that a caller's environment must not set: each
+/// would change what it writes or where (D-264).
 pub const LLD_REMOVED_VARS: [&str; 3] = ["LLD_REPRODUCE", "LLD_IN_TEST", "LLD_VERSION"];
+
+/// What a Linux executable's `.comment` says of its linker, by
+/// `LLD_VERSION` (D-3247). `lld` itself writes its version with the place its
+/// own source came from, which is another one for each platform it is built
+/// for, and an executable is the same bytes from every host (D-2491).
+pub const LLD_COMMENT: &str = "Linker: LLD";
 
 /// The flags of D-2754's line for `arch`, before the output and the
 /// inputs: D-1112's flags, the emulation, the dynamic loader and the hash
@@ -267,6 +273,7 @@ pub fn lld_command(
         cmd.env_remove(var);
     }
     cmd.current_dir(objects)
+        .env("LLD_VERSION", LLD_COMMENT)
         .args(lld_flags(arch))
         .args(sanitizer_args(
             LldLine::Elf(arch),

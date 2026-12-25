@@ -1111,6 +1111,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
 | D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
 | D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
+| D-3245 | L7: a NaN in a constant image has one bit pattern, whatever processor computed it         |
+| D-3246 | L7: `cargo xtask same-bytes` compares hashes of each executable's parts and counts pairs  |
+| D-3247 | L7: an executable names `lld` without its version; a macOS signature holds no path        |
+| D-3248 | R4: every example in both profiles on JS, and 030's session and tests in release          |
+| D-3249 | L7: `check-determinism` passes `--platform` with the host's name in one of two builds     |
 
 ## Open questions
 

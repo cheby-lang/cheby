@@ -212,10 +212,10 @@ fn link_stub_program(dir: &Path, lld: &Path, libraries: &[String]) -> Result<Pat
 
 /// `lld` links the program with the stubs, and with the system's libraries
 /// for a package with `libraries`, and the executable says that lld wrote it
-/// (D-2601). No object of the C compiler, such as `crti.o` with its
+/// (D-2601), and nothing of where that lld came from (D-3247). No object of the C compiler, such as `crti.o` with its
 /// `.init`, is in either. A library that nothing names stays a dependency
 /// when the package lists it (D-3181).
-// @decisions: D-3181
+// @decisions: D-3181, D-3247
 #[test]
 #[cfg(target_os = "linux")]
 fn linker_links_with_rust_lld() {
@@ -231,7 +231,10 @@ fn linker_links_with_rust_lld() {
         let file = ::object::File::parse(&*exe).unwrap();
         let comment = file.section_by_name(".comment").unwrap();
         let text = String::from_utf8_lossy(comment.data().unwrap()).into_owned();
-        assert!(text.contains("Linker: LLD"), "{text:?}");
+        assert!(
+            text.split('\0').any(|line| line == "Linker: LLD"),
+            "{text:?}"
+        );
         assert!(file.section_by_name(".init").is_none());
         let strings = file.section_by_name(".dynstr").unwrap();
         let named = strings

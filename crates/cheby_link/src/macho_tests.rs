@@ -202,6 +202,22 @@ fn macho_line_is_spelled() {
     }
 }
 
+/// `lld` signs under what follows the last `/` of the output's path, so a
+/// path of Windows gets that separator (D-3247).
+// @decisions: D-3247
+#[test]
+fn macho_output_of_a_windows_path() {
+    for (path, expected) in [
+        (r"D:\a\.cheby-link-1-0\app", "D:/a/.cheby-link-1-0/app"),
+        (r"\\?\C:\Users\me\app", "C:/Users/me/app"),
+        (r"\\?\UNC\host\share\app", "//host/share/app"),
+        (r"\\host\share\app", "//host/share/app"),
+        ("C:/mixed\\app", "C:/mixed/app"),
+    ] {
+        assert_eq!(crate::macho::with_slashes(path), expected);
+    }
+}
+
 /// The host's line is macOS's on macOS on arm64, and nowhere else.
 // @decisions: D-2796
 #[test]

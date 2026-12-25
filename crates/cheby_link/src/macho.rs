@@ -172,11 +172,33 @@ pub fn lld_command(
         .args(sanitizer_args(LldLine::MachO, sanitizer(LldLine::MachO)))
         .args(["-map", MAP_FILE])
         .arg("-o")
-        .arg(staged)
+        .arg(output_argument(staged))
         .args(names)
         .arg(job.archive)
         .args(system);
     cmd
+}
+
+/// `staged` as the value of `-o` (D-3247). `lld` signs the executable under
+/// what follows the last `/` of the value, so a path of Windows gets that
+/// separator: with its own one the whole path would be the name, which holds
+/// a directory of this machine and is another one in each build.
+fn output_argument(staged: &Path) -> OsString {
+    match staged.to_str() {
+        Some(path) if cfg!(windows) => with_slashes(path).into(),
+        _ => staged.into(),
+    }
+}
+
+/// The path `path` of Windows with `/` between its names. The prefix of a
+/// path that Windows takes as it is goes, since only `\` separates names
+/// there; `lld` adds it again to a path that is too long without.
+pub(crate) fn with_slashes(path: &str) -> String {
+    let plain = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    plain.replace('\\', "/")
 }
 
 /// The names a link imports from the system (D-2793): those that
