@@ -30,15 +30,21 @@ unicode-segmentation.workspace = true
 [target.'cfg(not(windows))'.dependencies.libc]
 workspace = true
 
-# The regions of fiber stacks (`fiber/stack.rs`) and a loopback connection's
-# one request (`net.rs`).
+# The regions of fiber stacks (`fiber/stack.rs`), a loopback connection's
+# one request (`net.rs`), children (`process/`) and the console's events
+# (`sched/signal.rs`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
   "Win32_System_IO",
   "Win32_System_Memory",
+  "Win32_System_Pipes",
   "Win32_System_SystemInformation",
+  "Win32_System_Threading",
 ] }
 
 # TLS for `std::http`'s client (D-1011): not on Windows until M6, where

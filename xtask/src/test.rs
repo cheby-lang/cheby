@@ -70,6 +70,9 @@ pub(crate) fn nextest(
     for (key, value) in envs {
         cmd.env(key, value);
     }
+    if let Some(path) = cheby_test_support::process::path_with_unix_tools() {
+        cmd.env("PATH", path);
+    }
     eprintln!("xtask test: {}", cache.describe());
     let status = cmd
         .status()

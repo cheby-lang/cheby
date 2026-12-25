@@ -2055,7 +2055,7 @@ fn closing(me: &ExecCtx, case: &CaseRef) {
     case.inner.lock().real.cancel_timer();
     net::clear(case);
     // 5.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     crate::process::registry::end_case(me, case.id);
     // 6. Below, with the group.
     // 7.

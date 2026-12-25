@@ -574,6 +574,7 @@ dependencies = [
  "cheby_syntax",
  "serde_json",
  "toml",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

@@ -64,9 +64,8 @@
 //! - **Under `cheby test`** (D-1918): a child's inherited standard output
 //!   and error are unlinked temporary files, joined to the test's capture
 //!   when the child is reaped.
-//! - **Without a scheduler** (D-983, D-714, D-1919): every kernel of
-//!   children ends the program with a fatal runtime error that names its
-//!   operation, so on Windows they are fatal until M6.
+//! - **Without a scheduler** (D-983, D-1919): every kernel of children ends
+//!   the program with a fatal runtime error that names its operation.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -78,24 +77,24 @@ use crate::sched::case_hooks;
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::raise_cancel;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod child;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod error;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod pipes;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) mod registry;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod spawn;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod work;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 #[path = "process/unsupported.rs"]
 mod work;
 
 #[cfg(test)]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[path = "process/tests.rs"]
 mod tests;
 
@@ -108,10 +107,9 @@ pub(crate) fn kernels(out: &mut Vec<(&'static str, *const u8)>) {
 
 /// Sends SIGKILL to every child of the process that started and was not
 /// reaped, waiting for none (D-1917): where the whole process ends, at a
-/// fatal runtime error. Nothing on Windows, where no child starts before
-/// M6.
+/// fatal runtime error.
 pub fn kill_open_children() {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     registry::kill_all();
 }
 
@@ -126,15 +124,15 @@ pub fn kill_children_of(runtime: &crate::Runtime) {
 /// [`kill_children_of`] by the runtime's shared part: at a termination
 /// (`sched::terminate`).
 pub(crate) fn kill_children_of_shared(shared: &crate::sched::Shared) {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     registry::kill_owned(owner_of(shared));
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let _ = shared;
 }
 
 /// The key of the runtime `shared` in the open-children registry
 /// (`Shared::child_owner`), which no other runtime of the process has.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn owner_of(shared: &crate::sched::Shared) -> u64 {
     shared.child_owner
 }
@@ -245,8 +243,8 @@ type Entry = (
 /// of the function that a world line names for the start (D-2080).
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
-    not(unix),
-    expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+    not(any(unix, windows)),
+    expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
 )]
 pub(crate) struct StartArgs {
     pub(crate) program: Word,
@@ -265,7 +263,7 @@ pub(crate) struct StartArgs {
 ///
 /// Every kernel of children forwards to `work`, whose functions on
 /// Windows end the program with a fatal runtime error that names their
-/// operation until M6 (D-1919, `process/unsupported.rs`).
+/// operation (D-1919, `process/unsupported.rs`).
 ///
 /// # Safety
 ///

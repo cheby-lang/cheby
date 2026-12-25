@@ -26,7 +26,7 @@
 //!   and never closed.
 //! - **The poller.** Each runtime whose fiber arms a scope registers its
 //!   own descriptor of the pipe's reading end with its poller, under the
-//!   token [`SIGNAL_TOKEN`] (`sched/io.rs`), and from then on its monitor
+//!   token `SIGNAL_TOKEN` (`sched/io.rs`), and from then on its monitor
 //!   polls on each tick as for a socket (D-984). The poll's dispatch
 //!   drains the pipe into [`PENDING`] (`drain`), and whoever polled runs
 //!   [`run_pending`] after releasing the poller, as it fires due timers.
@@ -46,11 +46,22 @@
 //!   returned before the cancellation reached it (D-671's rule): the
 //!   signal reached nothing, as if no scope had been open, and the close
 //!   of the last of them sends it again ([`settle`]). D-1299.
+//! - **On Windows** (D-3153) a handler of the console's events takes the
+//!   place of the signals: Ctrl-C and Ctrl-Break are SIGINT, and the close
+//!   of the console, a logoff and a shutdown, which is what a container's
+//!   stop sends, are SIGTERM. The system calls it on a thread of its own, so
+//!   it needs no pipe: it counts the event in [`PENDING`] and runs the walk
+//!   itself. The system holds a lock while it runs, so the handler is
+//!   installed once and never removed, and a flag says whether it acts. An
+//!   event that it leaves alone ends the process, the system's default. The
+//!   process also ends when the handler of the last three events returns, so
+//!   it never does, and the program has the time that the system gives, five
+//!   seconds for a console that closes.
 //! - **Hosts.** Only a runtime made by `run_main`, for `cheby run` and
 //!   executables, arms (`Shared::signals`); the runtimes of `cheby test`,
 //!   `xtask test-std` and the REPL's session never do, nor does an entry
-//!   that runs no runtime, so Ctrl-C keeps the host's behavior there. On
-//!   Windows nothing is armed until M6. D-1300.
+//!   that runs no runtime, so Ctrl-C keeps the host's behavior there.
+//!   D-1300.
 //! - **Deadlocks.** An armed scope adds nothing to any pending count, so a
 //!   program whose fibers all block inside one is still reported (D-984's
 //!   rule for an idle `Listener`).
@@ -164,12 +175,12 @@ impl Registry {
 
 /// Arms `scope`, which the running fiber of `shared` has just opened, and
 /// returns its slot, which [`disarm`] takes; `None` when the runtime gives
-/// its scopes no signal (`cheby test`, `xtask test-std`, Windows until M6)
+/// its scopes no signal (`cheby test`, `xtask test-std`)
 /// or the pipe could not be made or registered, so that signals keep the
 /// action they had. The first armed scope of the process installs the
 /// handler, unless a signal arrived or was acted on already: then the
 /// scope is no target of it and the default action stays.
-pub(crate) fn arm(shared: &Shared, scope: &Arc<ScopeState>) -> Option<usize> {
+pub(crate) fn arm(shared: &Arc<Shared>, scope: &Arc<ScopeState>) -> Option<usize> {
     if !shared.signals() || !sys::SUPPORTED {
         return None;
     }
@@ -178,7 +189,7 @@ pub(crate) fn arm(shared: &Shared, scope: &Arc<ScopeState>) -> Option<usize> {
         registry.pipe = sys::Pipe::new().ok();
     }
     let pipe = registry.pipe.as_ref()?;
-    pipe.register(shared.driver.io()?).ok()?;
+    pipe.register(shared).ok()?;
     let index = if let Some(index) = registry.free.pop() {
         index
     } else {
@@ -259,8 +270,9 @@ pub(crate) fn settle(ok: bool) {
     }
 }
 
-/// Counts one signal of index `byte`, as the drain reads it from the pipe.
-#[cfg(unix)]
+/// Counts one signal of index `byte`, as the drain reads it from the pipe,
+/// or Windows's handler gives it.
+#[cfg(any(unix, windows))]
 fn note(byte: u8) {
     if let Some(pending) = PENDING.get(usize::from(byte)) {
         pending.fetch_add(1, Ordering::SeqCst);
@@ -338,9 +350,10 @@ pub(super) fn run_pending(shared: &Shared) {
 #[cfg(unix)]
 mod sys {
     use std::os::fd::AsRawFd as _;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicI32, Ordering};
 
-    use crate::sched::io::IoShared;
+    use crate::sched::Shared;
 
     /// Signals reach scopes on this platform.
     pub(super) const SUPPORTED: bool = true;
@@ -486,9 +499,12 @@ mod sys {
             })
         }
 
-        /// Registers a duplicate of the reading end with `io`'s poller,
-        /// once per runtime.
-        pub(super) fn register(&self, io: &IoShared) -> std::io::Result<()> {
+        /// Registers a duplicate of the reading end with `runtime`'s
+        /// poller, once per runtime.
+        pub(super) fn register(&self, runtime: &Arc<Shared>) -> std::io::Result<()> {
+            let Some(io) = runtime.driver.io() else {
+                return Err(std::io::ErrorKind::Unsupported.into());
+            };
             io.register_signals(|| Ok(mio::net::UnixStream::from_std(self.read.try_clone()?)))
         }
     }
@@ -539,10 +555,183 @@ mod sys {
     }
 }
 
-/// The system's side on Windows: no signal reaches a scope until M6.
-#[cfg(not(unix))]
+/// The system's side on Windows: the console's events (module
+/// documentation).
+#[cfg(windows)]
 mod sys {
-    use crate::sched::io::IoShared;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Weak};
+
+    use parking_lot::Mutex;
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+        SetConsoleCtrlHandler,
+    };
+
+    use crate::sched::Shared;
+
+    /// Signals reach scopes on this platform.
+    pub(super) const SUPPORTED: bool = true;
+
+    /// The console keeps no disposition that the handler would replace.
+    pub(super) type Action = ();
+
+    /// Whether the handler acts: while it is "installed".
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    /// Whether the system has the handler. Changed under the registry's
+    /// lock.
+    static KNOWN: AtomicBool = AtomicBool::new(false);
+
+    /// The runtimes whose fibers armed a scope. A leaf lock.
+    static RUNTIMES: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+    /// Makes the handler act, giving it to the system the first time. A
+    /// Ctrl-C that the process ignores never reaches a handler.
+    pub(super) fn install() -> [Option<Action>; 2] {
+        // SAFETY: `on_event` is a handler for the rest of the process.
+        if !KNOWN.load(Ordering::SeqCst) && unsafe { SetConsoleCtrlHandler(Some(on_event), 1) } == 0
+        {
+            return [None, None];
+        }
+        KNOWN.store(true, Ordering::SeqCst);
+        ACTIVE.store(true, Ordering::SeqCst);
+        [Some(()), Some(())]
+    }
+
+    /// Makes the handler leave every event to the system's default.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the Unix signature, which takes `sigaction`s"
+    )]
+    pub(super) fn restore(_saved: &[Option<Action>; 2]) {
+        ACTIVE.store(false, Ordering::SeqCst);
+    }
+
+    /// The handler (module documentation), on a thread that the system
+    /// makes for the event: 0 leaves the event to the system's default,
+    /// which ends the process.
+    unsafe extern "system" fn on_event(event: u32) -> i32 {
+        let (index, ends) = match event {
+            CTRL_C_EVENT | CTRL_BREAK_EVENT => (0, false),
+            CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => (1, true),
+            _ => return 0,
+        };
+        if !act(index) {
+            return 0;
+        }
+        if ends {
+            park_forever();
+        }
+        1
+    }
+
+    /// Keeps the system waiting while the program ends itself.
+    fn park_forever() -> ! {
+        loop {
+            std::thread::park();
+        }
+    }
+
+    /// Acts on event `index`; false when the handler is not to act, or a
+    /// first event came before.
+    fn act(index: u8) -> bool {
+        if !ACTIVE.load(Ordering::SeqCst) || super::FIRED.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        deliver(index);
+        true
+    }
+
+    /// Counts event `index` and runs the walk of each runtime. The last
+    /// scope may have closed since the handler looked: the walk then lets
+    /// the event end the process.
+    fn deliver(index: u8) {
+        super::note(index);
+        // Out of the lock: the walk wakes fibers and may end the process.
+        let runtimes: Vec<Arc<Shared>> = RUNTIMES.lock().iter().filter_map(Weak::upgrade).collect();
+        for runtime in &runtimes {
+            super::run_pending(runtime);
+        }
+    }
+
+    /// Does what the system's default does for an event: ends the process
+    /// with `STATUS_CONTROL_C_EXIT`. In this crate's tests it is recorded
+    /// instead (`hooks::RERAISED`).
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::cfg_not_test,
+            reason = "the build without tests has no test probe"
+        )
+    )]
+    pub(super) fn reraise(index: usize) {
+        #[cfg(test)]
+        super::hooks::RERAISED
+            .lock()
+            .push(if index == 0 { 2 } else { 15 });
+        #[cfg(not(test))]
+        {
+            use windows_sys::Win32::Foundation::STATUS_CONTROL_C_EXIT;
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+            let _ = index;
+            // SAFETY: the calling process's own pseudo-handle.
+            unsafe { TerminateProcess(GetCurrentProcess(), STATUS_CONTROL_C_EXIT.cast_unsigned()) };
+        }
+    }
+
+    /// The runtimes that an event reaches.
+    pub(super) struct Pipe;
+
+    impl Pipe {
+        /// Nothing to make.
+        #[expect(clippy::unnecessary_wraps, reason = "the Unix signature")]
+        pub(super) fn new() -> std::io::Result<Self> {
+            Ok(Self)
+        }
+
+        /// Lets events reach `runtime`, once per runtime.
+        #[expect(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            reason = "the Unix signature"
+        )]
+        pub(super) fn register(&self, runtime: &Arc<Shared>) -> std::io::Result<()> {
+            let mut runtimes = RUNTIMES.lock();
+            runtimes.retain(|known| known.strong_count() > 0);
+            if !runtimes
+                .iter()
+                .any(|known| std::ptr::eq(known.as_ptr(), Arc::as_ptr(runtime)))
+            {
+                runtimes.push(Arc::downgrade(runtime));
+            }
+            Ok(())
+        }
+    }
+
+    /// Does the handler's work for event `index` (0 Ctrl-C, 1 a close) with
+    /// no event, as a handler that found itself active a moment ago: the
+    /// synthetic signal event of the runtime tests.
+    #[cfg(test)]
+    pub(crate) fn write_synthetic(index: u8) -> bool {
+        super::FIRED.store(true, Ordering::SeqCst);
+        deliver(index);
+        true
+    }
+
+    /// Whether the handler acts now, for either signal.
+    #[cfg(test)]
+    pub(crate) fn handler_installed(_signal: i32) -> bool {
+        ACTIVE.load(Ordering::SeqCst)
+    }
+}
+
+/// The system's side elsewhere: no signal reaches a scope.
+#[cfg(not(any(unix, windows)))]
+mod sys {
+    use std::sync::Arc;
+
+    use crate::sched::Shared;
 
     /// Signals reach no scope on this platform.
     pub(super) const SUPPORTED: bool = false;
@@ -576,7 +765,7 @@ mod sys {
 
         /// Never registered.
         #[expect(clippy::unused_self, reason = "the Unix signature")]
-        pub(super) fn register(&self, _io: &IoShared) -> std::io::Result<()> {
+        pub(super) fn register(&self, _runtime: &Arc<Shared>) -> std::io::Result<()> {
             Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
         }
     }
@@ -584,30 +773,30 @@ mod sys {
 
 #[cfg(unix)]
 pub(super) use sys::drain;
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) use sys::{handler_installed, write_synthetic};
 
 /// Whether the handler is installed now, by the registry's account, for
 /// the runtime tests.
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn installed() -> bool {
     REGISTRY.lock().saved.is_some()
 }
 
 /// The number of armed scopes, for the runtime tests.
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn armed() -> usize {
     REGISTRY.lock().open
 }
 
 /// Test hooks.
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) mod hooks {
     use parking_lot::Mutex;
 
     /// The signals [`super::run_pending`] sent to the process again, in
     /// order, instead of sending them.
-    pub(crate) static RERAISED: Mutex<Vec<libc::c_int>> = Mutex::new(Vec::new());
+    pub(crate) static RERAISED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
     /// Serializes the tests that arm scopes, install the handler or read
     /// the dispositions: the registry is the process's.

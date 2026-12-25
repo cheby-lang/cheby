@@ -411,6 +411,21 @@ fn test_std(
     seed: i64,
     js: Option<cheby_driver::Host>,
 ) -> Result<(), String> {
+    // std's tests start `sh` and other tools of Unix, which this process
+    // looks for on its own `PATH`: it runs again with one that has them.
+    if let Some(path) = cheby_test_support::process::path_with_unix_tools() {
+        let own = std::env::current_exe().map_err(|e| format!("cannot find xtask: {e}"))?;
+        let status = Command::new(own)
+            .args(std::env::args_os().skip(1))
+            .env("PATH", path)
+            .status()
+            .map_err(|e| format!("cannot run xtask again: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("std's tests failed".to_owned())
+        };
+    }
     let profile = if release {
         cheby_driver::Profile::Release
     } else {

@@ -26,7 +26,7 @@
 //!   guard page per slot.
 //! - **Windows** (D-3146) reserves a region without committing it, since
 //!   it charges committed memory against its limit whether it is written or
-//!   not. A fresh slot has its top [`INITIAL_COMMIT`] committed with a guard
+//!   not. A fresh slot has its top `INITIAL_COMMIT` bytes committed with a guard
 //!   page below, and Windows itself commits the next page each time the
 //!   running fiber touches the guard, as it does for a thread's stack: the
 //!   switch gives the thread block the slot's bounds. A slot remembers how
@@ -255,7 +255,7 @@ impl StackSlot {
 
     /// Records how low the stack of the fiber that ran on the slot is
     /// committed: the `StackLimit` its last switch saved (D-3146).
-    #[cfg(windows)]
+    #[cfg(all(windows, target_arch = "x86_64"))]
     pub(crate) fn set_committed(&mut self, limit: usize) {
         if !(self.usable_bottom()..=self.committed).contains(&limit) {
             fatal(format_args!(

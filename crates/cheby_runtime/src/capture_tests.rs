@@ -803,7 +803,7 @@ fn capture_a_fiber_outside_the_case_keeps_its_output() {
 /// case keeps for the host goes with the case's capture; the same file
 /// kept outside a case joins the test's chunks.
 #[test]
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn capture_a_dropped_case_drops_its_childrens_files() {
     use crate::property::{self, Mode};
     let dir = std::env::temp_dir().join(format!("cheby-capture-case-{}", std::process::id()));
