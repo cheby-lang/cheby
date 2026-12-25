@@ -23,8 +23,9 @@ use cheby_test_support::{debugger, process};
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The probe: `main` calls `scaled` at line 6, and `scaled` has its
-/// parameters and locals live at line 14.
+/// The probe: `main` calls `scaled` at line 6. In `scaled` both parameters are
+/// live at line 12 and both locals at line 14, where the parameters have had
+/// their last use.
 const PROBE: &str = "//! A probe for debug info.
 
 import std::io
@@ -167,9 +168,11 @@ fn build_pdb_cdb_shows_the_stack() {
     assert!(below.contains("probe!"), "{text}");
 }
 
-/// D5's done-when: with `--debug-info`, at line 14 of `scaled`, `cdb`
-/// evaluates its parameters and its locals.
-// @decisions: D-2480, D-3215
+/// D5's done-when: with `--debug-info`, `cdb` evaluates the parameters of
+/// `scaled` at line 12 and its locals at line 14. A debugger finds a value from
+/// its `let` to its last use (§13.12.5), so at the other line it says that the
+/// value is unavailable and prints none.
+// @decisions: D-2480, D-2646, D-3215
 #[test]
 fn build_pdb_cdb_prints_locals() {
     let Some(cdb) = debugger::cdb() else {
@@ -181,22 +184,53 @@ fn build_pdb_cdb_prints_locals() {
     let exe = tmp.path().join("out/probe.exe");
     build(&root, &exe, &["--debug-info"]);
     let commands = [
-        "bp `probe!main.cheby:14`",
+        "bp `probe!main.cheby:12`",
         "g",
         "dv /t /v",
         "?? count",
-        "?? doubled",
         "?? factor",
+        "bc *",
+        "bp `probe!main.cheby:14`",
+        "g",
+        ".echo second stop",
+        "dv /t /v",
+        "?? doubled",
         "?? product",
         "q",
     ];
     let text = run_cdb(&cdb, &exe, &commands);
+    let (first, second) = text.rsplit_once("second stop").unwrap();
     // An integer is shown with the mark of a decimal number.
-    for want in ["int64 0n21", "int64 0n42", "double 1.5", "double 6"] {
-        assert!(
-            text.lines().any(|line| line.trim_end().ends_with(want)),
-            "no `{want}`:\n{text}"
-        );
+    for (stop, wants) in [
+        (
+            first,
+            [
+                "int64 count = 0n21",
+                "double factor = 1.5",
+                "int64 doubled = <value unavailable>",
+                "double product = <value unavailable>",
+                "int64 0n21",
+                "double 1.5",
+            ],
+        ),
+        (
+            second,
+            [
+                "int64 count = <value unavailable>",
+                "double factor = <value unavailable>",
+                "int64 doubled = 0n42",
+                "double product = 6",
+                "int64 0n42",
+                "double 6",
+            ],
+        ),
+    ] {
+        for want in wants {
+            assert!(
+                stop.lines().any(|line| line.trim_end().ends_with(want)),
+                "no `{want}`:\n{text}"
+            );
+        }
     }
 }
 
