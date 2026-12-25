@@ -95,6 +95,52 @@ fn debuggers_natvis_names() {
     assert_eq!(open, Vec::<&str>::new());
 }
 
+/// Every integer that the natvis file prints asks for its base, since `cdb`
+/// and `WinDbg` print an unsigned one in base 16 otherwise. One of 8 bits is
+/// widened, as a debugger adds a character to it.
+// @decisions: D-3262
+#[test]
+fn debuggers_natvis_integers_have_a_base() {
+    // What is no integer: a Cheby value, whose own text is checked here too, a
+    // number with a fraction, a truth value, and text.
+    let other = |expression: &str| {
+        ["cheby_value", "double", "float", "bool"]
+            .iter()
+            .any(|name| expression.starts_with(&format!("*({name}*)")))
+            || ["s8", "s8b"].iter().any(|text| expression.ends_with(text))
+    };
+    let braces = NATVIS
+        .split('{')
+        .skip(1)
+        .filter_map(|part| part.split_once('}'));
+    // The last part is what follows the last item.
+    let ends = NATVIS.matches("</Item>").count();
+    let items = NATVIS
+        .split("</Item>")
+        .take(ends)
+        .filter_map(|part| part.rsplit_once('>'))
+        .map(|(_, expression)| (expression, ""));
+    let mut integers = 0;
+    for (expression, _) in braces.chain(items) {
+        if other(expression) {
+            continue;
+        }
+        integers += 1;
+        assert!(
+            expression.ends_with(",d") || expression == "word,x",
+            "`{expression}` has no base"
+        );
+        assert!(
+            !expression.starts_with("*(signed char*)")
+                && !expression.starts_with("*(unsigned char*)"),
+            "`{expression}` may show a character"
+        );
+    }
+    // Seven numbers and an address in lines of text, 17 names of elements and
+    // fields, and 19 elements and fields.
+    assert_eq!(integers, 44);
+}
+
 /// The names under which LLDB looks for the script in a `.dSYM`.
 // @decisions: D-3220
 #[test]

@@ -229,7 +229,8 @@ fn debuggers_lldb_steps_through_an_example() {
 }
 
 /// `cdb` takes the natvis file from the PDB, which shows a list and a record
-/// with what they hold one level down (D-3219).
+/// with what they hold (D-3219). `dx` has the value of a variable one level
+/// down, and what the value holds two.
 // @decisions: D-2481, D-3219, D-3220, D-3223, D-3224
 #[test]
 #[cfg(windows)]
@@ -248,7 +249,7 @@ fn debuggers_cdb_steps_through_an_example() {
         "dx title".to_owned(),
         "p".to_owned(),
         "kn 1".to_owned(),
-        "dx -r1 items".to_owned(),
+        "dx -r2 items".to_owned(),
         "p".to_owned(),
         "kn 1".to_owned(),
         "bc *".to_owned(),
@@ -256,7 +257,7 @@ fn debuggers_cdb_steps_through_an_example() {
         "g".to_owned(),
         "kn 1".to_owned(),
         ".echo record".to_owned(),
-        "dx -r1 item".to_owned(),
+        "dx -r2 item".to_owned(),
         "g".to_owned(),
         "q".to_owned(),
     ];
@@ -273,10 +274,20 @@ fn debuggers_cdb_steps_through_an_example() {
         "{text}"
     );
     let (before, record) = text.rsplit_once("record").unwrap();
-    for want in ["\"Morning\"", "list of 3", "Circle", "Rect", "Dot"] {
-        assert!(before.contains(want), "no `{want}`:\n{text}");
-    }
-    for want in ["Circle", "\"sun\"", "radius", "2.25"] {
-        assert!(record.contains(want), "no `{want}`:\n{text}");
+    for (part, name, value) in [
+        (before, "cheby_value", "\"Morning\" ["),
+        (before, "cheby_value", "list of 3 ["),
+        (before, "[0]", "Circle ["),
+        (before, "[1]", "Rect ["),
+        (before, "[2]", "Dot ["),
+        (record, "cheby_value", "Circle ["),
+        (record, "label", "\"sun\" ["),
+        (record, "origin", "Point ["),
+        (record, "radius", "2.25"),
+    ] {
+        assert!(
+            debugger::dx_shows(part, name, value),
+            "no `{name} : {value}`:\n{text}"
+        );
     }
 }

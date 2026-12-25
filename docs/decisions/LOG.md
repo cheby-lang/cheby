@@ -6603,3 +6603,17 @@ Open:
 - CI's next `same-bytes` confirms D-3258. If a PDB still differs, it prints the part.
 
 Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, decimal numbers in cdb
+
+Goal: let `cdb` print the numbers of Cheby values as a person reads them. CI's first run that stopped at a line showed a list of three elements as `list of 0x3`.
+
+- **D-3262 Every integer in natvis asks for its base**: Each integer that `cheby.natvis` prints has the format `,d`: the values of `Int` and the sized integers, the sizes of lists, maps, sets and `Bytes`, the fields of a constructor, and the indexes of a list, of `Bytes` and of fields without names. Only the address of an object of an unknown layout has `,x`. An integer of 8 bits is widened to 32 first, and a byte of `Bytes` too. A test on every host refuses an integer without a format. Why: `cdb` and WinDbg print an unsigned integer in base 16 unless it has a format, so a list of twelve elements would read `list of 0xc`. Visual Studio has the same format, and the natvis file of Microsoft's STL uses it in text and in elements. A debugger adds the character to a number of 8 bits. `dx` prints a variable's value one level below its name, as that of the base `cheby_value`, so `dx -r2` shows what the value holds, as D-3219 says. An unboxed `Int` has a built-in type, which natvis cannot reach (D-3215), and `??` and `dv` print it in base 10 with the mark `0n`. Rejected: tests that accept `0x3`, which leaves the user with it; a line in the guide that sets the debugger's radix, which every session would need; and a natvis entry for each Cheby type of a program to save the level, since natvis reads a type's name as C++, which `(Int, Int)` is not. Refines D-3219.
+
+A value that is past its last use reads as unavailable in `cdb`, as in LLDB and GDB: that is §13.12.5's rule (D-2646), and the test of locals had asked for more.
+
+Open:
+
+- The indexes of a tuple with four elements or more and of a set are the debugger's own, and CI's log shows no such value yet.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5. No new diagnostic code. Tree-sitter: no change.

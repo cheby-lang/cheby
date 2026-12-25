@@ -113,6 +113,18 @@ pub fn cdb_command(cdb: &Path, exe: &Path, commands: &[&str]) -> std::io::Result
     Ok(cmd)
 }
 
+/// Whether `dx` of `cdb` printed in `text` a child `name` whose value starts
+/// with `value`. It prints `name : value [Type: type]`, with spaces between the
+/// name and the colon, and an offset before the name of a base or a member.
+#[must_use]
+pub fn dx_shows(text: &str, name: &str, value: &str) -> bool {
+    text.lines().any(|line| {
+        line.split_once(" : ").is_some_and(|(left, right)| {
+            left.split_whitespace().next_back() == Some(name) && right.starts_with(value)
+        })
+    })
+}
+
 /// The directories of `PATH`.
 fn path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH").map_or_default(|path| std::env::split_paths(&path).collect())
@@ -153,5 +165,24 @@ fn present(found: Result<PathBuf, String>) -> Option<PathBuf> {
             eprintln!("skipped: {why}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `cdb` 10.0 printed for a list, and for one with its elements.
+    #[test]
+    fn debugger_dx_shows() {
+        let text = "0:004> dx -r1 items\n\
+                    items            [Type: List<Int>]\n\
+                    \x20   [+0x000] cheby_value      : list of 12 [Type: cheby_value]\n\
+                    \x20       [11]             : -120 [Type: cheby_value]\n";
+        assert!(dx_shows(text, "cheby_value", "list of 12 ["));
+        assert!(dx_shows(text, "[11]", "-120 ["));
+        assert!(!dx_shows(text, "[1]", "-120 ["));
+        assert!(!dx_shows(text, "cheby_value", "list of 1 ["));
+        assert!(!dx_shows(text, "items", ""));
     }
 }
