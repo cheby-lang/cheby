@@ -1,11 +1,12 @@
-# The SHA-256 of each asset of Z3's mirror, the release `z3-<version>` of
-# cheby-lang/cheby (D-2540, D-2705), in the form of `SHA256SUMS`: a sum, two
+# The SHA-256 of each asset of Z3's mirror, the release `Z3_RELEASE` of
+# solver.rs in cheby-lang/cheby (D-2540, D-2705, D-3195), in the form of `SHA256SUMS`: a sum, two
 # spaces and the asset's name, `z3-<version>-<platform>.tar.gz`. `cheby verify`
 # fetches only an asset whose sum is here, so a platform without a line cannot
-# fetch its solver. The release workflow publishes the mirror once per version
-# of Z3, attested, and fails a stable release while a line is missing or
+# fetch its solver. The release workflow publishes a mirror once per build of
+# Z3, attested, and fails a stable release while a line is missing or
 # differs from the mirror (D-2706). Copy the lines from the mirror's
-# `SHA256SUMS` after `gh attestation verify` has checked its assets.
+# `SHA256SUMS` after `gh attestation verify` has checked its assets, and set
+# `Z3_RELEASE` in the same change.
 a1bdd42da7b81839bad7dda36bf3ebaef0e02754307356c0410d442fdf8664b8  z3-5.5.0-linux-aarch64.tar.gz
 163142070276e64690d1cdd94df889b2f36476a7dc665feebe4b008cea43cd1a  z3-5.5.0-linux-x86_64.tar.gz
 296050d87bb2f3e946110931eebbf8d3b93c84b8bc1cb9ca076f5e4e777bcaef  z3-5.5.0-macos-aarch64.tar.gz

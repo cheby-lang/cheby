@@ -18,24 +18,28 @@
 #
 # - `lld`: `cargo xtask lld` on each of the five hosts, the pinned `lld`
 #   that `cheby` embeds (D-2598, D-2603), kept in GitHub's cache under the
-#   hash of `xtask/src/lld.rs`, so that LLVM is built again only when the
+#   hash of `xtask/src/lld.rs` and `native_build.rs`, so that LLVM is built again only when the
 #   pin or its options change. Linux builds run in `manylinux_2_28`. The
 #   Windows builds wait for Windows archives (D-2114).
 # - `z3-plan`, `z3` and `z3-publish`: the mirror of Z3 that `cheby verify`
-#   fetches (D-2540, D-2704, D-2705), the release `z3-<version>`, made once
-#   per version of Z3 by the first run that finds it missing: `cargo xtask
-#   z3` builds and packs Z3 on each of the five hosts, Linux in
-#   `manylinux_2_28`, kept in GitHub's cache under the hash of
-#   `xtask/src/z3.rs`, and the last job attests the assets and publishes
-#   them with their `SHA256SUMS` as a prerelease that is never the latest,
-#   so `releases/latest/` stays on the toolchain. It is never replaced:
-#   `cheby` pins the sums of its assets in
-#   `crates/cheby_cli/src/verify/z3.sha256`.
+#   fetches (D-2540, D-2704, D-2705), the release that `Z3_RELEASE` of
+#   `xtask/src/z3.rs` names: `z3-<version>`, or `z3-<version>-<n>` for a
+#   later build of a version (D-3195). Only a dispatch with `mirror` makes
+#   it, when it is missing: `cargo xtask z3` builds and packs Z3 on the
+#   hosts, Linux in `manylinux_2_28`, kept in GitHub's cache under the hash
+#   of its sources, except for the platforms of `Z3_CARRIED`, whose assets
+#   are copied from the release that `cheby` pins. The last job attests what
+#   was built and publishes all with their `SHA256SUMS` as a prerelease that
+#   is never the latest, so `releases/latest/` stays on the toolchain. It is
+#   never replaced: `cheby` pins its name and the sums of its assets in
+#   `crates/cheby_cli/src/verify/`. A dry run builds without publishing.
 # - `z3-check`: on each of the five platforms, Linux on Debian 12 with
 #   glibc 2.36, the oldest that Cheby supports (D-2767), the mirror's asset is downloaded, checked against the sum
-#   that `cheby` pins and run on `cheby verify`'s fixed query. A stable
-#   release fails when a sum is missing or differs, a nightly when one
-#   differs (D-2706).
+#   that `cheby` pins, checked to be for the platform's machine, and run on
+#   `cheby verify`'s fixed query, on Windows with only the system's
+#   directories on `PATH` (D-3194). A stable release fails when a sum is
+#   missing or differs, a nightly when one differs (D-2706), and a nightly
+#   only warns of an asset that a newer build replaces (D-3195).
 # - `packs`: `cargo xtask dist --pack` on each of the five platforms
 #   (D-2476, D-3190), Linux in `manylinux_2_28`: the runtime archive that a
 #   build for the platform links. Every `cheby` holds the sums of all five,
@@ -218,7 +222,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/lld/${{ matrix.target }}
-          key: lld-${{ matrix.target }}-${{ hashFiles('xtask/src/lld.rs') }}
+          key: lld-${{ matrix.target }}-${{ hashFiles('xtask/src/lld.rs', 'xtask/src/native_build.rs') }}
       - uses: ./.github/actions/rust-toolchain
         if: steps.cache.outputs.cache-hit != 'true'
       - name: Build lld
@@ -287,8 +291,15 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.mirror.outputs.version }}
-      tag: ${{ steps.mirror.outputs.tag }}
-      missing: ${{ steps.mirror.outputs.missing }}
+      # The release of the newest build, and the one that `cheby` pins.
+      release: ${{ steps.mirror.outputs.release }}
+      pinned: ${{ steps.mirror.outputs.pinned }}
+      carried: ${{ steps.mirror.outputs.carried }}
+      # Whether this run builds the mirror, and on which hosts.
+      build: ${{ steps.mirror.outputs.build }}
+      matrix: ${{ steps.mirror.outputs.matrix }}
+      # The release that z3-check reads.
+      checked: ${{ steps.mirror.outputs.checked }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -297,52 +308,77 @@ jobs:
         id: mirror
         env:
           GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          HOSTS: |
+            [
+              {"platform": "macos-aarch64", "runner": "macos-15", "container": ""},
+              {"platform": "linux-x86_64", "runner": "ubuntu-24.04", "container": "quay.io/pypa/manylinux_2_28_x86_64"},
+              {"platform": "linux-aarch64", "runner": "ubuntu-24.04-arm", "container": "quay.io/pypa/manylinux_2_28_aarch64"},
+              {"platform": "windows-x86_64", "runner": "windows-2025", "container": ""},
+              {"platform": "windows-aarch64", "runner": "windows-11-arm", "container": ""}
+            ]
         run: |
           set -euo pipefail
-          pin='s/^pub(crate) const Z3_VERSION: &str = "\(.*\)";$/\1/p'
-          version=$(sed -n "$pin" xtask/src/z3.rs)
-          pinned=$(sed -n "$pin" crates/cheby_cli/src/verify/solver.rs)
-          if [ -z "$version" ] || [ "$version" != "$pinned" ]; then
-            echo "::error::xtask builds Z3 '$version', and cheby pins '$pinned' (D-2705)"
+          constant() {
+            sed -n "s/^pub(crate) const $1: &str = \"\(.*\)\";\$/\1/p" "$2"
+          }
+          solver=crates/cheby_cli/src/verify/solver.rs
+          version=$(constant Z3_VERSION xtask/src/z3.rs)
+          if [ -z "$version" ] || [ "$version" != "$(constant Z3_VERSION "$solver")" ]; then
+            echo "::error::xtask and cheby pin two versions of Z3 (D-2705)"
             exit 1
           fi
-          tag="z3-$version"
-          if gh release view "$tag" > /dev/null 2>&1; then
-            missing=false
-          else
-            missing=true
-            echo "::notice::the mirror $tag does not exist, so this run builds and publishes it (D-2705)"
+          release=$(constant Z3_RELEASE xtask/src/z3.rs)
+          pinned=$(constant Z3_RELEASE "$solver")
+          carried=$(constant Z3_CARRIED xtask/src/z3.rs)
+          if [ -z "$release" ] || [ -z "$pinned" ]; then
+            echo "::error::xtask or cheby names no release of Z3's mirror (D-3195)"
+            exit 1
           fi
+          exists() {
+            gh release view "$1" > /dev/null 2>&1
+          }
+          # Only a run for the mirror publishes it. A dry run builds what
+          # such a run would, and publishes nothing (D-3189, D-3195).
+          build=false
+          if ! exists "$release"; then
+            if [ "$CHANNEL" = mirror ] || [ "$DRY_RUN" = true ]; then
+              build=true
+            else
+              echo "::warning::the mirror $release is not published; a dispatch with \`mirror\` does it (D-3195)"
+            fi
+          fi
+          if [ "$CHANNEL" = mirror ]; then
+            checked=$release
+          elif exists "$pinned"; then
+            checked=$pinned
+          elif [ "$DRY_RUN" = true ]; then
+            checked=
+          else
+            echo "::error::cheby fetches Z3 from $pinned, which does not exist: publish the mirror first (D-3195)"
+            exit 1
+          fi
+          matrix=$(jq -c --arg carried "$carried" \
+            '($carried | split(" ")) as $done | {include: map(select(.platform as $p | $done | index($p) | not))}' <<< "$HOSTS")
           {
             echo "version=$version"
-            echo "tag=$tag"
-            echo "missing=$missing"
-          } >> "$GITHUB_OUTPUT"
+            echo "release=$release"
+            echo "pinned=$pinned"
+            echo "carried=$carried"
+            echo "build=$build"
+            echo "matrix=$matrix"
+            echo "checked=$checked"
+          } | tee -a "$GITHUB_OUTPUT"
 
   z3:
-    name: z3 (${{ matrix.target }})
+    name: z3 (${{ matrix.platform }})
     needs: [plan, z3-plan]
-    if: needs.z3-plan.outputs.missing == 'true'
+    if: needs.z3-plan.outputs.build == 'true'
     strategy:
       # Each host builds on, so its cache is kept when another fails.
       fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-            container: ""
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-            container: quay.io/pypa/manylinux_2_28_x86_64
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
-            container: quay.io/pypa/manylinux_2_28_aarch64
-          - target: x86_64-pc-windows-msvc
-            runner: windows-2025
-            container: ""
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
-            container: ""
+      matrix: ${{ fromJSON(needs.z3-plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     timeout-minutes: 180
@@ -360,7 +396,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: target/z3
-          key: z3-${{ matrix.target }}-${{ hashFiles('xtask/src/z3.rs') }}
+          key: z3-${{ matrix.platform }}-${{ hashFiles('xtask/src/z3.rs', 'xtask/src/native_build.rs', 'xtask/src/dist.rs') }}
       - uses: ./.github/actions/rust-toolchain
         if: steps.cache.outputs.cache-hit != 'true'
       - name: Build Z3
@@ -376,7 +412,7 @@ jobs:
           cargo xtask z3
       - uses: actions/upload-artifact@v7
         with:
-          name: z3-${{ matrix.target }}
+          name: z3-${{ matrix.platform }}
           path: target/z3/z3-*.tar.gz
           if-no-files-found: error
           retention-days: ${{ inputs.dry_run && 3 || 0 }}
@@ -384,7 +420,7 @@ jobs:
   z3-publish:
     needs: [plan, z3-plan, z3]
     # Never in a dry run, whatever the jobs before it did (D-3189).
-    if: ${{ !inputs.dry_run && needs.z3-plan.outputs.missing == 'true' }}
+    if: ${{ !inputs.dry_run && needs.z3-plan.outputs.build == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -398,10 +434,27 @@ jobs:
         with:
           pattern: z3-*
           path: downloaded
-      - name: Assets
+      # The assets of the platforms that are not built again: the same bytes,
+      # which keep the attestation of the run that built them (D-3195).
+      - name: The assets carried over
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARRIED: ${{ needs.z3-plan.outputs.carried }}
+          PINNED: ${{ needs.z3-plan.outputs.pinned }}
+          VERSION: ${{ needs.z3-plan.outputs.version }}
         run: |
           set -euo pipefail
           mkdir mirror
+          for platform in $CARRIED; do
+            asset="z3-$VERSION-$platform.tar.gz"
+            gh release download "$PINNED" --pattern "$asset" --dir mirror
+            sum=$(sha256sum "mirror/$asset" | cut -d ' ' -f 1)
+            grep -qxF "$sum  $asset" crates/cheby_cli/src/verify/z3.sha256
+            gh attestation verify "mirror/$asset" --repo "$GITHUB_REPOSITORY"
+          done
+      - name: Assets
+        run: |
+          set -euo pipefail
           cp downloaded/z3-*/z3-*.tar.gz mirror/
           cd mirror
           count=$(find . -name 'z3-*.tar.gz' | wc -l)
@@ -413,20 +466,20 @@ jobs:
           cat SHA256SUMS
       - uses: actions/attest-build-provenance@v3
         with:
-          subject-path: mirror/z3-*.tar.gz
+          subject-path: downloaded/z3-*/z3-*.tar.gz
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.z3-plan.outputs.tag }}
+          TAG: ${{ needs.z3-plan.outputs.release }}
           VERSION: ${{ needs.z3-plan.outputs.version }}
           SHA: ${{ needs.plan.outputs.sha }}
         run: |
           set -euo pipefail
-          notes=$(printf 'Z3 %s, built from its source by cargo xtask z3 at %s, for cheby verify (D-2540).\n\nCheck an asset with gh attestation verify, then copy the lines of SHA256SUMS into crates/cheby_cli/src/verify/z3.sha256.\n' "$VERSION" "$SHA")
+          notes=$(printf 'Z3 %s, built from its source by cargo xtask z3 at %s, for cheby verify (D-2540).\n\nCheck an asset with gh attestation verify, then copy the lines of SHA256SUMS into crates/cheby_cli/src/verify/z3.sha256 and set Z3_RELEASE beside it.\n' "$VERSION" "$SHA")
           # A prerelease that is never the latest, so releases/latest/ stays
           # on the toolchain (D-2114, D-2705).
-          gh release create "$TAG" mirror/* --prerelease --latest=false --target "$SHA" --title "Z3 $VERSION for cheby verify" --notes "$notes"
-          echo "::notice::published the mirror $TAG; commit its SHA256SUMS lines to crates/cheby_cli/src/verify/z3.sha256"
+          gh release create "$TAG" mirror/* --prerelease --latest=false --target "$SHA" --title "Z3 $VERSION for cheby verify ($TAG)" --notes "$notes"
+          echo "::notice::published the mirror $TAG; commit its SHA256SUMS lines to crates/cheby_cli/src/verify/z3.sha256, and its name as Z3_RELEASE in solver.rs (D-3195)"
           cat mirror/SHA256SUMS
 
   z3-check:
@@ -436,8 +489,9 @@ jobs:
     if: >-
       always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' &&
       needs.z3-plan.result == 'success' &&
-      (needs.z3-publish.result == 'success' ||
-      (needs.z3-publish.result == 'skipped' && needs.z3-plan.outputs.missing != 'true'))
+      needs.z3-plan.outputs.checked != '' &&
+      (needs.z3-publish.result == 'success' || (needs.z3-publish.result == 'skipped' &&
+      (needs.plan.outputs.channel != 'mirror' || needs.z3-plan.outputs.build != 'true')))
     strategy:
       # Each platform reports its own result.
       fail-fast: false
@@ -479,7 +533,10 @@ jobs:
       - name: Fetch, check and run the mirrored Z3
         env:
           CHANNEL: ${{ needs.plan.outputs.channel }}
-          TAG: ${{ needs.z3-plan.outputs.tag }}
+          TAG: ${{ needs.z3-plan.outputs.checked }}
+          PINNED: ${{ needs.z3-plan.outputs.pinned }}
+          NEWEST: ${{ needs.z3-plan.outputs.release }}
+          CARRIED: ${{ needs.z3-plan.outputs.carried }}
           VERSION: ${{ needs.z3-plan.outputs.version }}
           PLATFORM: ${{ matrix.platform }}
           REPOSITORY: ${{ github.repository }}
@@ -496,7 +553,9 @@ jobs:
             actual=$(shasum -a 256 "$asset" | cut -d ' ' -f 1)
           fi
           echo "$actual  $asset"
-          if [ -z "$expected" ]; then
+          if [ "$TAG" != "$PINNED" ]; then
+            echo "::notice::cheby pins $PINNED, so the sum of $TAG is not compared (D-3195)"
+          elif [ -z "$expected" ]; then
             if [ "$CHANNEL" = stable ]; then
               echo "::error::cheby pins no sum for $asset: copy the mirror's line into crates/cheby_cli/src/verify/z3.sha256 (D-2706)"
               exit 1
@@ -512,11 +571,55 @@ jobs:
           if [ -f "$z3.exe" ]; then
             z3="$z3.exe"
           fi
-          answer=$(printf '%s\n' '(set-option :random-seed 0)' '(set-option :rlimit 1000000)' '(get-info :version)' '(declare-const x Int)' '(assert (> x 0))' '(assert (< x 1))' '(check-sat)' '(exit)' | "$z3" -smt2 -in | tr -d '\r')
+          # A newer build replaces this asset, and `cheby` does not pin it
+          # yet: only a stable release waits for that (D-3195).
+          refuse() {
+            case " $CARRIED " in
+              *" $PLATFORM "*) replaced=false ;;
+              *) replaced=true ;;
+            esac
+            if [ "$TAG" != "$NEWEST" ] && [ "$replaced" = true ] && [ "$CHANNEL" != stable ]; then
+              echo "::warning::$1, until cheby pins $NEWEST (D-3195)"
+              exit 0
+            fi
+            echo "::error::$1"
+            exit 1
+          }
+          # The machine in the executable's header (D-3194): a Z3 for another
+          # one may run under emulation.
+          bytes() {
+            od -An "$1" "-j$2" "-N$3" "$z3" | tr -s ' \n' ' ' | sed 's/^ //; s/ $//'
+          }
+          case $PLATFORM in
+            windows-*)
+              read -r a b c d <<< "$(bytes -tu1 60 4)"
+              machine=$(bytes -tx1 $((a + 256 * b + 65536 * c + 16777216 * d + 4)) 2)
+              ;;
+            macos-*) machine=$(bytes -tx1 4 4) ;;
+            *) machine=$(bytes -tx1 18 2) ;;
+          esac
+          case $PLATFORM in
+            windows-x86_64) machine_wanted="64 86" ;;
+            windows-aarch64) machine_wanted="64 aa" ;;
+            macos-aarch64) machine_wanted="0c 00 00 01" ;;
+            linux-x86_64) machine_wanted="3e 00" ;;
+            linux-aarch64) machine_wanted="b7 00" ;;
+          esac
+          if [ "$machine" != "$machine_wanted" ]; then
+            refuse "the mirrored Z3 of $PLATFORM is for the machine '$machine', not '$machine_wanted' (D-3194)"
+          fi
+          # On Windows only the system's own directories are on PATH, so a DLL
+          # that the runner's tools bring is not found (D-3194).
+          run_z3() {
+            case $PLATFORM in
+              windows-*) PATH="$(cygpath -S):$(cygpath -W)" "$z3" -smt2 -in ;;
+              *) "$z3" -smt2 -in ;;
+            esac
+          }
+          answer=$(printf '%s\n' '(set-option :random-seed 0)' '(set-option :rlimit 1000000)' '(get-info :version)' '(declare-const x Int)' '(assert (> x 0))' '(assert (< x 1))' '(check-sat)' '(exit)' | run_z3 | tr -d '\r') || answer="$answer (it failed)"
           wanted=$(printf '(:version "%s")\nunsat' "$VERSION")
           if [ "$answer" != "$wanted" ]; then
-            echo "::error::the mirrored Z3 answers '$answer' to the fixed query on $PLATFORM (D-2707)"
-            exit 1
+            refuse "the mirrored Z3 answers '$answer' to the fixed query on $PLATFORM (D-2707)"
           fi
           echo "Z3 $VERSION runs on $PLATFORM"
 

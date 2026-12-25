@@ -1102,6 +1102,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3191 | L6: a released `cheby` holds the sums of its own five packs                               |
 | D-3192 | L6: a build fetches a missing pack from its own release, once                             |
 | D-3193 | L6: tests fetch packs by a `file:` URL, and the release's smoke test fetches real ones    |
+| D-3194 | Z3 for Windows is built by Visual Studio's tools; its machine and imports are checked     |
+| D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
 
 ## Open questions
 

@@ -13,8 +13,12 @@
 //!    `libc++` and needs macOS 13.3, as `cheby` does (D-2766). Linux builds it in
 //!    `manylinux_2_28` in the release workflow, so it needs glibc 2.28. Z3's
 //!    own build runs Python 3 at configure time. Ninja is used when it is on
-//!    `PATH`.
-//! 3. `--executable` skips the build and packs a `z3` built elsewhere.
+//!    `PATH`. On Windows the compiler is Visual Studio's `cl` for the host's
+//!    own architecture, as for `lld` (D-3188, D-3194).
+//! 3. `--executable` skips the build and packs a `z3` built elsewhere. Built
+//!    or given, the executable must be for the host's platform, and on
+//!    Windows import no DLL of a C or C++ runtime ([`check_executable`],
+//!    D-3194).
 //! 4. The asset is `target/z3/z3-<version>-<platform>.tar.gz`, or under
 //!    `--out`, holding `z3-<version>-<platform>/z3` (`z3.exe`) and Z3's
 //!    `LICENSE.txt`, with sorted entries owned by 0, dated 0, and no time or
@@ -24,20 +28,35 @@
 //!    `SHA256SUMS`.
 //!
 //! The build takes about half an hour on four cores. The release workflow
-//! runs it only when the mirror's release `z3-<version>` does not exist,
-//! and keeps its output in GitHub's cache under the hash of this file. The
-//! mirror is built once per version: a later change to this file reaches
-//! the mirror only with a new version (D-2705).
+//! runs it when the mirror's release [`Z3_RELEASE`] does not exist, in a run
+//! for the mirror and in a dry run, and keeps its output in GitHub's cache
+//! under the hash of the files that decide it. A mirror is never replaced: a
+//! later change to this file reaches users with a new version, or with
+//! another build of the same one, whose release has a number at its end
+//! (D-2705, D-3195).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::dist::{Entry, tarball};
 use crate::lld::{host_target, status};
+use crate::native_build::{Msvc, check_executable};
 
 /// The version of Z3 the mirror holds (D-2704). `cheby` pins the same one
 /// in `crates/cheby_cli/src/verify/solver.rs`, which a test checks.
 pub(crate) const Z3_VERSION: &str = "5.5.0";
+
+/// The release that holds the mirror's newest build of [`Z3_VERSION`]
+/// (D-3195): `z3-<version>` for the first, and `z3-<version>-<n>` for the
+/// `n`th. `cheby` pins the release it fetches from in `solver.rs`, which
+/// names this one once it is published. `release.yml` reads this line and
+/// the next.
+pub(crate) const Z3_RELEASE: &str = "z3-5.5.0-2";
+
+/// The platforms whose assets this build of the mirror takes unchanged from
+/// the release that `cheby` pins, separated by spaces (D-3195). Empty for a
+/// new version.
+pub(crate) const Z3_CARRIED: &str = "macos-aarch64 linux-x86_64 linux-aarch64";
 
 /// The SHA-256 of `z3-<Z3_VERSION>-source.tar.gz` (D-2704).
 pub(crate) const Z3_SOURCE_SHA256: &str =
@@ -157,6 +176,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             src.join("LICENSE.txt"),
         )
     };
+    check_executable(&executable, &target)?;
 
     let out = args
         .out
@@ -181,6 +201,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         bytes.len()
     );
     println!("{sum}  {dir}.tar.gz");
+    if Z3_CARRIED.split_whitespace().any(|name| name == platform) {
+        println!(
+            "note: {Z3_RELEASE} takes the earlier asset for {platform}, not this one (D-3195)"
+        );
+    }
     Ok(())
 }
 
@@ -224,6 +249,7 @@ fn build(
     exe: &str,
     jobs: Option<u32>,
 ) -> Result<PathBuf, String> {
+    let msvc = Msvc::find(target)?;
     let build = work.join(format!("build-{target}"));
     let ninja = Command::new("ninja")
         .arg("--version")
@@ -242,8 +268,17 @@ fn build(
         cmake.arg(format!("-DCMAKE_C_FLAGS={map}"));
         cmake.arg(format!("-DCMAKE_CXX_FLAGS={map}"));
     }
-    status(&mut cmake, "cmake")?;
     let mut make = Command::new("cmake");
+    if let Some(msvc) = &msvc {
+        cmake.envs(msvc.env.iter().cloned());
+        make.envs(msvc.env.iter().cloned());
+        // Without Ninja the generator is Visual Studio's, which takes the
+        // tools of its own installation.
+        if ninja {
+            cmake.args(msvc.options.iter().map(|option| format!("-D{option}")));
+        }
+    }
+    status(&mut cmake, "cmake")?;
     make.arg("--build")
         .arg(&build)
         .args(["--target", "shell", "--config", "Release"]);
@@ -321,7 +356,7 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Z3_VERSION, cmake_options, platform};
+    use super::{Z3_CARRIED, Z3_RELEASE, Z3_VERSION, cmake_options, platform};
 
     /// Every platform builds the executable alone, with nothing optional,
     /// and the C++ and C runtimes static where the platform allows it
@@ -361,8 +396,10 @@ mod tests {
         assert_eq!(platform("x86_64-apple-darwin"), None);
     }
 
-    /// `cheby` fetches the version that the mirror holds (D-2705).
-    // @decisions: D-2539, D-2705
+    /// `cheby` fetches the version that the mirror holds (D-2705), from the
+    /// newest build's release, or from an earlier one until the newest is
+    /// published. Only an asset of an earlier one is carried over (D-3195).
+    // @decisions: D-2539, D-2705, D-3195
     #[test]
     fn z3_version_matches_cheby() {
         let solver = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -374,5 +411,25 @@ mod tests {
             "{} does not pin {pin}",
             solver.display()
         );
+        let release = text
+            .lines()
+            .find_map(|line| line.strip_prefix("pub(crate) const Z3_RELEASE: &str = \""))
+            .and_then(|rest| rest.strip_suffix("\";"))
+            .unwrap();
+        let build = |release: &str| {
+            let first = format!("z3-{Z3_VERSION}");
+            if release == first {
+                return 1;
+            }
+            let number = release.strip_prefix(&format!("{first}-")).unwrap();
+            number.parse::<u32>().unwrap()
+        };
+        assert!(build(release) <= build(Z3_RELEASE));
+        if build(Z3_RELEASE) == 1 {
+            assert_eq!(Z3_CARRIED, "");
+        }
+        for name in Z3_CARRIED.split_whitespace() {
+            assert!(cheby_driver::Platform::ALL.iter().any(|p| p.name() == name));
+        }
     }
 }
