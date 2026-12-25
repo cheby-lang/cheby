@@ -130,6 +130,17 @@ Tab then completes the commands and their flags, and what `cheby` finds in the w
 
 Completion was tried in zsh, fish and bash 3.2 and 5.2. In elvish only the script's answers were checked, and PowerShell was not tried.
 
+## Debugging
+
+`cheby build --debug-info` writes the variables of a program with their types into the executable, and with them the formatters that print Cheby's values. What a debugger needs to load them:
+
+| Debugger                   | Setting                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------- |
+| gdb                        | `add-auto-load-safe-path DIR` in `~/.gdbinit`, with the directory of the executable                 |
+| lldb on macOS              | `settings set target.load-script-from-symbol-file true` in `~/.lldbinit`                            |
+| lldb on Linux              | `cheby debugger-script lldb > ~/cheby.py`, then `command script import ~/cheby.py` in `~/.lldbinit` |
+| Visual Studio, WinDbg, cdb | none                                                                                                |
+
 ## Editor support
 
 - [tree-sitter-cheby](https://github.com/cheby-lang/tree-sitter-cheby): tree-sitter grammar and highlight queries

@@ -112,7 +112,7 @@ fn of_bytes(bytes: &[u8]) -> Result<Vec<Part>, object::Error> {
         after,
         segments.iter().find(|(from, _)| *from == start),
     ) {
-        (None, _) => "the headers".to_owned(),
+        (None, _) => HEADERS.to_owned(),
         (Some(_), Some((_, segment))) => format!("the segment {segment}"),
         (Some(section), None) => format!("what follows {section}"),
     };
@@ -178,8 +178,18 @@ pub fn read(text: &str) -> Result<Vec<Part>, String> {
     }
 }
 
-/// Where `a` and `b`, the parts of two executables, differ first, and
-/// `None` when they are the same bytes.
+/// The parts that hold a hash of the others or their places, so they differ
+/// whenever another part does: the build ID of an executable for Linux, and
+/// the headers, which hold the UUID for macOS and the time stamp for Windows.
+const FOLLOWING: [&str; 2] = [".note.gnu.build-id", HEADERS];
+
+/// The name of the bytes before the first section.
+const HEADERS: &str = "the headers";
+
+/// Where `a` and `b`, the parts of two executables, differ: the first part
+/// that does, with its sizes, and the names of the next ones. The parts that
+/// only follow another's difference come last. `None` when the executables are
+/// the same bytes.
 #[must_use]
 pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
     if a == b {
@@ -190,27 +200,44 @@ pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
         a.get(1..).unwrap_or_default(),
         b.get(1..).unwrap_or_default(),
     );
+    let mut differing = Vec::new();
     for at in 0..a.len().max(b.len()) {
         match (a.get(at), b.get(at)) {
             (Some(x), Some(y)) if x == y => {}
-            (Some(x), Some(y)) if x.name == y.name && x.size == y.size => {
-                return Some(format!("{} ({} bytes in both)", x.name, x.size));
-            }
             (Some(x), Some(y)) if x.name == y.name => {
-                return Some(format!("{} ({} and {} bytes)", x.name, x.size, y.size));
+                let sizes = if x.size == y.size {
+                    format!("{} ({} bytes in both)", x.name, x.size)
+                } else {
+                    format!("{} ({} and {} bytes)", x.name, x.size, y.size)
+                };
+                differing.push((x.name.as_str(), sizes));
             }
             (x, y) => {
+                // From here on the parts are not the same ones.
                 let name = |part: Option<&Part>| {
                     part.map_or_else(
                         || "the end of the file".to_owned(),
                         |part| part.name.clone(),
                     )
                 };
-                return Some(format!("{} in one is {} in the other", name(x), name(y)));
+                let names = format!("{} in one is {} in the other", name(x), name(y));
+                differing.push(("", names));
+                break;
             }
         }
     }
-    Some(WHOLE.to_owned())
+    differing.sort_by_key(|(name, _)| FOLLOWING.contains(name));
+    let mut said = differing.into_iter().map(|(_, said)| said);
+    let first = said.next().unwrap_or_else(|| WHOLE.to_owned());
+    let next: Vec<String> = said.by_ref().take(3).collect();
+    let more = match said.count() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    if next.is_empty() {
+        return Some(first);
+    }
+    Some(format!("{first}, then {}{more}", next.join(", ")))
 }
 
 #[cfg(test)]
@@ -239,10 +266,7 @@ mod tests {
         let mut changed = bytes.clone();
         changed[usize::try_from(start).unwrap()] ^= 1;
         let said = difference(&parts, &of_bytes(&changed).unwrap()).unwrap();
-        assert!(
-            said.contains("text (") && said.ends_with(" bytes in both)"),
-            "{said}"
-        );
+        assert!(said.contains("text (") && said.ends_with(" bytes in both)"));
     }
 
     /// The files beside an executable are parts of it.
@@ -281,7 +305,7 @@ mod tests {
         for (other, expected) in [
             (
                 parts(&[(".text", "cope"), (".data", "swords")]),
-                ".text (4 bytes in both)",
+                ".text (4 bytes in both), then .data (5 and 6 bytes)",
             ),
             (
                 parts(&[(".text", "code"), (".data", "swords")]),
@@ -298,6 +322,27 @@ mod tests {
         ] {
             assert_eq!(difference(&one, &other).as_deref(), Some(expected));
         }
+        // A build ID is a hash of the rest, so it says the least.
+        let linked = |id, text, comment| {
+            parts(&[
+                ("the headers", id),
+                (".note.gnu.build-id", id),
+                (".text", text),
+                (".comment", comment),
+            ])
+        };
+        let one = linked("1", "code", "lld");
+        assert_eq!(
+            difference(&one, &linked("2", "code", "rust-lld")).as_deref(),
+            Some(
+                ".comment (3 and 8 bytes), then the headers (1 bytes in both), \
+                 .note.gnu.build-id (1 bytes in both)"
+            )
+        );
+        assert_eq!(
+            difference(&one, &linked("2", "code", "lld")).as_deref(),
+            Some("the headers (1 bytes in both), then .note.gnu.build-id (1 bytes in both)")
+        );
         for text in ["", "0 1", "00 4 .text\n"] {
             assert!(read(text).is_err(), "{text:?}");
         }

@@ -25,8 +25,8 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar,
-    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol,
+    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::object::{DebugInfo, replay, replay_with};
@@ -60,7 +60,7 @@ fn scope(name: &str, parent: u32, call: Option<&str>) -> RecordScope {
 
 /// `f` (64 bytes) with three variables and two nested inline scopes, and
 /// `g` (32 bytes) inlining `app::check` too, in `src/main.cheby`.
-fn record() -> CodeRecord {
+pub(crate) fn record() -> CodeRecord {
     let symbol = |name: &str| RecordSymbol {
         name: name.to_owned(),
         kind: RecordKind::Function,
@@ -126,6 +126,7 @@ fn record() -> CodeRecord {
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&[f, g]),
+        unwind: RecordUnwind::default(),
     }
 }
 
@@ -340,7 +341,8 @@ fn dwarf_full_read_back() {
             .to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Int DW_AT_type=long".to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Float DW_AT_type=double".to_owned(),
-        "1 DW_TAG_typedef DW_AT_name=List<Int> DW_AT_type=unsigned long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=cheby_value DW_AT_type=unsigned long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=List<Int> DW_AT_type=cheby_value".to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Port DW_AT_type=long".to_owned(),
         "1 DW_TAG_subprogram DW_AT_name=app::check DW_AT_inline=Inline(DwInl(1))".to_owned(),
         "1 DW_TAG_subprogram DW_AT_name=std::list::map DW_AT_inline=Inline(DwInl(1))".to_owned(),

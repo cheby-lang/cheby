@@ -104,6 +104,10 @@ mod runtime_id;
 mod runtime_id_tests;
 mod runtime_info;
 pub mod sched;
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
+mod seh;
+#[cfg(all(test, windows))]
+mod seh_tests;
 pub mod stats;
 pub mod string;
 mod symbols;

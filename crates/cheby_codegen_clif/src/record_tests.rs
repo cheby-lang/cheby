@@ -25,7 +25,7 @@ use cheby_mir::{
 use cheby_runtime::image::{FN_CHEBY_ABI, ModuleRecord, NO_STRING};
 
 use crate::record::{
-    CodeRecord, MAX_ALIGN, RECORD_VERSION, RecordContents, RecordDebug, RecordError,
+    CodeRecord, MAX_ALIGN, RECORD_VERSION, RecordContents, RecordDebug, RecordError, RecordUnwind,
     RecordingModule, SymbolKind, SymbolLinkage, record_unit,
 };
 use crate::*;
@@ -445,8 +445,9 @@ fn record_decode_checks_counts() {
         Err(RecordError::Malformed("the record ends early"))
     );
     let mut empty = bytes;
-    // No symbol, no function, no data object and no debug info.
-    empty.extend_from_slice(&[0; 16]);
+    // No symbol, no function, no data object, no debug info and no unwind
+    // data.
+    empty.extend_from_slice(&[0; 20]);
     assert_eq!(
         CodeRecord::decode(&empty),
         Ok(CodeRecord {
@@ -456,6 +457,7 @@ fn record_decode_checks_counts() {
             source: None,
             profile: cheby_mir::Profile::Debug,
             debug: RecordDebug::default(),
+            unwind: RecordUnwind::default(),
         })
     );
     // The release byte reads back as release.

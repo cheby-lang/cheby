@@ -482,7 +482,7 @@ fn frame_register(arch: object::Architecture) -> Option<Register> {
 
 /// The distance from the frame pointer up to the canonical frame address
 /// ([`frame_register`]).
-const FRAME_TO_CFA: i64 = 16;
+pub(crate) const FRAME_TO_CFA: i64 = 16;
 
 /// The full debug info of one unit as it is written (D-2645, D-2646).
 struct FullCx<'a> {
@@ -493,7 +493,7 @@ struct FullCx<'a> {
     file: FileId,
     frame: Option<Register>,
     /// The type entries made so far, by name.
-    types: Vec<(String, UnitEntryId)>,
+    types: Vec<(String, Option<Repr>, UnitEntryId)>,
     /// The abstract subprogram of each inlined function, by name.
     origins: Vec<(String, UnitEntryId)>,
 }
@@ -558,11 +558,13 @@ impl FullCx<'_> {
 
     /// The type entry of `var` (D-2646): a `DW_TAG_typedef` named by the
     /// variable's Cheby type, `Int`, `List<Int>` or a refined alias, of the
-    /// C base type of its representation ([`base_type`]). Debuggers show
+    /// C base type of its representation ([`base_type`]), or of the typedef
+    /// between the two that the formatters know ([`shown_as`], D-3217).
+    /// Debuggers show
     /// the typedef's name, which a C base type of their own would replace.
     fn var_type(&mut self, var: &RecordVar) -> UnitEntryId {
         let (base, encoding, size) = base_type(var.repr);
-        let base_id = self.named(base, |cx| {
+        let base_id = self.named((base, None), |cx| {
             let root = cx.unit.root();
             let id = cx.unit.add(root, gimli::DW_TAG_base_type);
             let name = cx.strings.add(base.as_bytes().to_vec());
@@ -572,27 +574,43 @@ impl FullCx<'_> {
             entry.set(gimli::DW_AT_byte_size, AttributeValue::Data1(size));
             id
         });
-        if var.ty == base {
-            return base_id;
+        let shown = shown_as(var.repr);
+        let below = shown.map_or(base_id, |name| self.typedef(name, var.repr, base_id));
+        if var.ty == base || shown == Some(&*var.ty) {
+            return below;
         }
-        self.named(&var.ty, |cx| {
+        self.typedef(&var.ty, var.repr, below)
+    }
+
+    /// The typedef `name` of `of`, for values of representation `repr`: one
+    /// type may be held in two ways in a unit, an `Int` as a number and as a
+    /// uniform word.
+    fn typedef(&mut self, name: &str, repr: Repr, of: UnitEntryId) -> UnitEntryId {
+        self.named((name, Some(repr)), |cx| {
             let root = cx.unit.root();
             let id = cx.unit.add(root, gimli::DW_TAG_typedef);
-            let name = cx.strings.add(var.ty.as_bytes().to_vec());
+            let name = cx.strings.add(name.as_bytes().to_vec());
             let entry = cx.unit.get_mut(id);
             entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-            entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(base_id));
+            entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(of));
             id
         })
     }
 
-    /// The type entry named `name`, made by `make` the first time.
-    fn named(&mut self, name: &str, make: impl FnOnce(&mut Self) -> UnitEntryId) -> UnitEntryId {
-        if let Some(&(_, id)) = self.types.iter().find(|(n, _)| n == name) {
+    /// The type entry of `key`, a name and, for a typedef, the
+    /// representation, made by `make` the first time.
+    fn named(
+        &mut self,
+        key: (&str, Option<Repr>),
+        make: impl FnOnce(&mut Self) -> UnitEntryId,
+    ) -> UnitEntryId {
+        let (name, repr) = key;
+        let known = self.types.iter().find(|(n, r, _)| n == name && *r == repr);
+        if let Some(&(_, _, id)) = known {
             return id;
         }
         let id = make(self);
-        self.types.push((name.to_owned(), id));
+        self.types.push((name.to_owned(), repr, id));
         id
     }
 
@@ -744,10 +762,31 @@ const fn base_type(repr: Repr) -> (&'static str, gimli::DwAte, u8) {
     }
 }
 
+/// The typedef by which the formatters of [`crate::debuggers`] know a value
+/// of representation `repr` whatever its Cheby type is (D-3217): that of a
+/// uniform word, and those of the numbers whose text in C is not Cheby's.
+const fn shown_as(repr: Repr) -> Option<&'static str> {
+    match repr {
+        Repr::Value => Some(crate::debuggers::VALUE),
+        Repr::Float => Some("Float"),
+        Repr::F32 => Some("F32"),
+        Repr::Bool => Some("Bool"),
+        Repr::Int
+        | Repr::I8
+        | Repr::I16
+        | Repr::I32
+        | Repr::I64
+        | Repr::U8
+        | Repr::U16
+        | Repr::U32
+        | Repr::U64 => None,
+    }
+}
+
 /// The code of each inline scope of a function of `len` bytes, by scope:
 /// the code whose scope is it or one inside it, as sorted ranges apart,
 /// adjacent ones joined.
-fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
+pub(crate) fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
     let mut ranges: Vec<Vec<(u32, u32)>> = vec![Vec::new(); debug.scopes.len()];
     let mut start = 0_u32;
     let mut scope = 0_u32;

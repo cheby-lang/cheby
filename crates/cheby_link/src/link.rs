@@ -22,7 +22,12 @@
 //!   into the objects' directory, from which and the link's code records the
 //!   `.dSYM` is written ([`LinkJob::debug`], [`crate::dsym`], D-2920 to
 //!   D-2925). The two are staged and moved into place together (D-2921).
-//! - Windows ([`crate::windows`], D-3163): the libraries are Microsoft's.
+//! - Windows ([`crate::windows`], D-3163): the libraries are Microsoft's,
+//!   and `lld-link` writes the PDB, which is staged and moved as a `.dSYM`
+//!   is (D-3211).
+//!
+//! With full debug info a link for Linux or Windows has one object more,
+//! which brings the formatters for debuggers ([`crate::debuggers`], D-3220).
 //!
 //! A link with C code or `libraries` on Linux or macOS takes the system's
 //! own libraries in place of the stubs, from the directories of the host's
@@ -75,12 +80,13 @@ use std::process::Command;
 use cheby_codegen_clif::record::{CodeRecord, RecordContents, SymbolLinkage};
 
 use crate::dsym::{self, DebugRecords, MAP_FILE};
+use crate::dwarf::DebugInfo;
 use crate::glibc::{self, Arch, Library};
 use crate::host_libs::HostLibs;
 use crate::linker::Flavor;
 use crate::own_dir::{create_private, is_own_directory, process_alive};
 use crate::stubs::{self, StubEntry};
-use crate::{LinkError, crt, macho, windows};
+use crate::{LinkError, crt, debuggers, macho, pdb, windows};
 
 /// The environment variables removed from the C compiler's environment
 /// (D-933).
@@ -121,8 +127,9 @@ pub struct LinkJob<'a> {
     /// The `lld` that links, of any file name (D-2601).
     pub lld: &'a Path,
     /// What the `.dSYM` of an executable for macOS is written from
-    /// (D-2920), or `None` for a link that writes none. A link for Linux
-    /// writes none either way: its executable carries the objects' DWARF.
+    /// (D-2920), or `None` for a link that writes none. A link for Windows
+    /// writes its PDB with it, from the objects alone (D-3211). A link for
+    /// Linux writes neither: its executable carries the objects' DWARF.
     pub debug: Option<DebugRecords<'a>>,
 }
 
@@ -462,7 +469,9 @@ pub fn link_with(job: &LinkJob<'_>, line: LldLine) -> Result<(), LinkError> {
     let tmp = std::env::temp_dir();
     sweep_dead(&tmp, OBJECTS_PREFIX);
     let objects = PrivateDir::create(&tmp, OBJECTS_PREFIX)?;
-    let names = write_objects(job, line, &objects.path)?;
+    let mut names = write_objects(job, line, &objects.path)?;
+    let formatters = write_formatters(job, line, &objects.path)?;
+    names.extend(formatters.clone());
     if let LldLine::Elf(arch) = line {
         let start = if host.is_some() {
             crt::Start::HostLibs
@@ -511,8 +520,22 @@ pub fn link_with(job: &LinkJob<'_>, line: LldLine) -> Result<(), LinkError> {
         LldLine::Coff => {
             let path = objects.path.join(windows::RESPONSE_FILE);
             std::fs::write(&path, windows::response(&names)).map_err(|e| io("write", &path, e))?;
+            let mut inputs = pdb::Inputs::new(&objects.path)?;
+            inputs.archive(job.archive)?;
             let native = windows::native_libraries(job).map_err(LinkError::Io)?;
-            windows::lld_command(job, &objects.path, &staged, &native)
+            for library in native.iter().chain(job.system) {
+                inputs.library(library)?;
+            }
+            let debug = job.debug.is_some();
+            let formatters = formatters.is_some();
+            windows::lld_command(
+                job.lld,
+                &objects.path,
+                name,
+                &inputs.names,
+                debug,
+                formatters,
+            )
         }
     };
     let output = cmd.output().map_err(|e| LinkError::NoLld {
@@ -583,9 +606,40 @@ fn write_objects(
     Ok(names)
 }
 
+/// Writes what brings the formatters of [`crate::debuggers`] into an
+/// executable with full debug info for Linux or Windows (D-3220) into the
+/// directory `objects`, and gives the file name of the object that the link
+/// takes for it. One for macOS has them in its `.dSYM`.
+fn write_formatters(
+    job: &LinkJob<'_>,
+    line: LldLine,
+    objects: &Path,
+) -> Result<Option<String>, LinkError> {
+    if job.debug.is_none_or(|debug| debug.level != DebugInfo::Full) {
+        return Ok(None);
+    }
+    let write = |file: &str, bytes: &[u8]| {
+        let path = objects.join(file);
+        std::fs::write(&path, bytes)
+            .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", path.display())))
+    };
+    let object = match line {
+        LldLine::Elf(arch) => debuggers::gdb_object(arch)?,
+        LldLine::MachO => return Ok(None),
+        LldLine::Coff => {
+            write(debuggers::NATVIS_FILE, debuggers::NATVIS.as_bytes())?;
+            let first = job.objects.first().map_or(&[][..], |(_, bytes)| bytes);
+            debuggers::windows_object(first)?
+        }
+    };
+    write(debuggers::OBJECT_NAME, &object)?;
+    Ok(Some(debuggers::OBJECT_NAME.to_owned()))
+}
+
 /// Moves the linked executable `staged` to the output of `job`, with its
 /// `.dSYM` when the link is for macOS and the job has the records for one
-/// (D-2920, D-2921). The linker's map file is in the directory `objects`.
+/// (D-2920, D-2921), or its PDB when the link is for Windows (D-3211). The
+/// linker's map file is in the directory `objects`.
 fn finish(
     job: &LinkJob<'_>,
     staged: &Path,
@@ -595,6 +649,23 @@ fn finish(
     if let Some(debug) = job.debug.filter(|_| line == LldLine::MachO) {
         let bundle = dsym::write(staged, &objects.join(MAP_FILE), debug, object_file)?;
         return dsym::install(staged, &bundle, job.output);
+    }
+    if line == LldLine::Coff {
+        // D-3213: the linker wrote both into the objects' directory, which
+        // may be on another file system.
+        let copy = |to: &Path| {
+            let from = objects.join(to.file_name().unwrap_or_default());
+            std::fs::copy(&from, to)
+                .map(|_| ())
+                .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", to.display())))
+        };
+        copy(staged)?;
+        if job.debug.is_some() {
+            let name = pdb::file_name(staged.file_name().unwrap_or_default());
+            let companion = staged.with_file_name(name);
+            copy(&companion)?;
+            return dsym::install(staged, &companion, job.output);
+        }
     }
     std::fs::rename(staged, job.output)
         .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", job.output.display())))

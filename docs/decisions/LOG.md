@@ -6281,7 +6281,7 @@ Goal: `cheby build --platform` (L5): what a `cheby` needs of each platform, wher
 
 Open:
 
-- Whether CI's Linux jobs may accept Microsoft's terms, so that `platforms` builds for Windows too (D-3165, D-3187). The owner decides.
+- ~~Whether CI's Linux jobs may accept Microsoft's terms, so that `platforms` builds for Windows too (D-3165, D-3187). The owner decides.~~ → D-3232
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §12.5.1 and §13.1. No new diagnostic code. Tree-sitter: no change.
 
@@ -6373,7 +6373,7 @@ Goal: give M6's exit criteria their trials: every example in both profiles, and 
 
 Open:
 
-- Whether CI's Linux and macOS jobs may accept Microsoft's terms, so that they build for Windows too. The owner decides, and the condition of the step in `cross-build` then goes.
+- ~~Whether CI's Linux and macOS jobs may accept Microsoft's terms, so that they build for Windows too. The owner decides, and the condition of the step in `cross-build` then goes.~~ → D-3232
 
 Plan: `docs/plan/testing.md` §1. Spec: no change. No new diagnostic code. Tree-sitter: no change.
 
@@ -6402,7 +6402,7 @@ Goal: give Windows what D-2114 to D-2123 give macOS and Linux: an archive, an in
 
 Open:
 
-- Whether the release workflow may accept Microsoft's terms, as CI's Windows jobs do (D-3165). With a yes, `ACCEPT_MICROSOFT_TERMS` becomes `"true"`.
+- ~~Whether the release workflow may accept Microsoft's terms, as CI's Windows jobs do (D-3165). With a yes, `ACCEPT_MICROSOFT_TERMS` becomes `"true"`.~~ → D-3232
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §13.1's note on `cheby self update`. No new diagnostic code. Tree-sitter: no change.
 
@@ -6417,6 +6417,64 @@ Open:
 - Nothing is open.
 
 Plan: no change. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, Microsoft's terms in the rest of CI
+
+Goal: settle where CI may use Microsoft's libraries, which L7 and W15 wait for.
+
+- **D-3232 CI's Linux and macOS jobs and the release workflow accept Microsoft's terms**: The owner of the repository accepted the licence terms of the Windows SDK's and the C runtime's libraries on 2026-12-25 for CI's jobs on Linux and macOS and for `release.yml`, beside CI's Windows jobs (D-3165). So every host in `cross-build` builds for both Windows platforms, and `smoke-windows` builds and runs a program for Windows with `ACCEPT_MICROSOFT_TERMS` set to `"true"`. The files come from Microsoft's own hosts in each run. They are never cached, uploaded or put into a release, and the artifacts hold linked executables alone. Why: D-2491 asks for the same bytes from every host for every platform, which 6 of the 25 pairs could not show, and a release for Windows must show that `cheby build` works on a clean machine. An acceptance still covers only the places it names, and a new workflow asks again. Rejected: comparing the 19 pairs that need no terms, which leaves the exit criterion open. Refines D-3165, D-3197 and D-3244.
+
+Open:
+
+- Nothing is open.
+
+Plan: `docs/plan/testing.md` §1. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, debug info on Windows
+
+Goal: settle how a Windows executable gets its PDB, what is in it, and what a debugger needs to walk a Cheby stack and to print its variables (D4, D5).
+
+- **D-3210 Unwind data on Windows**: Code for a Windows target is compiled with Cranelift's `unwind_info`, which changes no byte of the code, and each function's data in Windows's form, an `UNWIND_INFO` on x86-64 and an `.xdata` record on aarch64, is in its code record. The flag follows the target, never the host. A record keeps the data as one run of bytes after the debug info, empty for other targets, which only a link reads and checks, as D-3103 has it for debug info: `RECORD_VERSION` is 7. An object has it as `.xdata` and `.pdata` sections in the function's group, in every build, so the linker drops them with the function. A function whose prologue is longer than 255 bytes on x86-64, whose code is longer than 1 MiB on aarch64, or that moves its stack arguments by more than 2,040 bytes there has none. The code that `cheby run` compiles is not registered with the system. Why: Windows finds a frame's caller through this data alone. Without it `cdb`, Visual Studio and a profiler show the first Cheby frame and guess the rest, and an exception in foreign code ends its search at the first Cheby frame. It costs about 24 bytes a function in the executable. Rejected: reading the prologue's instructions when linking, which would know Cranelift's code by heart; writing it only with `--debug-info`, since profilers and crash dumps meet ordinary builds; and a field per function, which every `cheby run` would decode. Refines D-733 and D-913.
+- **D-3211 Every Windows executable gets its PDB**: `cheby build` writes the PDB beside every executable it links for Windows, in both profiles and without a flag. Its name is the executable's with `.pdb` in place of `.exe`, or added when the name does not end so. It holds line tables, and with `--debug-info` full debug info (D-2644). `lld-link` writes both files into the link's directory, and they replace an earlier pair together, as D-2921 has it for a `.dSYM`. Why: D-259 gives every build line tables, and D-2920 decided the same for macOS. A debugger looks beside the executable for the name that the executable holds. Rejected: a PDB for `--debug-info` only; and `app.exe.pdb`, which no Windows tool writes. Refines D-2480 and D-3163.
+- **D-3212 The CodeView of an object**: An object has one `.debug$S` for the module, with its names, its file and the inlined functions, one for each function in the function's group, with its symbol and its lines, and one `.debug$T` with the types. A function's symbol is its linker name, as in DWARF, and the language is C, as D-2648 has it. A row has a line and no column, and rows of one line that follow each other are one. The file has no checksum, since a record does not hold the source's. With full debug info an inlined call is an inline site that holds the lines of its code, and the function's own lines name the call there. Why: a section that is not in the group would keep every function alive or point at nothing. Windows's debuggers step by the column when there is one and then stop several times in a line. Rejected: one section for all functions, as in DWARF, which `lld-link` cannot thin out.
+- **D-3213 No path of a machine in a PDB**: `lld-link` writes its command line, its own path, its directory and every input's path into a PDB. So the link runs in the objects' directory with relative names alone: the runtime archive and the libraries are linked or copied there, the executable and the PDB are written there and then moved, `lld-link` starts under its bare name, `/pdbsourcepath:.` stands for the directory, and `/pdbaltpath:%_PDB%` leaves the bare name in the executable. The runtime archive is linked without its own CodeView, whose sections are renamed in a copy to one that `lld-link` ignores: the runtime's functions have names and no lines, as D-2924 has it. Microsoft's libraries keep theirs, the same bytes for everyone, and a package's own native libraries keep what they have. `cargo xtask check-determinism` compares the PDBs. Why: D-934 and D-264 ask for the same bytes from any directory. Rejected: rewriting the PDB after the link, whose hash is in both files; and an archive without debug info in the release alone, since a development build would then write other PDBs. Refines D-3163.
+- **D-3214 The frames of the runtime's stubs**: The runtime's assembly stubs that call their body describe their frame with the assembler's `.seh_` directives, on Windows alone. A stub that jumps to its body needs none, since its return address is where a leaf's is. The switch between stacks and the first instructions of a fiber have none: a fiber's stack ends there with a null return address, where a walk stops. Why: a stop in a panic, an entry check or an allocation's slow path would otherwise show a broken stack below the stub, and those are where a user stops. Rejected: stubs in Rust, which cannot save every register. Extends D-3210. Refines D-1040.
+- **D-3215 Variables and their types in CodeView**: With full debug info each variable of debug code is an `S_LOCAL` with a place for every stretch of code in which it lives (D5): a register, by the number that CodeView gives the part of it that holds the type, or an offset from `rbp` or `x29`. A stretch past `0xf000` bytes is cut, since a length has 16 bits, and a variable that lives nowhere is marked as optimized out. An unboxed number has CodeView's built-in type of its representation: `Int` is `int64`, `Float` is `double`. Any other value is a structure of 8 bytes with the name of its Cheby type and one member, `word`. Functions have no parameter types, as in DWARF. Why: every debugger for Windows prints the built-in types without help. A visualizer (D6) finds a value by the name of its structure alone, since natvis does not match the name that a typedef gives to a number. Rejected: an `S_UDT` for each unboxed type, as DWARF has a typedef, which no debugger shows for a variable, and which would give `Int` two meanings where one is held as a word; and fields for the runtime's object layouts, which would tie the PDB to a layout that D-2646 leaves to the formatters. Refines D-2646.
+- ~~**D-3216 A packaged archive has its CodeView hidden**: `cargo xtask dist` renames the CodeView sections of the Windows runtime archive as a link does (D-3213), in a pack and in the archive that `cheby` embeds. A link finds nothing to rename there and takes the archive without a copy. The archive of a development build is still copied at each link. Why: the step cost 112 ms for an archive of 66 MB, and nobody needs the runtime's line tables from a release. A link still reads the archive to see that nothing is left. The archive keeps its size, since removing a section would mean writing every object anew, relocations and index included. Rejected: the same step in `cargo build`, which has no place for it. Refines D-3190 and D-3213.~~ Superseded by D-3222.
+
+Open:
+
+- `cheby run`'s code has no unwind data that Windows knows of, so a debugger cannot walk through it. `RtlAddGrowableFunctionTable` would register it. Nothing needs it before the debugger tests of D7, which use `cheby build`.
+
+Plan: `docs/plan/m6-v1.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §12.1, §13.1, §13.12.4 and §13.12.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, formatters for debuggers
+
+Goal: print Cheby's values in GDB, LLDB and Windows's debuggers as debug printing writes them, and let a debugger find what prints them (D6).
+
+- **D-3217 A formatter knows a uniform word by one type below its Cheby type**: In DWARF the typedef of a uniform word's Cheby type, such as `List<Int>`, names a typedef `cheby_value` of `unsigned long`, and in CodeView the structure has `cheby_value` as its base, which holds the one member `word`. In DWARF an unboxed `Float`, `F32` or `Bool` of another name, such as a refined alias, goes through the typedef of that name. A unit has a typedef for each pair of a name and a representation. Why: a formatter would otherwise have to tell Cheby's types from C's by their spelling, and an `Int` may be a number in one function and a word in the next. GDB and LLDB follow typedefs, and natvis applies to what derives from a type. Until now two such variables of one module shared the first one's type. Rejected: a structure in DWARF too, since D-2646 shows a word as a number to a debugger without formatters. Refines D-2646 and D-3215.
+- **D-3218 One Python file reads the values from memory**: The formatters for GDB and LLDB are one file, `cheby_debug.py`, with a reader that only needs the program's memory and a few lines for each debugger. It prints numbers, strings, bytes, tuples, lists, maps, sets, records, variants, `Option` and `Result` as debug printing writes them, a map or a set sorted as there. It runs no code of the program. So a type with `@std_hooks`, such as `SortedMap` or `BigInt`, shows its fields, and a `Secret` shows as `<Secret>`. It prints at most 200 elements of a collection, of a larger map or set any 200, and 24 levels, then `...`. A word that is no value, such as that of a variable not yet set, prints as `<no value: 0x…>`. The names of the program's constructors come from a table by layout ID, `cheby_rt_debug_layouts`, which the runtime fills when an executable starts and never reads. A test runs the reader on the runtime's own values and compares the texts. Why: an object holds its layout's ID and no name, and the IDs are given out at the start. A debugger that called the runtime would fail in a crash dump, and could change or deadlock the program that it stopped. Rejected: a file per debugger, whose copies would drift apart; a search through the program image's records for each value; and children to unfold in GDB and LLDB, which the exit criterion does not ask for and may come later. Refines D-2481.
+- **D-3219 What natvis shows**: The natvis file shows a number, a string, a tuple of two or three elements, `Some`, `Ok` and `Err` whole, and of anything else the constructor's name or the number of elements, with the fields and the elements to unfold. A map or a set unfolds to the entries of its first node, and to a `[more]` for each node below. It quotes a string as the debugger does. Why: natvis has no loop in a line of text, and no stack to walk a tree with. The rest of a value is one click, or `dx -r2`, away. Rejected: a debugger extension in C++, which would be a binary per architecture that every user installs. The summary is enough: small values whole and larger ones to unfold is how Visual Studio shows the containers of C++, and an extension is not worth its upkeep. Refines D-2481.
+- **D-3220 An executable with full debug info brings its formatters**: For Linux the link has an object more, whose section `.debug_gdb_scripts` holds the Python file. GDB runs it when it loads the executable, once the user has put the executable's directory into `auto-load safe-path`. For macOS the file is in the `.dSYM` as `Contents/Resources/Python/<exe>.py`, under the name that LLDB looks for, and LLDB loads it when `target.load-script-from-symbol-file` allows it. For Windows `lld-link` writes the natvis file into the PDB, where Visual Studio, WinDbg and `cdb` find it without a setting, and an object more gives the runtime's table its type, since the archive has no CodeView (D-3213). A build without `--debug-info` has none of them. Why: the file reads the layouts of one runtime, so it must be that of the `cheby` that built the program, not of the one installed today. It adds 15 KB. Rejected: files beside the executable, which are lost when it is copied; and an installer that writes to the user's debugger settings.
+- **D-3221 `cheby debugger-script` prints the formatters**: `cheby debugger-script gdb|lldb|natvis` prints the file for a debugger to standard output. For GDB and LLDB it is the same file. Why: LLDB on Linux takes no script from an executable, and a user may not want to widen GDB's `safe-path`, but may `source` a file. Rejected: a file in the release archive, which `cheby self update` would have to keep in step.
+
+Open:
+
+- Nobody has run the formatters in a debugger yet: this machine has none. The tests that do so where one is installed are `build_dwarf_debuggers_print_values` and `build_pdb_cdb_shows_values` (D-2650, D-2926). D7 makes CI install or require them.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §12.1, §13.1 and §13.12.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, one strip of the Windows archive, and debugger tests in CI
+
+Goal: strip the runtime archive for Windows in one place, for a release and for a link, and let CI run the debuggers (D7).
+
+- **D-3222 One pass strips the runtime archive for Windows**: `cheby_link::strip::strip_archive` is the code of D-3241, moved from `xtask`: `cargo xtask dist` runs it on the archive of a release and of a pack, and a link runs it on the archive it gets. It finds nothing to do in an archive that `dist` stripped, which the link then takes without a copy, so only a development build's archive is written anew at each link. A member that is no object for x86-64 or arm64 stays as it is, and `dist` still searches the whole archive for paths. The unwind data of the runtime's functions, `.pdata` and `.xdata` with their symbols, stays, and so do the functions' names. Why: D-3216 renamed the CodeView sections and left their contents, with paths, in the archive, and it left the directories in the members' names, which `lld-link` writes into a PDB. Two passes over one archive would drift apart. The lines and variables of a program come from its own objects, so the strip takes nothing from a debugger. Rejected: the strip in `dist` alone, since the PDB of a `cheby` built from source would hold the paths of its build. Refines D-3213 and D-3241. Supersedes D-3216.
+
+Open:
+
+- CI has not yet linked an archive that `cargo xtask dist` stripped with debug info on Windows. The test `pdb_of_a_stripped_archive` links one with a runtime of stubs on every host.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
 
 ## 2026-12-25: M6, the same bytes from every host, and both profiles everywhere
 

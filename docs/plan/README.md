@@ -1106,11 +1106,24 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
 | D-3196 | A2: every example also runs in the release profile, on the JIT and as an executable       |
 | D-3197 | A2: `@cross` trials build on each host for each platform and run there, by an artifact    |
+| D-3210 | D4: code for Windows has unwind data, which code records hold                             |
+| D-3211 | D4: every Windows executable gets a PDB beside it, with lines, or full debug info when asked |
+| D-3212 | D4: the CodeView of a function is in the function's group, and rows have no columns       |
+| D-3213 | D4: `lld-link` runs on relative names, and the runtime archive's own CodeView is left out |
+| D-3214 | D4: the runtime's assembly stubs describe their frames to Windows                         |
+| D-3215 | D5: numbers have built-in types in CodeView, and other values a structure with their name |
+| D-3217 | D6: one type, `cheby_value`, lies between a uniform word and its Cheby type               |
+| D-3218 | D6: one Python file reads the values from memory for GDB and LLDB, with a table of names  |
+| D-3219 | D6: natvis shows a small value whole and unfolds a larger one                             |
+| D-3220 | D6: an executable with full debug info brings its formatters                              |
+| D-3221 | D6: `cheby debugger-script` prints the formatters                                         |
+| D-3222 | One pass strips the runtime archive for Windows, in `cargo xtask dist` and at a link     |
 | D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
 | D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
 | D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
 | D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
+| D-3232 | CI on Linux and macOS and the release workflow accept Microsoft's terms                   |
 | D-3245 | L7: a NaN in a constant image has one bit pattern, whatever processor computed it         |
 | D-3246 | L7: `cargo xtask same-bytes` compares hashes of each executable's parts and counts pairs  |
 | D-3247 | L7: an executable names `lld` without its version; a macOS signature holds no path        |

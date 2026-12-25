@@ -34,7 +34,7 @@
 //!
 //! On Windows (D-3240, D-3241) the C flags are left out, since `cl` does not
 //! know them. The runtime archive loses its debug sections, where `cl`
-//! writes paths, by [`strip`], and the build fails when the archive or
+//! writes paths, by [`strip_archive`], and the build fails when the archive or
 //! `cheby.exe` still holds a path of this machine ([`build_paths`]).
 //! `cheby.exe` has the C runtime in it, and importing one from a DLL is an
 //! error.
@@ -43,7 +43,6 @@ mod build_paths;
 #[cfg(test)]
 #[cfg(windows)]
 mod install_ps1_tests;
-mod strip;
 
 use std::fs;
 use std::io::Write as _;
@@ -53,6 +52,7 @@ use std::process::Command;
 use cheby_driver::Platform;
 use cheby_driver::proofs::sha256_hex;
 use cheby_link::archive::archive_file;
+use cheby_link::strip::strip_archive;
 
 /// The Rust flags of `cheby.exe` (D-3240): the C runtime in the executable,
 /// since a Windows without Visual Studio has no `vcruntime140.dll`, and a
@@ -339,9 +339,11 @@ fn runtime_archive(
     let archive = out.join(file);
     fs::copy(&built, &archive).map_err(|e| format!("{}: {e}", built.display()))?;
     if context.target.contains("-windows-") {
-        let bytes = strip::strip_archive(&read(&archive)?)
-            .map_err(|e| format!("{}: {e}", archive.display()))?;
-        fs::write(&archive, bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
+        let stripped =
+            strip_archive(&read(&archive)?).map_err(|e| format!("{}: {e}", archive.display()))?;
+        if let Some(bytes) = stripped {
+            fs::write(&archive, bytes).map_err(|e| format!("{}: {e}", archive.display()))?;
+        }
         no_build_paths(root, context, &archive)?;
     } else {
         strip_debug_info(&archive, &context.target)?;
@@ -664,7 +666,7 @@ fn cargo_build(
 
 /// Strips the archive's debug info in place, keeping its symbols, with the
 /// system's `strip`. An archive for Windows goes through
-/// [`strip::strip_archive`].
+/// [`strip_archive`].
 fn strip_debug_info(archive: &Path, target: &str) -> Result<(), String> {
     let mut strip = Command::new("strip");
     if target.ends_with("-apple-darwin") {

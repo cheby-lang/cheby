@@ -621,6 +621,8 @@ pub fn embed_runtime_archive(bytes: &'static [u8]) {
     cheby_link::archive::set_embedded(bytes);
 }
 
+/// The formatters for debuggers (D-2481).
+pub use cheby_link::debuggers;
 /// The `lld` embedded in `cheby` with the feature `bundled-linker`
 /// (D-2599).
 pub use cheby_link::linker::Embedded as EmbeddedLinker;

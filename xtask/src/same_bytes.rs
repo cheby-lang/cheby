@@ -175,7 +175,7 @@ mod tests {
             _ => Some("1"),
         });
         for line in [
-            "macos-aarch64: b from linux-x86_64 and from linux-aarch64 differ first in .text \
+            "macos-aarch64: b from macos-aarch64 and from linux-aarch64 differ first in .text \
              (4 bytes in both)",
             "linux-x86_64: a from windows-x86_64 is missing: its build failed or did not run",
             "windows-aarch64 from windows-aarch64: no other host has executables to compare with",

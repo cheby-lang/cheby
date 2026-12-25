@@ -206,6 +206,9 @@ use crate::entry::{
 use crate::layout::{self, FieldKind, LayoutInfo};
 use crate::locate::{self, CallSiteDesc, CodeRangeDesc, InlinedDesc};
 
+#[path = "debug_table.rs"]
+pub mod debug_table;
+
 /// The string offset that names no string.
 pub const NO_STRING: u32 = u32::MAX;
 
@@ -960,6 +963,9 @@ pub fn install(image: &ProgramImage) -> Result<(), ImageError> {
     // writable data nothing else writes while the image is installed,
     // before any worker starts (D-920).
     unsafe { register_records_with(&modules, functions.as_deref(), locate::new_code_owner()) }?;
+    // SAFETY: the records were registered just above, and live as long as
+    // the process, as `ProgramImage::new`'s caller guarantees.
+    unsafe { debug_table::fill(&modules) };
     if images == 0 {
         return Ok(());
     }
