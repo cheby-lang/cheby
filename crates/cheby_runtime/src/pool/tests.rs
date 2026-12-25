@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use super::{Pool, Submitted, THREAD_NAME};
+use super::{Pool, Submitted};
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryConfig, EntryMode, EntryOutcome};
@@ -27,7 +27,15 @@ use crate::sched::blocking::{
 };
 use crate::sched::testing;
 use crate::sched::{AfterSwitch, CodeToken, DetachedGroup, FiberRef, park};
+use crate::tls::on_pool_thread;
 use crate::values;
+
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    not(any(cheby_sanitize = "address", cheby_sanitize = "thread"))
+))]
+mod mappings;
 
 /// How long a child process may take, at most, to exit: 10 s times
 /// `CHEBY_HARNESS_SCALE` (D-872).
@@ -140,9 +148,14 @@ fn on_root(threads: usize, body: impl FnOnce(&ExecCtx) -> u64 + Send + 'static) 
 /// open; returns its status and standard error, or panics if it does not
 /// exit within [`child_limit()`].
 fn child(name: &str, child: &str) -> (std::process::ExitStatus, String) {
+    child_with(name, &[(child, "1")])
+}
+
+/// [`child`] with the environment variables `variables`.
+fn child_with(name: &str, variables: &[(&str, &str)]) -> (std::process::ExitStatus, String) {
     let mut process = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(child, "1")
+        .envs(variables.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -355,7 +368,7 @@ fn pool_idle_threads_exit_after_the_timeout() {
     let finished: Arc<Mutex<Option<Instant>>> = Arc::default();
     let at = Arc::clone(&finished);
     let submitted = pool.submit(Box::new(move || {
-        assert_eq!(thread::current().name(), Some(THREAD_NAME));
+        assert!(on_pool_thread());
         *at.lock() = Some(Instant::now());
     }));
     taken(submitted);
@@ -405,6 +418,21 @@ fn pool_a_refused_thread_hands_back_its_own_job_alone() {
     assert_eq!(pool.threads(), 1);
 }
 
+/// D-3251: a pool thread is named for the tools that show threads.
+// @decisions: D-3251
+#[cfg(target_os = "linux")]
+#[test]
+fn pool_a_thread_has_its_name() {
+    let pool = Pool::private(testing::hang());
+    let (send, name) = mpsc::channel();
+    taken(pool.submit(Box::new(move || {
+        send.send(std::fs::read_to_string("/proc/thread-self/comm"))
+            .ok();
+    })));
+    let name = name.recv_timeout(testing::hang()).unwrap().unwrap();
+    assert_eq!(name.trim_end(), super::THREAD_NAME);
+}
+
 // ---------------------------------------------------------------------
 // The fiber side
 
@@ -413,16 +441,13 @@ fn pool_a_refused_thread_hands_back_its_own_job_alone() {
 fn pool_job_runs_on_a_pool_thread() {
     let ok = on_root(1, |me| {
         let worker = thread::current().id();
-        let ran = run_blocking(me, || {
-            let here = thread::current();
-            (here.id(), here.name().map(str::to_owned))
-        });
-        let Ok((thread, name)) = ran else {
+        let ran = run_blocking(me, || (thread::current().id(), on_pool_thread()));
+        let Ok((thread, on_pool)) = ran else {
             return 0;
         };
-        u64::from(thread != worker && name.as_deref() == Some(THREAD_NAME))
+        u64::from(thread != worker && on_pool)
     });
-    assert_eq!(ok, 1, "the job ran on the worker or an unnamed thread");
+    assert_eq!(ok, 1, "the job ran on the worker or no pool thread");
 }
 
 /// D-683, D-786's limit lifted: at one worker, another fiber runs while a

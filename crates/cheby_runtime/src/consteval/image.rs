@@ -888,15 +888,25 @@ unsafe fn write_object(
             let mut values = children.iter();
             for &(field_kind, raw) in fields {
                 out.push(field_kind_index(field_kind));
-                if field_kind == FieldKind::Value {
-                    let Some(&child) = values.next() else {
-                        return Err(malformed(path, "a constructor whose fields changed"));
-                    };
-                    put_ref(out, reference(child)?, roots);
-                } else if field_kind == FieldKind::Float {
-                    put_u64(out, float_bits(raw));
-                } else {
-                    put_u64(out, raw);
+                match field_kind {
+                    FieldKind::Value => {
+                        let Some(&child) = values.next() else {
+                            return Err(malformed(path, "a constructor whose fields changed"));
+                        };
+                        put_ref(out, reference(child)?, roots);
+                    }
+                    FieldKind::Float => put_u64(out, float_bits(raw)),
+                    FieldKind::F32 => put_u64(out, f32_bits(raw)),
+                    FieldKind::Int
+                    | FieldKind::Bool
+                    | FieldKind::I8
+                    | FieldKind::I16
+                    | FieldKind::I32
+                    | FieldKind::I64
+                    | FieldKind::U8
+                    | FieldKind::U16
+                    | FieldKind::U32
+                    | FieldKind::U64 => put_u64(out, raw),
                 }
             }
         }
@@ -931,8 +941,8 @@ const fn float_bits(bits: u64) -> u64 {
     }
 }
 
-/// [`float_bits`] of the payload of a boxed `F32`, whose bits are the low
-/// ones.
+/// [`float_bits`] of the word of an `F32`, in a box or in a field, whose bits
+/// are the low ones (D-3250).
 const fn f32_bits(payload: u64) -> u64 {
     match payload {
         0x7f80_0001..=0x7fff_ffff | 0xff80_0001..=0xffff_ffff => 0x7fc0_0000,

@@ -364,8 +364,8 @@ jobs:
       # The image's shellcheck checks the `run:` scripts too.
       - name: Workflows
         run: actionlint
-      - name: install.sh (D-2121)
-        run: shellcheck --shell=sh dist/install.sh
+      - name: install.sh and publish-nightly.sh (D-2121, D-3252)
+        run: shellcheck --shell=sh dist/install.sh dist/publish-nightly.sh
       # The image has the module. The script writes to the console on purpose.
       - name: install.ps1 (D-3242)
         shell: pwsh

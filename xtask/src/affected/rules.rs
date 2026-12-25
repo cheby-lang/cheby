@@ -445,7 +445,7 @@ impl Check {
             ],
             Self::Typos | Self::Actionlint => &[],
             Self::Taplo => &["fmt", "--check"],
-            Self::Shellcheck => &["--shell=sh", "dist/install.sh"],
+            Self::Shellcheck => &["--shell=sh", "dist/install.sh", "dist/publish-nightly.sh"],
             Self::Deny => &["deny", "--locked", "check"],
         }
     }
@@ -580,8 +580,9 @@ impl Rules<'_> {
             plan.ask(Check::Coverage, path);
         } else if path.starts_with(".github/") {
             plan.ask(Check::Actionlint, path);
-        } else if path == "dist/install.sh" {
-            // The installer, and its tests in `xtask` (D-2121).
+        } else if matches!(path, "dist/install.sh" | "dist/publish-nightly.sh") {
+            // The installer and the nightly's publisher, and their tests in
+            // `xtask` (D-2121, D-3252).
             plan.ask(Check::Shellcheck, path);
             plan.package(path, "xtask");
         } else if path == "dist/install.ps1" {

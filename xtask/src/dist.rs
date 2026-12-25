@@ -43,6 +43,9 @@ mod build_paths;
 #[cfg(test)]
 #[cfg(windows)]
 mod install_ps1_tests;
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod publish_nightly_tests;
 
 use std::fs;
 use std::io::Write as _;

@@ -1058,6 +1058,9 @@ mod tests {
                           missing context, a failed growth of the frame stack (Rust aborts) or, \
                           in debug builds, a missing stream frame ends the process (D-1048, \
                           D-1573)";
+    const POOL_THREAD: &str = "the first function of a pool thread (D-3251): each job runs under \
+                               `run_job`'s catch, which ends the process, and it is never an \
+                               entry from Cheby code";
     const SIGNAL_HANDLER: &str = "a signal handler (D-1073): one atomic store, one atomic load, \
                                   `write` and `errno`, nothing that can panic, and never an entry \
                                   from Cheby code";
@@ -1089,6 +1092,7 @@ mod tests {
         ("bigint/kernels.rs", "$name", ARITHMETIC),
         ("c_library.rs", "cheby_rt_arc4random_uniform", ARITHMETIC),
         ("option.rs", "panic_at_from", RAISES_ITSELF),
+        ("pool/thread.rs", "run", POOL_THREAD),
         ("fiber_ops/raise.rs", "cheby_fiber_sys_raise", STUB),
         ("fiber_ops/raise.rs", "raise_from", RAISES_ITSELF),
         ("unwind/entry_slow.rs", "stack_slow_unwind_from", RELEASES),

@@ -24,9 +24,9 @@ use crate::ffi::{
 };
 use crate::fiber_ops::detached_tests::{config, detach, runtime, unwinding};
 use crate::handles::{HandleKind, HandlePayload, new_handle};
-use crate::pool::THREAD_NAME;
 use crate::sched::blocking::cheby_rt_blocking_call;
 use crate::sched::{DetachedGroup, testing};
+use crate::tls::on_pool_thread;
 use crate::{layout, list, rc, string, values};
 
 /// Waits on the host until `ready` holds, or panics after
@@ -155,10 +155,7 @@ unsafe fn probe<'a>(args: *const u64) -> &'a Probe {
 
 /// Records where the shim runs and which domain its thread charges.
 fn record_thread(probe: &Probe) {
-    probe.on_pool.store(
-        thread::current().name() == Some(THREAD_NAME),
-        Ordering::SeqCst,
-    );
+    probe.on_pool.store(on_pool_thread(), Ordering::SeqCst);
     probe.domain.store(
         Arc::as_ptr(&alloc::current_domain()).addr(),
         Ordering::SeqCst,
@@ -623,10 +620,7 @@ unsafe extern "C" fn drop_pool_node(handle: *mut c_void) {
     // its drop function runs once per value.
     let node = unsafe { Box::from_raw(handle.cast::<PoolNode>()) };
     let probe = &node.probe;
-    probe.drop_on_pool.store(
-        thread::current().name() == Some(THREAD_NAME),
-        Ordering::SeqCst,
-    );
+    probe.drop_on_pool.store(on_pool_thread(), Ordering::SeqCst);
     probe.drop_owner_current.store(
         tls::current_fiber().addr() == probe.owner.load(Ordering::SeqCst),
         Ordering::SeqCst,
@@ -1552,7 +1546,7 @@ unsafe extern "C" fn drop_chain_node(handle: *mut c_void) {
     let node = unsafe { Box::from_raw(handle.cast::<ChainNode>()) };
     node.runs.lock().push(ChainRun {
         id: node.id,
-        on_pool: thread::current().name() == Some(THREAD_NAME),
+        on_pool: on_pool_thread(),
         owner_current: tls::current_fiber().addr() == node.probe.owner.load(Ordering::SeqCst),
         after_shim: node.probe.done.load(Ordering::SeqCst),
         in_mark: crate::ffi::in_drop_function(),
@@ -1756,7 +1750,7 @@ struct ThreadProbe {
 impl HandlePayload for ThreadProbe {
     fn finalize(self, _release: &mut dyn FnMut(Word)) {
         let probe = &self.probe;
-        let on_pool = thread::current().name() == Some(THREAD_NAME);
+        let on_pool = on_pool_thread();
         probe.drop_on_pool.store(on_pool, Ordering::SeqCst);
         *probe.drop_thread.lock() = Some(thread::current().id());
         *probe.drop_thread_name.lock() = thread::current().name().map(str::to_owned);

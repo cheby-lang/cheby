@@ -6,7 +6,7 @@
 # schedule and a manual dispatch on `main` make a nightly from `main`'s
 # head, skipped when the tag `nightly` already names that commit or ci.yml
 # has not passed on it; it replaces the assets of the prerelease
-# `nightly` and moves its tag.
+# `nightly` and then moves its tag (D-3252).
 #
 # A manual dispatch with `dry_run` set takes the whole path of a nightly
 # from any branch, whether or not ci.yml has passed, and publishes nothing
@@ -66,8 +66,11 @@
 #
 # - `publish`: `SHA256SUMS`, `version.txt`, the two installers, the attestations
 #   of the archives and the packs, and the release, once `z3-check` has
-#   passed. A nightly keeps the packs of earlier nightlies for 30 days, since
-#   a `cheby` fetches them from the release it came with (D-3192).
+#   passed. dist/publish-nightly.sh publishes a nightly, in an order that
+#   leaves a release that works, or that says it does not, wherever it ends
+#   (D-3252). A nightly keeps the packs of earlier nightlies for 30 days
+#   after they were replaced, since a `cheby` fetches them from the release
+#   it came with (D-3192, D-3253).
 
 name: release
 
@@ -1205,18 +1208,5 @@ jobs:
             echo "::notice::the release $TAG is a draft: publish it by hand (D-2120)"
           else
             notes=$(printf '%s, built from %s.\n\nInstall on macOS and Linux with:\n\n    %s -s -- --nightly\n\non Windows, in PowerShell, with:\n\n    & ([scriptblock]::Create((%s))) -Nightly\n' "$line" "$SHA" "$install" "$windows")
-            if gh release view nightly > /dev/null 2>&1; then
-              gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true
-              gh release upload nightly assets/* --clobber
-              gh release edit nightly --notes "$notes"
-              # The packs of nightlies older than 30 days (D-3192).
-              before=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
-              gh release view nightly --json assets \
-                --jq ".assets[] | select(.name | startswith(\"pack-\")) | select(.createdAt < \"$before\") | .name" |
-                while IFS= read -r old; do
-                  gh release delete-asset nightly "$old" --yes
-                done
-            else
-              gh release create nightly assets/* --prerelease --target "$SHA" --title "Nightly" --notes "$notes"
-            fi
+            sh dist/publish-nightly.sh assets "$SHA" "$notes"
           fi

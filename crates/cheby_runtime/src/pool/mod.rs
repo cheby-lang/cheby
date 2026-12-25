@@ -30,8 +30,7 @@
 //!
 //! The pool outlives every runtime: a job may complete after its fiber's
 //! runtime has stopped (`sched::blocking` then wakes nothing). Its thread
-//! names are `cheby-blocking`, with Rust's default stack size, which
-//! `std::fs` and the foreign code of `@blocking` externals fit in.
+//! names are `cheby-blocking`, and [`thread`] starts them.
 //!
 //! The pool's lock and a seat's are leaves (plan §0 'Locks'): no other lock
 //! is taken under either, and no job runs under them.
@@ -51,6 +50,7 @@ use crate::panic::fatal;
 mod models;
 #[cfg(test)]
 mod tests;
+mod thread;
 
 /// How long a pool thread waits for a job before it ends (D-2654).
 pub(crate) const IDLE_EXIT: Duration = Duration::from_secs(10);
@@ -281,9 +281,9 @@ impl Pool {
     /// Starts a pool thread, already counted, that runs `job` first; gives
     /// the job back when the system refuses the thread.
     fn start_thread(&'static self, job: Job) -> Result<(), Job> {
-        // `spawn` drops its closure when the system refuses the thread, so
-        // the job waits in a cell of its own: the new thread takes it, or
-        // this one does when there is none.
+        // `thread::start` drops its closure when the system refuses the
+        // thread, so the job waits in a cell of its own: the new thread takes
+        // it, or this one does when there is none.
         let cell = Arc::new(Mutex::new(Some(job)));
         let handed = Arc::clone(&cell);
         let take = |cell: &Mutex<Option<Job>>| {
@@ -292,25 +292,27 @@ impl Pool {
             };
             job
         };
-        let builder = std::thread::Builder::new().name(THREAD_NAME.to_owned());
+        let stack = thread::STACK;
         #[cfg(test)]
-        let builder = if self.refuse.load(Ordering::SeqCst) {
+        let stack = if self.refuse.load(Ordering::SeqCst) {
             // More than any address space, so the system itself refuses.
-            builder.stack_size(1 << 50)
+            1 << 50
         } else {
-            builder
+            stack
         };
-        let started = builder.spawn(move || {
-            #[cfg(test)]
-            self.held();
-            let job = take(&handed);
-            drop(handed);
-            self.serve(job);
-        });
-        match started {
-            Ok(_) => Ok(()),
-            Err(_) => Err(take(&cell)),
-        }
+        let started = thread::start(
+            stack,
+            Box::new(move || {
+                #[cfg(test)]
+                crate::tls::enter_pool_thread();
+                #[cfg(test)]
+                self.held();
+                let job = take(&handed);
+                drop(handed);
+                self.serve(job);
+            }),
+        );
+        started.map_err(|_| take(&cell))
     }
 
     /// The new thread's side of [`Pool::hold_new_threads`].
