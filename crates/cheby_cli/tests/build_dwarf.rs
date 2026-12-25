@@ -343,6 +343,8 @@ fn twice(n: Int) -> Int {
 
 /// A value of every kind that the formatters print, each in a local that is
 /// live at the marked line, after which the program prints their debug texts.
+/// `text` and the last six are constants, and only a branch reads `large`
+/// before the text does (D-3227, D-3228).
 const VALUES: &str = r#"//! Values for the formatters.
 
 import std::io
@@ -370,11 +372,24 @@ fn show(number: Int, float: Float, flag: Bool) {
   let variants = [Label("x", False), Empty]
   let some = Some([Some("deep"), None])
   let failed: Result<Int, String> = Err("no")
+  let large = number > 5
+  let small = 7
+  let half = 0.5
+  let nil = Nil
+  let none: Option<Int> = None
+  let nothing: List<Int> = []
+  let empty = Empty
   io::println("stop here")
   io::println("number = {number:?}\nfloat = {float:?}\nflag = {flag:?}")
   io::println("text = {text:?}\nitems = {items:?}\nlong = {long:?}")
   io::println("pairs = {pairs:?}\nunique = {unique:?}\nrecord = {record:?}")
   io::println("variants = {variants:?}\nsome = {some:?}\nfailed = {failed:?}")
+  case large {
+    True => io::println("large = True")
+    False => io::println("large = False")
+  }
+  io::println("small = {small:?}\nhalf = {half:?}\nnil = {nil:?}")
+  io::println("none = {none:?}\nnothing = {nothing:?}\nempty = {empty:?}")
 }
 "#;
 
@@ -456,6 +471,55 @@ fn debug_entries(bytes: &[u8]) -> Vec<DebugEntry> {
                     .attr_value(gimli::DW_AT_call_line)
                     .and_then(|value| value.udata_value()),
             });
+        }
+    }
+    out
+}
+
+/// The variables and parameters that have a place at the first code of line
+/// `line` of `src/main.cheby`, from the DWARF in `bytes`.
+fn located_at(bytes: &[u8], line: u64) -> Vec<String> {
+    use object::{Object as _, ObjectSection as _};
+    let file = object::File::parse(bytes).unwrap();
+    let load = |id: gimli::SectionId| -> Result<std::borrow::Cow<'_, [u8]>, gimli::Error> {
+        Ok(file
+            .section_by_name(id.name())
+            .and_then(|s| s.uncompressed_data().ok())
+            .unwrap_or(std::borrow::Cow::Borrowed(&[][..])))
+    };
+    let owned = gimli::DwarfSections::load(load).unwrap();
+    let dwarf = owned.borrow(|s| gimli::EndianSlice::new(s, gimli::LittleEndian));
+    let mut out = Vec::new();
+    let mut headers = dwarf.units();
+    while let Some(header) = headers.next().unwrap() {
+        let unit = dwarf.unit(header).unwrap();
+        if unit
+            .name
+            .is_none_or(|name| name.slice() != b"src/main.cheby")
+        {
+            continue;
+        }
+        let mut at = None;
+        let mut rows = unit.line_program.clone().unwrap().rows();
+        while let Some((_, row)) = rows.next_row().unwrap() {
+            if row.line().is_some_and(|l| l.get() == line) && !row.end_sequence() {
+                at = Some(at.unwrap_or(u64::MAX).min(row.address()));
+            }
+        }
+        let at = at.unwrap();
+        let mut entries = unit.entries();
+        while let Some(entry) = entries.next_dfs().unwrap() {
+            let Some(value) = entry.attr_value(gimli::DW_AT_location) else {
+                continue;
+            };
+            let mut places = dwarf.attr_locations(&unit, value).unwrap().unwrap();
+            while let Some(place) = places.next().unwrap() {
+                if place.range.begin <= at && at < place.range.end {
+                    let name = entry.attr_value(gimli::DW_AT_name).unwrap();
+                    let name = dwarf.attr_string(&unit, name).unwrap();
+                    out.push(name.to_string_lossy().into_owned());
+                }
+            }
         }
     }
     out
@@ -699,7 +763,7 @@ fn lldb_prints_variables(lldb: &Path, exe: &str) {
 /// with full debug info brings the formatters, and one without does not; gdb
 /// and lldb, each when the machine has it with Python, print the locals of
 /// [`VALUES`] as the program itself prints them.
-// @decisions: D-2481, D-3217, D-3218, D-3220, D-3221
+// @decisions: D-2481, D-3217, D-3218, D-3220, D-3221, D-3227, D-3228
 #[test]
 fn build_dwarf_debuggers_print_values() {
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
@@ -731,12 +795,21 @@ fn build_dwarf_debuggers_print_values() {
     let out = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     let wanted: Vec<&str> = out.stdout.lines().skip(1).collect();
-    assert_eq!(wanted.len(), 12, "{}", out.stdout);
+    assert_eq!(wanted.len(), 19, "{}", out.stdout);
     let line = VALUES
         .lines()
         .position(|line| line.contains("stop here"))
         .unwrap()
         + 1;
+    // Without a debugger too: every value has a place at that line.
+    #[cfg(target_os = "macos")]
+    let located = located_at(&dsym_file(&exe), u64::try_from(line).unwrap());
+    #[cfg(target_os = "linux")]
+    let located = located_at(&std::fs::read(&exe).unwrap(), u64::try_from(line).unwrap());
+    for want in &wanted {
+        let name = want.split(' ').next().unwrap();
+        assert!(located.iter().any(|n| n == name), "`{name}`: {located:?}");
+    }
     let check = |mut cmd: Command| {
         cmd.env("CHEBY_THREADS", "1");
         let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();

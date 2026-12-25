@@ -31,7 +31,8 @@
 //!   Windows finds the caller of a frame.
 //! - A Windows executable's debug info is `CodeView`, not DWARF (D-2480,
 //!   [`crate::codeview`]). What it says of a function is a `.debug$S` that is
-//!   associative to the function's section too.
+//!   associative to the function's section too, and so is the `.rdata` with
+//!   the values of its variables that are constants (D-3227).
 
 use object::write::{
     Comdat, ComdatId, Object, Relocation, SectionId, StandardSection, Symbol, SymbolId,
@@ -49,7 +50,7 @@ use cheby_codegen_clif::record::{
 };
 
 use crate::LinkError;
-use crate::codeview::{self, CodeView};
+use crate::codeview::{self, CodeView, Constant, Memory};
 use crate::dwarf::DebugInfo;
 use crate::gc::{self, Split};
 
@@ -87,12 +88,12 @@ pub(crate) fn module_within(
 ) -> Result<Vec<u8>, LinkError> {
     let chunks = split.map_or(&[][..], |split| &split.chunks);
     // An entry and its sites have a section each, and a function, its unwind
-    // data, the entry of that and its debug info. The module's own debug
-    // info has two.
+    // data, the entry of that, its debug info and the constants of that. The
+    // module's own debug info has two.
     let sections = chunks
         .len()
         .saturating_mul(2)
-        .saturating_add(record.functions.len().saturating_mul(4))
+        .saturating_add(record.functions.len().saturating_mul(5))
         .saturating_add(record.data.len())
         .saturating_add(2);
     // A record without a module record is a few functions, all reached.
@@ -473,20 +474,72 @@ impl<'a> Writer<'a> {
             };
             self.object.append_section_data(id, &symbols.bytes, 4);
             for found in &symbols.places {
-                let at = u64::from(found.at);
-                let flags = generic(
-                    RelocationKind::SectionOffset,
-                    RelocationEncoding::Generic,
-                    32,
-                );
-                self.relocate(id, at, symbol, i64::from(found.offset), flags)?;
-                let flags = generic(
-                    RelocationKind::SectionIndex,
-                    RelocationEncoding::Generic,
-                    16,
-                );
-                self.relocate(id, at.saturating_add(4), symbol, 0, flags)?;
+                self.name(id, found.at, symbol, i64::from(found.offset))?;
             }
+            self.constants(id, place, &symbols.constants)?;
+        }
+        Ok(())
+    }
+
+    /// Makes `section`, a `.debug$S`, name `symbol` plus `addend` at `at`:
+    /// four bytes for its place in its section and two for the section's
+    /// number.
+    fn name(
+        &mut self,
+        section: SectionId,
+        at: u32,
+        symbol: SymbolId,
+        addend: i64,
+    ) -> Result<(), LinkError> {
+        let at = u64::from(at);
+        let flags = generic(
+            RelocationKind::SectionOffset,
+            RelocationEncoding::Generic,
+            32,
+        );
+        self.relocate(section, at, symbol, addend, flags)?;
+        let flags = generic(
+            RelocationKind::SectionIndex,
+            RelocationEncoding::Generic,
+            16,
+        );
+        self.relocate(section, at.saturating_add(4), symbol, 0, flags)
+    }
+
+    /// Makes `debug`, the `.debug$S` of the function at `place`, name the
+    /// memory of its variables that are `constants`, and adds the memory that
+    /// the program does not have.
+    fn constants(
+        &mut self,
+        debug: SectionId,
+        place: Place,
+        constants: &[Constant],
+    ) -> Result<(), LinkError> {
+        let mut own = None;
+        for &Constant { at, memory } in constants {
+            let bits = match memory {
+                Memory::Word(symbol) => {
+                    let symbol = self.target(symbol)?;
+                    self.name(debug, at, symbol, 0)?;
+                    continue;
+                }
+                Memory::AddressOf(_) => 0,
+                Memory::Value(bits) => bits,
+            };
+            let section = *own.get_or_insert_with(|| match place.comdat {
+                Some(comdat) => self.part(".rdata", SectionKind::ReadOnlyData, comdat),
+                None => self.object.section_id(StandardSection::ReadOnlyData),
+            });
+            let cell = self
+                .object
+                .append_section_data(section, &bits.to_le_bytes(), 8);
+            if let Memory::AddressOf(symbol) = memory {
+                let symbol = self.target(symbol)?;
+                self.word(section, cell, symbol, 0)?;
+            }
+            let symbol = self.object.section_symbol(section);
+            let cell = i64::try_from(cell).map_err(|_| malformed("a constant"))?;
+            self.name(debug, at, symbol, cell)?;
         }
         Ok(())
     }

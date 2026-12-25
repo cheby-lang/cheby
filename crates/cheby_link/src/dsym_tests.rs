@@ -36,8 +36,9 @@ use cranelift_codegen::binemit::Reloc;
 
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol,
-    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDebug, RecordFunction,
+    RecordReloc, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
+    SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::LinkError;
@@ -319,6 +320,19 @@ fn object_of(record: &CodeRecord) -> Vec<u8> {
             })
         })
         .collect();
+    let constants = obj.section_id(StandardSection::ReadOnlyData);
+    for data in &record.data {
+        let id = ids[usize::try_from(data.symbol).unwrap()];
+        let RecordContents::Bytes(bytes) = &data.contents else {
+            panic!("{data:?}");
+        };
+        obj.add_symbol_data(id, constants, bytes, data.align.unwrap());
+        // No code here names it, as a program's does.
+        let SymbolFlags::MachO { n_desc, .. } = obj.symbol_flags_mut(id) else {
+            panic!("not a Mach-O symbol");
+        };
+        *n_desc = macho::N_NO_DEAD_STRIP;
+    }
     for function in &record.functions {
         let id = ids[usize::try_from(function.symbol).unwrap()];
         let at = obj.add_symbol_data(id, text, &function.bytes, function.align);
@@ -348,6 +362,9 @@ const UNUSED: &str = "cb$fn$app$unused";
 const PRINTLN: &str = "cb$fn$std::io$println";
 const COPY: &str = "cb$drop$copy";
 const ORPHAN: &str = "cb$drop$orphan";
+/// A data object of `app`, and its place among the record's symbols.
+const TEXT: &str = "cb$str$app$0";
+const TEXT_SYMBOL: u32 = 6;
 
 /// The modules of the test program. `app`'s `main` calls `scaled`, which
 /// calls `std::io`'s `println` and `app`'s own copy of a local function;
@@ -385,9 +402,16 @@ fn modules() -> Vec<(&'static str, CodeRecord)> {
                 ],
             ),
             var("product", "Float", Repr::Float, false, Vec::new()),
+            var(
+                "text",
+                "String",
+                Repr::Value,
+                false,
+                vec![range(0, 24, VarLoc::Object(TEXT_SYMBOL))],
+            ),
         ],
     };
-    let app = record(
+    let mut app = record(
         "src/main.cheby",
         vec![
             function(UNUSED, Export, &[ORPHAN], 90),
@@ -397,6 +421,18 @@ fn modules() -> Vec<(&'static str, CodeRecord)> {
             function(APP_MAIN, Export, &[SCALED], 5),
         ],
     );
+    assert_eq!(app.symbols.len(), usize::try_from(TEXT_SYMBOL).unwrap());
+    app.symbols.push(RecordSymbol {
+        name: TEXT.to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: Local,
+    });
+    app.data.push(RecordData {
+        symbol: TEXT_SYMBOL,
+        align: Some(8),
+        contents: RecordContents::Bytes(b"a string".to_vec()),
+        relocs: Vec::new(),
+    });
     let io = record(
         "std/io.cheby",
         vec![
@@ -680,7 +716,7 @@ fn dsym_is_the_same_from_every_directory() {
 /// dropped (D-2922, D-2923); two functions of one name are each their own
 /// module's; and full debug info has the inlined call and the variables at
 /// linked addresses, and line tables neither.
-// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925
+// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925, D-3227
 #[test]
 fn dsym_describes_the_linked_program() {
     let dir = TestDir::new("dsym-units");
@@ -754,6 +790,7 @@ fn dsym_describes_the_linked_program() {
                 vec![(at, at + 8), (at + 8, at + 24)]
             ),
             entry("DW_TAG_variable", "product", Vec::new()),
+            entry("DW_TAG_variable", "text", vec![(at, at + 24)]),
             entry(
                 "DW_TAG_inlined_subroutine",
                 "app::twice",
@@ -761,6 +798,12 @@ fn dsym_describes_the_linked_program() {
             ),
         ]
     );
+
+    // A constant is where the linker put it (D-3227).
+    let text = symbol(TEXT);
+    let place = [&[0x03][..], &text[0].to_le_bytes(), &[0x9f]].concat();
+    assert_eq!(text.len(), 1);
+    assert!(dsym.windows(place.len()).any(|bytes| bytes == place));
 
     // Line tables only, over the `.dSYM` of the build before.
     let (same, lines) = link_program(dir.path(), "prog", DebugInfo::Lines);

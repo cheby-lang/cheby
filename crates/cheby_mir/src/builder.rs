@@ -5,10 +5,10 @@ use cheby_iface::{Ice, IndexVec, Name, Ty};
 use rustc_hash::FxHashMap;
 
 use crate::ir::{
-    Abi, Block, BlockId, FnKey, Function, Local, LocalDecl, Operand, RuntimeFn, Rvalue, Stmt,
-    StrId, Terminator,
+    Abi, Block, BlockId, Const, FnKey, Function, Local, LocalDecl, Operand, RuntimeFn, Rvalue,
+    Stmt, StrId, Terminator,
 };
-use crate::positions::{DebugVar, Pos, PosRef, PosTable};
+use crate::positions::{DebugVar, Pos, PosRef, PosTable, VarScope};
 use crate::repr::Repr;
 
 /// A block whose terminator may still be missing.
@@ -89,6 +89,9 @@ pub struct FunctionBuilder {
     /// The source bindings recorded so far (D-2646), kept only while the
     /// builder records positions.
     vars: Vec<DebugVar>,
+    /// The locals defined as constants so far (D-3227), under the same
+    /// condition. Lookup only.
+    constants: FxHashMap<Local, Const>,
 }
 
 impl FunctionBuilder {
@@ -125,6 +128,7 @@ impl FunctionBuilder {
             current_pos: PosRef::NONE,
             entry_pos: PosRef::NONE,
             vars: Vec::new(),
+            constants: FxHashMap::default(),
         })
     }
 
@@ -425,6 +429,15 @@ impl FunctionBuilder {
     pub fn push(&mut self, stmt: Stmt) -> Result<(), Ice> {
         let current = self.current;
         let (records, pos) = (self.positions.is_some(), self.current_pos);
+        if records
+            && let Stmt::Assign {
+                dst,
+                value: Rvalue::Use(op),
+            } = &stmt
+            && let Some(constant) = self.constant_of(op)
+        {
+            self.constants.insert(*dst, constant);
+        }
         let block = self.open(current)?;
         if block.term.is_some() {
             return Err(Ice::new(format!("statement after the end of {current:?}")));
@@ -570,15 +583,27 @@ impl FunctionBuilder {
         Ok(())
     }
 
+    /// The constant `op` is, or the one its local was defined as.
+    fn constant_of(&self, op: &Operand) -> Option<Const> {
+        match op {
+            Operand::Local(local) => self.constants.get(local).cloned(),
+            Operand::Const(constant) => Some(constant.clone()),
+        }
+    }
+
     /// Records that `local` holds the source binding `name` of type `ty`,
-    /// as users write it (D-2646), when the builder records positions: the
-    /// variables of full debug info come from the function's own code only.
-    pub fn record_var(&mut self, local: Local, name: &str, ty: String) {
+    /// as users write it (D-2646), which `scope` sees, when the builder
+    /// records positions: the variables of full debug info come from the
+    /// function's own code only. A local defined as a constant gives the
+    /// binding that constant (D-3227).
+    pub fn record_var(&mut self, local: Local, name: &str, ty: String, scope: VarScope) {
         if self.positions.is_some() {
             self.vars.push(DebugVar {
                 local,
                 name: name.into(),
                 ty: ty.into(),
+                scope,
+                constant: self.constants.get(&local).cloned(),
             });
         }
     }

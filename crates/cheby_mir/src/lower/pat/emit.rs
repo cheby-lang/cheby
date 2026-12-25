@@ -27,7 +27,7 @@ use crate::ir::{
     ArithOp, BlockId, Const, LayoutRef, Local, Operand, PanicKind, RuntimeFn, Rvalue, Terminator,
 };
 use crate::layout::ctor_layout;
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, ScopeStart};
 use crate::lower::pat::tree::{Decision, Key, OccId, Step, Test, Tree};
 use crate::repr::Repr;
 
@@ -71,6 +71,9 @@ pub(super) struct ArmPlan {
     /// names (D-938, D-1170); the shared tests keep the
     /// `case`'s.
     pub span: Option<Span>,
+    /// All of a `case`'s arm, where its names are in scope (D-3227), and
+    /// `None` for a `let`, whose names the block around it sees.
+    pub whole: Option<Span>,
 }
 
 /// The state of lowering one decision.
@@ -163,9 +166,7 @@ impl BodyCx<'_, '_> {
             };
             self.switch_to(block)?;
             let locals = m.arms.get(arm).map_or_default(|a| a.locals.clone());
-            for (&id, &param) in locals.iter().zip(&params) {
-                self.bind_local(id, Operand::Local(param))?;
-            }
+            self.bind_arm(&m, arm, &locals, params.into_iter().map(Operand::Local))?;
             // The shared arm's code takes the arm's position (D-938).
             let span = m.arms.get(arm).and_then(|a| a.span);
             let outer = match span {
@@ -333,9 +334,7 @@ impl BodyCx<'_, '_> {
         }
         let inline = m.leaves.get(arm).copied().unwrap_or(0) == 1;
         if let Some(guard) = guard {
-            for (&id, v) in locals.iter().zip(&values) {
-                self.bind_local(id, v.clone())?;
-            }
+            self.bind_arm(m, arm, &locals, values.iter().cloned())?;
             let Some(cond) = self.expr_as(guard, Repr::Bool)? else {
                 return Ok(());
             };
@@ -367,13 +366,35 @@ impl BodyCx<'_, '_> {
             return self.emit_fail(m);
         }
         if inline {
-            for (&id, v) in locals.iter().zip(values) {
-                self.bind_local(id, v)?;
-            }
+            self.bind_arm(m, arm, &locals, values.into_iter())?;
             self.finish_arm(m, arm)
         } else {
             self.jump_to_arm(m, arm, values)
         }
+    }
+
+    /// Binds the names `locals` of `arm` to `values`, in the arm's scope.
+    fn bind_arm(
+        &mut self,
+        m: &Match<'_>,
+        arm: usize,
+        locals: &[LocalId],
+        values: impl Iterator<Item = Operand>,
+    ) -> Result<(), Ice> {
+        let outer = self.scope;
+        if let Some(ArmPlan {
+            span: Some(first),
+            whole: Some(whole),
+            ..
+        }) = m.arms.get(arm)
+        {
+            self.enter_scope(ScopeStart::At(*first), Some(*whole));
+        }
+        for (&id, value) in locals.iter().zip(values) {
+            self.bind_local(id, value)?;
+        }
+        self.scope = outer;
+        Ok(())
     }
 
     /// Ends the current block with a jump to the shared block of `arm`.

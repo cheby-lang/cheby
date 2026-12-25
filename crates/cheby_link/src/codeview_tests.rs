@@ -13,8 +13,9 @@ use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{FunctionDebug, RecordDebug, VarLoc};
 use pdb2::register::{AMD64Register, ARM64Register};
 
-use crate::codeview::{MAX_NAME, Place, module, register};
+use crate::codeview::{MAX_NAME, Memory, Place, module, register};
 use crate::dwarf::DebugInfo;
+use crate::dwarf_full_tests::constants_record;
 use crate::pdb_tests::record;
 
 /// The records of a `.debug$T` or of a subsection of symbols: the kind and
@@ -105,6 +106,50 @@ fn codeview_bytes() {
         let at = usize::try_from(place.at).unwrap();
         assert_eq!(f.bytes[at..at + 6], [0; 6]);
     }
+}
+
+/// D-3227: a variable that is a constant is a static of its function, which
+/// names memory with the value, and one that is so in a part of the code
+/// keeps its register.
+// @decisions: D-3227
+#[test]
+fn codeview_constants_are_statics() {
+    let record = constants_record();
+    let view = module(&record, "app", DebugInfo::Full, Architecture::X86_64);
+    let view = view.unwrap().unwrap();
+    let f = view.functions[0].as_ref().unwrap();
+    let memory: Vec<Memory> = f.constants.iter().map(|c| c.memory).collect();
+    assert_eq!(
+        memory,
+        [
+            Memory::Value(7),
+            Memory::Value(u64::MAX),
+            Memory::Value(0.5_f64.to_bits()),
+            Memory::Value(1),
+            Memory::AddressOf(2),
+            Memory::Word(3),
+        ]
+    );
+    for constant in &f.constants {
+        let at = usize::try_from(constant.at).unwrap();
+        assert_eq!(f.bytes[at..at + 6], [0; 6]);
+    }
+    let parts = subsections(&f.bytes);
+    let symbols = records(parts[0].1);
+    let statics: Vec<&[u8]> = symbols
+        .iter()
+        .filter(|(kind, _)| *kind == 0x110c)
+        .map(|(_, bytes)| *bytes)
+        .collect();
+    assert_eq!(statics.len(), 6);
+    assert!(statics[4][10..].starts_with(b"text\0"));
+    let locals: Vec<&[u8]> = symbols
+        .iter()
+        .filter(|(kind, _)| *kind == 0x113e)
+        .map(|(_, bytes)| *bytes)
+        .collect();
+    assert_eq!(locals.len(), 1);
+    assert!(locals[0][6..].starts_with(b"mixed\0"));
 }
 
 /// A record without a source or without rows has nothing to say.
