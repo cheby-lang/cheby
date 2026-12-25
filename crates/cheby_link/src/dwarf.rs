@@ -139,8 +139,7 @@ pub(crate) fn write(
         source,
         full,
         &starts,
-        &data,
-        pointer(record),
+        (&data, pointer(record)),
     )?;
     let relocate_offsets = object.format() == BinaryFormat::Elf;
     let mut sections = Sections::new(RelocWriter::new(endian, relocate_offsets));
@@ -292,8 +291,10 @@ pub(crate) fn linked(
             source,
             full,
             &starts,
-            &|symbol| data.get(&symbol).copied().map(Address::Constant),
-            *pointer,
+            (
+                &|symbol| data.get(&symbol).copied().map(Address::Constant),
+                *pointer,
+            ),
         )?;
     }
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
@@ -361,8 +362,8 @@ fn address_ranges(info: &[u8], code: &[Vec<(u64, u64)>]) -> Result<Vec<u8>, Link
 /// its subprograms, with full debug info's inlined calls and variables
 /// when `full` is set (D-2645). `starts[k]` is where
 /// `record.functions[k]` lies; a function without one is left out. `data`
-/// is where the data object of a symbol does, and `pointer` a word of the
-/// program that a constant's place reads (D-3261).
+/// is where the data object of a symbol does, and a word of the program that
+/// a constant's place reads (D-3261).
 ///
 /// # Errors
 ///
@@ -374,8 +375,7 @@ fn fill_unit(
     source: &str,
     full: Option<Full>,
     starts: &[Option<Start>],
-    data: &dyn Fn(u32) -> Option<Address>,
-    pointer: Option<Pointer>,
+    (data, pointer): (&dyn Fn(u32) -> Option<Address>, Option<Pointer>),
 ) -> Result<(), LinkError> {
     let (program, file, ranges) = line_program(record, source, starts);
     unit.line_program = program;

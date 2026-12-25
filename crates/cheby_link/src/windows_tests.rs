@@ -15,7 +15,7 @@ use crate::windows::{RESPONSE_FILE, library_names, lld_command, object_file, res
 // @decisions: D-3163, D-3158, D-3211, D-3213
 #[test]
 fn windows_line() {
-    let inputs = ["libs/0.cheby_rt_exe.lib", "libs/1.libcmt.lib"].map(PathBuf::from);
+    let inputs = ["libs.0.cheby_rt_exe.lib", "libs.1.libcmt.lib"].map(PathBuf::from);
     let line = |debug| {
         lld_command(
             Path::new("/bin/lld"),
@@ -49,8 +49,8 @@ fn windows_line() {
             "/pdb:app.pdb",
             "/natvis:cheby.natvis",
             "@cb$objects.rsp",
-            "libs/0.cheby_rt_exe.lib",
-            "libs/1.libcmt.lib",
+            "libs.0.cheby_rt_exe.lib",
+            "libs.1.libcmt.lib",
         ]
     );
     let plain = line(false);

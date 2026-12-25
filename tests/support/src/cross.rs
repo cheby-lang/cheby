@@ -27,6 +27,7 @@
 //! same-bytes` compares the lists of the hosts (D-3246).
 
 pub mod parts;
+pub mod pdb;
 
 use std::fs;
 use std::path::{Path, PathBuf};

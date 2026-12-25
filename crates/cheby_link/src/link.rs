@@ -520,7 +520,7 @@ pub fn link_with(job: &LinkJob<'_>, line: LldLine) -> Result<(), LinkError> {
         LldLine::Coff => {
             let path = objects.path.join(windows::RESPONSE_FILE);
             std::fs::write(&path, windows::response(&names)).map_err(|e| io("write", &path, e))?;
-            let mut inputs = pdb::Inputs::new(&objects.path)?;
+            let mut inputs = pdb::Inputs::new(&objects.path);
             inputs.archive(job.archive)?;
             let native = windows::native_libraries(job).map_err(LinkError::Io)?;
             for library in native.iter().chain(job.system) {

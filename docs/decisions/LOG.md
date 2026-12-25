@@ -6575,7 +6575,7 @@ Goal: give an executable for Windows the same bytes from every host, say what of
 
 Open:
 
-- The next run of CI's `same-bytes` confirms D-3254: no host here can build for Windows as CI does, since Microsoft's libraries are needed.
+- ~~The next run of CI's `same-bytes` confirms D-3254: no host here can build for Windows as CI does, since Microsoft's libraries are needed.~~ → D-3258: it did not, one more name differed.
 
 Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.6. No new diagnostic code. Tree-sitter: no change.
 
@@ -6590,3 +6590,16 @@ Open:
 - LLDB 21 on Linux x86-64 shows the right addresses. CI's LLDB 18 on Linux, Xcode's on macOS and GDB confirm the values.
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the last name of the host in a PDB
+
+Goal: find what still differed in the PDBs of Windows's hosts and of the others, and let the comparison show it.
+
+- **D-3258 An input of `lld-link` has no directory in its name**: The runtime archive and the libraries of a link for Windows are placed beside the objects, as `libs.0.cheby_rt_exe.lib` and so on, and no longer in a directory `libs`. Why: after D-3254 CI still found every executable for Windows to differ between the Windows hosts and the others. `lld-link` writes the path of an input into the PDB with `\` on every host, as `/pdbsourcepath:.` asks. But for the two modules it makes for an import library it then converts the path to the form of the host (`addImportFilesToPDB` in `lld/COFF/PDB.cpp`). A PDB linked on Linux held `libs\0.runtime.lib` beside `libs/1.kernel32.lib`, and that code writes `libs\1.kernel32.lib` on Windows. A name without a directory is the same in both forms. Objects have names that start with a digit or `cb$`, so none is taken. The test links an import library now, which the test of D-3254 lacked. Rejected: a patch of `lld`, since development builds link with the Rust toolchain's; rewriting the PDB, as D-3213 rejected. Refines D-3213 and D-3254.
+- **D-3270 The comparison takes a PDB apart**: The list of an executable's parts has, for its PDB, each value that `lld-link` wrote about itself, each module with its name and its object file, each file name, and every other stream, and last the whole file. The names are in the parts' names, so `cargo xtask same-bytes` prints a name that differs as each host wrote it. For one executable of each pair of host and platform it prints every part that differs, at most 60 lines. `.rdata` comes after the PDB's parts, since it holds the PDB's hash. Why: "the PDB differs" gave no place, and took a second run of CI to follow up. A list has names and hashes, no code or data, though some names are those of the source files of Microsoft's libraries, as in every PDB that links them. Rejected: handing the PDBs over, since they hold the debug info of Microsoft's libraries, and D-3232 lets the artifacts have linked executables alone; the parts of one example, since another may differ alone. Refines D-3246.
+
+Open:
+
+- CI's next `same-bytes` confirms D-3258. If a PDB still differs, it prints the part.
+
+Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
