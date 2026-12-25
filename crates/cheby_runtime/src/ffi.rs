@@ -1124,7 +1124,7 @@ const EXTERNAL_SIZE: u64 = 16;
 /// `ctx` is the running fiber's control block; `raw` is 0 or a live value;
 /// `message` and `location` are live `String`s; the caller is generated
 /// code whose frame record is at `x29`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_ffi_value(
@@ -1193,18 +1193,14 @@ pub unsafe extern "C" fn cheby_rt_ffi_value(
     )
 }
 
-/// The plain entry under Miri and on Windows on aarch64 (D-1040): a NULL
+/// The plain entry under Miri (D-1040): a NULL
 /// result's backtrace has no start.
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's control block; `raw` is 0 or a live value;
 /// `message` and `location` are live `String`s.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_ffi_value(
     ctx: *mut ExecCtx,

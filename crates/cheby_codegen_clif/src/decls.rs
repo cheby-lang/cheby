@@ -425,12 +425,14 @@ impl Decls {
         Ok(Self {
             call_conv: isa.default_call_conv(),
             // The runtime's naked stubs exist on these targets only; the
-            // plain functions of Miri and of Windows on aarch64 clobber
-            // what C allows.
+            // plain functions of Miri clobber what C allows.
             saving_slow_paths: matches!(
                 (isa.name(), isa.default_call_conv()),
                 ("x64", CallConv::SystemV | CallConv::WindowsFastcall)
-                    | ("aarch64", CallConv::SystemV | CallConv::AppleAarch64)
+                    | (
+                        "aarch64",
+                        CallConv::SystemV | CallConv::AppleAarch64 | CallConv::WindowsFastcall
+                    )
             ),
             frontend: isa.frontend_config(),
             funcs: FxHashMap::default(),
@@ -578,8 +580,7 @@ impl Decls {
 
     /// Whether the entry check's slow paths
     /// ([`RuntimeFunc::preserves_all`]) are called with Cranelift's
-    /// `preserve_all` convention: on x86-64, and on aarch64 outside
-    /// Windows, where the runtime's slow paths are naked stubs that save every
+    /// `preserve_all` convention: on x86-64 and aarch64, where the runtime's slow paths are naked stubs that save every
     /// register generated code may use. Elsewhere they are plain C
     /// functions, called with the C convention.
     #[must_use]

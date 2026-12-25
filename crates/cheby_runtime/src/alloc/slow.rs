@@ -27,7 +27,7 @@
 use crate::abi::Word;
 use crate::ctx::ExecCtx;
 use crate::panic::fatal;
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 use crate::panic::{restore_all_aarch64, save_all_aarch64};
 #[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
@@ -46,7 +46,7 @@ macro_rules! saving_stub {
         /// # Safety
         ///
         /// As for the body.
-        #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+        #[cfg(all(target_arch = "aarch64", not(miri)))]
         #[unsafe(naked)]
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
@@ -90,15 +90,14 @@ macro_rules! saving_stub {
 
         $(#[$doc])*
         ///
-        /// A plain function under Miri and on Windows on aarch64 (D-1040).
+        /// A plain function under Miri (D-1040).
         ///
         /// # Safety
         ///
         /// As for the body.
         #[cfg(any(
             miri,
-            not(any(target_arch = "aarch64", target_arch = "x86_64")),
-            all(target_arch = "aarch64", windows)
+            not(any(target_arch = "aarch64", target_arch = "x86_64"))
         ))]
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {

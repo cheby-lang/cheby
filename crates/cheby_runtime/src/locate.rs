@@ -774,7 +774,7 @@ impl FrameReader for LiveStack {
 /// addresses with (`cranelift-native` enables signing there): `xpaclri`, a
 /// hint-space instruction that is a no-op on a core without pointer
 /// authentication.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 pub(crate) fn strip_return_address(ra: usize) -> usize {
     let mut lr = ra;
     // SAFETY: `xpaclri` only rewrites x30, which the operand names as both
@@ -791,7 +791,7 @@ pub(crate) fn strip_return_address(ra: usize) -> usize {
 }
 
 /// `ra` unchanged: no other supported target signs return addresses.
-#[cfg(not(all(target_arch = "aarch64", not(miri), not(windows))))]
+#[cfg(not(all(target_arch = "aarch64", not(miri))))]
 pub(crate) fn strip_return_address(ra: usize) -> usize {
     ra
 }

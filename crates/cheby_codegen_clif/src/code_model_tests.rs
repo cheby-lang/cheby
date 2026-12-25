@@ -933,11 +933,10 @@ fn built_targets() -> Vec<&'static str> {
 }
 
 /// The entry check's slow paths save every register (`cheby_runtime::panic`)
-/// and are called with `preserve_all` on x86-64, and on aarch64 outside
-/// Windows, so the Floats a self tail call's loop carries stay in
+/// and are called with `preserve_all` on every target, so the Floats a self tail call's loop carries stay in
 /// registers: the loop's function has no frame below its frame record,
 /// no spill slot and no saved register, in both profiles. Called with the
-/// C convention, as on Windows on aarch64, the same loop keeps them in spill slots,
+/// C convention, as under Miri, the same loop keeps them in spill slots,
 /// since the call clobbers every vector register, but on x86-64 Windows,
 /// whose convention keeps ten of them ([`WIN64`]).
 #[test]
@@ -984,7 +983,7 @@ fn float_spill(line: &str) -> bool {
 /// tuple at every step makes no call on the hit path and keeps its Floats
 /// in registers: no frame below its frame record, in both profiles. Every
 /// call it has is to a stub. Where the stubs are called with the C
-/// convention, as on Windows on aarch64, the loop calls the allocation helpers and
+/// convention, as under Miri, the loop calls the allocation helpers and
 /// keeps its Floats in spill slots.
 #[test]
 fn an_allocating_float_loop_keeps_its_floats_in_registers() {

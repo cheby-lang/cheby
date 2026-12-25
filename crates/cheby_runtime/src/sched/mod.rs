@@ -31,8 +31,8 @@
 //!   JIT whose code its fibers run, and drops them only after its workers
 //!   have stopped.
 //! - **Thread count** (D-658): [`threads_from_env`] reads `CHEBY_THREADS`.
-//! - **No switch** (D-3147): on Windows on aarch64 until W13, and in the
-//!   browser, [`Runtime::new`] returns [`RuntimeError::Unsupported`].
+//! - **No switch** (D-3147): where no switch exists, as in the browser,
+//!   [`Runtime::new`] returns [`RuntimeError::Unsupported`].
 //!
 //! - **Lifecycle** (D-073, D-708 to D-710, `lifecycle`): detached fibers
 //!   live in groups ([`DetachedGroup`]) and outlive their roots; stopping a
