@@ -441,7 +441,7 @@ A **property test** is a test that runs a property of the standard library's [`s
 
 _Note:_ a passing entry cannot tell a fixed bug from a test that changed, and an entry is valid for one toolchain version (D-1808). A bug that was fixed is pinned best by a plain test written from the values that the report printed.
 
-_Note:_ the reference implementation gives each test a session record with the run's seed, the default number of cases, the test's full name and the test's entries, which private kernels of `std::property` read and write, also on the thread backend (D-1964). A property that finds no record follows the rule for other hosts. The standard library's own tests get one from `cargo xtask test-std`, whose `--seed` sets its seed, with no failure file (D-1830, D-1983).
+_Note:_ the reference implementation gives each test a session record with the run's seed, the default number of cases, the test's full name and the test's entries, which private kernels of `std::property` read and write (D-1964). A property that finds no record follows the rule for other hosts. The standard library's own tests get one from `cargo xtask test-std`, whose `--seed` sets its seed, with no failure file (D-1830, D-1983).
 
 ## 13.7 Formatter
 
@@ -726,8 +726,6 @@ The server's diagnostics follow `cheby check`, not `cheby build` ([§13.1](#131-
 A module file with such an error must show only what those phases report. The server checks the other files against that file's last good text, so their diagnostics stay real and none comes from a broken file. The last good text is the newest text of the file seen in the session without such an error, or else its text on disk if that has none (D-1347, D-1355, D-1356). A file with no last good text counts as empty, and the files that import it, directly or not, keep the diagnostics they last showed, and warnings about unused package-visible items are held back for that run (D-1357). The server still answers requests such as hover from the text the editor holds, and must not publish what the later phases of that analysis report (D-1347). This binds the server only: `cheby check` stops as [§13.8](#138-diagnostics-and-warnings) says (D-452).
 
 The language server evaluates constants under the limits of [§13.9](#139-compile-time-evaluation), and never runs `main` or tests on its own. The server process itself must not run generated code, so a separate process evaluates the constants, away from the requests (D-1349). That process runs at the first report of a session in which no file has an error, and then at each save whose report has none (D-1411). The diagnostics of evaluating constants join the published ones when it finishes, and show only while a file's text is the text it read (D-1348, D-1412). A run that a new save or one of the server's own limits cuts short reports nothing, so these diagnostics may be missing until the next run ends (D-1348, D-1411).
-
-_Note:_ until M6, the reference implementation's language server does not evaluate constants on Windows, so these diagnostics do not appear there (D-1414).
 
 The server reports the root manifest's grant errors and warnings of [§13.4](#134-dependencies-and-lockfile) at `cheby.toml`, as `cheby check` does (D-2806). It offers the help of a missing capability as a code action that writes the line of `capabilities` into `cheby.toml`, and in the root manifest the help of a missing grant as one that writes the line of the grant. Neither is a sure fix, so neither is preferred (D-2514, D-2805, D-2807).
 

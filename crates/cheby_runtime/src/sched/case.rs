@@ -387,7 +387,7 @@ pub(crate) struct CaseSched {
     /// taken after the case's or alone, and before the time's.
     net: Mutex<CaseNet>,
     /// The runtime the case runs on, for the real timer of D-2031, which
-    /// fires off every fiber ([`RealTimer`]); `None` on the thread backend.
+    /// fires off every fiber ([`RealTimer`]); `None` in an isolated entry.
     shared: Option<Weak<Shared>>,
     /// Everything else that changes. Its lock comes after the run's.
     inner: Mutex<CaseInner>,
@@ -729,8 +729,8 @@ pub(crate) enum Ending {
         report: String,
         backtrace: Option<Box<str>>,
     },
-    /// A panic of what the case does not control on the thread backend,
-    /// until M6: a spawn, a timer or a socket (D-2036, D-2215). An
+    /// A panic of what the case does not control in an isolated entry:
+    /// a spawn, a timer or a socket (D-2036, D-2215). An
     /// `Explicit` panic of unknown location, raised as well.
     Uncontrolled(Uncontrolled),
 }

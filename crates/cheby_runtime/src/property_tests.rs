@@ -1039,8 +1039,8 @@ fn an_uncontrolled_panic_ends_its_case() {
     });
 }
 
-/// D-1997, D-2007, D-2049, D-2215: on the thread backend, which has no
-/// simulated network until M6, `net::listen`, `net::connect` and the TLS
+/// D-1997, D-2007, D-2049, D-2215: in an isolated entry, which has no
+/// simulated network, `net::listen`, `net::connect` and the TLS
 /// connect inside a case each panic with the socket's text at an unknown
 /// location, before any socket is made, and the first marks the case: its
 /// ending is the socket's panic, though the guard caught it and the body
@@ -1147,8 +1147,8 @@ fn selector_of(me: &ExecCtx, seconds: i64, nanoseconds: i64, rx: Option<Word>) -
     }
 }
 
-/// D-2036, D-2071: on the thread backend, which has no controlled cases
-/// until M6, a `select` in a case with a timer arm that is pending (one
+/// D-2036, D-2071: in an isolated entry, which has no controlled cases,
+/// a `select` in a case with a timer arm that is pending (one
 /// second) or never ends fails the case with wave 1's panic, even when its
 /// receive arm is ready, and takes nothing; `select_now` with a pending
 /// timer arm and a `select` whose only timer arm has elapsed do not panic.

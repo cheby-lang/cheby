@@ -270,7 +270,6 @@ fn main() {
 ";
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn clean_file_gives_each_kind() {
     let got = full_of("clean", CLEAN, PositionEncoding::Utf16);
     assert_holds(
@@ -348,7 +347,6 @@ fn clean_file_gives_each_kind() {
 /// `implicitDyn` marks a name converted to a `dyn` type where it stands,
 /// and only when the name is the whole expression (X §5.5).
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn a_converted_name_is_implicit_dyn() {
     let text = "fn shown(value: dyn Show) -> String {\n  \"{value}\"\n}\n\nfn main() {\n  let n = 1\n  let a = shown(n)\n  let b = shown(n + 1)\n  let c: dyn Show = n\n  a\n}\n";
     let got = full_of("dyn", text, PositionEncoding::Utf16);
@@ -365,7 +363,6 @@ fn a_converted_name_is_implicit_dyn() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn type_error_keeps_the_kinds() {
     let text = "fn main() {\n  let n: Int = \"no\"\n  let m = nope(n)\n  m\n}\n";
     let got = full_of("type_error", text, PositionEncoding::Utf16);
@@ -385,7 +382,6 @@ fn type_error_keeps_the_kinds() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn grammar_error_falls_back_on_the_syntax() {
     let text =
         "type T {\n  A,\n}\n\nfn f(x: Int) -> Int {\n  let y = x +\n}\n\nfn g() {\n  f(1) A\n}\n";
@@ -407,7 +403,6 @@ fn grammar_error_falls_back_on_the_syntax() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn range_gives_the_overlapping_tokens() {
     let text = "fn main() {\n  let alpha = 1\n  let beta = alpha\n  beta\n}\n";
     let temp = Temp::package("range", text);
@@ -435,7 +430,6 @@ fn range_gives_the_overlapping_tokens() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn the_setting_turns_them_off() {
     let text = "fn main() {\n  1\n}\n";
     let temp = Temp::package("off", text);
@@ -454,7 +448,6 @@ fn the_setting_turns_them_off() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn columns_and_lengths_use_the_encoding() {
     let text = "fn main() {\n  let pair = (\"😀é\", main)\n  pair\n}\n";
     // `main` starts after 15 ASCII characters, an emoji and é, then 3 more:
@@ -479,7 +472,6 @@ fn columns_and_lengths_use_the_encoding() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks a package (D-545)")]
 fn a_document_outside_the_snapshot_gets_null() {
     let text = "fn main() {\n  1\n}\n";
     let temp = Temp::package("outside", text);
@@ -513,7 +505,6 @@ fn examples() -> Vec<PathBuf> {
 /// Every token of every module of every example is an identifier, in
 /// order, with no overlap.
 #[test]
-#[cfg_attr(windows, ignore = "builds and checks packages (D-545)")]
 fn examples_give_ordered_identifier_tokens() {
     let mut total = 0_usize;
     for root in examples() {

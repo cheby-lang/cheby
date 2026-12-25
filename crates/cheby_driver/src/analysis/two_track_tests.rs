@@ -1052,7 +1052,7 @@ fn a_changed_dependency_plans_a_strict_run() {
     let mut session = session(&root);
     let broken = open(&root, &[("src/b.cheby", B_BROKEN, 1)]);
     let mut live = session.analyze_live(&broken).unwrap();
-    let lib = std::fs::canonicalize(root.at("lib")).unwrap();
+    let lib = cheby_package::canonicalize(root.at("lib")).unwrap();
     assert_eq!(live.dependencies.roots, BTreeSet::from([lib.clone()]));
     assert_eq!(
         live.dependencies.files,
@@ -1106,7 +1106,7 @@ fn a_dependency_with_errors_stays_reported_and_named() {
         ],
     );
     let manifest = root.at("cheby.toml");
-    let lib = BTreeSet::from([std::fs::canonicalize(root.at("lib")).unwrap()]);
+    let lib = BTreeSet::from([cheby_package::canonicalize(root.at("lib")).unwrap()]);
     let mut session = session(&root);
     let broken = open(&root, &[("src/b.cheby", B_BROKEN, 1)]);
     let mut live = session.analyze_live(&broken).unwrap();

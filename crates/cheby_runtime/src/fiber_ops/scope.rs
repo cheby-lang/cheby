@@ -913,7 +913,7 @@ pub(crate) fn close_root_base(ctx: &ExecCtx) {
 /// parent's nested scopes, records the fiber's context for the close to
 /// put back (D-1573) and is pushed on the fiber's open scopes. It may
 /// raise only out of memory, when the handle cannot be allocated, and,
-/// in a case on the thread backend, the panic of a timed open whose span
+/// in a case in an isolated entry, the panic of a timed open whose span
 /// is above zero (D-2036); both happen before anything is open. Inside a
 /// case on a runtime the timer goes on the case's heap, on the case's
 /// clock (D-1836), and a limit that has passed is a deadline of the
@@ -948,8 +948,8 @@ pub(crate) unsafe extern "C" fn cheby_rt_scope_open(
         let deadline = if timed {
             let after = deadline_after(seconds, nanoseconds);
             // `fiber::timeout` arms a timer, also for a limit beyond the cap
-            // that arms none (D-891): a case on the thread backend does
-            // neither until M6 (D-2036), checked before anything is open. A
+            // that arms none (D-891): a case of an isolated entry does
+            // neither (D-2036), checked before anything is open. A
             // span of zero or less counts as arming none there.
             if after != Deadline::Elapsed {
                 property::uncontrolled_if(me, Uncontrolled::Timer, || me.sched.runtime().is_none());

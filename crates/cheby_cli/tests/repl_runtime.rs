@@ -8,11 +8,6 @@
 //! The time limits are hang detectors, scaled by `CHEBY_HARNESS_SCALE`
 //! (D-722): each measures from the moment the REPL has read everything
 //! that comes before the step it times, never the session's start-up.
-//!
-//! Unix only: the tests need pipes whose other end the test closes
-//! (D-545: no programs run on Windows until M6).
-
-#![cfg(unix)]
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};

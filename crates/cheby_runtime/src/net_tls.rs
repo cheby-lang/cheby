@@ -1,6 +1,6 @@
 //! TLS for `std::http`'s client (D-1011): `rustls` with the `ring`
 //! provider, sans-IO, over a `Connection`'s socket on the poller (D-983,
-//! D-984). Not built on Windows, where `sys_connect_tls` is fatal until M6.
+//! D-984).
 //!
 //! - **Roots** ([`roots`]): built once per process, the Mozilla roots of
 //!   `webpki-roots` and, only in a runtime built with debug assertions, the

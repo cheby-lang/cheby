@@ -10,6 +10,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -202,6 +203,37 @@ pub fn path_with_unix_tools() -> Option<OsString> {
     std::env::join_paths(places).ok()
 }
 
+/// Writes the shell script `text`, which starts with `#!/bin/sh`, to `path`
+/// and returns the program that runs it: the file itself, and on Windows,
+/// which knows no `#!`, a batch file beside it that gives it to `sh`
+/// (D-3154). `$0` is `path` either way, and the program's bytes change with
+/// the text.
+///
+/// # Errors
+///
+/// When a file cannot be written.
+pub fn shell_script(path: &Path, text: &str) -> std::io::Result<PathBuf> {
+    std::fs::write(path, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+        Ok(path.to_path_buf())
+    }
+    #[cfg(not(unix))]
+    {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let batch = path.with_extension("cmd");
+        std::fs::write(
+            &batch,
+            format!("@rem {:x}\r\n@sh \"%~dpn0\" %*\r\n", hash.finish()),
+        )?;
+        Ok(batch)
+    }
+}
+
 /// Lets [`interrupt`] reach the child that `cmd` starts, and no other
 /// process. On Windows an interrupt is an event for a group of processes on
 /// one console: the child gets a group of its own, and this process a
@@ -331,14 +363,13 @@ mod tests {
 
     /// A child that `run` starts sees no inherited `CHEBY_BACKTRACE`, and
     /// one its command sets.
-    #[cfg(unix)]
     #[test]
     fn ui_env_run_clears_backtrace() {
         let timeout = Duration::from_secs(60);
-        let mut plain = Command::new("/bin/sh");
+        let mut plain = Command::new("sh");
         plain.args(["-c", "printf '%s' \"${CHEBY_BACKTRACE-unset}\""]);
         assert_eq!(run(plain, None, timeout).unwrap().stdout, "unset");
-        let mut set = Command::new("/bin/sh");
+        let mut set = Command::new("sh");
         set.args(["-c", "printf '%s' \"${CHEBY_BACKTRACE-unset}\""])
             .env("CHEBY_BACKTRACE", "1");
         assert_eq!(run(set, None, timeout).unwrap().stdout, "1");

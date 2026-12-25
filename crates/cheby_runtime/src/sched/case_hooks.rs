@@ -412,9 +412,9 @@ pub(crate) fn of(me: &ExecCtx) -> Option<CaseRef> {
 }
 
 /// The case of `me`, the running fiber, whose time is virtual (D-1836):
-/// one of a case on a runtime. `None` outside a case, and on the thread
-/// backend, where the clock stays the real one and a timer fails the case
-/// until M6 (D-2036, D-2072). One load outside a case.
+/// one of a case on a runtime. `None` outside a case, and in an
+/// isolated entry, where the clock stays the real one and a timer fails the
+/// case (D-2036, D-2072). One load outside a case.
 #[inline]
 pub(crate) fn timed(me: &ExecCtx) -> Option<CaseRef> {
     if me.sched.case() == 0 {

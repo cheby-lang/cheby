@@ -12,9 +12,9 @@
 //!   the wall reading starts at 2000-01-01T00:00:00Z and the monotonic one
 //!   at the origin, and both move only when a timer of the case fires. A
 //!   clock provided in context still wins, and is read with no decision
-//!   (D-1047). On the thread backend the clock stays the real one, and a
-//!   sleep that would arm a timer fails the case with wave 1's panic until
-//!   M6 (D-2036, D-2072).
+//!   (D-1047). In an isolated entry the clock stays the real one, and a
+//!   sleep that would arm a timer fails the case with wave 1's panic
+//!   (D-2036, D-2072).
 //!
 //! - **The clock in context** (D-1047, D-1597): `time::now` and
 //!   `time::monotonic` call `sys_now_unless_provided` and
@@ -420,7 +420,7 @@ unsafe fn sleep(ctx: *mut ExecCtx, seconds: i64, nanoseconds: i64) {
     let me = unsafe { running(ctx) };
     if deadline != Deadline::Elapsed {
         // A sleep above zero arms a timer, also an endless one that arms
-        // none (D-1058): a case on the thread backend does neither until M6
+        // none (D-1058): a case of an isolated entry does neither
         // (D-2036).
         property::uncontrolled_if(me, Uncontrolled::Timer, || me.sched.runtime().is_none());
     }

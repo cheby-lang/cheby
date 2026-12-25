@@ -44,9 +44,10 @@ mod backtrace;
 mod backtrace_tests;
 mod bigint;
 mod bytes;
+#[doc(hidden)]
+pub mod c_library;
 pub mod callback;
 pub mod capture;
-#[doc(hidden)]
 pub mod consteval;
 mod context;
 #[cfg(test)]

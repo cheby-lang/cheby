@@ -31,14 +31,8 @@
 //! of a milestone later than `tests/milestone` that the override made
 //! pending (`Setting::expectation`).
 //!
-//! On Windows the run trials and the `::test` trials are ignored until M6
-//! (D-545, `cheby_test_support::platform`): M1 is judged on Linux and
-//! macOS. So is every `skip-run` example's trial, which only runs `cheby
-//! check`: `cheby check` evaluates the package's constants with the JIT
-//! once the front end reports no error. 030, the one `skip-run` example
-//! left since 031 runs against the HTTP fixture (D-1027), stops in the
-//! front end and builds no JIT, but is ignored with it: its result is
-//! report-only before its milestone anyway.
+//! On Windows the run trials and the `::test` trials of an example with
+//! `[native]` code are ignored until that works there (D-1202).
 //!
 //! Thread variants (D-722, `cheby_test_support::threads`): the run trial
 //! and the `::test` trial of every example that is run also run as
@@ -104,7 +98,7 @@
 //! so `CHEBY_MILESTONE=M4 CHEBY_PENDING=require` checks M3's exit
 //! criterion. It runs in the `timing` group of a `timing` example (D-725,
 //! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853)
-//! and on Windows until M6 (D-935).
+//! and on Windows until M6's W11 (D-935).
 //!
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
@@ -214,9 +208,6 @@ fn main() -> ExitCode {
         );
     }
     eprintln!("conformance harness: {}", cache.describe());
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!("conformance harness: runs and checks are ignored: {reason}");
-    }
     if let Some(reason) = platform::executable_skip_reason() {
         eprintln!("conformance harness: the `@aot` trials are ignored: {reason}");
     }
@@ -237,7 +228,7 @@ fn main() -> ExitCode {
             cache: Arc::clone(&cache),
         };
         let host = js.as_ref().ok().copied();
-        let ignored = bless || host.is_none() || platform::runs_skipped();
+        let ignored = bless || host.is_none();
         trials.extend(
             js_trials(ex, host.unwrap_or(JsHost::Node), current, &verdicts, &run)
                 .map(|trial| trial.with_ignored_flag(ignored)),
@@ -358,7 +349,7 @@ fn example_trials(
 /// example once into a fresh temporary directory, then run the executable
 /// at every thread variant in `variants`, each compared with the goldens.
 /// It is never blessed, so it is ignored under `CHEBY_BLESS=1` (D-853),
-/// and it is ignored on Windows until M6 (D-935).
+/// and it is ignored on Windows until M6's W11 (D-935).
 fn aot_trial(
     ex: Example,
     current: Setting,
@@ -493,6 +484,7 @@ fn check_bundles(ex: &Example, host: JsHost, run: &Run) -> Result<(), String> {
 /// goldens, or blesses them; or only checks a `skip-run` example.
 fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run: Run) -> Trial {
     let expectation = ex.check_only_expectation(current);
+    let waits = platform::waits_for_native(&ex.dir);
     let name = run.variant.trial_name(&ex.name);
     Trial::test(name.clone(), move || {
         let result = if bless && expectation != Expectation::Fail {
@@ -504,9 +496,7 @@ fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run
         Ok(())
     })
     .with_kind(expectation.kind())
-    // D-545: a run is skipped where programs do not run, and so is a
-    // `skip-run` example's check, which builds a JIT for its constants.
-    .with_ignored_flag(platform::runs_skipped())
+    .with_ignored_flag(waits)
 }
 
 /// What the harness expects of the example's `test` blocks. An example
@@ -537,6 +527,7 @@ fn test_expectation(ex: &Example, current: Setting) -> Expectation {
 /// fixture (see [`test_expectation`]).
 fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Trial {
     let expectation = test_expectation(&ex, current);
+    let waits = platform::waits_for_native(&ex.dir);
     let name = run.variant.trial_name(&format!("{}::test", ex.name));
     Trial::test(name.clone(), move || {
         let result = check_tests(&ex, &[], &run);
@@ -544,7 +535,7 @@ fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Tr
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(platform::runs_skipped())
+    .with_ignored_flag(waits)
 }
 
 /// Runs `cheby test` with `flags` in the example's directory. It must pass.

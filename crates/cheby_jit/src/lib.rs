@@ -432,7 +432,8 @@ impl Jit {
         // Tried before the process's symbols (Cranelift asks the last
         // lookup function first); the runtime's registry comes before both.
         // Within it, the defined and stubbed symbols, then the package
-        // libraries in order (D-941). A name of a later library generation
+        // libraries in order (D-941), then the process as [`resolve`] asks
+        // it, so both bind the same function. A name of a later library generation
         // is resolved here whole: runtime, that generation's libraries,
         // process ([`generation_symbol`]).
         builder.symbol_lookup_fn(Box::new(move |name| {
@@ -451,6 +452,7 @@ impl Jit {
                     .first()?
                     .iter()
                     .find_map(|library| library.lookup(name))
+                    .or_else(|| native::process_symbol(name))
             })
         }));
         let arena = memory::ReservedArena::new(memory::ARENA_SIZE)
@@ -1220,8 +1222,7 @@ impl Jit {
         Ok(Entry { thunk, jit: self })
     }
 
-    /// Whether the module declares `name` (tests, which do not build on
-    /// Windows until M6).
+    /// Whether the module declares `name` (tests).
     #[cfg(test)]
     fn declares(&self, name: &str) -> bool {
         self.module.get_name(name).is_some()

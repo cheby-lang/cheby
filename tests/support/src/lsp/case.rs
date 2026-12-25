@@ -250,8 +250,7 @@ impl Checkout {
 
 impl Step {
     /// Whether the step waits for `cheby/idle` or a child run, which the
-    /// constants child, never run on Windows until M6 (D-1414), can hold
-    /// back.
+    /// constants child can hold back.
     #[must_use]
     pub const fn waits_for_child(&self) -> bool {
         matches!(self, Self::Idle | Self::Started | Self::Quiet)
@@ -433,16 +432,6 @@ impl Header {
     #[must_use]
     pub fn manifest(&self) -> String {
         crate::ui::manifest_text(PACKAGE_NAME, &self.capabilities)
-    }
-
-    /// Whether the trial is ignored on a platform where the harness skips
-    /// runs (`runs_skipped`, Windows until M6): a step waits for the
-    /// constants child, which the server never runs there (D-545, D-1414).
-    /// A std checkout's session never starts the child (D-1700), so its
-    /// `cheby/idle` comes on every platform and its test is never ignored.
-    #[must_use]
-    pub fn ignored_on(&self, runs_skipped: bool) -> bool {
-        runs_skipped && self.checkout.is_none() && self.steps.iter().any(Step::waits_for_child)
     }
 }
 
@@ -2014,30 +2003,6 @@ mod tests {
         assert!(!is_probe("std/list.cheby"));
         assert!(!is_probe("v2/std/probe_a.cheby"));
         assert!(!is_probe("std/probe_a.txt"));
-    }
-
-    /// Windows ignores a golden that waits for the child (D-1414), but
-    /// never a std checkout's, whose session starts no child (D-1700).
-    #[test]
-    fn checkout_goldens_are_not_ignored_for_idle() {
-        let checkout = Header::of(
-            "// @package: std-checkout\n// @probes: none\n// @open: std/list.cheby\n\
-             // @steps: idle, quiet\n",
-        )
-        .unwrap();
-        assert!(!checkout.ignored_on(true));
-        assert!(!checkout.ignored_on(false));
-        let package = Header::of("// @steps: idle\n").unwrap();
-        assert!(package.ignored_on(true));
-        assert!(!package.ignored_on(false));
-        for step in ["started", "quiet"] {
-            assert!(
-                Header::of(&format!("// @steps: {step}\n"))
-                    .unwrap()
-                    .ignored_on(true)
-            );
-        }
-        assert!(!Header::of("// @steps: status\n").unwrap().ignored_on(true));
     }
 
     /// A repository with a small `std/` and a `tests/lsp/` beside it.

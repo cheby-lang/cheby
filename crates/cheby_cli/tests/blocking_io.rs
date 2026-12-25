@@ -19,10 +19,7 @@
 //! of the one cargo built, so that a loop runs a copy that no build
 //! replaces meanwhile.
 //!
-//! Unix only: the tests hold the child's standard input open as a pipe
-//! (programs do not run on Windows until M6, D-545).
-
-#![cfg(unix)]
+//! The tests of a FIFO wait for a file that Windows does not have.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -655,6 +652,10 @@ fn main() {
 /// after `waiting`, long past the timeout's 100 ms; `TimedOut` comes only
 /// once the test has opened the FIFO and read the whole text.
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows has no FIFO among its files, whose open would wait"
+)]
 fn blocking_io_a_timeout_around_a_file_write_waits() {
     let dir = package("timed_write", &["file-write"], TIMED_WRITE);
     let fifo = dir.join("fifo");

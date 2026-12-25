@@ -12,7 +12,7 @@ use std::time::Duration;
 use cheby_test_support::cache::HarnessCache;
 use cheby_test_support::example::{self, Example};
 use cheby_test_support::process::{self, RunOutput};
-use cheby_test_support::{golden, repo_root};
+use cheby_test_support::{golden, platform, repo_root};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TMP: &str = env!("CARGO_TARGET_TMPDIR");
@@ -458,12 +458,9 @@ fn check_formatted_example(ex: &Example, cache: &Path) -> Result<(), String> {
 /// unchanged. Examples that wait for real time (D-725) run after the
 /// others, one at a time.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "example 010 binds arc4random_uniform, which Windows lacks; its replacement is M6 (D-641)"
-)]
 fn fmt_examples_keep_their_output() {
-    let examples = example::all(&repo_root()).unwrap();
+    let mut examples = example::all(&repo_root()).unwrap();
+    examples.retain(|ex| !platform::waits_for_native(&ex.dir));
     let harness_cache = HarnessCache::create("fmt-examples").unwrap();
     let cache = harness_cache.path().to_path_buf();
     let (timing, parallel): (Vec<&Example>, Vec<&Example>) =

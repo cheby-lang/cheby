@@ -7,13 +7,6 @@
 //! `ui/<name>`, one per example, `examples/<name>`, and four more, so that
 //! nextest spreads the checks over its workers instead of running 900 of
 //! them in one test.
-//!
-//! `cheby check` evaluates constants with the JIT once the front end
-//! reports no error, so on Windows the checks of such packages are ignored
-//! until M6 (D-545): the examples, and the UI tests that the UI harness
-//! ignores there too ([`ui::UiTest::builds_a_jit`]). The other UI tests
-//! and the test of quoted escapes, which stops in the front end, still
-//! run.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -22,8 +15,8 @@ use std::time::Duration;
 use cheby_diag::strip_colors;
 use cheby_test_support::cache::HarnessCache;
 use cheby_test_support::process::{self, RunOutput};
+use cheby_test_support::repo_root;
 use cheby_test_support::ui::{self, Layout};
-use cheby_test_support::{platform, repo_root};
 use libtest_mimic::{Arguments, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -116,9 +109,6 @@ fn package(test: &ui::UiTest) -> PathBuf {
 
 fn main() -> ExitCode {
     let args = Arguments::from_args();
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!("color tests: the checks that build a JIT are ignored: {reason}");
-    }
     let trials = match trials() {
         Ok(trials) => trials,
         Err(message) => {
@@ -141,17 +131,14 @@ fn trials() -> Result<Vec<Trial>, String> {
     if examples.is_empty() {
         return Err("no examples".to_owned());
     }
-    let jit_skip = platform::run_skip_reason();
     let mut trials = Vec::new();
-    // Every UI test: color adds escapes and changes nothing else. Where
-    // programs do not run, the tests that build a JIT are ignored.
+    // Every UI test: color adds escapes and changes nothing else.
     for test in tests {
-        let ignore = jit_skip.filter(|_| test.builds_a_jit());
         let trial = Trial::test(format!("ui/{}", test.name), move || {
             compare(&package(&test), &test.name);
             Ok(())
         });
-        trials.push(ignore_on(trial, ignore));
+        trials.push(trial);
     }
     // Every example: color adds escapes and changes nothing else.
     for dir in examples {
@@ -162,7 +149,7 @@ fn trials() -> Result<Vec<Trial>, String> {
             compare(&dir, &dir.display().to_string());
             Ok(())
         });
-        trials.push(ignore_on(trial, jit_skip));
+        trials.push(trial);
     }
     let plain: [(&str, fn()); 3] = [
         (
@@ -188,13 +175,8 @@ fn trials() -> Result<Vec<Trial>, String> {
         repl_follows_the_flag();
         Ok(())
     });
-    trials.push(ignore_on(repl, jit_skip));
+    trials.push(repl);
     Ok(trials)
-}
-
-/// `trial`, ignored when there is a `reason`, which `main` prints.
-fn ignore_on(trial: Trial, reason: Option<&str>) -> Trial {
-    trial.with_ignored_flag(reason.is_some())
 }
 
 /// Every example directory under `dir`, sorted.
@@ -303,9 +285,7 @@ fn environment_and_flag_precedence() {
     assert!(colored(&["--color=never", "check", "--color=always"], &[]));
 }
 
-/// The REPL's diagnostics and tool errors follow `--color` too. Ignored
-/// where programs do not run: the REPL does not run on Windows until M6
-/// (D-545).
+/// The REPL's diagnostics and tool errors follow `--color` too.
 #[expect(
     clippy::unwrap_used,
     reason = "a trial: failing to start `cheby` fails it"

@@ -959,7 +959,7 @@ fn wait(
     op: WaitOp,
 ) -> Result<Waited, Cancelled> {
     if me.sched.runtime().is_none() {
-        // Only a fiber of a runtime parks; a case on the thread backend
+        // Only a fiber of a runtime parks; a case in an isolated entry
         // never reaches its network (D-2215).
         drop(net);
         needs_scheduler(op.name());

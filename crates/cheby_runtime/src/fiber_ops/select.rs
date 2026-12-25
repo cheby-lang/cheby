@@ -649,8 +649,8 @@ unsafe fn wait(ctx: *mut ExecCtx, selector: Word) -> Word {
     // SAFETY: a live selector, borrowed for the whole call.
     let mut arms = unsafe { gather(selector) };
     // A timer arm above zero arms a timer, also one that never ends and
-    // arms none (D-1058): a case on the thread backend does neither until
-    // M6, even when another arm is ready (D-2036). Checked before the order
+    // arms none (D-1058): a case of an isolated entry does neither,
+    // even when another arm is ready (D-2036). Checked before the order
     // is drawn and any lock is taken. The arms are scanned only when the
     // fiber holds a run on that backend.
     property::uncontrolled_if(me, Uncontrolled::Timer, || {

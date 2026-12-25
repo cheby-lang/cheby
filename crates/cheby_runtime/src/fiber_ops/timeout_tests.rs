@@ -548,8 +548,8 @@ fn timeout_a_limit_past_the_clock_arms_nothing() {
     });
 }
 
-/// D-2036, D-2071: on the thread backend, which has no controlled cases
-/// until M6, `fiber::timeout`'s open in a case with a limit above zero,
+/// D-2036, D-2071: in an isolated entry, which has no controlled cases,
+/// `fiber::timeout`'s open in a case with a limit above zero,
 /// and one beyond the cap that arms nothing (D-891), fail the case with
 /// wave 1's panic before anything is open; an untimed open does not.
 #[test]

@@ -26,7 +26,7 @@
 //! result of `cheby_rt_alloc` (D-733).
 //!
 //! With `checked_rc`, or on a target whose runtime has no saving stubs
-//! (Windows until M6), every allocation and sized free is the helper's
+//! (Windows on aarch64 until M6's W13), every allocation and sized free is the helper's
 //! call, as before.
 
 use cranelift_codegen::ir::condcodes::IntCC;

@@ -2,10 +2,6 @@
 //! its own tests, its form and its warnings. It needs SQLite's header and
 //! library. Its tests run with `--no-failure-file`, so a failing property
 //! never writes `cheby.failures` into the checkout (D-1828).
-//!
-//! Programs do not run on Windows until M6, so this file is not built there
-//! (D-545).
-#![cfg(not(windows))]
 
 use std::process::Command;
 use std::time::Duration;
@@ -17,6 +13,7 @@ const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 #[test]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn the_sql_fixture_passes_its_tests() {
     let cache = HarnessCache::create("cli-sql-fixture").unwrap();
     for args in [

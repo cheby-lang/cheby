@@ -461,8 +461,8 @@ fn time_sleep_of_zero_or_less_returns_at_once() {
     }
 }
 
-/// D-2036, D-2071: on the thread backend, which has no controlled cases
-/// until M6, a sleep of one second and an endless sleep (D-1058) in a case
+/// D-2036, D-2071: in an isolated entry, which has no controlled cases,
+/// a sleep of one second and an endless sleep (D-1058) in a case
 /// fail it with wave 1's panic before they arm a timer or park, and a
 /// sleep of zero or less returns at once as outside a case.
 #[test]

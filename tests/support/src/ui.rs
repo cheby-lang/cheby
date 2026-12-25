@@ -437,30 +437,13 @@ impl UiTest {
             .collect()
     }
 
-    /// Whether the test runs JIT-compiled code (D-545), so that it is
-    /// ignored where programs do not run ([`crate::platform`]). A run test
-    /// does. A check test does unless its `.stderr` golden holds an error
-    /// with a front-end code, a denied warning included, because `cheby
-    /// check` evaluates the package's constants only after a front end
-    /// without errors (D-459). An unreadable golden counts as no error.
+    /// Whether the test waits for `[native]` on this platform
+    /// ([`crate::platform::waits_for_native`]).
     #[must_use]
-    pub fn builds_a_jit(&self) -> bool {
-        if self.header.mode.runs() {
-            return true;
-        }
-        let golden = crate::golden::read(&self.golden("stderr"))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        !golden.lines().any(|line| {
-            line.strip_prefix("error[")
-                .and_then(|rest| rest.split_once(']'))
-                .is_some_and(|(code, _)| !BACK_END_CODES.contains(&code))
-        })
+    pub fn waits_for_native(&self) -> bool {
+        self.header.mode.runs() && crate::platform::waits_for_native(&self.path)
     }
-}
 
-impl UiTest {
     /// Whether the test builds an executable with `cheby build`
     /// (`// @command: build`, D-1026), so that it is ignored where
     /// executables are not built ([`crate::platform::executables_skipped`],
@@ -518,12 +501,10 @@ pub const REUSE_REPORT_FLAG: &str = "--reuse-report";
 /// function, a `dyn` value or a handle among them (E0081, D-1578, D-1600).
 /// `cheby check` reports
 /// them after it has built a JIT for the package's constants. E0069 is
-/// also a front-end code; counting it here only ignores a few more tests
-/// on Windows. `cheby check` never reports E0053 (D-532). The language
+/// also a front-end code. `cheby check` never reports E0053 (D-532). The language
 /// server reports E0069 from evaluation and E0075 to E0078 and E0081 from
 /// its constants child, so its parity trials compare them after
-/// `cheby/idle`, and ignore them on Windows, where the server evaluates no
-/// constant until M6 (D-1348, D-1349, D-1414).
+/// `cheby/idle` (D-1348, D-1349).
 pub const BACK_END_CODES: [&str; 7] = [
     "E0053", "E0069", "E0075", "E0076", "E0077", "E0078", "E0081",
 ];

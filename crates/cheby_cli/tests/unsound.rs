@@ -53,6 +53,18 @@ fn cheby(root: &Path, cache: &Path, args: &[&str], z3: Option<&str>) -> RunOutpu
     process::run(cmd, None, TIMEOUT).unwrap()
 }
 
+/// What two runs of one program with `args` have in common of `stderr`: all
+/// of it, but on a JavaScript host only the message of a stack overflow.
+/// Which frame hits the end of the stack depends there on how many of them
+/// the host has optimized by then.
+fn comparable<'a>(args: &[&str], stderr: &'a str) -> &'a str {
+    let overflow = stderr.lines().find(|line| *line == "stack overflow");
+    match overflow {
+        Some(message) if args.contains(&"js") => message,
+        _ => stderr,
+    }
+}
+
 /// The builds that every program runs in: native, and JavaScript where there is
 /// a host.
 fn builds() -> Vec<Vec<&'static str>> {
@@ -177,8 +189,12 @@ fn check_program(name: &str, text: &str, status: Option<i32>) {
             std::fs::remove_file(&file).unwrap();
             let without = cheby(root, cache.path(), args, None);
             assert_eq!(
-                (with.status, &with.stdout, &with.stderr),
-                (without.status, &without.stdout, &without.stderr),
+                (with.status, &with.stdout, comparable(args, &with.stderr)),
+                (
+                    without.status,
+                    &without.stdout,
+                    comparable(args, &without.stderr)
+                ),
                 "{name}: the proofs change what `{expr}` does in {args:?}\n{lines}"
             );
         }

@@ -119,17 +119,8 @@
 //! (D-722). Packages are copied into a scratch directory of this process
 //! under `CARGO_TARGET_TMPDIR`.
 //!
-//! Windows (D-545, D-641): a trial that runs `cheby check` on a package
-//! that may pass the front end is ignored until M6, since `cheby check`
-//! then builds a JIT for the package's constants. That is every
-//! `parity/examples/*` trial. The UI parity trials whose golden holds no
-//! front-end error are ignored too, as their check tests are
-//! (`UiTest::builds_a_jit`). The server never evaluates constants there
-//! (D-1414), so a golden test whose `@steps` wait for the child is ignored
-//! too, except in a std checkout, whose session never starts it (D-1700),
-//! and so are `rename_run/*`, `refactor_run/*` and `json_run/*`, which run
-//! `cheby check` and `cheby run`. The server process never runs generated code
-//! (D-1349), so every other trial runs there.
+//! On Windows a trial that runs a package with `[native]` code is ignored
+//! until that works there (D-1202).
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -206,12 +197,6 @@ fn main() -> ExitCode {
     };
     let bless = bless_enabled();
     eprintln!("LSP harness: {}", cache.describe());
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!(
-            "LSP harness: trials that run `cheby check` on a package that may pass the front end \
-             are ignored: {reason}"
-        );
-    }
     let env = Arc::new(Env {
         root,
         cache,
@@ -322,10 +307,9 @@ fn has_git_dependencies(dir: &Path) -> bool {
 /// `env` for the package at `dir`, with its git dependencies downloaded
 /// from the fixture repositories (D-1889) into a cache of its own, as the
 /// conformance harness does: what `cheby.lock` names, or with no lockfile
-/// what the manifest asks for. A package without any keeps `env`, and so
-/// does every package where git dependencies wait for M6 (D-1878).
+/// what the manifest asks for. A package without any keeps `env`.
 fn with_dependencies(env: &Arc<Env>, dir: &Path) -> Result<Arc<Env>, String> {
-    if platform::runs_skipped() || !has_git_dependencies(dir) {
+    if !has_git_dependencies(dir) {
         return Ok(Arc::clone(env));
     }
     let cache = HarnessCache::create_with("lsp-dependencies", None)?;
@@ -2013,14 +1997,11 @@ fn rename_sweep_trial(
     let milestone = ex.config.milestone;
     let env = Arc::clone(env);
     let trial_name = name.clone();
-    // Where git dependencies wait for M6 (D-1878), 030's `cheby check`
-    // fails before any rename.
-    let checks = !(ex.has_git_dependencies() && platform::runs_skipped());
     trial(name, milestone, expectation, verdicts, bless, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
         let env = with_dependencies(&env, scratch.path())?;
-        sweep_renames(&env, scratch.path(), &trial_name, checks)
+        sweep_renames(&env, scratch.path(), &trial_name, true)
     })
 }
 
@@ -2273,8 +2254,7 @@ fn sweep_renames(env: &Env, dir: &Path, trial_name: &str, checks: bool) -> Resul
 /// The trial of D-1677's process half for `ex`, or none for an example it
 /// leaves out: one that is only checked (030, a server that never ends),
 /// one that waits for real time (`timing`), and those
-/// of [`RENAME_RUN_SKIP`]. Ignored on Windows, where `cheby check` and
-/// `cheby run` build a JIT (D-545, D-641).
+/// of [`RENAME_RUN_SKIP`].
 fn rename_run_trial(
     ex: Example,
     env: &Arc<Env>,
@@ -2288,7 +2268,7 @@ fn rename_run_trial(
     let name = format!("rename_run/{}", ex.name);
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
-    let ignored = platform::runs_skipped() || bless;
+    let ignored = platform::waits_for_native(&ex.dir) || bless;
     let env = Arc::clone(env);
     let trial_name = name.clone();
     Some(trial(
@@ -2779,8 +2759,7 @@ fn sweep_refactors(env: &Env, dir: &Path, trial_name: &str) -> Result<(), String
 /// The trial of G2-Q20's process half for `ex` (D-2168), or none for an
 /// example it leaves out, as [`rename_run_trial`] leaves them out: one
 /// that is only checked (030), one that waits for real time (`timing`),
-/// and those of [`RENAME_RUN_SKIP`]. Ignored on Windows, where `cheby
-/// check` and `cheby run` build a JIT (D-545, D-641).
+/// and those of [`RENAME_RUN_SKIP`].
 fn refactor_run_trial(
     ex: Example,
     env: &Arc<Env>,
@@ -2794,7 +2773,7 @@ fn refactor_run_trial(
     let name = format!("refactor_run/{}", ex.name);
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
-    let ignored = platform::runs_skipped() || bless;
+    let ignored = platform::waits_for_native(&ex.dir) || bless;
     let env = Arc::clone(env);
     let trial_name = name.clone();
     Some(trial(
@@ -2919,8 +2898,7 @@ fn run_refactored(env: &Env, ex: &Example, trial_name: &str) -> Result<(), Strin
 /// The title of the action that writes a type's JSON functions (D-1402).
 const GENERATE_JSON: &str = "Generate JSON functions";
 
-/// The trial `json_run/round_trip` ([`run_generated_json`]). Ignored on
-/// Windows, where `cheby check` and `cheby run` build a JIT (D-545, D-641).
+/// The trial `json_run/round_trip` ([`run_generated_json`]).
 fn json_run_trial(env: &Arc<Env>, current: Setting, verdicts: &Verdicts, bless: bool) -> Trial {
     let name = "json_run/round_trip".to_owned();
     let milestone = Milestone::M1;
@@ -2931,7 +2909,7 @@ fn json_run_trial(env: &Arc<Env>, current: Setting, verdicts: &Verdicts, bless: 
         milestone,
         current.expectation(milestone),
         verdicts,
-        platform::runs_skipped() || bless,
+        bless,
         move || run_generated_json(&env, &trial_name),
     )
 }
@@ -3707,7 +3685,7 @@ fn example_parity_trial(
     let milestone = ex.config.milestone;
     let env = Arc::clone(env);
     let trial_name = name.clone();
-    let ignored = platform::runs_skipped() || bless;
+    let ignored = platform::waits_for_native(&ex.dir) || bless;
     trial(name, milestone, expectation, verdicts, ignored, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;
@@ -3762,9 +3740,7 @@ fn ui_parity_trial(
     let name = format!("parity/ui/{}", test.name);
     let milestone = test.header.milestone;
     let expectation = current.expectation(milestone);
-    // A golden with a back-end code has no front-end error, so on Windows,
-    // where the server evaluates no constant (D-1414), it is ignored here.
-    let ignored = (platform::runs_skipped() && test.builds_a_jit()) || bless;
+    let ignored = bless;
     let env = Arc::clone(env);
     let trial_name = name.clone();
     Some(trial(
@@ -3897,7 +3873,7 @@ fn std_checkout_sweep_trial(
     let env = Arc::clone(env);
     let trial_name = name.clone();
     // It has no golden. It is front end only, since a checkout session
-    // never starts the constants child (D-1700), so it runs on Windows.
+    // never starts the constants child (D-1700).
     trial(
         name,
         Milestone::M1,
@@ -4004,16 +3980,9 @@ fn golden_trial(
         Ok(header) => (header.milestone, current.expectation(header.milestone)),
         Err(_) => (Milestone::M1, Expectation::Pass),
     };
-    // D-545, D-1414: the server evaluates no constant on Windows until M6,
-    // and a std checkout never starts the child (D-1700).
-    let ignored = test
-        .header
-        .as_ref()
-        .is_ok_and(|header| header.ignored_on(platform::runs_skipped()))
-        || (platform::runs_skipped() && has_git_dependencies(&test.path));
     let env = Arc::clone(env);
     let trial_name = name.clone();
-    trial(name, milestone, expectation, verdicts, ignored, move || {
+    trial(name, milestone, expectation, verdicts, false, move || {
         let bless = bless && expectation != Expectation::Fail;
         let header = test.header.clone()?;
         let scratch = Scratch::new(&trial_name)?;

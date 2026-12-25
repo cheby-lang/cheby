@@ -794,8 +794,8 @@ fn case_an_outer_timeout_unwinds_through_scopes_from_outside() {
     assert_eq!(domain.live_objects(), 0);
 }
 
-/// D-2036, D-2071, D-2072: on the thread backend, which has no controlled
-/// cases until M6, `fiber::spawn` and `spawn_with_stack` in a case fail it
+/// D-2036, D-2071, D-2072: in an isolated entry, which has no controlled
+/// cases, `fiber::spawn` and `spawn_with_stack` in a case fail it
 /// with wave 1's panic, and a handle from outside the case panics as on
 /// native.
 // @decisions: D-2036, D-2072

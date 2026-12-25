@@ -179,10 +179,6 @@ fn schema_mismatch_is_an_internal_error_document() {
 /// Plan §1.8: a saved file that does not parse gives `front: errors`, and
 /// the constants section is skipped; the child still answers `ok` and 0.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the child evaluates no constant on Windows until M6 (D-545, D-1414)"
-)]
 fn grammar_error_gives_front_errors() {
     let root = package(
         "broken",
@@ -210,10 +206,6 @@ fn grammar_error_gives_front_errors() {
 /// initializer reaches: its own and, through a function, `util`'s, but
 /// not a module it does not reach.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the child evaluates no constant on Windows until M6 (D-545, D-1414)"
-)]
 fn values_name_the_modules_they_reach() {
     let root = package(
         "reaches",
@@ -312,10 +304,6 @@ fn ownership_is_skipped_for_errors() {
 /// closes, with the watchdog's status and nothing on stdout, so a child
 /// whose server died does not linger.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "the child evaluates no constant on Windows until M6 (D-545, D-1414)"
-)]
 fn child_exits_when_stdin_closes() {
     // The constant spins for the whole of a 10-minute limit.
     let root = package(

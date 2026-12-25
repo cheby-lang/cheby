@@ -5,11 +5,6 @@
 //! failing test's backtrace in its block). Each test runs a real `cheby`
 //! as a child with the variable on its command (no test sets the variable
 //! in its own process).
-//!
-//! Unix only, as `repl_runtime.rs` is: no programs run on Windows until M6
-//! (D-545).
-
-#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -28,11 +28,6 @@
 //!
 //! `BLOCKED_WORKER_CHEBY`, when set, names the `cheby` the tests run
 //! instead of the one cargo built.
-//!
-//! Unix only: the tests hold the child's standard error as a pipe
-//! (programs do not run on Windows until M6, D-545).
-
-#![cfg(unix)]
 
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::path::{Path, PathBuf};

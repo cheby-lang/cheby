@@ -1063,8 +1063,8 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
 }
 
 /// The socket panic of a kernel that opens a socket in a case of a
-/// property on the thread backend, which has no runtime and so no
-/// simulated network until M6 (D-1969, D-2215, D-2036): the case's ending
+/// property in an isolated entry, which has no runtime and so no
+/// simulated network (D-1969, D-2215, D-2036): the case's ending
 /// (D-1997, D-2049), checked first, before the scheduler rule and before
 /// any socket is made: `net::listen`, `net::connect` and the TLS connect.
 /// On a runtime nothing: a case's socket kernels take its network there.
