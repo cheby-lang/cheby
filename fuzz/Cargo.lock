@@ -301,6 +301,7 @@ dependencies = [
  "socket2",
  "unicode-segmentation",
  "webpki-roots",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
