@@ -101,7 +101,7 @@ use cheby_mir::{
     Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Profile, Program, RcMode,
     UnitKind, borrow, check_lowered, count_lowered_with, lower_entries,
 };
-use cheby_package::Target;
+use cheby_package::{Platform, Target};
 use cheby_runtime::consteval::image::Scalar;
 use cheby_types::thir;
 use rayon::prelude::*;
@@ -208,17 +208,25 @@ pub(crate) fn mir_options_from_env() -> Result<MirOptions, Error> {
     MirOptions::from_env().map_err(Error::new)
 }
 
-/// [`mir_options_from_env`] in `profile`: a release build also reads
+/// [`mir_options_from_env`] in `profile` and for `platform`, another one than
+/// the host's (D-2475): a release build also reads
 /// `CHEBY_RELEASE_OFF` ([`cheby_mir::ReleaseOptions::from_env`]), which a
 /// debug build ignores.
 ///
 /// # Errors
 ///
 /// An [`Error`] with the message of an invalid value.
-pub(crate) fn mir_options_for(profile: Profile) -> Result<MirOptions, Error> {
-    mir_options_from_env()?
+pub(crate) fn mir_options_for(
+    profile: Profile,
+    platform: Option<Platform>,
+) -> Result<MirOptions, Error> {
+    let options = mir_options_from_env()?
         .in_profile(profile)
-        .map_err(Error::new)
+        .map_err(Error::new)?;
+    Ok(MirOptions {
+        platform,
+        ..options
+    })
 }
 
 /// The code-generation options of a build or a REPL session compiled with
@@ -262,6 +270,7 @@ pub(crate) const fn in_profile(codegen: CodegenOptions, mir: MirOptions) -> Code
     CodegenOptions {
         call_mode,
         opt_level,
+        platform: mir.platform,
         profile: mir.profile(),
         ..codegen
     }
@@ -315,7 +324,7 @@ pub(crate) fn build_reporting(
     let mut options = if capture_clif {
         MirOptions::default()
     } else {
-        mir_options_for(profile)?
+        mir_options_for(profile, None)?
     };
     options.record_sites = reuse_report && options.rc == RcMode::Perceus;
     let codegen = codegen_options(options, capture_clif);
@@ -847,6 +856,7 @@ pub(crate) const fn kind_options(roots: &Roots<'_>, mir: MirOptions, scope: Scop
         MirOptions {
             borrow: false,
             release: None,
+            platform: None,
             ..mir
         }
     } else {

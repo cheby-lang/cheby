@@ -7,10 +7,11 @@
 //!   renders every warning as an error with its own code and fails the
 //!   command with status 1; `build` then links nothing, and `run` and
 //!   `test` run nothing (D-549).
-//! - `cheby build [module_path] [--target native|js] [-o PATH]` builds an
-//!   executable for the host (D-937, D-936), linked with `lld` against the
-//!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
-//!   builds (D-929); with `--target js` it writes a directory of ES modules
+//! - `cheby build [module_path] [--target native|js] [--platform PLATFORM]
+//!   [-o PATH]` builds an executable for the host, or for the platform that
+//!   the flag names (D-937, D-2475), linked with `lld` against the runtime
+//!   archive next to `cheby`, which `cargo build -p cheby_rt_exe` builds
+//!   (D-929), or the platform's from `CHEBY_PACKS` (D-3184); with `--target js` it writes a directory of ES modules
 //!   (D-2255).
 //! - `cheby run --target js [--host node|bun]` runs the program on a
 //!   JavaScript host from `PATH` (D-2260).
@@ -231,6 +232,10 @@ enum Command {
         /// Target to build for; `native` when the manifest allows it
         #[arg(long, value_enum)]
         target: Option<Target>,
+        /// Platform to build an executable for, written to `build/<platform>/`; without it the
+        /// one that `cheby` runs on (D-2475)
+        #[arg(long, value_enum)]
+        platform: Option<Platform>,
         /// Write the executable to PATH instead of `build/native/<name>`, or for `js` the directory
         /// of modules instead of `build/js/<name>/` (D-2255)
         #[arg(short = 'o', value_name = "PATH")]
@@ -524,6 +529,33 @@ impl From<Target> for cheby_driver::Target {
     }
 }
 
+/// The platforms of `cheby build --platform` (D-2475), under their names.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Platform {
+    #[value(name = "macos-aarch64")]
+    MacosAarch64,
+    #[value(name = "linux-x86_64")]
+    LinuxX86_64,
+    #[value(name = "linux-aarch64")]
+    LinuxAarch64,
+    #[value(name = "windows-x86_64")]
+    WindowsX86_64,
+    #[value(name = "windows-aarch64")]
+    WindowsAarch64,
+}
+
+impl From<Platform> for cheby_driver::Platform {
+    fn from(platform: Platform) -> Self {
+        match platform {
+            Platform::MacosAarch64 => Self::MacosAarch64,
+            Platform::LinuxX86_64 => Self::LinuxX86_64,
+            Platform::LinuxAarch64 => Self::LinuxAarch64,
+            Platform::WindowsX86_64 => Self::WindowsX86_64,
+            Platform::WindowsAarch64 => Self::WindowsAarch64,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Host {
     Node,
@@ -654,6 +686,7 @@ fn run_command() -> ExitCode {
         Command::Build {
             module_path,
             target,
+            platform,
             output,
             bundle,
             minify,
@@ -666,6 +699,7 @@ fn run_command() -> ExitCode {
             BuildArgs {
                 module_path,
                 target,
+                platform: platform.map(Into::into),
                 output,
                 js: cheby_driver::JsOutput {
                     bundle,
@@ -1933,6 +1967,7 @@ const fn kind(library: bool) -> cheby_driver::Kind {
 struct BuildArgs {
     module_path: Option<String>,
     target: Option<Target>,
+    platform: Option<cheby_driver::Platform>,
     output: Option<std::path::PathBuf>,
     js: cheby_driver::JsOutput,
     deny_warnings: bool,
@@ -1941,9 +1976,10 @@ struct BuildArgs {
     debug_info: bool,
 }
 
-/// `cheby build [module_path] [--target native|js] [-o PATH]
-/// [--deny-warnings]` (D-937): builds the module's `main`, the root
-/// module's by default, into an executable for the host (D-936), written
+/// `cheby build [module_path] [--target native|js] [--platform PLATFORM]
+/// [-o PATH] [--deny-warnings]` (D-937): builds the module's `main`, the root
+/// module's by default, into an executable for the host, or for the platform
+/// that `--platform` names, which implies `native` (D-2475, D-2569), written
 /// to `build/native/<package>` (or `<module path with :: replaced by ->`)
 /// under the package root, or to `-o PATH`, a relative path being taken
 /// from the current directory. The default target is `native` when the
@@ -1961,7 +1997,15 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
         Ok(root) => root,
         Err(code) => return code,
     };
-    let target = match cheby_driver::build_target(&root, args.target.map(Into::into)) {
+    if args.platform.is_some() && matches!(args.target, Some(Target::Js)) {
+        return out.error("`--platform` needs `--target native`");
+    }
+    // A platform means an executable (D-2569).
+    let requested = match args.platform {
+        Some(_) => Some(cheby_driver::Target::Native),
+        None => args.target.map(Into::into),
+    };
+    let target = match cheby_driver::build_target(&root, requested) {
         Ok(target) => target,
         Err(e) => return out.error(e.message()),
     };
@@ -1992,6 +2036,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     let options = cheby_driver::BuildOptions {
         module_path: args.module_path,
         output,
+        platform: args.platform,
         deny_warnings: args.deny_warnings,
         profile: args.profile,
         debug_info: args.debug_info,
@@ -2231,6 +2276,7 @@ mod tests {
         let Command::Build {
             module_path,
             target,
+            platform,
             output,
             bundle,
             minify,
@@ -2244,7 +2290,7 @@ mod tests {
         };
         assert_eq!(module_path, None);
         assert!(target.is_none() && output.is_none() && !deny_warnings && !release);
-        assert!(!bundle && !minify && !source_maps && !debug_info);
+        assert!(!bundle && !minify && !source_maps && !debug_info && platform.is_none());
         let cli = Cli::try_parse_from([
             "cheby",
             "-j",
@@ -2275,6 +2321,21 @@ mod tests {
         assert!(matches!(target, Some(Target::Native)));
         assert_eq!(output, Some(std::path::PathBuf::from("out/app")));
         assert!(deny_warnings && debug_info);
+        // D-2475: `--platform` takes the five names, and is a flag of `build`
+        // only.
+        for platform in cheby_driver::Platform::ALL {
+            let cli =
+                Cli::try_parse_from(["cheby", "build", "--platform", platform.name()]).unwrap();
+            let Command::Build { platform: got, .. } = cli.command else {
+                panic!("not build");
+            };
+            assert_eq!(got.map(cheby_driver::Platform::from), Some(platform));
+        }
+        assert!(Cli::try_parse_from(["cheby", "build", "--platform", "macos-x86_64"]).is_err());
+        for command in ["run", "test", "check"] {
+            let args = ["cheby", command, "--platform", "linux-x86_64"];
+            assert!(Cli::try_parse_from(args).is_err(), "{command}");
+        }
         // D-2644: `--debug-info` is a flag of `build` only.
         assert!(Cli::try_parse_from(["cheby", "run", "--debug-info"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "build", "--target", "wasm"]).is_err());

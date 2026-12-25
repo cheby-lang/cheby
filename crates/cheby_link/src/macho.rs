@@ -38,7 +38,7 @@ use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
 
 use crate::dsym::MAP_FILE;
-use crate::link::{LLD_REMOVED_VARS, LinkJob, LldLine, SANITIZER_RUNTIME, sanitizer_args};
+use crate::link::{LLD_REMOVED_VARS, LinkJob, LldLine, sanitizer, sanitizer_args};
 use crate::linker::Flavor;
 use crate::{LinkError, native_libs};
 
@@ -156,7 +156,7 @@ pub fn lld_command(
     }
     cmd.current_dir(objects)
         .args(lld_flags())
-        .args(sanitizer_args(LldLine::MachO, SANITIZER_RUNTIME))
+        .args(sanitizer_args(LldLine::MachO, sanitizer(LldLine::MachO)))
         .args(["-map", MAP_FILE])
         .arg("-o")
         .arg(staged)

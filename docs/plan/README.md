@@ -1088,6 +1088,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3180 | L4: `lld` is the only linker; a development `cheby` uses the toolchain's `rust-lld`       |
 | D-3181 | L4: a link with C code takes the host's own libraries, where `cc` says they are           |
 | D-3182 | L4: the shared library of a package's C code is linked by `lld` too                       |
+| D-3183 | L5: every `cheby` generates code for the five platforms, each with its own runtime ID     |
+| D-3184 | L5: `CHEBY_PACKS` names the other platforms' runtime archives until L6                    |
+| D-3185 | L5: the functions of glibc are a pinned list, the same on every host                      |
+| D-3186 | L5: what a build for another platform refuses, and when                                   |
+| D-3187 | L5: CI runs 001 on Linux arm64 and macOS, built on Linux x86-64                           |
 
 ## Open questions
 

@@ -99,7 +99,7 @@ pub mod windows_libs;
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
 pub use cheby_mir::Profile;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
-pub use cheby_package::{Kind, Target};
+pub use cheby_package::{Kind, Platform, Target};
 pub use cheby_package::{VerifyLevel, canonicalize};
 pub use fix::{AppliedFix, apply_fixes};
 pub use js::{
@@ -441,6 +441,9 @@ pub struct CheckOutput {
     /// `--deny-warnings` (D-549): every warning counts and is rendered as
     /// an error.
     pub deny_warnings: bool,
+    /// The platform of `cheby build --platform` when it is not the host's
+    /// (D-2475): what the front end is asked for, like `deny_warnings`.
+    pub(crate) platform: Option<Platform>,
     /// The examples in the package's doc comments, when `cheby test` asked
     /// for them (D-197).
     pub(crate) examples: examples::Examples,
@@ -860,6 +863,7 @@ fn front_end_family<'a>(
 ) -> Result<Option<(frontend::Frontend, String)>, Error> {
     let origin: Origin<'a> = root.into();
     let deny_warnings = out.deny_warnings;
+    let platform = out.platform;
     let index_key = cache.map(|cache| {
         // A single file has an index of its own, under its own path.
         let root = origin.key_path();
@@ -890,7 +894,7 @@ fn front_end_family<'a>(
                     | cache::index::CommandFamily::Js
             ) =>
         {
-            backend::mir_options_for(profile)
+            backend::mir_options_for(profile, platform)
                 .ok()
                 .map(|mir| warm_keys::WarmBuild {
                     mir,
@@ -906,6 +910,7 @@ fn front_end_family<'a>(
         let attempt = phases::attempt();
         *out = CheckOutput {
             deny_warnings,
+            platform,
             examples: examples::Examples::wanting(examples),
             ..CheckOutput::default()
         };
@@ -1014,6 +1019,9 @@ fn front_end_once(
         &mut out.diagnostics,
         &|path, hash| dependencies::are_cached() && skip(path, hash),
     )?;
+    if let Some(platform) = out.platform {
+        refuse_native(&package, platform)?;
+    }
     // The root's grants against what its git packages declare (D-2499).
     // They read manifests only, so they are reported after the front end,
     // whose errors they neither stop nor hide (D-2736).
@@ -1074,6 +1082,29 @@ fn front_end_once(
         out.diagnostics.extend(stale);
     }
     Ok(Attempt::Done(Some((front, name))))
+}
+
+/// Refuses a build for `platform`, which is not the host's, when `package` or
+/// a dependency has native code (D-2477): only the host's C compiler
+/// compiles it, for the host. It is asked before any C source is compiled.
+///
+/// # Errors
+///
+/// The tool error, which names the first such package.
+fn refuse_native(package: &Package, platform: Platform) -> Result<(), Error> {
+    let own = std::iter::once(&package.manifest);
+    let others = package.dependencies.packages.iter().map(|d| &d.manifest);
+    let native = own
+        .chain(others)
+        .find(|manifest| manifest.native.as_ref().is_some_and(|n| !n.is_empty()));
+    match native {
+        Some(manifest) => Err(Error::new(format!(
+            "package `{}` has native code, which is built only for the platform that `cheby` runs \
+             on, not for `{platform}`",
+            manifest.name
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// The packages of the build at `root` that have a proof file and a

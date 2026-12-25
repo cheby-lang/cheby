@@ -2283,3 +2283,246 @@ fn build_links_case_network_with_property() {
     });
     assert!(!network.is_empty(), "no code of a case's network");
 }
+
+/// A platform other than the host's.
+fn other_platform() -> &'static str {
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "linux-x86_64"
+    } else {
+        "linux-aarch64"
+    }
+}
+
+/// The host's own platform.
+fn host_platform() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// `--platform` with the host's name writes to `build/<platform>/` the
+/// executable that a build without it writes to `build/native/` (D-2475,
+/// D-2570), also for a module path, and `-o` names the file in both.
+// @decisions: D-2475, D-2570
+#[test]
+fn build_for_the_hosts_platform() {
+    let tmp = FreshDir::create("cheby-build-platform").unwrap();
+    let root = package(
+        tmp.path(),
+        "app",
+        "//! Prints from the root module.\n\nimport std::io\n\nfn main() {\n  io::println(\"root\")\n}\n",
+    );
+    std::fs::write(
+        root.join("src/tool.cheby"),
+        "//! Prints from a tool.\n\nimport std::io\n\nfn main() {\n  io::println(\"tool\")\n}\n",
+    )
+    .unwrap();
+    let cache = fresh_cache();
+    let host = host_platform();
+    let suffix = std::env::consts::EXE_SUFFIX;
+    for (args, file, text) in [
+        (&["build"][..], "app", "root\n"),
+        (&["build", "app::tool"][..], "app-tool", "tool\n"),
+    ] {
+        let mut named = args.to_vec();
+        named.extend(["--platform", &host]);
+        for args in [args, &named] {
+            let out = cheby(&root, args, &cache, &[]);
+            assert_eq!(out.status, Some(0), "{}", out.stderr);
+            assert_eq!((out.stdout.as_str(), out.stderr.as_str()), ("", ""));
+        }
+        let native = root.join(format!("build/native/{file}{suffix}"));
+        let platform = root.join(format!("build/{host}/{file}{suffix}"));
+        let ran = process::run(Command::new(&platform), None, TIMEOUT).unwrap();
+        assert_eq!(ran.stdout, text);
+        assert!(std::fs::read(native).unwrap() == std::fs::read(platform).unwrap());
+    }
+    let out = cheby(
+        &root,
+        &["build", "--platform", &host, "-o", "out/x"],
+        &cache,
+        &[],
+    );
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert!(root.join("out/x").is_file());
+}
+
+/// The tool errors of `--platform`: an unknown name, which lists the five;
+/// `--target js` and a package without `native` (D-2569); and a platform whose
+/// runtime this `cheby` lacks (D-3184). Nothing is written.
+// @decisions: D-2475, D-2569, D-3184
+#[test]
+fn build_platform_errors() {
+    let tmp = FreshDir::create("cheby-build-platform-errors").unwrap();
+    let root = tmp.path().join("hello_world");
+    copy_dir(&example_001(), &root);
+    let cache = fresh_cache();
+    let other = other_platform();
+    let packs = tmp.path().join("packs");
+    let env = [("CHEBY_PACKS", packs.to_str().unwrap())];
+    let out = cheby(&root, &["build", "--platform", "macos-x86_64"], &cache, &[]);
+    assert_eq!(out.status, Some(2));
+    assert!(
+        out.stderr.contains(
+            "[possible values: macos-aarch64, linux-x86_64, linux-aarch64, windows-x86_64, \
+             windows-aarch64]"
+        ),
+        "{}",
+        out.stderr
+    );
+    let out = cheby(
+        &root,
+        &["build", "--platform", other, "--target", "js"],
+        &cache,
+        &[],
+    );
+    assert_eq!(out.status, Some(1));
+    assert_eq!(out.stderr, "error: `--platform` needs `--target native`\n");
+    // A platform means `native`, so the flags of `js` do not go with it.
+    let out = cheby(
+        &root,
+        &["build", "--platform", other, "--bundle"],
+        &cache,
+        &[],
+    );
+    assert_eq!(out.status, Some(1));
+    assert_eq!(out.stderr, "error: `--bundle` needs `--target js`\n");
+    let out = cheby(&root, &["build", "--platform", other], &cache, &env);
+    assert_eq!(out.status, Some(1));
+    assert_eq!(
+        out.stderr,
+        format!(
+            "error: `{}`, which CHEBY_PACKS names, has no runtime for `{other}`: there is no \
+             `{other}/libcheby_rt_exe.a`\n",
+            packs.display()
+        )
+    );
+    let js = package_files(
+        tmp.path(),
+        "targets = [\"js\"]\n",
+        &[("main.cheby", "//! Does nothing.\n\nfn main() {\n  Nil\n}\n")],
+    );
+    let out = cheby(&js, &["build", "--platform", other], &cache, &env);
+    assert_eq!(out.status, Some(1));
+    assert_eq!(out.stderr, "error: the package does not target `native`\n");
+    assert!(!root.join("build").exists() && !js.join("build").exists());
+}
+
+/// An archive of another platform that this `cheby`'s runtime sources did not
+/// make is refused: the host's own is one, under the other's name (D-3183).
+// @decisions: D-3183
+#[test]
+fn build_platform_checks_the_archive() {
+    let tmp = FreshDir::create("cheby-build-platform-stale").unwrap();
+    let root = tmp.path().join("hello_world");
+    copy_dir(&example_001(), &root);
+    let other = other_platform();
+    let packs = tmp.path().join("packs");
+    std::fs::create_dir_all(packs.join(other)).unwrap();
+    let own = Path::new(CHEBY).parent().unwrap().join(if cfg!(windows) {
+        "cheby_rt_exe.lib"
+    } else {
+        "libcheby_rt_exe.a"
+    });
+    std::fs::copy(own, packs.join(other).join("libcheby_rt_exe.a")).unwrap();
+    let out = cheby(
+        &root,
+        &["build", "--platform", other],
+        &fresh_cache(),
+        &[("CHEBY_PACKS", packs.to_str().unwrap())],
+    );
+    assert_eq!(out.status, Some(1));
+    assert!(out.stderr.contains("cheby_rt_id$"), "{}", out.stderr);
+    assert!(!root.join("build").exists());
+}
+
+/// Native code is built for the host only (D-2477): `--platform` for another
+/// one is a tool error in a package with C sources or `libraries`, its own or
+/// a dependency's, before the C compiler starts, in a library as in a
+/// program. For the host's own platform it is built.
+// @decisions: D-2477, D-3186
+#[test]
+fn build_native_code_for_another_platform() {
+    let tmp = FreshDir::create("cheby-build-platform-native").unwrap();
+    let other = other_platform();
+    let main = "//! Does nothing.\n\nfn main() {\n  Nil\n}\n";
+    let make = |name: &str, extra: &str| {
+        let root = package(tmp.path(), name, main);
+        let manifest = root.join("cheby.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text + extra).unwrap();
+        root
+    };
+    let sources = "\n[native]\nsources = [\"c/twice.c\"]\n";
+    let with_sources = make("has_c", sources);
+    let with_libraries = make("has_libraries", "\n[native]\nlibraries = [\"m\"]\n");
+    let library = make("lib_c", &format!("kind = \"library\"\n{sources}"));
+    std::fs::write(library.join("src/main.cheby"), "//! Nothing.\n").unwrap();
+    let user = make(
+        "user",
+        "\n[dependencies]\nlib_c = { path = \"../lib_c\" }\n",
+    );
+    let plain = make("plain", "\n[native]\nsources = []\n");
+    for root in [&with_sources, &library] {
+        std::fs::create_dir_all(root.join("c")).unwrap();
+        std::fs::write(root.join("c/twice.c"), "#error never compiled here\n").unwrap();
+    }
+    let cache = fresh_cache();
+    // The archive comes first, so one with the other platform's ID is there.
+    let packs = made_pack(tmp.path(), other);
+    let env = [("CHEBY_PACKS", packs.to_str().unwrap())];
+    for (root, name) in [
+        (&with_sources, "has_c"),
+        (&with_libraries, "has_libraries"),
+        (&library, "lib_c"),
+        (&user, "lib_c"),
+    ] {
+        let out = cheby(root, &["build", "--platform", other], &cache, &env);
+        assert_eq!(out.status, Some(1), "{name}");
+        assert_eq!(
+            out.stderr,
+            format!(
+                "error: package `{name}` has native code, which is built only for the platform \
+                 that `cheby` runs on, not for `{other}`\n"
+            )
+        );
+    }
+    // An empty table is no native code: this one fails in the link, since the
+    // archive has no runtime.
+    let out = cheby(&plain, &["build", "--platform", other], &cache, &env);
+    assert!(!out.stderr.contains("has native code"), "{}", out.stderr);
+}
+
+/// A pack directory whose archive for the Linux platform `other` defines the
+/// runtime ID's symbol and nothing else.
+fn made_pack(dir: &Path, other: &str) -> PathBuf {
+    let triple = match other {
+        "linux-aarch64" => "aarch64-unknown-linux-gnu",
+        _ => "x86_64-unknown-linux-gnu",
+    };
+    let symbol = cheby_runtime::abi::sym::runtime_id_symbol(triple).unwrap();
+    let packs = dir.join("packs");
+    std::fs::create_dir_all(packs.join(other)).unwrap();
+    // A member's header, then the index: its count, one offset and the name.
+    let mut index = 1_u32.to_be_bytes().to_vec();
+    index.extend(0_u32.to_be_bytes());
+    index.extend(symbol.as_bytes());
+    index.push(0);
+    if !index.len().is_multiple_of(2) {
+        index.push(b'\n');
+    }
+    let mut bytes = b"!<arch>\n".to_vec();
+    bytes.extend(
+        format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "/",
+            0,
+            0,
+            0,
+            0,
+            index.len()
+        )
+        .bytes(),
+    );
+    bytes.extend(index);
+    std::fs::write(packs.join(other).join("libcheby_rt_exe.a"), bytes).unwrap();
+    packs
+}

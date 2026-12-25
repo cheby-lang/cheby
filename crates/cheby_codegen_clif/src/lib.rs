@@ -279,8 +279,11 @@ pub struct CodegenOptions {
     /// default.
     pub slot_self_calls: bool,
     /// Cranelift's optimization level, which the ISA is built with
-    /// ([`isa::host_isa_with`]).
+    /// ([`isa::isa_of`]).
     pub opt_level: OptLevel,
+    /// The platform the code is for, `None` for the host's (D-2475). A JIT
+    /// refuses another's.
+    pub platform: Option<cheby_mir::Platform>,
     /// The profile the code is compiled in, written into every code record
     /// ([`record::CodeRecord::profile`]), so that a batch or a link of
     /// mixed profiles is refused.
@@ -308,6 +311,7 @@ impl Default for CodegenOptions {
             large_frame_threshold: LARGE_FRAME_THRESHOLD,
             slot_self_calls: false,
             opt_level: OptLevel::None,
+            platform: None,
             profile: cheby_mir::Profile::Debug,
         }
     }

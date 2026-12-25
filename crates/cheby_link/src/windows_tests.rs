@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::link::LinkJob;
-use crate::windows::{RESPONSE_FILE, lld_command, object_file, response};
+use crate::windows::{RESPONSE_FILE, library_names, lld_command, object_file, response};
 
 /// A job with no object.
 fn job(system: &[PathBuf]) -> LinkJob<'_> {
@@ -97,4 +97,30 @@ fn windows_object_files() {
     );
     assert_eq!(response(&names[..2]), "0.aux.obj\n1.std%%io.obj\n");
     assert!(!RESPONSE_FILE.contains([':', '/', '\\']));
+}
+
+/// The names of libraries are those of their symbol indexes, whichever
+/// library has one (D-3185), and a file that is no archive is a tool error.
+// @decisions: D-3185
+#[test]
+fn windows_library_names() {
+    let dir = std::env::temp_dir().join(format!("cheby-windows-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let library = |file: &str, names: &[&str]| {
+        let path = dir.join(file);
+        let bytes = crate::macho_tests::gnu_archive(&[("a.obj", b"object", names)]);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let files = [
+        library("one.lib", &["labs", "__imp_labs"]),
+        library("two.lib", &["Beep"]),
+    ];
+    let names: Vec<String> = library_names(&files).unwrap().into_iter().collect();
+    assert_eq!(names, ["Beep", "__imp_labs", "labs"]);
+    let text = dir.join("text.lib");
+    std::fs::write(&text, "no archive").unwrap();
+    let error = library_names(&[text]).unwrap_err();
+    assert!(matches!(error, crate::LinkError::BadArchive { .. }));
+    let _ = std::fs::remove_dir_all(&dir);
 }

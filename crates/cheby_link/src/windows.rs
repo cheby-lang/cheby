@@ -19,12 +19,13 @@
 //! - [`REMOVED_VARS`] never reach `lld-link`, which would read options and
 //!   directories from them (D-264).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::link::{LLD_REMOVED_VARS, LinkJob};
 use crate::linker::{self, Flavor};
-use crate::msvc;
+use crate::{LinkError, msvc};
 
 /// The flags before the output and the inputs.
 pub const FLAGS: [&str; 5] = [
@@ -108,4 +109,33 @@ pub fn lld_command(
         .args(native)
         .args(job.system);
     cmd
+}
+
+/// The names that the libraries `files` define, from their symbol indexes:
+/// what a build for Windows from another host decides E0053 by (D-3185).
+///
+/// # Errors
+///
+/// [`LinkError::BadArchive`] for a file that cannot be read as an archive.
+pub fn library_names(files: &[PathBuf]) -> Result<BTreeSet<String>, LinkError> {
+    let mut names = BTreeSet::new();
+    for path in files {
+        let bad = |message: String| LinkError::BadArchive {
+            path: path.clone(),
+            message,
+        };
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        let file =
+            object::read::archive::ArchiveFile::parse(&*bytes).map_err(|e| bad(e.to_string()))?;
+        for symbol in file
+            .symbols()
+            .map_err(|e| bad(e.to_string()))?
+            .into_iter()
+            .flatten()
+        {
+            let symbol = symbol.map_err(|e| bad(e.to_string()))?;
+            names.insert(String::from_utf8_lossy(symbol.name()).into_owned());
+        }
+    }
+    Ok(names)
 }

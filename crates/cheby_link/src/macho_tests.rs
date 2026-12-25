@@ -776,7 +776,7 @@ pub(crate) fn test_archive() -> Vec<u8> {
 
 /// A GNU archive of `members`, `(name, bytes, defined names)`, with the
 /// symbol index `/` first.
-fn gnu_archive(members: &[(&str, &[u8], &[&str])]) -> Vec<u8> {
+pub(crate) fn gnu_archive(members: &[(&str, &[u8], &[&str])]) -> Vec<u8> {
     fn header(out: &mut Vec<u8>, name: &str, size: usize) {
         let field = |out: &mut Vec<u8>, text: &str, width: usize| {
             out.extend(text.bytes());

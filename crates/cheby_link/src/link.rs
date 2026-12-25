@@ -1,4 +1,4 @@
-//! The link (D-933, D-934, D-936): the module objects, the program object
+//! The link (D-933, D-934, D-2475): the module objects, the program object
 //! and the runtime archive become an executable, linked by `lld` alone
 //! (D-2474, D-3180). No other program links, and a C compiler takes part
 //! only when the link has C code or `libraries` ([`crate::host_libs`]).
@@ -34,8 +34,8 @@
 //! What holds for every line:
 //!
 //! - The objects are written into a fresh private temporary directory, each
-//!   named after its module path (`hello_world.o`, `std::io.o`; the program
-//!   object `cb$program.o`), and `lld` runs in that directory with relative
+//!   named after its module path (`m.hello_world.o`, `m.std%%%%io.o`; the
+//!   program object `m.cb$program.o`), and `lld` runs in that directory with relative
 //!   names, so no path of the build reaches the command line but the
 //!   archive's and the output's, and with C code the libraries' directories.
 //!   The variables that would change what `lld` does are removed from its
@@ -157,6 +157,11 @@ pub fn sanitizer_args(line: LldLine, runtime: Option<&str>) -> Vec<String> {
     }
 }
 
+/// [`SANITIZER_RUNTIME`] in a link on `line`: only one for the host has it.
+pub(crate) fn sanitizer(line: LldLine) -> Option<&'static str> {
+    SANITIZER_RUNTIME.filter(|_| LldLine::host() == Some(line))
+}
+
 /// The line of a link, by the format of the executable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LldLine {
@@ -194,7 +199,7 @@ impl LldLine {
 #[must_use]
 pub fn needs_host_libs(job: &LinkJob<'_>, line: LldLine) -> bool {
     line != LldLine::Coff
-        && !(job.c_objects.is_empty() && job.libraries.is_empty() && SANITIZER_RUNTIME.is_none())
+        && !(job.c_objects.is_empty() && job.libraries.is_empty() && sanitizer(line).is_none())
 }
 
 /// The directory in the objects' directory that holds the stub libraries
@@ -263,7 +268,10 @@ pub fn lld_command(
     }
     cmd.current_dir(objects)
         .args(lld_flags(arch))
-        .args(sanitizer_args(LldLine::Elf(arch), SANITIZER_RUNTIME))
+        .args(sanitizer_args(
+            LldLine::Elf(arch),
+            sanitizer(LldLine::Elf(arch)),
+        ))
         .arg("-o")
         .arg(staged)
         .arg(crt::OBJECT_NAME)
@@ -324,14 +332,16 @@ pub fn stub_libraries(
 /// The names that `objects` import and that neither they, the runtime,
 /// the stubs' table, the start code nor the linker define: the foreign
 /// symbols that a package's `@external`s name in the C library (D-2756).
-/// Each comes as the host's glibc defines it, at its default version
-/// there, so the executable needs that version as a link against the
-/// host's libraries would; a name the host does not define is left to `lld`'s error.
+/// Each comes at the version that [`glibc::names`] lists for `arch`, the
+/// same on every host (D-3185). A link for the host may also bind a name of
+/// its glibc that the list lacks, at its default version there. Any other
+/// name is left to `lld`'s error.
 ///
 /// # Errors
 ///
 /// [`LinkError::Object`] when an object cannot be read.
 pub fn foreign_symbols(
+    arch: Arch,
     objects: &[(String, Vec<u8>)],
 ) -> Result<Vec<(Library, StubEntry)>, LinkError> {
     use object::{Object as _, ObjectSymbol as _};
@@ -364,39 +374,38 @@ pub fn foreign_symbols(
             && !crt::DEFINES.contains(&name)
             && !glibc::LINKER_DEFINED.contains(&name)
     });
-    Ok(host_definitions(foreign))
+    Ok(foreign
+        .filter_map(|name| foreign_symbol(name, arch))
+        .collect())
 }
 
-/// How the host's glibc defines `names` (D-2756).
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn host_definitions<'a>(names: impl Iterator<Item = &'a String>) -> Vec<(Library, StubEntry)> {
-    names
-        .filter_map(|name| {
-            let found = glibc::host::foreign(name)?;
-            Some((
-                found.library,
-                StubEntry {
-                    name: name.clone(),
-                    version: found.version,
-                    object_size: found.object_size,
-                },
-            ))
-        })
-        .collect()
+/// How glibc defines `name` for `arch` ([`foreign_symbols`]).
+fn foreign_symbol(name: &str, arch: Arch) -> Option<(Library, StubEntry)> {
+    let entry = |version, object_size| StubEntry {
+        name: name.to_owned(),
+        version,
+        object_size,
+    };
+    if let Some((library, version)) = glibc::names::function(name, arch) {
+        return Some((library, entry(Some(version), None)));
+    }
+    if Arch::host() != Some(arch) {
+        return None;
+    }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if let Some(found) = glibc::host::foreign(name) {
+        return Some((found.library, entry(found.version, found.object_size)));
+    }
+    None
 }
 
-/// No host's glibc to read.
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn host_definitions<'a>(names: impl Iterator<Item = &'a String>) -> Vec<(Library, StubEntry)> {
-    let _ = names.count();
-    Vec::new()
-}
-
-/// The file name of an object in the temporary directory: its module
-/// path's, which no build path enters.
-fn object_file(module: &str) -> String {
-    // A git package's module path holds its URL (D-1881). No URL holds `%`.
-    format!("{}.o", module.replace('/', "%"))
+/// The file name of the object of `module` in the temporary directory, which
+/// no build path enters. A git package's module path holds its URL (D-1881),
+/// which has no `%`. On Windows, where `cheby` may link for another platform,
+/// a file name has no `:` and does not start with a device's, such as
+/// `aux.o`.
+pub(crate) fn object_file(module: &str) -> String {
+    format!("m.{}.o", module.replace(':', "%%").replace('/', "%s"))
 }
 
 /// The file name of the package's C object at `index` of `sources` in the
@@ -458,7 +467,7 @@ pub fn link_with(job: &LinkJob<'_>, line: LldLine) -> Result<(), LinkError> {
             .map_err(|e| io("write", &path, e))?;
     }
     let stubs = match (line, &host) {
-        (LldLine::Elf(arch), None) => stub_libraries(arch, &foreign_symbols(job.objects)?)
+        (LldLine::Elf(arch), None) => stub_libraries(arch, &foreign_symbols(arch, job.objects)?)
             .into_iter()
             .map(|(soname, bytes)| (soname.to_owned(), bytes))
             .collect(),

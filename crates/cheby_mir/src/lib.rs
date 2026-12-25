@@ -104,7 +104,7 @@ pub mod waits;
 
 pub use abi::{AbiSig, abi_sig, entry_sig, fixed_sig, is_uniform_sig, trampoline_sig, uniform_sig};
 pub use builder::FunctionBuilder;
-pub use cheby_package::Target;
+pub use cheby_package::{Platform, Target};
 pub use defs::Defs;
 pub use dump::{dump, dump_function};
 pub use ir::LayoutRef;

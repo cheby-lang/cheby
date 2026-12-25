@@ -415,6 +415,11 @@ impl Jit {
         // D-921: the target's fixed feature set, never the host's detected
         // features, so the JIT runs the code the cache and executables
         // hold. D-913: no libcall resolves.
+        if let Some(platform) = options.platform {
+            return Err(JitError::Host(format!(
+                "code for `{platform}` does not run here"
+            )));
+        }
         let isa =
             cheby_codegen_clif::isa::host_isa_with(options.opt_level).map_err(|e| match e {
                 CodegenError::UnsupportedHost(message) => JitError::Host(message),

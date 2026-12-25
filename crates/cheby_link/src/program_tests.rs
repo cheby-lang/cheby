@@ -137,6 +137,7 @@ pub(crate) fn spec(records: &[String]) -> ProgramSpec<'_> {
     ProgramSpec {
         module_records: records,
         entry: ENTRY,
+        runtime_id: abi::sym::RUNTIME_ID_SYMBOL,
         main_stack: 8 << 20,
         fiber_stack: 1 << 20,
         unwind_edges: true,

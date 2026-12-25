@@ -630,7 +630,8 @@ fn unreached_build_links_and_hides_the_stub() {
         .unwrap()
         .join("cheby");
     let archive = cheby_link::archive::find_archive(None, &target).unwrap();
-    cheby_link::archive::check_runtime_id(&archive).unwrap();
+    cheby_link::archive::check_runtime_id(&archive, cheby_runtime::abi::sym::RUNTIME_ID_SYMBOL)
+        .unwrap();
     // On Windows a link takes Microsoft's libraries (D-3163, D-3165).
     let system = crate::windows_libs::Arch::host().map_or_else(Vec::new, |arch| {
         use crate::windows_libs::{LIBS_VAR, List, PINNED, named};

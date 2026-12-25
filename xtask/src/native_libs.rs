@@ -21,6 +21,8 @@
 //! 5. Every row holds on the host's glibc (`glibc::host::check_row`): its
 //!    library defines its version, the name exists at it, and it is the
 //!    newest version of the name at glibc 2.28.
+//!    So does every function of the list that a package's `@external`s are
+//!    bound by (`glibc::host::check_function`, D-3185).
 //! 6. On macOS, the text stubs that a link with `lld` alone writes from
 //!    the archive's imports (`cheby_link::macho`, D-2797): the host's
 //!    `libSystem.B.dylib` defines every name of `libSystem`'s stub, and
@@ -233,7 +235,19 @@ fn stubs(archive: &Path) -> Result<usize, String> {
             glibc::STUB_SYMBOLS.len()
         );
     }
-    Ok(failures.saturating_add(bad_rows))
+    let mut bad_names: usize = 0;
+    let mut names: usize = 0;
+    for (name, function) in glibc::names::functions() {
+        names = names.saturating_add(1);
+        if let Err(e) = glibc::host::check_function(name, function, arch) {
+            bad_names = bad_names.saturating_add(1);
+            println!("FAIL  glibc function {e}");
+        }
+    }
+    if bad_names == 0 {
+        println!("ok    the {names} listed functions of glibc hold on the host's");
+    }
+    Ok(failures.saturating_add(bad_rows).saturating_add(bad_names))
 }
 
 /// Step 6 (module documentation): the number of names that the host's

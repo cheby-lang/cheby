@@ -121,6 +121,16 @@ pub enum LinkError {
     MissingArchive(PathBuf),
     /// `CHEBY_RT_ARCHIVE` names a relative path (D-929).
     RelativeArchiveVar(PathBuf),
+    /// There is no pack of the platform (D-3184).
+    NoPack {
+        platform: String,
+        /// The archive's path in the directory of the packs.
+        file: String,
+        /// The directory, when `CHEBY_PACKS` names one.
+        packs: Option<PathBuf>,
+    },
+    /// `CHEBY_PACKS` names a relative path (D-3184).
+    RelativePacksVar(PathBuf),
     /// The runtime archive cannot be read as an archive.
     BadArchive { path: PathBuf, message: String },
     /// The runtime archive lacks this compiler's runtime ID (D-930).
@@ -181,6 +191,30 @@ impl fmt::Display for LinkError {
             Self::RelativeArchiveVar(path) => write!(
                 f,
                 "CHEBY_RT_ARCHIVE must be an absolute path, but it is `{}`",
+                path.display()
+            ),
+            Self::NoPack {
+                platform,
+                file,
+                packs: None,
+            } => write!(
+                f,
+                "this `cheby` has no runtime for `{platform}`; CHEBY_PACKS can name a directory \
+                 that holds it as `{file}`"
+            ),
+            Self::NoPack {
+                platform,
+                file,
+                packs: Some(packs),
+            } => write!(
+                f,
+                "`{}`, which CHEBY_PACKS names, has no runtime for `{platform}`: there is no \
+                 `{file}`",
+                packs.display()
+            ),
+            Self::RelativePacksVar(path) => write!(
+                f,
+                "CHEBY_PACKS must be an absolute path, but it is `{}`",
                 path.display()
             ),
             Self::BadArchive { path, message } => write!(
@@ -255,6 +289,8 @@ impl std::error::Error for LinkError {
             | Self::Profiles(_)
             | Self::MissingArchive(_)
             | Self::RelativeArchiveVar(_)
+            | Self::NoPack { .. }
+            | Self::RelativePacksVar(_)
             | Self::BadArchive { .. }
             | Self::StaleArchive { .. }
             | Self::RelativeLldVar(_)

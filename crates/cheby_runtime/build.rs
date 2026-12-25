@@ -63,6 +63,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         cfgs,
     };
     let id = runtime_id::compute(&crate_dir, &workspace_dir, &settings)?;
+    // An archive for another platform differs in its target alone (D-3183).
+    let mut platforms = String::new();
+    for target in runtime_id::PLATFORMS {
+        let settings = runtime_id::Settings {
+            target: target.to_owned(),
+            ..settings.clone()
+        };
+        let id = runtime_id::compute(&crate_dir, &workspace_dir, &settings)?;
+        writeln!(
+            platforms,
+            "    (\"{target}\", \"cheby_rt_id${}\"),",
+            id.hex()
+        )?;
+    }
 
     for dir in runtime_id::CRATE_DIRS {
         println!("cargo::rerun-if-changed={dir}");
@@ -92,6 +106,11 @@ pub const RUNTIME_ID_HEX: &str = \"{hex}\";
 /// `cheby_rt_id$` followed by [`RUNTIME_ID_HEX`]. Mach-O adds its leading
 /// underscore.
 pub const RUNTIME_ID_SYMBOL: &str = \"cheby_rt_id${hex}\";
+
+/// The symbol of each platform's archive, by its target: what
+/// [`RUNTIME_ID_SYMBOL`] is in a build of the runtime for it (D-3183).
+pub(crate) const PLATFORM_ID_SYMBOLS: [(&str, &str); 5] = [
+{platforms}];
 
 /// The data behind [`RUNTIME_ID_SYMBOL`]: the ID's bytes. A program
 /// object imports the symbol, so it links only against an archive built
