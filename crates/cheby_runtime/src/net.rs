@@ -50,8 +50,7 @@
 //!   65535 or a host that is empty or holds U+0000; 2 `EACCES` and `EPERM`
 //!   from `bind`; every other failure 0 with the system's message.
 //! - **Without a scheduler** (D-983, D-714): every kernel ends the program
-//!   with a fatal runtime error that names its operation, so on Windows
-//!   `std::net` is fatal until M6. Inside a case of a property, `listen`,
+//!   with a fatal runtime error that names its operation. Inside a case of a property, `listen`,
 //!   `connect` and the TLS connect panic first, which ends the case
 //!   (`socket_uncontrolled`, D-1969, D-2215).
 //! - **Inside a case** (D-1842, D-2215, D-2222): on a runtime `listen` and
@@ -216,14 +215,19 @@ impl NetError {
 
 /// D-1184: a platform's variant of a named case maps with
 /// that case. macOS answers a write that races the peer's reset with
-/// `EPROTOTYPE` (41) where other systems give `EPIPE` or `ECONNRESET`, so
-/// it is kind 9 there.
+/// `EPROTOTYPE` (41) where other systems give `EPIPE` or `ECONNRESET`, and
+/// Windows answers a write after `shutdown_write` with `WSAESHUTDOWN`, so
+/// they are kind 9 there.
 fn is_platform_reset(error: &io::Error) -> bool {
     #[cfg(target_vendor = "apple")]
     {
         error.raw_os_error() == Some(libc::EPROTOTYPE)
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(windows_sys::Win32::Networking::WinSock::WSAESHUTDOWN)
+    }
+    #[cfg(not(any(target_vendor = "apple", windows)))]
     {
         let _ = error;
         false
@@ -647,6 +651,67 @@ fn connection(runtime: &Shared, stream: mio::net::TcpStream) -> Result<OsConnect
         .map_err(|error| NetError::of(&error, Op::Other))
 }
 
+/// A socket whose connection to `address` has begun, as
+/// `mio::net::TcpStream::connect` makes one, but for a loopback address one
+/// that asks once (D-3150).
+#[cfg(windows)]
+fn start_connect(address: SocketAddr) -> io::Result<mio::net::TcpStream> {
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    socket.set_nonblocking(true)?;
+    if address.ip().to_canonical().is_loopback() {
+        ask_once(&socket);
+    }
+    match socket.connect(&address.into()) {
+        Err(error) if error.kind() != io::ErrorKind::WouldBlock => Err(error),
+        Ok(()) | Err(_) => Ok(mio::net::TcpStream::from_std(socket.into())),
+    }
+}
+
+/// D-3150: makes `socket` send its connection request once. Windows sends it
+/// again after a refusal, for two seconds, before it reports the refusal.
+/// On a loopback address nothing is lost on the way, so the first answer
+/// counts. A system that does not know the option keeps its own way.
+#[cfg(windows)]
+fn ask_once(socket: &Socket) {
+    use std::os::windows::io::AsRawSocket;
+
+    use windows_sys::Win32::Networking::WinSock::{
+        SIO_TCP_INITIAL_RTO, SOCKET, TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS,
+        TCP_INITIAL_RTO_PARAMETERS, WSAIoctl,
+    };
+    let [once, _] = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS.to_le_bytes();
+    let parameters = TCP_INITIAL_RTO_PARAMETERS {
+        Rtt: TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS,
+        MaxSynRetransmissions: once,
+    };
+    let (Ok(raw), Ok(size)) = (
+        SOCKET::try_from(socket.as_raw_socket()),
+        u32::try_from(size_of::<TCP_INITIAL_RTO_PARAMETERS>()),
+    ) else {
+        return;
+    };
+    let mut returned = 0_u32;
+    // SAFETY: a live socket; the call reads `parameters`, writes `returned`
+    // and is not overlapped.
+    let _ = unsafe {
+        WSAIoctl(
+            raw,
+            SIO_TCP_INITIAL_RTO,
+            (&raw const parameters).cast(),
+            size,
+            std::ptr::null_mut(),
+            0,
+            &raw mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    };
+}
+
 /// One connection attempt to `address`, waiting on the poller until it is
 /// made or fails. A cancellation drops the half-made socket, which closes
 /// it: no connection is left (D-1000).
@@ -663,8 +728,10 @@ fn connect_one(
         let _ = address;
         Err(io::ErrorKind::Unsupported.into())
     };
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(windows, target_family = "wasm")))]
     let stream = mio::net::TcpStream::connect(address);
+    #[cfg(windows)]
+    let stream = start_connect(address);
     let stream = match stream {
         Ok(stream) => stream,
         Err(error) => return Ok(Err(NetError::of(&error, Op::Other))),
@@ -775,9 +842,16 @@ pub(crate) fn write_on(
     }
     let mut rest = data;
     while !rest.is_empty() {
+        // D-3151: Windows takes a piece of any size at once while its buffer
+        // has room, so there a whole write would never wait for the peer.
+        let piece = if cfg!(windows) {
+            rest.get(..BLOCK).unwrap_or(rest)
+        } else {
+            rest
+        };
         let written = socket.wait_on(me, Direction::Write, &mut |stream| {
             let mut stream = stream;
-            stream.write(rest)
+            stream.write(piece)
         })?;
         match written {
             Ok(0) => {

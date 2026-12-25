@@ -6118,3 +6118,16 @@ Open:
 - Windows on aarch64 has no stubs that save every register, so generated code there calls the helpers. W13 looks at it with the switch.
 
 Plan: `docs/plan/architecture.md` §3.1, `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, sockets on Windows
+
+Goal: settle where W4's sockets need more than `mio` gives them on Windows.
+
+- **D-3150 A loopback connection asks once on Windows**: A `net::connect` to a loopback address turns off the repeats of its connection request on Windows (`SIO_TCP_INITIAL_RTO` with `TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS`), so a port where nobody listens refuses at once. A system that does not know the option keeps its own way. Why: Windows sends the request again after a refusal and reports it only after two seconds, so a program that waits for its own server to start, or a test of a closed port, stands still there and nowhere else. Nothing is lost on the way to a loopback address, so the first answer is the answer. Node does the same through libuv. Rejected: the option for every address, since a lost request to a remote host must be sent again. Refines D-983.
+- **D-3151 A socket's write goes out in pieces of 64 KiB on Windows**: `net::write_bytes` gives the system at most 64 KiB per call there. Why: while a socket's buffer has any room, Windows takes a piece of any size into its own memory at once. A large write would never wait for a peer that reads nothing, and neither a close nor a cancellation would find it waiting, though `net.md` says that a write waits while the system's buffer is full. A write after `shutdown_write`, for which Windows has a code of its own, has kind 9 as elsewhere. Rejected: a smaller send buffer, which changes nothing for a single large piece. Refines D-1000 and D-1184.
+
+Open:
+
+- A timer on Windows fires at the next tick of the system's clock, so `time::sleep` of 3 ms takes about 16 ms, as in Node there. A poll that waits on a high-resolution timer would change it. No program needs it yet.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
