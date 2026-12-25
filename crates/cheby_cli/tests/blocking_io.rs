@@ -689,10 +689,12 @@ fn blocking_io_a_timeout_around_a_file_write_waits() {
     }
 }
 
-/// 512 fibers that each open the FIFO `fifo` and read it to its end, and
-/// later one that opens it for writing. The writer keeps it open until every
-/// reader has, so that a reader that comes late finds a writer too.
-const READERS_AND_WRITER: &str = r#"//! 512 fibers read one FIFO, and a later one writes it.
+/// 512 fibers that each open the FIFO `fifo` for reading, and later one that
+/// opens it for writing. The writer keeps it open until every reader has it
+/// open, so that a reader that comes late finds a writer too. Nobody reads:
+/// when the last writer of a FIFO closes it, macOS wakes only one or two of
+/// the readers that wait for its end, also those of a C program.
+const READERS_AND_WRITER: &str = r#"//! 512 fibers open one FIFO to read it, and a later one opens it to write.
 
 import std::channel
 import std::duration
@@ -702,16 +704,16 @@ import std::io
 import std::list
 import std::time
 
-fn read(opened: channel::Sender<Nil>) -> Result<Option<String>, io::Error> {
-  use fifo <- file::with_open("fifo")
+fn read(opened: channel::Sender<Nil>) -> Result<Nil, io::Error> {
+  use _ <- file::with_open("fifo")
   let assert Ok(Nil) = channel::send(opened, Nil)
-  file::read_line(fifo)
+  Ok(Nil)
 }
 
 fn write(opened: channel::Receiver<Nil>, readers: Int) -> Result<Nil, io::Error> {
-  use fifo <- file::with_create("fifo")
+  use _ <- file::with_create("fifo")
   list::each(list::range(0, readers), fn(_) { let assert Ok(Nil) = channel::receive(opened) })
-  file::write_line(fifo, "written")
+  Ok(Nil)
 }
 
 fn main() {
