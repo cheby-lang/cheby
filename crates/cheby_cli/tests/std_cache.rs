@@ -327,10 +327,7 @@ fn std_cache_error_against_std_is_reported_from_source() {
 /// (`CHEBY_DUMP_DIR`, D-965); the first run evaluates the key and the
 /// warm one takes it from its entry; and `cheby test` passes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and executables; Windows support is M6 (D-545, D-935)"
-)]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn std_cache_priv_constant_logs_on_every_path() {
     let s = Scratch::new("logs");
     let app = s.package("app", LOGS);
@@ -406,10 +403,6 @@ const EXPECT_PANIC: &str = "panicked at src/main.cheby:8:16:\nprecondition faile
 /// and the constructor from std's records, so both runs replace the call
 /// the same way.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545, D-935)"
-)]
 fn std_cache_expect_panics_at_its_call_on_every_run() {
     let s = Scratch::new("expects");
     let app = s.package("app", EXPECTS);
@@ -526,10 +519,7 @@ fn main() {
 /// executables are the same bytes, and they print what the debug build
 /// prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds and runs native code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn std_cache_release_clones_the_same_with_and_without_the_record() {
     let s = Scratch::new("clones");
     let app = s.package("app", CLONES);
@@ -623,10 +613,6 @@ test \"draws\" {
 /// each `draw` on std's first use and on a warm run, which reads
 /// `@std_call_site` from std's records, so both runs print the same report.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545, D-935)"
-)]
 fn std_cache_property_draws_name_their_places_on_every_run() {
     let s = Scratch::new("draws");
     let app = s.package("app", DRAWS);

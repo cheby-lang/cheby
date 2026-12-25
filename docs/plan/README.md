@@ -1062,6 +1062,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3147 | No thread backend: every program runs on fibers                                           |
 | D-3148 | Windows on aarch64 waits for W13 without a runtime                                        |
 | D-3149 | The slow-path stubs and the backtrace entries on x86-64 Windows                           |
+| D-3150 | A loopback connection asks once on Windows                                                |
+| D-3151 | A write to a socket goes out in pieces of 64 KiB on Windows                               |
 
 ## Open questions
 

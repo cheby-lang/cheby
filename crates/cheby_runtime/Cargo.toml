@@ -30,10 +30,13 @@ unicode-segmentation.workspace = true
 [target.'cfg(not(windows))'.dependencies.libc]
 workspace = true
 
-# The regions of fiber stacks (`fiber/stack.rs`).
+# The regions of fiber stacks (`fiber/stack.rs`) and a loopback connection's
+# one request (`net.rs`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_System_IO",
   "Win32_System_Memory",
   "Win32_System_SystemInformation",
 ] }

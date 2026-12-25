@@ -296,10 +296,6 @@ fn cancelled_accept(threads: usize, cancel_holder: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_cancelled_accept_takes_nothing() {
     for threads in THREADS {
         cancelled_accept(threads, true);
@@ -365,10 +361,6 @@ fn cancelled_reads(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_cancelled_read_keeps_bytes() {
     for threads in THREADS {
         cancelled_reads(threads);
@@ -454,10 +446,6 @@ fn cancelled_connects(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_cancelled_connect_leaves_no_connection() {
     for threads in THREADS {
         cancelled_connects(threads);
@@ -468,10 +456,6 @@ fn net_cancelled_connect_leaves_no_connection() {
 /// two clients connect; each fiber gets exactly one of them. At one
 /// and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_two_accepters_each_get_one() {
     for threads in THREADS {
         let slots: [Slot; 2] = [Arc::default(), Arc::default()];
@@ -521,10 +505,6 @@ fn net_two_accepters_each_get_one() {
 /// peer reads one whole buffer, then the other, never interleaved. At
 /// one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_writes_are_atomic() {
     const EACH: usize = 4 << 20;
     for threads in THREADS {
@@ -574,10 +554,6 @@ fn net_writes_are_atomic() {
 /// drains, while the reader stays parked; then the peer writes, and the
 /// reader gets it. At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_read_and_write_at_once() {
     const TOTAL: usize = 1 << 20;
     for threads in THREADS {
@@ -628,10 +604,6 @@ fn net_read_and_write_at_once() {
 /// the same way; the peer reads the end of the stream. At one and four
 /// workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_close_wakes_a_parked_reader_and_refuses_later_operations() {
     for threads in THREADS {
         let slot: Slot = Arc::default();
@@ -681,10 +653,6 @@ fn io_close_wakes_a_parked_reader_and_refuses_later_operations() {
 /// later `accept` fails so; `local_port` still answers. At one and four
 /// workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_close_wakes_every_accepter() {
     for threads in THREADS {
         let slots: [Slot; 2] = [Arc::default(), Arc::default()];
@@ -722,11 +690,8 @@ fn io_close_wakes_every_accepter() {
 /// D-1063: closing a connection wakes a fiber parked in `write_bytes`
 /// (the peer reads nothing, so the buffers fill) with kind 12. At one
 /// and four workers.
+// @decisions: D-3151
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_close_wakes_a_parked_writer() {
     for threads in THREADS {
         let slot: Slot = Arc::default();
@@ -754,10 +719,6 @@ fn io_close_wakes_a_parked_writer() {
 /// sees no end of the stream until the call's reference goes, then it
 /// does. The close itself returns at once.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_close_keeps_the_descriptor_under_a_running_call() {
     let seen = Arc::new(Mutex::new(None));
     {
@@ -830,10 +791,6 @@ fn pair_of(word: Word) -> (i64, String) {
 /// leaks.
 // @decisions: D-982
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_handles_print_and_refuse_equality() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let runtime = detached_tests::runtime(2);
@@ -895,30 +852,65 @@ fn net_handles_print_and_refuse_equality() {
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
+/// D-3150: a loopback port where nobody listens refuses at once, on Windows
+/// too, which alone would ask again for two seconds.
+// @decisions: D-3150
+#[test]
+fn net_a_closed_loopback_port_refuses_at_once() {
+    let seen: Arc<Mutex<Option<(Got, Duration)>>> = Arc::default();
+    {
+        let seen = Arc::clone(&seen);
+        run_root(1, move |me| {
+            let free = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = i64::from(free.local_addr().unwrap().port());
+            drop(free);
+            let started = Instant::now();
+            let refused = connect_to(me, &rt(me), "127.0.0.1", port);
+            *seen.lock() = Some((got(&refused, |_| Vec::new()), started.elapsed()));
+            0
+        });
+    }
+    let (outcome, took) = seen.lock().take().unwrap();
+    assert_eq!(outcome, Got::Failed(8));
+    assert!(took < testing::scaled(Duration::from_secs(1)), "{took:?}");
+}
+
 /// D-981, `net.md`, D-1184: the system's errors map to the
 /// kinds: refused 8; reset, aborted and a broken pipe 9 (and macOS's
 /// `EPROTOTYPE`); in use 10; `EACCES` and `EPERM` from `bind` 2, from any
 /// other call 0; a closed handle 12; every other code 0 with the system's
 /// message.
 #[test]
-#[cfg(unix)]
 fn net_errors_map_to_their_kinds() {
+    #[cfg(unix)]
+    use libc::{
+        EACCES, EADDRINUSE, ECONNABORTED, ECONNREFUSED, ECONNRESET, ENETUNREACH, EPERM, EPIPE,
+        EPROTOTYPE,
+    };
+    // Windows's codes. `EPERM` has none of its own among the sockets'.
+    #[cfg(windows)]
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAEACCES as EACCES, WSAEACCES as EPERM, WSAEADDRINUSE as EADDRINUSE,
+        WSAECONNABORTED as ECONNABORTED, WSAECONNREFUSED as ECONNREFUSED,
+        WSAECONNRESET as ECONNRESET, WSAENETUNREACH as ENETUNREACH, WSAEPROTOTYPE as EPROTOTYPE,
+        WSAESHUTDOWN as EPIPE,
+    };
     let of = |code: i32, op: Op| NetError::of(&io::Error::from_raw_os_error(code), op);
     for (code, kind) in [
-        (libc::ECONNREFUSED, 8),
-        (libc::ECONNRESET, 9),
-        (libc::ECONNABORTED, 9),
-        (libc::EPIPE, 9),
-        (libc::EADDRINUSE, 10),
+        (ECONNREFUSED, 8),
+        (ECONNRESET, 9),
+        (ECONNABORTED, 9),
+        (EPIPE, 9),
+        (EADDRINUSE, 10),
     ] {
         assert_eq!(of(code, Op::Other), NetError::fixed(kind), "{code}");
         assert_eq!(of(code, Op::Bind), NetError::fixed(kind), "{code}");
     }
-    for code in [libc::EACCES, libc::EPERM] {
+    for code in [EACCES, EPERM] {
         assert_eq!(of(code, Op::Bind), NetError::fixed(2), "{code}");
         assert_eq!(of(code, Op::Other).kind, 0, "{code}");
     }
-    let unreachable = of(libc::ENETUNREACH, Op::Other);
+    let unreachable = of(ENETUNREACH, Op::Other);
     assert_eq!(unreachable.kind, 0);
     assert_ne!(unreachable.message, "");
     assert!(
@@ -927,7 +919,7 @@ fn net_errors_map_to_their_kinds() {
         unreachable.message
     );
     assert_eq!(
-        of(libc::EPROTOTYPE, Op::Other).kind,
+        of(EPROTOTYPE, Op::Other).kind,
         if cfg!(target_vendor = "apple") { 9 } else { 0 }
     );
     let closed = io::Error::new(ErrorKind::NotConnected, "x");
@@ -938,10 +930,6 @@ fn net_errors_map_to_their_kinds() {
 /// empty or holds U+0000 are kind 13 before any lookup, through
 /// `listen` and `connect`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_bad_addresses_are_invalid_input() {
     let kinds: Arc<Mutex<Vec<i64>>> = Arc::default();
     {
@@ -978,10 +966,6 @@ fn net_bad_addresses_are_invalid_input() {
 /// its end, and its result is dropped on the pool thread that ran it.
 /// At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lookup_detached_a_cancelled_lookup_returns_at_once() {
     for threads in THREADS {
         let name = format!("lookup-detached-{threads}.test");
@@ -1036,10 +1020,6 @@ fn lookup_detached_a_cancelled_lookup_returns_at_once() {
 /// D-981: every failure of name lookup, an empty answer included, is
 /// kind 11, through `listen` and `connect`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lookup_detached_failures_are_host_not_found() {
     const NOTHING: &str = "lookup-detached-nothing.test";
     let hook = LookupHook::new(NOTHING, Vec::new(), true);
@@ -1066,10 +1046,6 @@ fn lookup_detached_failures_are_host_not_found() {
 /// `127.0.0.2` or fails where that address does not exist (macOS), and
 /// never falls back to `127.0.0.1`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_listen_uses_the_first_address() {
     let first = SocketAddr::from(([127, 0, 0, 1], 0));
     let second = SocketAddr::from(([127, 0, 0, 2], 0));
@@ -1116,10 +1092,6 @@ fn net_listen_uses_the_first_address() {
 /// broadcast address (refused by the system, kind 0) then a refused
 /// one is kind 8; the other way round, kind 0.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_connect_tries_each_address_in_order() {
     let refused = {
         let probe = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1264,10 +1236,6 @@ mod tls {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-    )]
     fn tls_poller_round_trip() {
         for threads in THREADS {
             round_trip(threads);
@@ -1324,10 +1292,6 @@ mod tls {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-    )]
     fn tls_poller_cancelled_handshake_returns_at_once() {
         for threads in THREADS {
             cancelled_handshake(threads);
@@ -1339,10 +1303,6 @@ mod tls {
     /// hooked `.test` name that resolves to the loopback server); a refused
     /// connection keeps its IO kind (8).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-    )]
     fn tls_poller_failure_kinds() {
         let (plain, plain_port) = host_listener();
         let plain_host = thread::spawn(move || {
@@ -1412,10 +1372,6 @@ mod tls {
 /// once and then kind 10, the finish does not reset the counter, and
 /// nothing leaks.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_kernels_serve_a_listener_of_the_case() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let runtime = detached_tests::runtime(2);
@@ -1608,10 +1564,6 @@ impl Drop for EchoListener {
 /// the stream into `None` and a failure into its pair; the handles' drops
 /// drop the case's objects, and nothing leaks.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn net_kernels_serve_a_connection_of_the_case() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -1757,10 +1709,7 @@ fn net_sockets_in_a_case_on_the_thread_backend_panic() {
 /// `local_port` counts one decision. Outside the case `listen` takes the
 /// operating system's path as before, and nothing leaks.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
+#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn net_kernels_work_on_the_network_of_a_case() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let runtime = detached_tests::runtime(2);
