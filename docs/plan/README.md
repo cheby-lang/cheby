@@ -1087,6 +1087,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3172 | Sweeps of temporary directories on Windows                                                |
 | D-3200 | A blocking-pool job goes to the thread that became idle last, in a seat of its own        |
 | D-3201 | The scheduler's model checks the code with `Fix`; only the limit checks go without it     |
+| D-3230 | TLC pinned at 1.7.4, whose files do not change                                            |
 
 ## Open questions
 

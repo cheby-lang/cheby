@@ -23,11 +23,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-/// The pinned release of the TLA+ tools (D-2616).
-pub(crate) const VERSION: &str = "1.8.0";
+/// The pinned release of the TLA+ tools (D-2616). Not 1.8.0, whose files are
+/// replaced under the same name (D-3230).
+pub(crate) const VERSION: &str = "1.7.4";
 
-/// The SHA-256 of that release's `tla2tools.jar`, as GitHub lists it.
-pub(crate) const SHA256: &str = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7";
+/// The SHA-256 of that release's `tla2tools.jar`. The release lists only the
+/// SHA-1, `bee4a54f3ee3d4afc347c3240ec2d9e93b075104`, of the same file.
+pub(crate) const SHA256: &str = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 
 /// Where the release is fetched from.
 fn url() -> String {
@@ -350,7 +352,6 @@ fn tlc(
             "tlc2.TLC",
             "-workers",
             &workers.to_string(),
-            "-noGenerateSpecTE",
             "-metadir",
         ])
         .arg(&metadir)

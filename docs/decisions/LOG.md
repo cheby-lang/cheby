@@ -6267,3 +6267,15 @@ Open:
 - A process at the end of its address space or of its memory maps, rather than of its threads, may lose a pool thread after the system started it: Rust's standard library then ends the process with `failed to allocate an alternative stack`, or an allocation of the thread's start fails. In a probe under `ulimit -v`, 16 of 180 limits ended so and the others were refusals (D-2655). It is a fatal error with a message, never a hang, and any thread of a program can meet it. A limit on threads, such as `ulimit -u` or a container's, is always a refusal.
 
 Plan: `docs/plan/m6-v1.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §10.7, §10.9, §10.10 and §12.7. Standard library: `file` and `net`. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, a release of the TLA+ tools that stays
+
+Goal: settle which release of TLC `cargo xtask tla` pins, since the files of 1.8.0 changed under the same name.
+
+- **D-3230 TLC is pinned at 1.7.4**: `cargo xtask tla` fetches `tla2tools.jar` of release 1.7.4 in place of 1.8.0, and no longer passes `-noGenerateSpecTE`, an option that 1.7.4 lacks and does not need, since it writes such a specification only when asked. Why: the project behind TLC builds its release 1.8.0 again and again and replaces the files under the same tag. It did so on 2026-12-24, so the pinned hash no longer matched, the command stopped, and the nightly job with it. The files of 1.7.4 have stood since August 2024, their SHA-1 is in the release's notes, and the release has the fix of liveness checks with several workers, on which `Progress` relies. All 16 checks give their expected outcomes with it. Rejected: the hash of the new 1.8.0, which the next build upstream breaks, and with it a run of thirty green nights (D-2488); a check without a hash; and a mirror of our own as for Z3, more upkeep than a release that does not change needs. Refines D-2616.
+
+Open:
+
+- None.
+
+Plan: the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
