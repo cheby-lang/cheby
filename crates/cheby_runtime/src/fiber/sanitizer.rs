@@ -392,7 +392,7 @@ fn free_fake_stack(dead: *mut c_void) {
     any(windows, not(any(target_arch = "aarch64", target_arch = "x86_64"))),
     expect(
         dead_code,
-        reason = "only the supported platforms' `prepare` writes a first frame (D-714)"
+        reason = "only the supported platforms' `prepare` writes a first frame"
     )
 )]
 #[inline(always)]

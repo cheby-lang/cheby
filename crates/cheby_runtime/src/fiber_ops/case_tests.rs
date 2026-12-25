@@ -292,7 +292,6 @@ fn outside(kind: &str) -> Option<String> {
 /// The world recorded holds every decision of two candidates or more. At
 /// each of [`worker_counts`], a few rounds each.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_two_senders_race_both_ways_by_their_world() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -350,7 +349,6 @@ fn case_two_senders_race_both_ways_by_their_world() {
 /// first arm added, and choice 1 the second. `select_now` chooses the same
 /// way. At each of [`worker_counts`].
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_select_with_two_ready_arms_follows_its_world() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -406,7 +404,6 @@ fn case_a_select_with_two_ready_arms_follows_its_world() {
 /// few rounds each, so that a fiber queued by mistake would run on another
 /// worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_yield_with_two_fibers_switches_on_choice_0() {
     for (threads, stress) in worker_counts() {
         let runtime = testing::tuned(threads, stress, true);
@@ -455,7 +452,6 @@ fn case_a_yield_with_two_fibers_switches_on_choice_0() {
 /// `select_now`. Handles made inside pass, and a scope from outside is
 /// closed with no check.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_handle_from_outside_panics_where_it_is_used() {
     let runtime = testing::tuned(2, false, true);
     let domain = Domain::new();
@@ -596,7 +592,6 @@ const DECISIONS: [(&str, u64); 21] = [
 /// ready arms counts one decision too: its choice of an arm is recorded
 /// and counts nothing of its own.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_each_decision_point_counts_one_decision() {
     let runtime = testing::tuned(2, false, true);
     let domain = Domain::new();
@@ -708,7 +703,6 @@ fn decisions_of_a_close(member: &ExecCtx) -> u64 {
 /// it opens is a scope of the case, not the case's own. The empty world
 /// keeps the closing member acting, so nothing else counts meanwhile.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_a_scope_closed_by_a_member_counts_one_decision() {
     let runtime = testing::tuned(2, false, true);
     let domain = Domain::new();
@@ -751,7 +745,6 @@ fn case_a_scope_closed_by_a_member_counts_one_decision() {
 /// it drains (D-2063); what is pinned is that it raises nothing and
 /// records nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn case_an_outer_timeout_unwinds_through_scopes_from_outside() {
     let runtime = testing::tuned(2, false, true);
     let domain = Domain::new();

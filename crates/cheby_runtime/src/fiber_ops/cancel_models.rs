@@ -17,9 +17,6 @@
 //! | the new fiber's start   | `fiber_ops/base.rs` `fiber_main` (`cancel::check` before `f`)                           |
 //! | the panicker            | `unwind/record.rs` `start_panic` → `fiber_ops/scope.rs` `ScopeState::record_panic`     |
 //! | its target check        | `fiber_ops/scope.rs` `panicker_is_cancelled_here` → `fiber_ops/cancel.rs` `targeted_within` |
-//!
-//! loom runs each model on generator coroutines that switch stacks, so the
-//! models are ignored on Windows until M6, like the fiber tests.
 
 // The probes: `std` atomics for what a model only records, never for its
 // protocol (as in `models.rs`).
@@ -227,19 +224,11 @@ fn cancel_against_spawn_and_panic(record: Record) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn cancel_kernel_model_6_the_walk_against_a_spawn_and_a_panic() {
     cancel_against_spawn_and_panic(Record::ChecksTheTarget);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a panic after the cancel reached the fiber was recorded")]
 fn cancel_kernel_model_6_twin_recording_by_the_marks_alone() {
     cancel_against_spawn_and_panic(Record::MarksOnly);

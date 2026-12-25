@@ -873,7 +873,6 @@ mod tests {
     /// C1: a send or receive that does not park takes no reference to the
     /// channel; one that parks holds its own until it returns.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn fiber_ops_channel_a_parked_send_holds_its_own_reference() {
         run(2, |me| {
             let (tx, rx) = channel(me, 1);
@@ -909,7 +908,6 @@ mod tests {
     /// The test-only reader (L2's, D-712, D-831) sees a
     /// parked receiver, and nothing once it is gone.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn fiber_ops_channel_has_waiters_sees_a_parked_receiver() {
         run(2, |me| {
             let (tx, rx) = channel(me, 0);

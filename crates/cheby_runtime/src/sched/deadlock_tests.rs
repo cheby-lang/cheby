@@ -230,7 +230,6 @@ fn gated_job(me: &ExecCtx, pool: &'static Pool, gate: Arc<Gate>) -> Word {
 /// reported to its host as `Deadlocked`, nothing unwinds, and the host
 /// completes the halt.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_parked_on_a_channel_gets_the_run_action() {
     for threads in THREADS {
         let runtime = detecting(threads);
@@ -247,7 +246,6 @@ fn deadlock_root_parked_on_a_channel_gets_the_run_action() {
 /// base scope, unwinds, releasing what it held, and its catch point reports
 /// `Deadlocked` with the report.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_parked_on_a_channel_gets_the_test_action() {
     for threads in THREADS {
         let runtime = detecting(threads);
@@ -263,7 +261,6 @@ fn deadlock_root_parked_on_a_channel_gets_the_test_action() {
 
 /// D-859: a root is reported once, however many ticks follow.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_root_is_reported_once() {
     let runtime = detecting(2);
     let domain = Domain::new();
@@ -301,7 +298,6 @@ fn exit_child(status: i32) -> ! {
 /// no stats and no leak report follow. Both streams go to one pipe, so the
 /// order shows.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_run_main_returns_103_and_writes_the_report_after_flushing() {
     const CHILD: &str = "CHEBY_RT_TEST_DEADLOCK_RUN_MAIN";
     const NAME: &str =
@@ -355,7 +351,6 @@ fn deadlock_run_main_returns_103_and_writes_the_report_after_flushing() {
 /// D-857: a pending timer holds detection off until it has fired; the
 /// deadlock after it is then found.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_pending_timer_holds_detection_off_until_it_fires() {
     const DELAY: Duration = Duration::from_millis(100);
     let runtime = detecting(2);
@@ -377,7 +372,6 @@ fn deadlock_a_pending_timer_holds_detection_off_until_it_fires() {
 /// D-857: a pending blocking-pool job holds detection off; once it
 /// completes and its fiber ends, the root's deadlock is found.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_pending_pool_job_holds_detection_off() {
     let runtime = detecting(2);
     let domain = Domain::new();
@@ -477,7 +471,6 @@ fn deadlock_a_timers_count_falls_after_its_firing_returns() {
 /// times, beside a fiber parked for good, never yields a report, with the
 /// detector surveying on every pass.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_timers_firing_during_surveys_never_yield_a_report() {
     const ROUNDS: usize = 1000;
     let runtime = detecting(2);
@@ -526,7 +519,6 @@ fn deadlock_timers_firing_during_surveys_never_yield_a_report() {
 /// deadlock at the end, and the collect step never walks the stack of a
 /// fiber whose resume count changed since the passes.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_near_miss_walks_no_live_stack() {
     const ROUNDS: usize = 1000;
     let runtime = detecting(2);
@@ -589,7 +581,6 @@ fn deadlock_near_miss_walks_no_live_stack() {
 /// reported within `scaled(1 s)` while the other keeps running; the busy
 /// one is never reported.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_of_two_domains_only_the_deadlocked_one_is_reported() {
     let runtime = detecting(2);
     let (stuck, busy) = (Domain::new(), Domain::new());
@@ -630,7 +621,6 @@ fn deadlock_of_two_domains_only_the_deadlocked_one_is_reported() {
 /// changed, whatever its state) cancels the confirmation; the deadlock is
 /// confirmed by a later survey.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[expect(clippy::infinite_loop, reason = "the deadlock detector ends the fiber")]
 fn deadlock_a_resume_between_the_passes_cancels_the_confirmation() {
     let runtime = detecting(2);
@@ -675,7 +665,6 @@ fn deadlock_a_resume_between_the_passes_cancels_the_confirmation() {
 /// D-860: once a halt has started nothing is reported, not even a
 /// deadlock the passes confirmed.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_halting_turns_detection_off() {
     let runtime = detecting(2);
     let domain = Domain::new();
@@ -703,7 +692,6 @@ fn deadlock_halting_turns_detection_off() {
 /// §10.4, D-857: a root that finished while its detached fibers are
 /// blocked is not deadlocked.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_finished_root_with_blocked_detached_fibers_is_not_reported() {
     let runtime = detecting(2);
     let domain = Domain::new();
@@ -780,7 +768,6 @@ fn report_of_spawn_order(order: &'static [usize]) -> String {
 /// D-858: the report's lines are sorted by location, then operation, so
 /// their order does not depend on the order the fibers were spawned in.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_the_reports_order_does_not_depend_on_spawn_order() {
     let expected = report(&[
         line("channel::receive"),
@@ -835,7 +822,6 @@ fn deadlock_report_lines_are_sorted_as_d858_says() {
 /// D-859: in the REPL only the entry unwinds; the session's detached
 /// fibers of the current group are listed in the report and keep waiting.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_repl_report_lists_the_sessions_detached_fibers() {
     let runtime = detecting(2);
     let domain = Domain::new();
@@ -870,7 +856,6 @@ fn deadlock_a_repl_report_lists_the_sessions_detached_fibers() {
 /// as it was, so a pending job of a later entry still holds detection off;
 /// the session's end changes no count.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_after_a_stuck_group_in_the_repl() {
     let runtime = detecting(3);
     let domain = Domain::new();
@@ -939,7 +924,6 @@ fn deadlock_after_a_stuck_group_in_the_repl() {
 /// after the walk, sees that the root ran and gives the report up; no
 /// report reaches the root, which then receives `Closed` and returns.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_a_stuck_wake_during_the_collect_step_gives_the_report_up() {
     let runtime = detecting(3);
     let domain = Domain::new();
@@ -1116,7 +1100,6 @@ fn deadlock_tracking_many_pending_pool_jobs_costs_linear_work() {
 /// loops on a 1 ms `select` timer cost a bounded number of surveys, and a
 /// timer of a second domain fires within its scaled bound meanwhile.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_many_parked_fibers_beside_a_timer_loop_cost_bounded_surveys() {
     const FIBERS: usize = 10_000;
     const TICKS: usize = 300;
@@ -1212,7 +1195,6 @@ fn root_end_case(
 
 /// Critique C5: a `cheby run` root that returns ends its base first.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_end_returned() {
     root_end_case(
         EntryMode::Run,
@@ -1223,7 +1205,6 @@ fn deadlock_root_end_returned() {
 
 /// Critique C5: a test's root that panics ends its base first.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_end_panicked() {
     root_end_case(
         EntryMode::Test,
@@ -1249,7 +1230,6 @@ fn deadlock_root_end_panicked() {
 /// Critique C5, RISK-3: a test's root that deadlocks unwinds through its
 /// base scope's cancellation and ends its base before it reports.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_end_deadlocked() {
     root_end_case(EntryMode::Test, receive_forever, |outcome| {
         *outcome == EntryOutcome::Deadlocked(one_receive())
@@ -1258,7 +1238,6 @@ fn deadlock_root_end_deadlocked() {
 
 /// Critique C5, RISK-3: the same for a REPL entry.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_root_end_deadlocked_in_the_repl() {
     root_end_case(EntryMode::Repl, receive_forever, |outcome| {
         *outcome == EntryOutcome::Deadlocked(one_receive())
@@ -1269,7 +1248,6 @@ fn deadlock_root_end_deadlocked_in_the_repl() {
 /// pass with no backoff: no survey reads a retired root's block (a stale
 /// read would crash or report), and none is reported.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_short_roots_under_a_busy_monitor() {
     const ROOTS: usize = 10_000;
     const BATCH: usize = 100;
@@ -1355,7 +1333,6 @@ fn sleep_for(me: &ExecCtx, (seconds, nanoseconds): (i64, i64)) -> Word {
 /// at every thread count; the spans just past the cap and the longest
 /// both.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_sleep_an_endless_sleep_is_reported() {
     for threads in THREADS {
         for span in [(CAP.0, CAP.1 + 1), (i64::MAX, 999_999_999)] {
@@ -1378,7 +1355,6 @@ fn deadlock_sleep_an_endless_sleep_is_reported() {
 /// D-1058, D-859: a test's root in an endless sleep is cancelled through
 /// its base scope: the sleep unwinds, and the root reports the deadlock.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_sleep_an_endless_sleep_in_a_test_unwinds() {
     root_end_case(
         EntryMode::Test,
@@ -1393,7 +1369,6 @@ fn deadlock_sleep_an_endless_sleep_in_a_test_unwinds() {
 /// an hour (a long timer, not an endless one) beside a root parked for
 /// good holds detection off.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_sleep_a_timed_sleep_is_pending_work() {
     const DELAY: Duration = Duration::from_millis(100);
     let runtime = detecting(2);
@@ -1434,7 +1409,6 @@ fn deadlock_sleep_a_timed_sleep_is_pending_work() {
 /// scope's owner, which waits at the scope's end; the lines are sorted by
 /// operation, both at `<unknown location>` here (no JIT frames).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_sleep_a_sleeping_member_is_listed_beside_its_scope() {
     for threads in THREADS {
         let runtime = detecting(threads);
@@ -1459,7 +1433,6 @@ fn deadlock_sleep_a_sleeping_member_is_listed_beside_its_scope() {
 /// case changes nothing of the report: the fiber at the scope's end is
 /// `blocked in fiber::scope`, as before.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deadlock_outside_a_case_reads_no_scope_name() {
     for threads in THREADS {
         let runtime = detecting(threads);

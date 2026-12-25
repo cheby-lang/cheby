@@ -102,7 +102,6 @@ fn select_step(me: &ExecCtx, rx: Word) -> Step<i64> {
 /// D-858: a `send` that waits records `channel::send` and the published
 /// frame, and clears both once a receiver took its value.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_send_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -142,7 +141,6 @@ fn wait_site_send_records_and_clears() {
 /// D-858: a `receive` that waits records `channel::receive` and the
 /// published frame, and clears both once a sender handed it a value.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_receive_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -183,7 +181,6 @@ fn wait_site_receive_records_and_clears() {
 /// D-858: a `join` that waits records `fiber::join` and the published
 /// frame, and clears both once the joined fiber returned.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_join_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -222,7 +219,6 @@ fn wait_site_join_records_and_clears() {
 /// D-858: a `select` that waits records `selector::select` and the
 /// published frame, and clears both once its arm took a value.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_select_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -264,7 +260,6 @@ fn wait_site_select_records_and_clears() {
 /// and the frame `scope_run`'s body published, and clears both once the
 /// member left.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_scope_end_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -297,7 +292,6 @@ fn wait_site_scope_end_records_and_clears() {
 /// records `fiber::timeout` and the published frame, and clears both once
 /// the member left before the limit.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_timeout_end_records_and_clears() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -331,7 +325,6 @@ fn wait_site_timeout_end_records_and_clears() {
 /// fiber cancelled when it publishes its wait does not park, and leaves no
 /// wait site behind.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wait_site_cleared_when_a_cancelled_wait_does_not_park() {
     for threads in THREADS {
         let notes = Notes::default();

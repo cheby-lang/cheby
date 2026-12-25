@@ -1424,7 +1424,6 @@ unsafe extern "C" fn pushes_until_the_system_refuses(ctx: *mut crate::ctx::ExecC
 /// exited 102, and counts the skip.
 // @decisions: D-771
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "runs an entry thread")]
 fn system_refusal_skips_the_leak_check_and_exits_101() {
     let _guard = crate::alloc::tests::serial();

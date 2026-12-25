@@ -317,7 +317,6 @@ fn check_record(ctx: &ExecCtx, problems: &Problems, context: &str) {
 /// off at once, and lifting the budget turns it on at the next switch.
 #[test]
 #[cfg_attr(miri, ignore = "runs a runtime")]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_record_follows_the_fiber_across_switches() {
     let problems = Problems::default();
     let seen = Arc::clone(&problems);
@@ -360,7 +359,6 @@ fn the_record_follows_the_fiber_across_switches() {
 /// serve, the inline code finds nothing to take and no room.
 #[test]
 #[cfg_attr(miri, ignore = "runs a runtime")]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn inline_allocations_charge_as_the_runtime_does() {
     let problems = Problems::default();
     let seen = Arc::clone(&problems);

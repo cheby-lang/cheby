@@ -1229,7 +1229,6 @@ fn temp_dir_in(me: &ExecCtx) -> PathBuf {
 /// skips, and a case that makes no directory makes no parent. Outside a
 /// case the directory is made under the root, as before.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes() {
     let root = TestRoot::create().unwrap();
     let run_root_path = root.path().unwrap();
@@ -1299,7 +1298,6 @@ fn file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes() {
 /// run's root, as outside a case, and no parent is made again. The record
 /// of finished cases merges their ids into ranges, so it stays small.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_finished_cases_parent_is_never_made_again() {
     const CASE: u64 = u64::MAX - 3;
     let mut temps = CaseTemps::new();
@@ -1349,7 +1347,6 @@ fn file_a_finished_cases_parent_is_never_made_again() {
 /// file kernel is one decision of the case, and nothing is checked or
 /// decided outside a case. On a runtime and on the thread backend.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_file_from_outside_a_case_panics_inside_it_and_a_stream_crosses() {
     let dir = scratch("outside-case");
     let check = move |me: &ExecCtx| {

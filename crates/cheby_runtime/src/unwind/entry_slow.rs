@@ -494,7 +494,6 @@ pub(crate) mod tests {
     /// Without an unwinding, a helper runs the slow path (a pending yield
     /// is taken and handled) and returns 0 with every word untouched.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn entry_slow_leaves_the_words_when_nothing_unwinds() {
         for helper in [Helper::Plain, Helper::Frame(1 << 10)] {
             for n in COUNTS {
@@ -551,7 +550,6 @@ pub(crate) mod tests {
     /// a stack-overflow panic. The plain helper is reached by a real
     /// recursion, the frame variant by a frame that cannot fit.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     #[cfg_attr(miri, ignore = "compares real stack addresses")]
     fn entry_slow_releases_the_words_on_stack_overflow() {
         for frame in [false, true] {
@@ -590,7 +588,6 @@ pub(crate) mod tests {
     /// the flag showing a cancellation; the scope's close, as `scope_run`'s
     /// pad makes it, catches it and fails.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn entry_slow_releases_the_words_on_cancellation() {
         for helper in [Helper::Plain, Helper::Frame(1 << 10)] {
             for n in COUNTS {

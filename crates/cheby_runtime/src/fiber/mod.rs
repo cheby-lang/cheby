@@ -6,7 +6,7 @@
 //!   reuse.
 //! - [`switch`]: the `naked_asm!` switch, [`prepare`](switch::prepare)
 //!   for a fresh stack, and [`SUPPORTED`](switch::SUPPORTED), which is
-//!   false on Windows until M6 (D-714).
+//!   false on Windows on aarch64 until W13 (D-3148).
 //!
 //! - [`sanitizer`]: what the address and thread sanitizers are told about
 //!   fiber switches and reused memory, under `--cfg cheby_sanitize` only

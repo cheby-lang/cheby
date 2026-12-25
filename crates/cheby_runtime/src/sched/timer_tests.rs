@@ -80,7 +80,6 @@ fn sleep_on(
 /// D-682: a fiber parked on a timer is woken once its deadline has passed,
 /// never before (D-671), at one and at four workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_wakes_a_parked_fiber() {
     for threads in [1, 4] {
         let runtime = runtime(threads);
@@ -100,7 +99,6 @@ fn timer_wakes_a_parked_fiber() {
 /// fiber may run before the firing thread lowers that count, so the count
 /// is read only around a timer that does not fire.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_internal_arm_wakes_a_parked_fiber_like_arm_timer() {
     let runtime = runtime(2);
     root(&runtime, |me| {
@@ -125,7 +123,6 @@ fn timer_internal_arm_wakes_a_parked_fiber_like_arm_timer() {
 /// runtime's heap and the fiber's domain count none of it (D-857), and the
 /// case's firing wakes nothing on the runtime.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_a_case_time_reaches_neither_the_runtime_heap_nor_a_domain() {
     let runtime = runtime(1);
     root(&runtime, |me| {
@@ -192,7 +189,6 @@ fn fires_while_every_worker_spins(threads: usize) -> Duration {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_fires_while_every_worker_spins() {
     for threads in [1, 2] {
         let late = fires_while_every_worker_spins(threads);
@@ -206,7 +202,6 @@ fn timer_fires_while_every_worker_spins() {
 /// C7: stop joins every thread, then drops every timer entry unfired, so
 /// each target's reference count is back to 1 even while handles live.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_entries_are_dropped_at_shutdown() {
     let runtime = runtime(2);
     let shared = Arc::clone(&runtime.shared);
@@ -248,7 +243,6 @@ fn timer_entries_are_dropped_at_shutdown() {
 /// C7: a runtime that has stopped arms nothing: the handle never fires and
 /// the target is released at once.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_armed_after_stop_never_fires() {
     let runtime = runtime(1);
     let shared = Arc::clone(&runtime.shared);
@@ -268,7 +262,6 @@ fn timer_armed_after_stop_never_fires() {
 /// C4: the thread count is the worker count until set, then the count set
 /// (`thread_count_tests` checks the workers that start and retire).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timer_seam_reports_the_thread_target_and_fiber_stack() {
     let runtime = Runtime::new(&super::RuntimeConfig {
         threads: Some(3),

@@ -28,9 +28,8 @@
 //! only through `raise_panic` (D-697). Arguments are borrowed and results
 //! owned (D-187).
 //!
-//! **Without a runtime** (D-692, architecture §5.1): an isolated entry (the
-//! REPL, constant evaluation never gets here, the thread backend on
-//! Windows) runs these kernels too. What completes without waiting works:
+//! **Without a runtime** (D-692, architecture §5.1): an isolated entry
+//! (constant evaluation, which never gets here, and tests) runs these kernels too. What completes without waiting works:
 //! `channel::new`, a `send` with room, a `receive` of a buffered value or
 //! of a closed channel, a `scope` whose body spawns nothing. Starting a
 //! fiber or waiting ends the program with a fatal runtime error naming the
@@ -482,15 +481,8 @@ pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'stat
 
 /// Ends the program because `operation`, a std function's path such as
 /// `channel::receive`, would start a fiber or wait in an entry that runs no
-/// scheduler (D-692, architecture §5.1). On Windows, where every entry is
-/// such an entry until M6, a note says so (D-714).
+/// scheduler (D-692, architecture §5.1).
 pub(crate) fn needs_scheduler(operation: &str) -> ! {
-    if cfg!(windows) {
-        fatal(format_args!(
-            "{operation} needs the fiber scheduler, which this entry does not run\n\
-             note: fibers on Windows arrive in M6"
-        ))
-    }
     fatal(format_args!(
         "{operation} needs the fiber scheduler, which this entry does not run"
     ))

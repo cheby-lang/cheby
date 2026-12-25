@@ -403,7 +403,6 @@ pub(super) const NONE: u32 = unwind_flag::NONE;
 /// cancels `outer` and everything below it. The root reaches the inner
 /// close before or after the panic: the result is the same.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_inner_close_passes_through() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -598,7 +597,6 @@ impl OuterAndInner {
 /// cancelled, finds the outer target and passes it through instead of
 /// returning `inner`'s `Err`, and `m` unwinds completely.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_outer_target_extends_an_unwinding() {
     for threads in THREADS {
         let notes = OuterAndInner::run(threads, false, |me, inner, p_tx, shape| {
@@ -630,7 +628,6 @@ fn cancel_outer_target_extends_an_unwinding() {
 /// closure drops the `Sender` `p` waits on). Its next entry check delivers
 /// the cancellation, and `inner`'s close passes it through to `outer`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_outermost_target_wins() {
     for threads in THREADS {
         let notes = OuterAndInner::run(threads, true, |me, inner, _, shape| {
@@ -663,7 +660,6 @@ fn cancel_outermost_target_wins() {
 /// which returns `k`'s panic. `m` then lets `p`, a member of `outer`, panic
 /// and works without an entry check until `p`'s panic has started.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_close_clears_its_own_target_and_a_later_outer_cancel_is_delivered() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -759,7 +755,6 @@ fn clear_then_outer(me: &ExecCtx, outer: Word, notes: &Notes, gate: &Gate) {
 /// and is parked in its cell when `f` panics, `after` waits for `f`'s cell to be `Failed`
 /// without an entry check and then joins. The scope's `Err` is `f`'s.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_member_joining_a_failed_sibling_unwinds() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -841,7 +836,6 @@ pub(super) fn drop_shape(step: Step<Result<Word, Word>>) {
 /// returns later and wakes its joiners, no retired fiber is woken, and the
 /// value is still there for the next joiner.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_joiner_unwinds_and_is_not_left_in_the_cell() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -932,7 +926,6 @@ fn text_of(word: Word) -> String {
 /// the root, outside `x`'s scope and uncancelled, joins `x` itself, and its
 /// panic is its own scope's `Err`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_outside_joiner_of_a_cancelled_fiber_panics() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1063,7 +1056,6 @@ pub(super) fn until_cancelled(me: &ExecCtx) -> bool {
 /// cancellation through instead of returning. Only then does the root run
 /// the whole walk.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_fibers_below_an_unvisited_scope_are_cancelled() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1280,7 +1272,6 @@ fn nested_joiner_rounds(threads: usize, stress: bool, rounds: u64, parked: usize
 /// parked members make the walk's wake loop long. At 1, 2 and 4 threads,
 /// with the migration stress mode off and on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_nested_joiner_while_the_walk_wakes_many() {
     for stress in [false, true] {
         for threads in THREADS {
@@ -1293,7 +1284,6 @@ fn cancel_nested_joiner_while_the_walk_wakes_many() {
 /// 400 parked members per setting. Ignored in debug builds; run it with
 /// `cargo nextest run -p cheby_runtime --release --run-ignored all cancel_nested_joiner`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(
     all(debug_assertions, not(windows)),
     ignore = "100 rounds per setting: run with --release and --include-ignored"
@@ -1321,7 +1311,6 @@ fn cancel_nested_joiner_while_the_walk_wakes_many_100_rounds() {
 /// that does not suspend delivers nothing, D-102), so the member's panic
 /// follows the body's.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_body_panic_first_wins_over_a_later_member_panic() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1383,7 +1372,6 @@ fn cancel_body_panic_first_wins_over_a_later_member_panic() {
 /// included, before it leaves the scope, and its join cell is `Failed`.
 /// `inner`'s close passes the cancellation through to `s`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_spawn_into_a_failed_scope_releases_its_function() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1466,7 +1454,6 @@ fn cancel_spawn_into_a_failed_scope_releases_its_function() {
 /// scope returns the panic, and nothing leaks. The panicking member waits
 /// until all three are parked.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_member_panic_cancels_parked_siblings_and_the_owner() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1526,7 +1513,6 @@ fn cancel_member_panic_cancels_parked_siblings_and_the_owner() {
 /// first; the other is not reported. Both members work without an entry
 /// check from their start until a gate the root opens, then panic at once.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_two_member_panics_record_one_cause() {
     for threads in [2, 4] {
         for _ in 0..50 {
@@ -1584,7 +1570,6 @@ fn cancel_two_member_panics_record_one_cause() {
 /// report too), and `inner`'s close passes the cancellation through; the
 /// root's `outer` returns `p`'s panic.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_from_outside_records_no_cause() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1811,7 +1796,6 @@ fn pool_rounds(threads: usize, stress: bool, rounds: u64) {
 /// 4 threads and under the migration stress mode
 /// (`CHEBY_RT_STRESS_MIGRATE=1`'s mode), for every test run.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_stress_pool_quick() {
     for stress in [false, true] {
         for threads in THREADS {
@@ -1826,7 +1810,6 @@ fn cancel_stress_pool_quick() {
 /// mode). Ignored in debug builds; run it with
 /// `cargo nextest run -p cheby_runtime --release --run-ignored all cancel_stress_pool`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(
     all(debug_assertions, not(windows)),
     ignore = "200 rounds per setting: run with --release and --include-ignored"
@@ -1857,7 +1840,6 @@ fn sys_cancel_step(me: &ExecCtx, scope: Word) -> u32 {
 /// body, with no flag and no pending cancellation, the scope is not marked
 /// as cancelled, and its close succeeds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_cancels_the_members_but_not_the_body() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1900,7 +1882,6 @@ fn cancel_kernel_cancels_the_members_but_not_the_body() {
 /// D-1060: a fiber spawned into the scope after `cancel` runs normally,
 /// and its value is joined.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_leaves_the_scope_open_to_spawns() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1936,7 +1917,6 @@ fn cancel_kernel_leaves_the_scope_open_to_spawns() {
 /// it cancels, so the kernel does not return normally: the caller unwinds
 /// at once and never reaches its send, and the scope succeeds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_a_member_that_cancels_its_scope_unwinds_at_once() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -1973,7 +1953,6 @@ fn cancel_kernel_a_member_that_cancels_its_scope_unwinds_at_once() {
 /// the cancellation was delivered, panics: the panic is caused by the
 /// cancellation and is not recorded, so the scope still succeeds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_records_no_panic_of_a_fiber_it_reached() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -2012,7 +1991,6 @@ fn cancel_kernel_records_no_panic_of_a_fiber_it_reached() {
 /// the scope as the target: a member's own scope is cancelled, its member
 /// unwinds, and the member's close of it passes the cancellation through.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_reaches_the_scopes_nested_in_its_fibers() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -2059,7 +2037,6 @@ fn cancel_kernel_reaches_the_scopes_nested_in_its_fibers() {
 /// into the cancelled scope and goes on to receive its value.
 // @decisions: D-1060
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_leaves_the_bodys_own_scopes_alone() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -2101,7 +2078,6 @@ fn cancel_kernel_leaves_the_bodys_own_scopes_alone() {
 /// failed scope, which the failure is cancelling anyway and which unwinds
 /// at its next entry check.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_does_nothing_on_an_ended_or_failed_scope() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -2172,7 +2148,6 @@ fn cancel_kernel_walk_marks_nothing_of_the_scope_or_its_owner() {
 /// spawner unwinds, and the scope succeeds. 50 rounds at each thread count
 /// (the walk against a concurrent spawn is model 6 of `cancel_models.rs`).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn cancel_kernel_against_a_spawning_member() {
     for threads in THREADS {
         for round in 0..50_i64 {

@@ -13,8 +13,7 @@
 //! the same test, never as an absolute upper bound (plan §0
 //! "Determinism").
 //!
-//! Unix only: the tests use pipes and a shell, and tests run as fibers
-//! only where the runtime runs (Windows is M6, D-545, D-714).
+//! Unix only: the tests use pipes and a shell.
 
 #![cfg(unix)]
 

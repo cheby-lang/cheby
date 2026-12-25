@@ -198,7 +198,6 @@ fn select_step(me: &ExecCtx, rx: Word) -> Step<i64> {
 /// panic in the root's scope is that scope's first cause as before, and
 /// the base records nothing and is not cancelled.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_nests_the_roots_scopes_under_its_base() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -262,7 +261,6 @@ fn root_scope_nests_the_roots_scopes_under_its_base() {
 /// D-859, D-701: a root's panic outside every scope is not recorded in its
 /// base, which stays uncancelled; the catch point reports it as before.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_a_roots_panic_records_nothing_in_its_base() {
     let notes = Notes::default();
     let seen = notes.clone();
@@ -295,7 +293,6 @@ fn root_scope_a_roots_panic_records_nothing_in_its_base() {
 /// taken once; the base's cancellation targets its owner. No fiber runs:
 /// the root is a placeholder block.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_report_is_stored_and_taken_once() {
     let root = Box::new(ExecCtx::new(FiberInit::placeholder()));
     let base = open_root_base(&root);
@@ -329,7 +326,6 @@ fn root_scope_report_is_stored_and_taken_once() {
 /// reads the owner while the base lives and skips it, reading nothing,
 /// once it has ended. A late report is then neither stored nor acted on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_a_base_ended_under_its_lock_is_skipped_by_a_concurrent_survey() {
     let root = Box::new(ExecCtx::new(FiberInit::placeholder()));
     let owner = FiberRef::from_ctx(&root);
@@ -395,7 +391,6 @@ fn root_scope_a_base_ended_under_its_lock_is_skipped_by_a_concurrent_survey() {
 /// D-859, D-670: a deadlocked root blocked in a `receive` unwinds from it,
 /// taking nothing, and finds the report at its catch point.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_cancel_unwinds_a_root_blocked_in_a_receive() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -433,7 +428,6 @@ fn root_scope_cancel_unwinds_a_root_blocked_in_a_receive() {
 /// of its scope, which is blocked in a `receive`: both unwind, the joined
 /// fiber fails, and the scope's close passes the cancellation through.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_cancel_unwinds_a_root_blocked_in_a_join_and_its_scoped_fiber() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -490,7 +484,6 @@ fn root_scope_cancel_unwinds_a_root_blocked_in_a_join_and_its_scoped_fiber() {
 /// D-859, D-670: a deadlocked root blocked in a `select` unwinds from it
 /// and takes nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_cancel_unwinds_a_root_blocked_in_a_select() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -533,7 +526,6 @@ fn root_scope_cancel_unwinds_a_root_blocked_in_a_select() {
 /// both members unwind and fail, and the close passes the cancellation
 /// through instead of returning.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_cancel_unwinds_a_root_blocked_at_a_scopes_end_and_its_members() {
     for threads in THREADS {
         let notes = Notes::default();
@@ -604,7 +596,6 @@ fn root_scope_cancel_unwinds_a_root_blocked_at_a_scopes_end_and_its_members() {
 /// pass it through, neither returns `Err`, and the timed scope's timer is
 /// cancelled on the way out.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_scope_cancel_passes_through_fiber_scope_and_fiber_timeout() {
     for threads in THREADS {
         let notes = Notes::default();

@@ -58,9 +58,6 @@
 //!   waiter publishes its header, as under a channel's lock.
 //! - **Halts** (D-073, D-708): once a halt starts, a poll dispatches
 //!   nothing, as no timer fires (C-4).
-//!
-//! Windows (D-714): the code builds; a runtime never starts there before
-//! M6, so nothing registers.
 
 use std::fmt;
 use std::io;

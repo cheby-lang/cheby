@@ -107,10 +107,6 @@ fn ffi_names_follow_the_headers_declaration_order() {
 /// D-945, D-311: strings and bytes round-trip, invalid UTF-8 is replaced,
 /// and the bytes are borrowed from the value.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_strings_and_bytes_round_trip() {
     let (outcome, domain) = on_entry(1 << 20, || {
         // SAFETY: valid pointers and lengths, and values made here.
@@ -144,10 +140,6 @@ fn ffi_strings_and_bytes_round_trip() {
 /// D-945: scalars in generic positions, `Option`, `Result` and `List`
 /// build and read back; payloads are taken, read-outs borrowed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_scalars_options_results_and_lists() {
     let (outcome, domain) = on_entry(1 << 20, || {
         // SAFETY: values made here, each released once.
@@ -192,10 +184,6 @@ fn ffi_scalars_options_results_and_lists() {
 /// `false`, `cheby_ffi_drop` does nothing, a builder given a NULL payload
 /// gives NULL and releases what it took.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_null_arguments_mean_nothing() {
     let (outcome, domain) = on_entry(1 << 20, || {
         let null = ptr::null_mut();
@@ -235,10 +223,6 @@ fn ffi_null_arguments_mean_nothing() {
 /// The child side of the debug type check: `cheby_ffi_int_get` of a
 /// `String` stops the process.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_debug_type_check_child() {
     if child_task().as_deref() != Some("type") {
         return;
@@ -256,7 +240,6 @@ fn ffi_debug_type_check_child() {
 /// runtime error in a runtime built with debug assertions.
 // @decisions: D-1227
 #[test]
-#[cfg_attr(windows, ignore = "starts a child process that runs fibers (D-545)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn ffi_debug_type_check_stops_on_a_value_of_another_type() {
     if !cfg!(debug_assertions) || child_task().is_some() {
@@ -281,10 +264,6 @@ fn ffi_debug_type_check_stops_on_a_value_of_another_type() {
 /// of memory`; an external result's handle reaches its drop function.
 // @decisions: D-946
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_alloc_failure_sets_the_flag_and_returns_null() {
     node_key();
     let _serial = alloc::tests::serial();
@@ -371,10 +350,6 @@ fn node(next: Word) -> Word {
 /// function's `cheby_ffi_drop` queues onto the running free worklist.
 // @decisions: D-949
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_drop_chain_of_handles_is_freed_without_recursion() {
     node_key();
     let _serial = alloc::tests::serial();
@@ -397,10 +372,6 @@ fn ffi_drop_chain_of_handles_is_freed_without_recursion() {
 /// its type, and never reaches its drop function; the drop function runs
 /// once for a non-NULL one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_drop_never_sees_a_null_handle() {
     node_key();
     let _serial = alloc::tests::serial();
@@ -429,10 +400,6 @@ fn ffi_drop_never_sees_a_null_handle() {
 /// D-946: the child side: a drop function whose `cheby_ffi_` allocation the
 /// system refuses ends the process.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_alloc_in_a_drop_function_child() {
     unsafe extern "C" fn allocating_drop(_: *mut c_void) {
         alloc::refuse_next_system_allocation();
@@ -459,7 +426,6 @@ fn ffi_alloc_in_a_drop_function_child() {
 /// D-946, D-171: a failed allocation inside a drop function is the fatal
 /// runtime error `out of memory in a drop function`.
 #[test]
-#[cfg_attr(windows, ignore = "starts a child process that runs fibers (D-545)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn ffi_alloc_in_a_drop_function_is_fatal() {
     if child_task().is_some() {
@@ -479,10 +445,6 @@ fn ffi_alloc_in_a_drop_function_is_fatal() {
 /// D-947: a NULL result of a counted type panics with D-947's message at
 /// the `@external`'s declaration; a non-NULL one passes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_value_helper_panics_on_null() {
     let (outcome, domain) = on_entry(1 << 20, || {
         let message = string_word("foreign function `make_name` returned null");
@@ -577,7 +539,6 @@ fn println(text: &str) {
 /// they return 0.
 // @decisions: D-951
 #[test]
-#[cfg_attr(windows, ignore = "runs fibers; Windows support is M6 (D-545)")]
 fn ffi_output_is_captured_in_order() {
     let capture = Capture::new();
     let outcome = captured_root(2, &capture, || {
@@ -625,7 +586,6 @@ const LINES: usize = 2_000;
 /// another prints with `io::println`. Neither waits forever: the runtime
 /// never frees under a stream lock.
 #[test]
-#[cfg_attr(windows, ignore = "runs fibers; Windows support is M6 (D-545)")]
 fn ffi_drop_writing_child() {
     static KEY: OnceLock<u64> = OnceLock::new();
     if child_task().as_deref() != Some("drop-writes") {
@@ -673,7 +633,6 @@ fn ffi_drop_writing_child() {
 /// D-949, D-684, D-951: a drop function that writes while another fiber
 /// prints does not deadlock, and every line is written whole.
 #[test]
-#[cfg_attr(windows, ignore = "starts a child process that runs fibers (D-545)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn ffi_drop_writing_while_another_fiber_prints_does_not_deadlock() {
     if child_task().is_some() {
@@ -691,7 +650,6 @@ fn ffi_drop_writing_while_another_fiber_prints_does_not_deadlock() {
 
 /// D-949, D-710: values a teardown releases call no user drop function.
 #[test]
-#[cfg_attr(windows, ignore = "runs fibers; Windows support is M6 (D-545)")]
 fn ffi_drop_is_not_called_while_a_group_is_torn_down() {
     node_key();
     let _serial = alloc::tests::serial();

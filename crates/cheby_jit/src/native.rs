@@ -276,6 +276,7 @@ mod loader {
         /// D-3142: every library of the list exists, C functions and system
         /// functions are found, and a name in two libraries is the C
         /// runtime's.
+        // @decisions: D-3142
         #[test]
         fn the_process_is_a_list_of_system_libraries() {
             assert!(SYSTEM.iter().all(|name| load(name).is_some()));

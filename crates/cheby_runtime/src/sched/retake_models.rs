@@ -48,9 +48,6 @@
 //! cargo nextest run -p cheby_runtime sched::retake_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows, like the fiber tests.
-//!
 //! | Model step              | Mirrors (path under `crates/cheby_runtime/src/`, function)                        |
 //! | ----------------------- | --------------------------------------------------------------------------------- |
 //! | `Slot::put`             | `sched/worker.rs` `WorkerShared::put_next`, from `sched/mod.rs` `Shared::place` |
@@ -177,19 +174,11 @@ fn take_against_take(take: Take) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retake_model_1_the_monitor_and_the_worker_take_each_fiber_once() {
     take_against_take(Take::Swap);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost or placed twice")]
 fn retake_model_1_twin_a_load_and_a_store_lose_or_double_a_fiber() {
     take_against_take(Take::LoadThenStore);
@@ -284,19 +273,11 @@ fn move_against_give_up(order: Order) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retake_model_3_a_moved_fiber_is_taken_or_wakes_a_worker() {
     move_against_give_up(Order::PushThenNotify);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost wake")]
 fn retake_model_3_twin_a_notify_before_the_push_loses_the_wake() {
     move_against_give_up(Order::NotifyThenPush);
@@ -385,19 +366,11 @@ fn move_against_last_look(gate: Gate) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retake_model_2_the_last_look_at_a_stop_finds_a_moved_fiber() {
     move_against_last_look(Gate::Under);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "left at the stop")]
 fn retake_model_2_twin_a_move_after_the_gate_leaves_the_fiber() {
     move_against_last_look(Gate::After);

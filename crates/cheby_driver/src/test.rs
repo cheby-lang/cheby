@@ -40,9 +40,7 @@
 //! at once as the runtime has threads when each one starts (§13.6). One
 //! host thread starts them and waits for any of them on one channel; it
 //! tears each test's group down when the test ends, in the order they end,
-//! and judges the test on its own domain. Where fibers are not supported
-//! (Windows until M6, D-714), tests run one after another on the thread
-//! backend instead, uncaptured.
+//! and judges the test on its own domain.
 //!
 //! Each selected test gets a session record (D-1830, D-1964): the run's
 //! seed (`--seed`, 0 by default) and default number of cases (`--cases`,
@@ -88,7 +86,7 @@ use cheby_iface::{DefId, Ice, ModuleId, PackageId};
 use cheby_jit::{Entry, Jit, JitError};
 use cheby_mir::EntryKind;
 use cheby_package::{Capabilities, Manifest, ModulePath, Target};
-use cheby_runtime::alloc::{Domain, RUNTIME_KINDS};
+use cheby_runtime::alloc::Domain;
 use cheby_runtime::capture::{Capture, Chunk, Stream};
 use cheby_runtime::entry::{
     DEFAULT_ROOT_STACK_SIZE, DEFAULT_STACK_SIZE, EntryConfig, EntryMode, EntryOutcome,
@@ -1237,9 +1235,7 @@ impl TestProgram {
     ///
     /// A failed write to `out` or `err` ends the run at once: the runtime
     /// is halted, nothing more is written, and the report says
-    /// `terminated` (D-306, D-783, D-834), as it
-    /// does after a termination of a test on the thread backend, whose
-    /// writes are not captured.
+    /// `terminated` (D-306, D-783, D-834).
     ///
     /// # Errors
     ///
@@ -1386,7 +1382,7 @@ impl TestProgram {
         if let Some(jit) = jit {
             let mut runner = Runner {
                 jit,
-                runtime: runtime.as_ref(),
+                runtime: &runtime,
                 stacks: self.stacks,
                 capture: true,
                 limit: usize::MAX,
@@ -1407,9 +1403,7 @@ impl TestProgram {
                 }
             }
         }
-        if let Some(runtime) = runtime {
-            runtime.shutdown();
-        }
+        runtime.shutdown();
         Ok(Some(
             sessions.iter().map(|session| session.take()).collect(),
         ))
@@ -1569,33 +1563,20 @@ fn matches_filter(module: &str, name: &str, filter: Option<&str>) -> bool {
 /// The runtime a test run's tests run on (D-690), with `package` as the
 /// program name (D-369, D-578), `stacks.fiber` as the default stack of
 /// the fibers the tests spawn (D-660) and `threads` workers (`None` reads
-/// `CHEBY_THREADS`, D-658), or `None` where fibers are not supported
-/// (D-714): the tests then run on the thread backend, with the program
-/// name set for isolated entries.
+/// `CHEBY_THREADS`, D-658).
 ///
 /// # Errors
 ///
 /// An [`Error`] with D-658's message for an invalid `CHEBY_THREADS`, or if
 /// the runtime's threads cannot start.
-fn test_runtime(
-    package: &str,
-    stacks: Stacks,
-    threads: Option<usize>,
-) -> Result<Option<Runtime>, Error> {
+fn test_runtime(package: &str, stacks: Stacks, threads: Option<usize>) -> Result<Runtime, Error> {
     let config = RuntimeConfig {
         program_name: package.to_owned(),
         fiber_stack: stacks.fiber,
         threads,
         ..RuntimeConfig::default()
     };
-    match Runtime::new(&config) {
-        Ok(runtime) => Ok(Some(runtime)),
-        Err(RuntimeError::Unsupported) => {
-            cheby_runtime::entry::set_program(Vec::new(), package.to_owned());
-            Ok(None)
-        }
-        Err(error) => Err(Error::new(error.to_string())),
-    }
+    Runtime::new(&config).map_err(|error| Error::new(error.to_string()))
 }
 
 /// D-306's status, which a termination that a teardown met carries.
@@ -1607,8 +1588,7 @@ enum RunEnd {
     /// Every test ran and was handed to the sink.
     Done,
     /// A write that has no `Result` failed while test `index` or one of
-    /// its fibers ran (an uncaptured test: the std self-test, or the thread
-    /// backend), and the program ended with `status` (D-306, D-709): the
+    /// its fibers ran (an uncaptured test: the std self-test), and the program ended with `status` (D-306, D-709): the
     /// runtime's halt has started, and the run stops (D-783). The caller
     /// completes the halt while the `Jit` lives.
     Exited { index: usize, status: i32 },
@@ -1672,11 +1652,10 @@ impl Hooks {
 /// order the tests end, it tears each one's group down (D-782) and judges
 /// it on its own domain (D-771, D-786); then, in source order, as soon as
 /// the next test has ended, it hands the test to the sink with its
-/// captured output (D-598, ADR-0062). Without a runtime (D-714) the tests
-/// run one after another on the thread backend, uncaptured.
+/// captured output (D-598, ADR-0062).
 struct Runner<'a, 'h> {
     jit: &'a Jit,
-    runtime: Option<&'a Runtime>,
+    runtime: &'a Runtime,
     stacks: Stacks,
     /// Whether each test's output is captured (`cheby test`), or written
     /// to the real streams as it runs (the std self-test,
@@ -1718,30 +1697,6 @@ enum Ended {
     Exited(i32),
 }
 
-/// The objects of a domain that were live before a test ran: none for a
-/// test's own domain.
-#[derive(Clone, Copy)]
-struct Base {
-    objects: i64,
-    kinds: [i64; RUNTIME_KINDS],
-}
-
-impl Base {
-    /// A domain of the test's own, which held nothing before it.
-    const NONE: Self = Self {
-        objects: 0,
-        kinds: [0; RUNTIME_KINDS],
-    };
-
-    /// What `domain` holds now.
-    fn of(domain: &Domain) -> Self {
-        Self {
-            objects: domain.live_objects(),
-            kinds: domain.live_kinds(),
-        }
-    }
-}
-
 impl Runner<'_, '_> {
     /// Runs `tests` (their definitions by `def_of`) and hands each to
     /// `sink` in order.
@@ -1756,46 +1711,7 @@ impl Runner<'_, '_> {
         def_of: impl Fn(&T) -> DefId,
         sink: &mut Sink<'_, T>,
     ) -> Result<RunEnd, Error> {
-        match self.runtime {
-            Some(runtime) => self.run_on(runtime, tests, def_of, sink),
-            None => self.run_isolated(tests, def_of, sink),
-        }
-    }
-
-    /// The thread backend (D-714): one test after another, each on an
-    /// entry thread of its own, uncaptured, judged on the JIT's domain by
-    /// what it left there.
-    fn run_isolated<T>(
-        &self,
-        tests: &[T],
-        def_of: impl Fn(&T) -> DefId,
-        sink: &mut Sink<'_, T>,
-    ) -> Result<RunEnd, Error> {
-        let domain = self.jit.domain();
-        for (index, test) in tests.iter().enumerate() {
-            let base = Base::of(&domain);
-            let entry = self.jit.entry(EntryKind::Test(def_of(test)))?;
-            let outcome = match entry.run(&self.config(&domain, index))? {
-                // A write failed (D-306, D-709), or the test called
-                // `process::exit` (D-1023): the entry thread is parked for
-                // good, so the JIT's code it may run is kept (leaked) for
-                // the rest of the process. An exit fails only this test.
-                EntryOutcome::Exited(status) => {
-                    std::mem::forget(self.jit.code_token());
-                    match cheby_runtime::process::take_test_exit() {
-                        Some(exited) => {
-                            TestOutcome::Failed(cheby_runtime::process::test_exit_report(exited))
-                        }
-                        None => return Ok(RunEnd::Exited { index, status }),
-                    }
-                }
-                outcome => judge(outcome, &domain, base, false)?,
-            };
-            if sink(test, outcome, Vec::new()).is_err() {
-                return Ok(RunEnd::WriteFailed);
-            }
-        }
-        Ok(RunEnd::Done)
+        self.run_on(self.runtime, tests, def_of, sink)
     }
 
     /// The runtime: the tests as root fibers, several at once.
@@ -1935,8 +1851,7 @@ impl Runner<'_, '_> {
     /// The configuration of test `index`'s entry, charging `domain`: a
     /// stack as large as the root fiber that runs `main` (D-125, D-596),
     /// the manifest's `main-stack` (D-660), so a test behaves like the same
-    /// code run from `main`, and the test's session, which an isolated
-    /// entry of the thread backend reads (D-1830).
+    /// code run from `main`, and the test's session (D-1830).
     fn config(&self, domain: &Arc<Domain>, index: usize) -> EntryConfig {
         EntryConfig {
             stack_size: self.stacks.main,
@@ -1979,7 +1894,7 @@ impl Runner<'_, '_> {
         // way the test's check is skipped and counted, and only this
         // test's (D-833).
         let skip = teardown.skipped > 0 || started.domain.system_refused();
-        let outcome = judge(outcome, &started.domain, Base::NONE, skip)?;
+        let outcome = judge(outcome, &started.domain, skip)?;
         if let Some(domains) = &mut self.hooks.domains {
             domains.push((index, Arc::clone(&started.domain)));
         }
@@ -2015,18 +1930,13 @@ fn property_block(message: &str, backtrace: Option<&str>) -> String {
 
 /// How a test whose entry did not end the program ended: from `outcome`
 /// and, for a passing test whose check is not `skip`ped, the objects of
-/// `domain` still live above `base` (D-458, D-541).
+/// `domain`, the test's own, still live (D-458, D-541).
 ///
 /// # Errors
 ///
 /// An [`Error`] for an entry that returned neither `Nil` nor a `String`,
 /// or that ended the program (`Exited`, which callers handle first).
-fn judge(
-    outcome: EntryOutcome,
-    domain: &Arc<Domain>,
-    base: Base,
-    skip: bool,
-) -> Result<TestOutcome, Error> {
+fn judge(outcome: EntryOutcome, domain: &Arc<Domain>, skip: bool) -> Result<TestOutcome, Error> {
     // A test thunk returns the static `Nil` when the test passed, and the
     // text of the `Err` it returned as an owned `String` otherwise
     // (D-529, D-595). Whether it panicked comes from the entry's catch
@@ -2047,16 +1957,12 @@ fn judge(
             TestOutcome::Passed
         }
         EntryOutcome::Returned(word) if word == cheby_runtime::values::nil() => {
-            // D-541: a passing test must leave its domain as it found it,
-            // or fail with D-458's message and, when runtime kinds are
+            // D-541: a passing test must leave its domain empty, or fail with D-458's message and, when runtime kinds are
             // among the leaked objects, D-711's line (D-784).
-            let leaked = domain.live_objects().saturating_sub(base.objects);
+            let leaked = domain.live_objects();
             match cheby_runtime::entry::leak_report(leaked.max(0)) {
                 Some(message) => {
-                    let mut kinds = domain.live_kinds();
-                    for (kind, before) in kinds.iter_mut().zip(base.kinds) {
-                        *kind = kind.saturating_sub(before);
-                    }
+                    let kinds = domain.live_kinds();
                     match cheby_runtime::alloc::leaked_kinds_line(kinds, leaked) {
                         Some(line) => TestOutcome::Failed(format!("{message}{line}\n")),
                         None => TestOutcome::Failed(message),
@@ -2092,10 +1998,8 @@ fn judge(
 /// `runtime` is joined and its fibers, the running tests' included, stay
 /// frozen. The caller keeps the `Jit` alive until this returns and drops
 /// no value of the runtime (D-073, D-708).
-fn complete_halt(runtime: Option<Runtime>) {
-    if let Some(runtime) = runtime {
-        runtime.halt();
-    }
+fn complete_halt(runtime: Runtime) {
+    runtime.halt();
 }
 
 /// The package name of the std self-test's synthetic package.
@@ -2509,8 +2413,7 @@ fn std_module_tests(
                     // the runtime stops anyway.
                     Ok(jit) => {
                         let one = std::slice::from_ref(test);
-                        let ran =
-                            run_std_tests(&jit, runtime.as_ref(), &path, one, seed, &mut tests);
+                        let ran = run_std_tests(&jit, &runtime, &path, one, seed, &mut tests);
                         if let Err(error) = ran {
                             complete_halt(runtime);
                             drop(jit);
@@ -2536,7 +2439,7 @@ fn std_module_tests(
             });
         }
     };
-    let ran = run_std_tests(&batch, runtime.as_ref(), &path, selected, seed, &mut tests);
+    let ran = run_std_tests(&batch, &runtime, &path, selected, seed, &mut tests);
     if let Err(error) = ran {
         complete_halt(runtime);
         drop(batch);
@@ -2575,7 +2478,7 @@ fn std_session(path: &str, name: &str, seed: i64) -> SessionInit {
 /// The caller halts `runtime` while `jit` lives.
 fn run_std_tests(
     jit: &Jit,
-    runtime: Option<&Runtime>,
+    runtime: &Runtime,
     path: &str,
     tests: &[StdTest<'_>],
     seed: i64,
@@ -3892,7 +3795,7 @@ mod failure_file_tests {
     /// which got no verdict, are left alone, and no entry is added. The
     /// marker, not a fixed sleep, orders the exit after entry 5's replay.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
+    #[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
     fn entries_an_exit_outside_a_case_cut_off_are_left_alone() {
         let [five, seven, three] = tokens();
         let header = "[app \"exits outside\" 1]";
@@ -3946,7 +3849,6 @@ mod failure_file_tests {
     /// property runs its own entry (D-1985, D-1989). An entry whose replay
     /// is not deterministic stays as it was, and no entry is added (D-1995).
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn entries_a_property_did_not_reach_are_left_alone() {
         let [five, seven, three] = tokens();
         let entries = |header: &str, tokens: &[&String]| {

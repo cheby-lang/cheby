@@ -107,7 +107,6 @@ fn churn(count: usize) {
 /// and trims once more after its next fiber. The other worker, which never
 /// ran a fiber, is never asked.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn an_idle_worker_empties_its_block_cache_and_collects_once() {
     set_idle_collect(count_collect);
     let runtime = trimming(2, Duration::from_millis(20));
@@ -190,13 +189,11 @@ fn a_heartbeat_is_trimmed(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_heartbeat_is_trimmed_at_one_worker() {
     a_heartbeat_is_trimmed(1);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_heartbeat_is_trimmed_at_two_workers() {
     a_heartbeat_is_trimmed(2);
 }
@@ -207,7 +204,6 @@ fn a_heartbeat_is_trimmed_at_two_workers() {
 /// for as long is running at every look. The other worker never ran a
 /// fiber and is not asked either.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_worker_seen_running_is_not_asked() {
     const IDLE_TRIM: Duration = Duration::from_millis(10);
     let runtime = trimming(2, IDLE_TRIM);
@@ -345,7 +341,6 @@ fn a_beat_seen_by(looks: usize) -> (Vec<(usize, Instant)>, Vec<TrimRequest>) {
 /// finds a 1 ms beat of a heartbeat, does not make its worker busy: the
 /// look after the idle period asks it to trim.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_beat_one_look_finds_running_is_not_busy() {
     let (busy, requests) = a_beat_seen_by(1);
     assert_eq!(busy, [], "one look made the worker busy");
@@ -356,7 +351,6 @@ fn a_beat_one_look_finds_running_is_not_busy() {
 /// find a 20 ms beat, makes its worker busy at the second look, and the
 /// worker is asked no sooner than `idle_trim` after it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_beat_two_looks_in_a_row_find_running_is_busy() {
     let (busy, requests) = a_beat_seen_by(2);
     assert_eq!(busy.len(), 1, "{busy:?}");
@@ -374,7 +368,6 @@ fn a_beat_two_looks_in_a_row_find_running_is_busy() {
 /// is taken and dropped. The next look asks again, with the new count, and
 /// that request trims.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_stale_request_does_not_trim() {
     let runtime = trimming(1, Duration::from_millis(20));
     let held = Arc::new(AtomicBool::new(false));
@@ -433,7 +426,6 @@ fn a_stale_request_does_not_trim() {
 /// which retires it, and the monitor withholds the request. Worker 1 leaves
 /// without a request or a trim.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_retiring_worker_is_never_asked() {
     let runtime = trimming(2, Duration::from_millis(20));
     let retired = Arc::new(AtomicBool::new(false));
@@ -553,13 +545,11 @@ fn nothing_is_asked_once_stopping(halt: bool) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn nothing_is_asked_once_a_stop_began() {
     nothing_is_asked_once_stopping(false);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn nothing_is_asked_once_a_halt_began() {
     nothing_is_asked_once_stopping(true);
 }
@@ -597,13 +587,11 @@ fn a_wake_during_a_trim_is_kept(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_wake_during_a_trim_is_kept_at_one_worker() {
     a_wake_during_a_trim_is_kept(1);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_wake_during_a_trim_is_kept_at_four_workers() {
     a_wake_during_a_trim_is_kept(4);
 }
@@ -614,7 +602,6 @@ fn a_wake_during_a_trim_is_kept_at_four_workers() {
 /// come before the request, some while the worker trims and some after.
 /// Every word arrives, with no rescue from the monitor.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn wakes_around_a_trim_are_never_lost() {
     const ROUNDS: u64 = 200;
     for threads in [1, 2] {

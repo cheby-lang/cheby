@@ -184,7 +184,6 @@ fn ran_on(out: &RunOutput) {
 /// same place with the same token. The other test passes both times, and
 /// the file stays as written.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_deadlocking_property_writes_an_entry_whose_replay_deadlocks_again() {
     let package = Package::new(DEADLOCKS);
     let first = package.test(&[]);
@@ -218,7 +217,6 @@ fn a_deadlocking_property_writes_an_entry_whose_replay_deadlocks_again() {
 /// world in the entry, which names `native`, and the replay of the entry,
 /// under another seed, deadlocks again with the same lines and token.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_deadlock_of_fibers_keeps_its_world_in_the_entry() {
     let package = Package::new(FIBERS);
     let first = package.test(&[]);

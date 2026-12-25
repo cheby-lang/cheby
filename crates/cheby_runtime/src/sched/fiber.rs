@@ -190,7 +190,7 @@ pub(crate) struct FiberSched {
     /// The fiber's number within its runtime; 0 for isolated entries.
     id: u64,
     /// The runtime the fiber belongs to; `None` for isolated entries
-    /// (constant evaluation, the REPL, the thread backend, D-690, D-714).
+    /// (constant evaluation, D-690).
     runtime: Option<Arc<Shared>>,
     /// The id of the case the fiber belongs to (D-2038), or 0 outside
     /// every case: set for the body's fiber when its case begins, copied
@@ -501,7 +501,15 @@ impl FiberSched {
     pub(super) unsafe fn take_slot(&self) -> Option<StackSlot> {
         // SAFETY: forwarded from the caller: only the retiring worker uses
         // the cell now.
-        unsafe { (*self.slot.get()).take() }
+        let slot = unsafe { (*self.slot.get()).take() };
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        let slot = slot.map(|mut slot| {
+            // SAFETY: as above, for the saved registers: the fiber's last
+            // switch wrote them to its stack, which nothing used since.
+            slot.set_committed(unsafe { switch::stack_limit(&*self.saved.get()) });
+            slot
+        });
+        slot
     }
 
     /// What the sanitizers know about the fiber (`fiber/sanitizer.rs`).

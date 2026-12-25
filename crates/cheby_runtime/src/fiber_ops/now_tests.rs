@@ -96,7 +96,6 @@ fn empty(me: &ExecCtx) -> Word {
 /// Values given back are the caller's, and nothing leaks.
 // @decisions: D-1099
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn send_now_and_receive_now_on_a_buffer() {
     run(1, |me| {
         let (tx, rx) = channel(me, 1);
@@ -126,7 +125,6 @@ fn send_now_and_receive_now_on_a_buffer() {
 /// D-1099: `send_now` with every `Receiver` gone is `CLOSED`, checked
 /// before the room in the buffer, and keeps no reference to the value.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn send_now_without_receivers_is_closed() {
     run(1, |me| {
         let (tx, rx) = channel(me, 4);
@@ -144,7 +142,6 @@ fn send_now_without_receivers_is_closed() {
 /// and hands its value to a receiver that waits; `receive_now` takes the
 /// value of a sender that waits, which then returns `Ok(Nil)`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_now_operations_meet_waiters_on_capacity_zero() {
     for threads in [1, 2] {
         run(threads, |me| {
@@ -185,7 +182,6 @@ fn the_now_operations_meet_waiters_on_capacity_zero() {
 /// value of a ready receive arm, takes a closed arm's `Err(Nil)`, and
 /// counts a timer arm as ready only when its span is zero or less.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn select_now_takes_only_what_is_ready() {
     run(1, |me| {
         let (tx, rx) = channel(me, 1);
@@ -218,7 +214,6 @@ fn select_now_takes_only_what_is_ready() {
 /// when it calls `yield_now`.
 // @decisions: D-1102
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn yield_now_lets_another_fiber_run_on_one_worker() {
     run(1, |me| {
         let (tx, rx) = channel(me, 1);

@@ -12,9 +12,6 @@
 //! cargo nextest run -p cheby_runtime fiber_ops::models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! Models (4) and (5) run with a preemption bound of three by default
 //! ([`Search::Bounded`]). Two `#[ignore]`d variants search further and take
 //! about a minute each optimized (minutes unoptimized): `model_4_exhaustive`
@@ -331,10 +328,6 @@ fn explore(search: Search, f: impl Fn() + Sync + Send + 'static) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn smoke_two_threads_one_lock() {
     loom::model(|| {
         let lock = Arc::new(Mutex::new(0_u8));
@@ -441,19 +434,11 @@ fn close_against_outer_cancel(close: Close) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_1_close_step_3_against_an_outer_cancel() {
     close_against_outer_cancel(Close::UnderTheFiberLock);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the outer cancellation was lost")]
 fn model_1_twin_clearing_the_target_without_the_fiber_lock_loses_it() {
     close_against_outer_cancel(Close::ClearWithoutTheFiberLock);
@@ -654,29 +639,17 @@ fn waiter_waker_canceller(parking: Parking) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_2_a_waiter_a_waker_and_a_canceller_on_one_node() {
     waiter_waker_canceller(Parking::BeforePublishing);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost wakeup")]
 fn model_2_twin_publishing_the_node_before_parking_loses_a_wake() {
     waiter_waker_canceller(Parking::AfterPublishing);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost wakeup")]
 fn model_2_twin_park_storing_parking_after_begin_park_loses_a_wake() {
     waiter_waker_canceller(Parking::BeforeAndAgainInPark);
@@ -786,19 +759,11 @@ enum Spawn {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_3_a_spawn_against_the_walk() {
     spawn_against_walk(Spawn::UsesFillsState);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the new fiber escaped the cancellation")]
 fn model_3_twin_ignoring_fills_state_lets_the_fiber_escape() {
     spawn_against_walk(Spawn::IgnoresFillsState);
@@ -920,20 +885,12 @@ fn first_cause(search: Search) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_4_the_first_cause_with_two_panickers_and_an_outer_canceller() {
     first_cause(Search::Bounded);
 }
 
 #[test]
 #[cfg_attr(not(windows), ignore = "loom: run with --release")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_4_exhaustive() {
     first_cause(Search::Exhaustive);
 }
@@ -1127,20 +1084,12 @@ fn join_against_finish_and_cancel(search: Search) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_5_a_joiners_park_against_finish_against_a_cancel() {
     join_against_finish_and_cancel(Search::Bounded);
 }
 
 #[test]
 #[cfg_attr(not(windows), ignore = "loom: run with --release")]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_5_deep() {
     join_against_finish_and_cancel(Search::Deep);
 }

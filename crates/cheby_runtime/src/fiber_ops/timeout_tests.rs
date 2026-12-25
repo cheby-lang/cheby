@@ -236,7 +236,6 @@ const SHORT: Duration = Duration::from_millis(10);
 /// Row 1: `f` returns before the timer fires: `Ok`, and the close cancels
 /// the timer on the return path, so no timer is left.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_f_returns_first_and_the_close_cancels_the_timer() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -262,7 +261,6 @@ fn timeout_f_returns_first_and_the_close_cancels_the_timer() {
 /// `receive`, which takes nothing and unwinds: `TimedOut` (kind 1, empty
 /// texts), never earlier than the limit after the call.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_fired_and_delivered_is_timed_out() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -287,7 +285,6 @@ fn timeout_fired_and_delivered_is_timed_out() {
 /// when the limit has passed"), and the close clears the target and the
 /// CANCEL reason, so nothing is delivered afterwards.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_fired_but_f_returned_before_its_next_entry_check_is_ok() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -309,7 +306,6 @@ fn timeout_fired_but_f_returned_before_its_next_entry_check_is_ok() {
 /// first cause, so `Panicked`, and the close cancels the timer on the
 /// panic path.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_f_panics_before_firing_is_panicked_and_the_close_cancels_the_timer() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -330,7 +326,6 @@ fn timeout_f_panics_before_firing_is_panicked_and_the_close_cancels_the_timer() 
 /// while `f` unwinds, finding the scope cancelled already: still
 /// `Panicked`, with the first cause.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_a_firing_after_fs_panic_leaves_it_panicked() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -356,7 +351,6 @@ fn timeout_a_firing_after_fs_panic_leaves_it_panicked() {
 /// the body's own record decides: `Panicked` (the cancellation had not
 /// reached `f`, D-671).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_f_panics_after_firing_before_delivery_is_panicked() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -377,7 +371,6 @@ fn timeout_f_panics_after_firing_before_delivery_is_panicked() {
 /// nothing (D-178), the nested close passes the cancellation through, and
 /// the result is `TimedOut`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_a_panic_during_the_unwinding_does_not_change_the_result() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -413,7 +406,6 @@ fn timeout_a_panic_during_the_unwinding_does_not_change_the_result() {
 /// `TimedOut` (fiber.md, "a timeout cancels the scopes inside it without
 /// their returning").
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_firing_while_f_waits_in_a_nested_scopes_close_is_timed_out() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -452,7 +444,6 @@ fn timeout_firing_while_f_waits_in_a_nested_scopes_close_is_timed_out() {
 /// its timer on the way, and the outer scope fails as cancelled from its
 /// own target.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_the_close_cancels_the_timer_when_an_outer_cancellation_passes_through() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -483,7 +474,6 @@ fn timeout_the_close_cancels_the_timer_when_an_outer_cancellation_passes_through
 /// skips an ended scope (`ScopeState::cancel_step`), so the owner gets no
 /// target and no CANCEL reason.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_a_firing_that_loses_the_race_to_ended_is_harmless() {
     run_root(1, |me| {
         let scope = open_timed(me, long());
@@ -503,7 +493,6 @@ fn timeout_a_firing_that_loses_the_race_to_ended_is_harmless() {
 /// after the timer fires, always gives `Ok` and leaves no cancellation and
 /// no timer behind (D-671).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_returning_at_the_deadline_is_always_ok() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -527,7 +516,6 @@ fn timeout_returning_at_the_deadline_is_always_ok() {
 /// `Err(TimedOut)` without calling `f`, D-671); if one did, it is a
 /// deadline of now: the body is cancelled at its next suspension.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_an_elapsed_limit_is_a_deadline_of_now() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -546,7 +534,6 @@ fn timeout_an_elapsed_limit_is_a_deadline_of_now() {
 /// A limit longer than the runtime's cap never passes (D-652, D-891): the
 /// scope is untimed and arms nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_a_limit_past_the_clock_arms_nothing() {
     run_root(2, |me| {
         // SAFETY: the running fiber's context.
@@ -602,7 +589,6 @@ fn timeout_a_timed_scope_open_in_a_case_on_the_thread_backend_panics() {
 /// zero is a deadline of the case's clock now, and fires at once too; an
 /// untimed open arms nothing. No timer is left on the runtime's heap.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_in_a_case_waits_on_the_cases_clock() {
     for threads in THREADS {
         run_root(threads, |me| {
@@ -650,7 +636,6 @@ fn timeout_in_a_case_waits_on_the_cases_clock() {
 /// after the close. Only the lower bound is asserted (plan §0
 /// 'Determinism'); the slowest one is printed.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn timeout_never_returns_before_its_limit() {
     const FIBERS: usize = 10;
     const ROUNDS: usize = 100;

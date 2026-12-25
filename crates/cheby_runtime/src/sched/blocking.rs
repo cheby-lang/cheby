@@ -92,8 +92,7 @@
 //! worker, for more than the teardown's 5 ms poll) is then parked or
 //! runnable and unmarked, never skipped as blocked.
 //!
-//! Without a runtime (an isolated entry: the REPL until it runs on a
-//! runtime, the Windows thread backend, D-692, D-714) the job runs inline
+//! Without a runtime (an isolated entry, D-692) the job runs inline
 //! on the calling thread with the mark set for its duration, as before
 //! the pool. When the system refuses a pool thread and none runs, the job
 //! runs inline on the worker with the mark and the hand-off

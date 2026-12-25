@@ -1,6 +1,6 @@
-//! No switch: Windows until M6, and every architecture without one
-//! (D-676, D-714). The runtime checks [`SUPPORTED`] and uses the thread
-//! backend instead; calling either function ends the process.
+//! No switch: Windows on aarch64 until W13, and every architecture without one
+//! (D-676, D-3148). `Runtime::new` checks [`SUPPORTED`] and fails; calling
+//! either function ends the process.
 
 use std::ffi::c_void;
 
@@ -24,7 +24,7 @@ pub unsafe fn prepare(
 ) -> Saved {
     let _ = (checked_top(slot, stack_top), start, arg);
     fatal(format_args!(
-        "fiber stacks are not supported on this platform (D-714)"
+        "fiber stacks are not supported on this platform"
     ))
 }
 
@@ -37,6 +37,6 @@ pub unsafe fn prepare(
 pub unsafe extern "C" fn switch(from: *mut Saved, to: Saved, msg: usize) -> usize {
     let _ = (from, to, msg);
     fatal(format_args!(
-        "fiber switches are not supported on this platform (D-714)"
+        "fiber switches are not supported on this platform"
     ))
 }

@@ -28,9 +28,6 @@
 //! cargo nextest run -p cheby_runtime sched::deadlock_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                  | Mirrors (path under `crates/cheby_runtime/src/`, function)                              |
 //! | --------------------------- | --------------------------------------------------------------------------------------- |
 //! | `Fiber::begin_park`         | `sched/fiber.rs` `begin_park`, after `FiberSched::note_wait`                            |
@@ -505,29 +502,17 @@ fn hand_offs(passes: Passes, reads: Reads) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_1_two_passes_declare_no_deadlock_a_wake_ends() {
     hand_offs(Passes::Two, Reads::StateFirst);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared, and a wake came after it")]
 fn model_1_twin_with_one_pass_declares_a_false_deadlock() {
     hand_offs(Passes::One, Reads::StateFirst);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared, and a wake came after it")]
 fn model_1_twin_reading_resumes_before_state_declares_a_false_deadlock() {
     hand_offs(Passes::Two, Reads::ResumesFirst);
@@ -585,19 +570,11 @@ fn pool_completion(order: Completion) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_2_a_pool_completion_lowers_the_count_after_its_wake() {
     pool_completion(Completion::WakeThenRelease);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared, and a wake came after it")]
 fn model_2_twin_lowering_the_count_before_the_wake_declares_a_false_deadlock() {
     pool_completion(Completion::ReleaseThenWake);
@@ -670,19 +647,11 @@ fn timer_firing(order: Firing) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_3_a_firing_lowers_the_count_after_its_wake() {
     timer_firing(Firing::FireThenLower);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared, and a wake came after it")]
 fn model_3_twin_with_checkpoint_4s_timer_order_declares_a_false_deadlock() {
     timer_firing(Firing::LowerThenFire);
@@ -1064,19 +1033,11 @@ fn root_returns(ended: Ended, woken: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_4_no_deadlock_for_a_root_that_returned() {
     root_returns(Ended::Busy, true);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was declared for a root that returned")]
 fn model_4_twin_surveying_a_root_after_its_unregistration_reports_it() {
     root_returns(Ended::Left, true);
@@ -1217,19 +1178,11 @@ fn act_against_termination(act: Act) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_5_one_outcome_reaches_the_host_and_the_first_status_wins() {
     act_against_termination(Act::Once);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the host was sent a second deadlocked outcome")]
 fn model_5_twin_without_the_cas_reports_a_root_twice() {
     act_against_termination(Act::EveryTick);
@@ -1337,10 +1290,6 @@ fn collect_against_a_resume(lines: Lines, fences: Fences) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_6_the_collect_step_gives_up_a_line_whose_fiber_ran() {
     collect_against_a_resume(Lines::Collected, Fences::Pair);
 }
@@ -1354,39 +1303,23 @@ fn model_6_the_collect_step_gives_up_a_line_whose_fiber_ran() {
 /// `AArch64` `run_fiber`'s `SeqCst` load of `life` orders the fiber's later
 /// stores after its count, and x86-64 is TSO (V6's answer to DLm-1).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a line was built from a stack that ran")]
 fn model_6_with_the_acquire_fence_alone_c11_lets_a_running_stack_through() {
     collect_against_a_resume(Lines::Collected, Fences::Reader);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a line was built from a stack that ran")]
 fn model_6_twin_collecting_inside_pass_two_reads_a_running_stack() {
     collect_against_a_resume(Lines::InPassTwo, Fences::Pair);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_7_a_roots_block_is_read_only_before_its_base_ends() {
     root_returns(Ended::Busy, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "Causality violation")]
 fn model_7_twin_reading_the_roots_block_after_end_base_races_its_retirement() {
     root_returns(Ended::ReadAfterEnd, false);
@@ -1451,19 +1384,11 @@ fn stuck_group(release: Release) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn model_8_a_stuck_groups_job_leaves_the_count_once() {
     stuck_group(Release::Once);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a domain's pending pool count fell below 0")]
 fn model_8_twin_lowering_at_the_mark_and_the_completion_counts_twice() {
     stuck_group(Release::EveryCaller);

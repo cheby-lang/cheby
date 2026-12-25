@@ -144,7 +144,6 @@ fn finish(runtime: Runtime, domain: &Domain) {
 /// chunk, the parts joined, and its flushes are no-ops; the root's later
 /// write follows its earlier one.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_route_takes_a_captured_fibers_writes() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -174,7 +173,6 @@ fn capture_route_takes_a_captured_fibers_writes() {
 /// its writes, once for flushes in a row, so the host's replay flushes
 /// where the program did; a host thread's flush is not taken.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_flushes_are_recorded_in_order() {
     assert!(!super::flush(), "a host thread's flush is its own");
     for threads in THREADS {
@@ -211,7 +209,6 @@ unsafe extern "C" fn isolated_route(_ctx: *mut ExecCtx) -> u64 {
 /// D-723: a host thread, an isolated entry and a fiber of a group without
 /// a capture write to the real stream: `route` declines them.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_route_declines_hosts_isolated_entries_and_uncaptured_groups() {
     assert!(super::route(Stream::Stdout, &[b"host"]).is_none());
     assert!(!super::captured());
@@ -236,7 +233,6 @@ fn capture_route_declines_hosts_isolated_entries_and_uncaptured_groups() {
 /// capture through the group they inherit; each fiber's chunks keep its
 /// write order, whichever workers they run on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_chunks_keep_each_fibers_order() {
     const WRITES: usize = 20;
     /// Writes `WRITES` numbered chunks as `name`, yielding between some.
@@ -301,7 +297,6 @@ fn capture_chunks_keep_each_fibers_order() {
 /// through the funnel to its group's capture, one chunk per call with the
 /// line's end in it, and its flush succeeds without writing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_print_kernels_of_a_root() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -333,7 +328,6 @@ fn capture_print_kernels_of_a_root() {
 /// fiber and of a detached fiber the child spawns land in the root's
 /// capture, each once.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_prints_of_scoped_and_detached_fibers() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -382,7 +376,6 @@ fn capture_prints_of_scoped_and_detached_fibers() {
 /// unwinding ends after the (captured, so empty) flush, lands in its
 /// group's capture after the text printed before it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_detached_panic_report() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -430,7 +423,6 @@ fn capture_detached_panic_report() {
 /// output, while a captured root's print never reaches it. Runs itself in
 /// a child process whose standard output and error share one pipe.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_uncaptured_group_writes_through() {
     const CHILD: &str = "CHEBY_RT_TEST_CAPTURE_THROUGH";
     const NAME: &str = "capture::tests::capture_uncaptured_group_writes_through";
@@ -458,17 +450,7 @@ fn capture_uncaptured_group_writes_through() {
         eprintln!("|child done");
         return;
     }
-    let exe = std::env::current_exe().unwrap();
-    let out = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg("exec \"$0\" --exact \"$1\" --nocapture --test-threads=1 -q 2>&1")
-        .arg(exe)
-        .arg(NAME)
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{text}");
+    let text = crate::test_child::run_with_one_pipe(NAME, CHILD);
     assert_eq!(text.matches("through|").count(), THREADS.len(), "{text}");
     assert!(!text.contains("hidden|"), "{text}");
     assert!(text.contains("|child done"), "{text}");
@@ -478,7 +460,6 @@ fn capture_uncaptured_group_writes_through() {
 /// own group, are waited for in any order; each counts one entry in the
 /// domain it charges.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_handle_several_roots_waited_in_any_order() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -501,7 +482,6 @@ fn root_handle_several_roots_waited_in_any_order() {
 /// `RootHandle::wait_timeout` gives the handle back while the root runs,
 /// and the outcome once it has ended.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_handle_wait_timeout_returns_the_handle_while_the_root_runs() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -530,7 +510,6 @@ fn root_handle_wait_timeout_returns_the_handle_while_the_root_runs() {
 /// tag once, in the order they end; the channel then disconnects, so no
 /// second report can follow.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_handle_notify_reports_each_tag_once_in_completion_order() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -576,7 +555,6 @@ fn root_handle_notify_reports_each_tag_once_in_completion_order() {
 /// `Runtime::start_root_notify` reports a root's panic as its outcome, and
 /// a root that cannot start returns the error and sends nothing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_handle_notify_reports_a_panic_and_nothing_for_a_refused_start() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -637,7 +615,6 @@ fn root_handle_notify_reports_a_panic_and_nothing_for_a_refused_start() {
 /// never runs and reports `Exited` at once. The host completes the halt.
 /// Nothing ends the process: this test runs in-process.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn root_handle_exit_status_after_a_detached_fibers_termination() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -692,7 +669,6 @@ fn root_handle_exit_status_after_a_detached_fibers_termination() {
 /// the test's capture; a case that keeps its output (the reported run)
 /// writes to the test's capture in order, between the writes around it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_a_case_drops_or_keeps_its_output() {
     use crate::property::{self, Mode};
     for threads in THREADS {
@@ -740,7 +716,6 @@ fn capture_a_case_drops_or_keeps_its_output() {
 /// which goes with the case, for a run that drops its output, and to the
 /// test's for one that keeps it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_a_cases_detached_fiber_writes_where_the_case_writes() {
     use crate::property::{self, Mode};
     for threads in THREADS {
@@ -784,7 +759,6 @@ fn capture_a_cases_detached_fiber_writes_where_the_case_writes() {
 /// The other fiber is spawned before the property starts; it writes once
 /// the case is open.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_a_fiber_outside_the_case_keeps_its_output() {
     use crate::property::{self, Mode};
     for threads in THREADS {
@@ -873,7 +847,6 @@ fn capture_a_dropped_case_drops_its_childrens_files() {
 /// own tests) makes no case capture: a case's writes go to the real
 /// stream, as every other write of the group does.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn capture_an_uncaptured_group_makes_no_case_capture() {
     use crate::property::{self, Mode};
     let runtime = runtime(2);

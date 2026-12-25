@@ -1,8 +1,8 @@
 //! The context switch between stacks (D-676): our own `naked_asm!`
-//! switch for x86-64 System V (ELF and Mach-O) and AAPCS64 (Linux and
-//! Apple).
-//! Windows and every other target get `unsupported`'s stubs, with
-//! [`SUPPORTED`] false, until M6 (D-714).
+//! switch for x86-64 System V (ELF and Mach-O), x86-64 Windows and AAPCS64
+//! (Linux and Apple).
+//! Windows on aarch64, until W13, and every other target get
+//! `unsupported`'s stubs, with [`SUPPORTED`] false (D-3148).
 //!
 //! The switch is called only from Rust, so it saves exactly the C
 //! callee-saved registers of the platform: the generated code's frames
@@ -32,9 +32,16 @@ mod x86_64_sysv;
 #[cfg(all(target_arch = "x86_64", not(windows)))]
 pub use x86_64_sysv::{SUPPORTED, prepare, switch};
 
-#[cfg(any(windows, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(all(target_arch = "x86_64", windows))]
+mod x86_64_win64;
+#[cfg(all(target_arch = "x86_64", windows))]
+pub(crate) use x86_64_win64::stack_limit;
+#[cfg(all(target_arch = "x86_64", windows))]
+pub use x86_64_win64::{SUPPORTED, prepare, switch};
+
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
 mod unsupported;
-#[cfg(any(windows, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
 pub use unsupported::{SUPPORTED, prepare, switch};
 
 use super::StackSlot;

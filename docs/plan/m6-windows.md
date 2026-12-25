@@ -13,9 +13,8 @@ Everything that can be finished without Windows is merged into `m6`. 32 of the 8
 - W10 is built. Its last check is the same link on Windows, with the same bytes as on Linux (D-3136).
 - L2 and L3 wait for the release workflow, which runs from `main` only.
 
-**No code that Cheby generates has ever run on Windows.** CI builds the workspace there and runs only the tests that
-execute no generated code. The header of `.github/workflows/ci.yml` lists what is left out and why (D-545, D-641,
-D-714). A green Windows job says nothing yet about the JIT or fibers.
+Before W1 no code that Cheby generates had ever run on Windows. The header of `.github/workflows/ci.yml` lists what CI
+leaves out there and why (D-3144, D-3148).
 
 ## Setting up the host (A1)
 
@@ -46,7 +45,7 @@ A1 is done when this is green on the host.
 ## Order
 
 1. **W1, the JIT.** Done: `cheby run` prints from example 001 (D-3142 to D-3145).
-2. **W2, fibers**, then **W3**, the backtrace's walk. `Runtime::new` returns `Unsupported` until W2.
+2. **W2, fibers.** Done: every program runs on them (D-3146 to D-3148). Then **W3**, the backtrace's walk.
 3. **W4, W5 and W6**: sockets and timers, files and processes, TLS.
 4. **W7, the tests come back.** 714 tests carry `#[cfg_attr(windows, ignore = …)]` before W1, 523 of them for fibers. Take an
    attribute off in the package that makes its test pass, and leave W7 the rest.

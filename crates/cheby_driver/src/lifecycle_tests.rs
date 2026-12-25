@@ -97,7 +97,6 @@ fn allocations_past(domain: &Domain, than: u64) -> u64 {
 /// 50 ms twice. `shutdown` then tears it down, and its unwinding through
 /// the dropped JIT's code frees everything it held.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_a_detached_spinner_outlives_its_jit() {
     stats::count_events();
     let dir = package(
@@ -147,7 +146,6 @@ fn parked(group: &DetachedGroup, count: usize) {
 /// unwinds through the dropped JIT's code and releases the channel, so
 /// nothing is left in the domain.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_a_detached_receiver_outlives_its_jit() {
     let dir = package(
         "receiver",
@@ -241,7 +239,6 @@ fn wait_child(child: &mut std::process::Child) -> Option<std::process::ExitStatu
 /// worker returned. Run as a child process, whose standard input the test
 /// controls.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lifecycle_run_main_keeps_the_code_a_blocked_worker_returns_into() {
     use std::io::Write as _;
     const NAME: &str =

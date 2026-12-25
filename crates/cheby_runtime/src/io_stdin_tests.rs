@@ -112,7 +112,6 @@ fn detached_read<I: Read + 'static>(
 /// served from the reader on the fiber (D-823's fast path, no read waits
 /// any more).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn stdin_detached_a_cancelled_read_leaves_its_line_for_another_fiber() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -171,7 +170,6 @@ fn stdin_detached_a_cancelled_read_leaves_its_line_for_another_fiber() {
 /// for a limit of 0, then the rest the reader holds up to the limit, then
 /// the end of input for bytes and for a line.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn stdin_detached_bytes_and_lines_interleave_in_order() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -268,7 +266,6 @@ impl Read for Scripted {
 /// the next line, whole.
 // @decisions: D-1166
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn stdin_detached_a_failed_refill_keeps_its_error_for_the_next_read() {
     let runtime = runtime(2);
     let domain = Domain::new();

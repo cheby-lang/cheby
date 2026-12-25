@@ -568,13 +568,11 @@ fn messages_over_capacity_zero(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_capacity_zero_channel_carries_100000_messages_on_one_worker() {
     messages_over_capacity_zero(1);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_capacity_zero_channel_carries_100000_messages_on_four_workers() {
     messages_over_capacity_zero(4);
 }
@@ -582,7 +580,6 @@ fn a_capacity_zero_channel_carries_100000_messages_on_four_workers() {
 /// D-672: values arrive in the order they were enqueued, through the
 /// buffer and through a full buffer's waiting senders.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_buffered_channel_keeps_order() {
     for threads in [1, 2] {
         run(threads, |me| {
@@ -618,7 +615,6 @@ fn a_buffered_channel_keeps_order() {
 /// D-054, D-672: dropping the only `Receiver` wakes a sender blocked on a
 /// capacity-0 channel, which gets its own value back.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn dropping_the_receiver_wakes_a_blocked_sender_with_its_value() {
     run(2, |me| {
         let (tx, rx) = channel(me, 0);
@@ -646,7 +642,6 @@ fn dropping_the_receiver_wakes_a_blocked_sender_with_its_value() {
 /// D-054: once the last `Sender` is gone, receivers drain the buffer and
 /// then get `Err(Nil)`; a receiver that was waiting wakes to `Err(Nil)`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn dropping_the_last_sender_closes_the_channel_after_the_buffer() {
     run(2, |me| {
         let (tx, rx) = channel(me, 2);
@@ -677,7 +672,6 @@ fn dropping_the_last_sender_closes_the_channel_after_the_buffer() {
 /// D-666, D-693: a scope's close waits until every member has ended,
 /// including a member spawned by another member while the scope waits.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scope_waits_for_its_members() {
     for threads in [1, 4] {
         run(threads, |me| {
@@ -730,7 +724,6 @@ fn a_scope_waits_for_its_members() {
 
 /// D-668, D-707: `join` returns the same value every time, to any fiber.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn join_returns_the_same_value_twice() {
     run(2, |me| {
         let value = values::string("the answer");
@@ -757,7 +750,6 @@ fn join_returns_the_same_value_twice() {
 /// releases the result as soon as the fiber returns; one dropped after
 /// releases it then.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_dropped_fiber_handle_releases_the_result() {
     run(2, |me| {
         let domain = Arc::clone(me.domain());
@@ -806,7 +798,6 @@ fn a_dropped_fiber_handle_releases_the_result() {
 /// D-674, D-705, D-707: a fiber's result is marked shared when it is
 /// stored in its join cell, and another fiber reads it through `join`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_fibers_result_is_shared_and_read_from_another_fiber() {
     run(4, |me| {
         let scope = open(me);
@@ -832,7 +823,6 @@ fn a_fibers_result_is_shared_and_read_from_another_fiber() {
 /// D-705: a sent value, and what it reaches, is marked shared.
 // @decisions: D-072, D-705
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_sent_value_is_shared() {
     run(1, |me| {
         let (tx, rx) = channel(me, 1);
@@ -858,7 +848,6 @@ fn a_sent_value_is_shared() {
 /// once, on the dropping fiber, although the `Sender` is alive; a later
 /// send gets its value back.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_receivers_finalizer_releases_buffered_values_at_once() {
     run(1, |me| {
         let domain = Arc::clone(me.domain());
@@ -896,7 +885,6 @@ fn the_receivers_finalizer_releases_buffered_values_at_once() {
 /// D-298, D-672: a negative capacity counts as 0, so a send waits for a
 /// receiver.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_negative_capacity_counts_as_zero() {
     run(2, |me| {
         let (tx, rx) = channel(me, -5);
@@ -922,7 +910,6 @@ fn a_negative_capacity_counts_as_zero() {
 /// D-666, D-732: spawning into a scope that has ended panics, at an
 /// unknown location.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn spawning_into_an_ended_scope_panics() {
     let (outcome, _) = outcome(1, |me| {
         let scope = open(me);
@@ -945,7 +932,6 @@ fn spawning_into_an_ended_scope_panics() {
 /// D-677: a stack region that cannot be mapped makes `spawn` panic with
 /// `out of memory`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_stack_that_cannot_be_mapped_makes_spawn_panic() {
     let (outcome, _) = outcome(1, |me| {
         let scope = open(me);
@@ -975,7 +961,6 @@ pub(super) fn failed_fiber(me: &ExecCtx) -> Word {
 
 /// D-668: joining a fiber that failed panics with `joined fiber failed`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn joining_a_failed_fiber_panics() {
     let (outcome, _) = outcome(1, |me| {
         let fiber = failed_fiber(me);
@@ -994,7 +979,6 @@ fn joining_a_failed_fiber_panics() {
 /// after `scope_run`'s pad clears the flag, `scope_close(_, true)` takes
 /// the record, returns false and leaves the cause for `take_failure`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scope_takes_its_bodys_panic() {
     let (outcome, domain) = outcome(1, |me| {
         let scope = open(me);
@@ -1024,7 +1008,6 @@ fn a_scope_takes_its_bodys_panic() {
 /// thunk reports `Panicked` from the record, whatever word it returned. A
 /// root outside every scope records its panic in no scope.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_root_that_unwound_panicked() {
     let (outcome, domain) = outcome(2, |me| {
         let fiber = failed_fiber(me);
@@ -1046,7 +1029,6 @@ fn a_root_that_unwound_panicked() {
 /// fails with it, the fiber's join cell is `Failed`, and the process goes
 /// on.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawned_fibers_panic_is_its_scopes_cause() {
     let (outcome, domain) = outcome(2, |me| {
         let scope = open(me);
@@ -1072,7 +1054,6 @@ fn a_spawned_fibers_panic_is_its_scopes_cause() {
 /// the fiber has no scope open by then, so the panic is recorded in the
 /// scope it was spawned into, which fails with it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_raise_marking_a_fibers_result_fails_its_scope() {
     let (outcome, domain) = outcome(1, |me| {
         let scope = open(me);
@@ -1095,7 +1076,6 @@ fn a_raise_marking_a_fibers_result_fails_its_scope() {
 /// program goes on. The raise is the body's panic, recorded in the scope
 /// when it started (D-666), so the scope fails with it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawn_whose_marking_raises_leaves_no_member() {
     let (outcome, domain) = outcome(1, |me| {
         let scope = open(me);
@@ -1123,7 +1103,6 @@ fn a_spawn_whose_marking_raises_leaves_no_member() {
 /// point: does nothing unless `CHEBY_RT_TEST_MEMBER_PANIC` is set. Prints
 /// what the scope reported to standard output.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn member_panic_child() {
     if std::env::var_os("CHEBY_RT_TEST_MEMBER_PANIC").is_none() {
         return;
@@ -1158,7 +1137,6 @@ fn member_panic_child() {
 /// nothing leaks. Runs [`member_panic_child`] in a child process to see
 /// its standard error.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn a_members_panic_is_the_scopes_err_and_is_not_printed() {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1188,7 +1166,6 @@ fn a_members_panic_is_the_scopes_err_and_is_not_printed() {
 /// member panics and ends while the body runs, then the body panics: the
 /// member's panic is the scope's `Err`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_first_panic_by_start_wins() {
     for threads in [1, 2] {
         let (outcome, domain) = outcome(threads, |me| {
@@ -1230,7 +1207,6 @@ fn the_first_panic_by_start_wins() {
 /// body's panic started: the scope's `Err` carries the body's message and
 /// location, although the body's close ends last.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn body_panic_first_wins_over_a_later_member_panic() {
     for threads in [1, 2] {
         let (outcome, domain) = outcome(threads, |me| {
@@ -1275,7 +1251,6 @@ fn body_panic_first_wins_over_a_later_member_panic() {
 /// lock and the copy of the report included, stays within the 32 KiB that
 /// `unwind::tests` bounds it to. The scope's `Err` is `stack overflow`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "reads the stack below the current frame")]
 fn overflow_in_a_member_is_recorded_within_the_raise_bound() {
     let (outcome, domain) = outcome(2, |me| {
@@ -1308,7 +1283,6 @@ fn overflow_in_a_member_is_recorded_within_the_raise_bound() {
 /// no deadlock, and the scope fails with `spawn into a scope that has
 /// ended`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn spawn_into_an_ended_scope_raises_while_the_spawners_scope_has_members() {
     for threads in [1, 2] {
         let (outcome, domain) = outcome(threads, |me| {
@@ -1341,7 +1315,6 @@ fn spawn_into_an_ended_scope_raises_while_the_spawners_scope_has_members() {
 /// member to itself: the inner scope fails, the member that opened it
 /// returns, and the outer scope succeeds.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_nested_scope_keeps_a_members_panic_to_itself() {
     for threads in [1, 2] {
         let (outcome, domain) = outcome(threads, |me| {
@@ -1372,7 +1345,6 @@ fn a_nested_scope_keeps_a_members_panic_to_itself() {
 /// unwinding is dropped and recorded nowhere, not even in a scope that has
 /// no cause yet.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_panic_while_unwinding_is_recorded_nowhere() {
     let (outcome, domain) = outcome(1, |me| {
         let outer = open(me);
@@ -1409,7 +1381,6 @@ fn a_panic_while_unwinding_is_recorded_nowhere() {
 /// Architecture §5.3: a scope that closes after its body unwound takes the
 /// panic in U3's record as its first cause, and `take_failure` reports it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_scope_without_a_cause_succeeds_and_take_failure_reports_one() {
     run(1, |me| {
         let scope = open(me);
@@ -1435,6 +1406,7 @@ fn a_scope_without_a_cause_succeeds_and_take_failure_reports_one() {
 /// what completes without waiting works, and what would start a fiber or
 /// wait ends the program with a fatal error naming the std function. Runs
 /// itself in a child process per operation.
+// @decisions: D-3147
 #[test]
 fn without_a_runtime_only_what_does_not_wait_works() {
     const CHILD: &str = "CHEBY_RT_TEST_NO_RUNTIME";
@@ -1469,11 +1441,6 @@ fn without_a_runtime_only_what_does_not_wait_works() {
             stderr.contains(&format!(
                 "fatal runtime error: {path} needs the fiber scheduler, which this entry does not run\n"
             )),
-            "{stderr}"
-        );
-        assert_eq!(
-            stderr.contains("note: fibers on Windows arrive in M6\n"),
-            cfg!(windows),
             "{stderr}"
         );
     }

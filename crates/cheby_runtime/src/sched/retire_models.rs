@@ -28,9 +28,6 @@
 //! cargo nextest run -p cheby_runtime sched::retire_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step              | Mirrors (path under `crates/cheby_runtime/src/`, function)                         |
 //! | ----------------------- | ---------------------------------------------------------------------------------- |
 //! | `Slot::resume`          | `sched/worker.rs` `Worker::run` (the look at the loop's top), `Worker::run_fiber`  |
@@ -207,19 +204,11 @@ fn resume_against_retire(check: Check) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retire_model_1_a_retirement_racing_a_resume_is_seen() {
     resume_against_retire(Check::TopAndAfterPublish);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "lost retirement")]
 fn retire_model_1_twin_looking_only_at_the_loop_top_loses_it() {
     resume_against_retire(Check::TopOnly);
@@ -230,10 +219,6 @@ fn retire_model_1_twin_looking_only_at_the_loop_top_loses_it() {
 /// worker that left took a retirement over; one taken back leaves the
 /// worker live.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retire_model_2_a_retirement_taken_back_meanwhile() {
     explore(|| {
         let slot = Arc::new(Slot::new());
@@ -272,10 +257,6 @@ fn retire_model_2_a_retirement_taken_back_meanwhile() {
 /// side asked. A retirement nobody asked the fiber about was seen at the
 /// first top.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn retire_model_3_the_yielded_fiber_s_worker_leaves_at_its_next_top() {
     explore(|| {
         let slot = Arc::new(Slot::new());

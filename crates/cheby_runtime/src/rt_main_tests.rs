@@ -79,7 +79,6 @@ fn rt_main(entry: EntryFn, words: &[&[u8]]) -> c_int {
 /// D-926: `main`'s statuses reach the caller as `cheby run` gives them.
 // @decisions: D-926
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_returns_the_status_of_main() {
     // `run_main` sets the program's arguments, as other tests do.
     let _guard = serial();
@@ -93,7 +92,6 @@ fn rt_main_returns_the_status_of_main() {
 /// `env::args()` is `argv[1..]` and `env::program_name()` is `argv[0]`,
 /// each with invalid UTF-8 replaced (D-347, D-369, D-311).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_passes_arguments_and_the_program_name() {
     let _guard = serial();
     assert_eq!(
@@ -107,7 +105,6 @@ fn rt_main_passes_arguments_and_the_program_name() {
 /// with 0 only if both were reopened on `/dev/null` (D-474); with
 /// `status` it exits with `cheby_rt_main`'s status.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[expect(
     clippy::exit,
     reason = "the child process reports `cheby_rt_main`'s status as its own"
@@ -171,7 +168,6 @@ fn child(mode: &str) -> Command {
 /// D-474: standard descriptors that are closed when the executable starts
 /// are reopened on `/dev/null`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_reopens_closed_standard_descriptors() {
     let output = child("closed").output().unwrap();
     assert_eq!(
@@ -186,7 +182,6 @@ fn rt_main_reopens_closed_standard_descriptors() {
 /// with status 1 and the decision's message.
 // @decisions: D-927
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn rt_main_rejects_a_bad_cheby_threads() {
     let output = child("status")
         .env("CHEBY_THREADS", "zero")
