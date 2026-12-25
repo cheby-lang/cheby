@@ -627,6 +627,7 @@ fn run_command() -> ExitCode {
         cheby_driver::embed_linker(lld);
     }
     self_update::hold_packs(PACKS);
+    self_update::sweep_released();
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is
     // set from a scan of the raw arguments first.

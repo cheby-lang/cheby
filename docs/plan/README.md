@@ -1106,6 +1106,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
 | D-3196 | A2: every example also runs in the release profile, on the JIT and as an executable       |
 | D-3197 | A2: `@cross` trials build on each host for each platform and run there, by an artifact    |
+| D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
+| D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
+| D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
+| D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
+| D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
 
 ## Open questions
 
