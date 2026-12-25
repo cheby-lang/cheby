@@ -14,7 +14,7 @@
 
 use std::ffi::OsStr;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ::object::pe;
 use ::object::read::coff::CoffFile;
@@ -30,6 +30,8 @@ use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData, TypeData};
 
 use cheby_codegen_clif::record::{CodeRecord, SymbolLinkage};
 use cheby_codegen_clif::{SourceRow, mangle};
+use cheby_test_support::cross::parts::differences;
+use cheby_test_support::cross::pdb::of;
 use cheby_test_support::pe::same_but_for_the_name;
 
 use crate::coff_tests::{arch, entries_calling, runtime, windows_isa};
@@ -41,7 +43,6 @@ use crate::linker::COFF_NAME;
 use crate::macho_tests::{TestDir, rust_lld};
 use crate::object::replay_with;
 use crate::object_tests::{code_model_unit, coff_record};
-use crate::pdb::Inputs;
 use crate::program::{PROGRAM_OBJECT_NAME, program_object};
 use crate::program_tests::{entries, spec};
 use crate::strip::strip_archive;
@@ -110,6 +111,42 @@ pub(crate) fn archive_of(object: &[u8]) -> Vec<u8> {
     let names = defined(object);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     archive(&[(object, &names)])
+}
+
+/// The import library of `name` from `dll`: a short import, as those of
+/// Microsoft are.
+fn import_library(dll: &str, name: &str) -> Vec<u8> {
+    let machine = if cfg!(target_arch = "aarch64") {
+        pe::IMAGE_FILE_MACHINE_ARM64
+    } else {
+        pe::IMAGE_FILE_MACHINE_AMD64
+    };
+    let names = format!("{name}\0{dll}\0");
+    let mut member = vec![0, 0, 0xff, 0xff, 0, 0];
+    member.extend(machine.0.to_le_bytes());
+    member.extend(0_u32.to_le_bytes());
+    member.extend(u32::try_from(names.len()).unwrap().to_le_bytes());
+    // No hint, and code that is imported by its name.
+    member.extend([0, 0, 1 << 2, 0]);
+    member.extend(names.into_bytes());
+    archive(&[(&member, &[name, &format!("__imp_{name}")])])
+}
+
+/// An object that defines `name`, so that [`runtime`] does not.
+fn definition(name: &str) -> Vec<u8> {
+    let mut object = write::Object::new(BinaryFormat::Coff, arch(), Endianness::Little);
+    let text = object.section_id(write::StandardSection::Text);
+    object.add_symbol(write::Symbol {
+        name: name.as_bytes().to_vec(),
+        value: 0,
+        size: 0,
+        kind: SymbolKind::Text,
+        scope: SymbolScope::Linkage,
+        weak: false,
+        section: write::SymbolSection::Section(text),
+        flags: SymbolFlags::None,
+    });
+    object.write().unwrap()
 }
 
 /// An object whose `mainCRTStartup` jumps to `main`, with its unwind data and
@@ -222,17 +259,18 @@ fn build_calling(
     level: DebugInfo,
     callee: Option<&str>,
 ) -> (Vec<u8>, Vec<u8>) {
-    build_against(dir, record, level, callee, "app", |archive| archive)
+    build_against(dir, record, level, callee, "app", None, |archive| archive)
 }
 
 /// [`build_calling`] into `<stem>.exe` against what `packaged` makes of the
-/// runtime archive.
+/// runtime archive. The name `imported` comes from `KERNEL32.dll`.
 fn build_against(
     dir: &Path,
     record: &CodeRecord,
     level: DebugInfo,
     callee: Option<&str>,
     stem: &str,
+    imported: Option<&str>,
     packaged: impl Fn(Vec<u8>) -> Vec<u8>,
 ) -> (Vec<u8>, Vec<u8>) {
     let module = replay_with(record, windows_isa(), "app", level).unwrap();
@@ -252,11 +290,13 @@ fn build_against(
     .unwrap();
     let start = start();
     let formatters = debuggers::windows_object(&module).unwrap();
-    let runtime = if level == DebugInfo::Full {
-        runtime(&[&module, &program, &start, &formatters])
-    } else {
-        runtime(&[&module, &program, &start])
-    };
+    let imports = imported.map(definition);
+    let mut objects = vec![module.as_slice(), &program, &start];
+    if level == DebugInfo::Full {
+        objects.push(&formatters);
+    }
+    objects.extend(imports.as_deref());
+    let runtime = runtime(&objects);
     let names = defined(&runtime);
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let library = dir.join("runtime.lib");
@@ -268,6 +308,14 @@ fn build_against(
         ])),
     )
     .unwrap();
+    let system: Vec<PathBuf> = imported
+        .map(|name| {
+            let path = dir.join("kernel32.lib");
+            std::fs::write(&path, import_library("KERNEL32.dll", name)).unwrap();
+            path
+        })
+        .into_iter()
+        .collect();
     let objects = [
         ("app".to_owned(), module),
         (PROGRAM_OBJECT_NAME.to_owned(), program),
@@ -278,7 +326,7 @@ fn build_against(
         c_objects: &[],
         libraries: &[],
         archive: &library,
-        system: &[],
+        system: &system,
         output: &output,
         lld: &rust_lld(),
         debug: Some(DebugRecords {
@@ -645,15 +693,17 @@ fn environment(bytes: &[u8]) -> Vec<String> {
 
 /// The PDB's names of the linker, its directory and its inputs are the same
 /// ones on every host, so an executable, which holds a hash of its PDB, is
-/// the same bytes (D-2491).
-// @decisions: D-3254
+/// the same bytes (D-2491). No name of an input has a directory, whose `/` or
+/// `\` would be the host's for the module of an import library.
+// @decisions: D-3254, D-3258
 #[test]
 fn pdb_names_nothing_of_the_host() {
     let dir = TestDir::new("pdb-host");
-    let (_, pdb) = build(dir.path(), &record(), DebugInfo::Full);
+    let (level, name) = (DebugInfo::Full, Some("GetTickCount"));
+    let link = |archive| archive;
+    let (_, pdb) = build_against(dir.path(), &record(), level, name, "app", name, link);
     let found = environment(&pdb);
     let linker = found.iter().position(|name| name == "* Linker *").unwrap();
-    // `lld-link` writes the names of files with `\` on every host.
     let expected = [
         "0.app.obj",
         "0.app.obj",
@@ -662,22 +712,79 @@ fn pdb_names_nothing_of_the_host() {
         "cb$debug.o",
         "cb$debug.o",
         "0.obj",
-        "libs\\0.runtime.lib",
+        "libs.0.runtime.lib",
         "1.obj",
-        "libs\\0.runtime.lib",
+        "libs.0.runtime.lib",
+        "KERNEL32.dll",
+        "libs.1.kernel32.lib",
+        "Import:KERNEL32.dll",
+        "libs.1.kernel32.lib",
     ];
     assert_eq!(found[..linker], expected);
     let block = &found[linker + 2..];
     let expected = ["cwd", ".", "exe", COFF_NAME, "pdb", "app.pdb", "cmd"];
     assert_eq!(block[..7], expected);
     assert!(block[7].ends_with(" /pdb:app.pdb /natvis:cheby.natvis"));
-    // It gets the names spelled the same way on every host too.
-    let dir = TestDir::new("pdb-inputs");
-    let mut inputs = Inputs::new(dir.path()).unwrap();
-    let library = dir.path().join("kernel32.lib");
-    std::fs::write(&library, "a library").unwrap();
-    inputs.library(&library).unwrap();
-    assert_eq!(inputs.names[0].to_str(), Some("libs/0.kernel32.lib"));
+}
+
+/// The comparison of executables between hosts takes a PDB apart: the parts
+/// name what `lld-link` wrote about itself, every module and every file, and a
+/// byte that changes is found in its part.
+// @decisions: D-3270
+#[test]
+fn pdb_parts_for_the_comparison() {
+    let dir = TestDir::new("pdb-parts");
+    let record = with_lines(record());
+    let (level, name) = (DebugInfo::Lines, Some("GetTickCount"));
+    let link = |archive| archive;
+    let (_, pdb) = build_against(dir.path(), &record, level, name, "app", name, link);
+    let parts = of(&pdb).unwrap();
+    let names: Vec<&str> = parts.iter().map(|part| part.name.as_str()).collect();
+    for name in [
+        "the PDB's `cwd`: .",
+        "the PDB's `exe`: lld-link.exe",
+        "the PDB's `pdb`: app.pdb",
+        "the PDB's module 1.cb$program.obj from 1.cb$program.obj",
+        "the PDB's module Import:KERNEL32.dll from libs.1.kernel32.lib",
+        "the PDB's header",
+        "the PDB's list of modules",
+        "the PDB's stream /names",
+    ] {
+        assert!(names.contains(&name), "{name}: {names:#?}");
+    }
+    assert_eq!(names.last(), Some(&"the PDB"));
+    assert_eq!(parts.last().unwrap().size, pdb.len());
+    // The other command of an lld that names its import library in a
+    // directory, of the same length.
+    let from = b"libs.1.kernel32.lib";
+    let at: Vec<usize> = (0..pdb.len() - from.len())
+        .filter(|at| pdb[*at..].starts_with(from))
+        .collect();
+    let mut other = pdb.clone();
+    for at in at {
+        other[at + 4] = b'\\';
+    }
+    let whole = |pdb: &[u8]| {
+        let mut parts = of(pdb).unwrap();
+        parts.insert(0, parts[parts.len() - 1].clone());
+        parts
+    };
+    let said = differences(&whole(&pdb), &whole(&other));
+    assert_eq!(
+        said[1],
+        "the PDB's module Import:KERNEL32.dll from libs.1.kernel32.lib in one is the PDB's \
+         module Import:KERNEL32.dll from libs\\1.kernel32.lib in the other"
+    );
+    assert!(
+        said[2].starts_with("the PDB's list of modules ("),
+        "{said:#?}"
+    );
+    assert!(said[said.len() - 1].starts_with("the PDB ("), "{said:#?}");
+    // One that is cut off is an error, wherever the end is.
+    for len in (0..pdb.len()).step_by(977) {
+        let _ = of(&pdb[..len]);
+    }
+    assert!(of(&pdb[..4096]).is_err());
 }
 
 /// Under another name of the same length an executable differs only in the
@@ -690,7 +797,10 @@ fn pdb_of_another_name() {
     let dir = TestDir::new("pdb-name");
     let link = |stem: &str| {
         let (level, name) = (DebugInfo::Lines, Some(callee.name.as_str()));
-        build_against(dir.path(), &record, level, name, stem, |archive| archive).0
+        build_against(dir.path(), &record, level, name, stem, None, |archive| {
+            archive
+        })
+        .0
     };
     let (one, two) = (link("app"), link("two"));
     assert_eq!(same_but_for_the_name(&one, &two), Ok(()));
@@ -712,7 +822,7 @@ fn pdb_of_a_stripped_archive() {
     let (raw, packaged) = (TestDir::new("pdb-raw"), TestDir::new("pdb-packaged"));
     let link = |dir: &TestDir, packaged: fn(Vec<u8>) -> Vec<u8>| {
         let (level, name) = (DebugInfo::Full, Some(callee.name.as_str()));
-        build_against(dir.path(), &record, level, name, "app", packaged)
+        build_against(dir.path(), &record, level, name, "app", None, packaged)
     };
     let from_raw = link(&raw, |archive| archive);
     let (exe, pdb) = link(&packaged, |archive| {

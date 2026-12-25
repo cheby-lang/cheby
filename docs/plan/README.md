@@ -1148,6 +1148,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3256 | L7: what a CI job downloads is outside `target/`, whose cache restores empty directories  |
 | D-3257 | L7: CI requires the `@cross` trials, and a summary says why pending tests failed          |
 | D-3261 | A constant address in DWARF is counted from the pointer in the module record              |
+| D-3258 | L7: an input of `lld-link` has no directory in its name, whose separator is the host's    |
+| D-3270 | L7: the comparison of executables takes a PDB apart and prints the names that differ      |
 
 ## Open questions
 

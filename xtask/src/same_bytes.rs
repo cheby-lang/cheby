@@ -7,6 +7,8 @@
 //! ([`cheby_test_support::cross::parts`]). For each platform the lists of
 //! every host are compared with those of the first, and a difference is
 //! printed with the example, the two hosts and the first part that differs.
+//! For one executable of each pair every part that differs follows, with the
+//! names in a PDB as each host wrote them (D-3270).
 //!
 //! The command counts what it compared: each of the 25 pairs of host and
 //! platform takes part or is named. A pair that is missing is a failure, so it
@@ -34,7 +36,21 @@ struct Report {
     /// The executables, each on two hosts, that are the same bytes.
     same: usize,
     failures: Vec<String>,
+    /// All that differs in one executable of each pair that has one.
+    details: Vec<Detail>,
 }
+
+/// All that differs in an executable of `host` for `platform`.
+#[derive(Debug)]
+struct Detail {
+    platform: Platform,
+    host: Platform,
+    title: String,
+    differences: Vec<String>,
+}
+
+/// The most lines of a [`Detail`] that are printed.
+const MAX_LINES: usize = 60;
 
 pub(crate) fn run(root: &std::path::Path, args: &Args) -> Result<(), String> {
     let names: Vec<String> = example::all(root)?
@@ -47,6 +63,19 @@ pub(crate) fn run(root: &std::path::Path, args: &Args) -> Result<(), String> {
     println!("### Same bytes from every host (D-2491)\n");
     for line in &report.failures {
         println!("- FAIL {line}");
+    }
+    for detail in &report.details {
+        println!("\n{}:\n", detail.title);
+        for line in detail.differences.iter().take(MAX_LINES) {
+            println!("- {line}");
+        }
+        let more = detail.differences.len().saturating_sub(MAX_LINES);
+        if more > 0 {
+            println!("- and {more} more");
+        }
+    }
+    if !report.details.is_empty() {
+        println!();
     }
     let pairs = Platform::ALL.len().saturating_mul(Platform::ALL.len());
     println!(
@@ -108,9 +137,19 @@ fn compare_one(
             None => first = Some((host, parts)),
             Some((other, expected)) => match parts::difference(expected, &parts) {
                 None => report.same = report.same.saturating_add(1),
-                Some(part) => report.failures.push(format!(
-                    "{platform}: {name} from {other} and from {host} differ first in {part}"
-                )),
+                Some(part) => {
+                    let said = format!("{platform}: {name} from {other} and from {host} differ");
+                    let seen = |detail: &Detail| detail.platform == platform && detail.host == host;
+                    if !report.details.iter().any(seen) {
+                        report.details.push(Detail {
+                            platform,
+                            host,
+                            title: format!("{said} in"),
+                            differences: parts::differences(expected, &parts),
+                        });
+                    }
+                    report.failures.push(format!("{said} first in {part}"));
+                }
             },
         }
     }
@@ -182,6 +221,10 @@ mod tests {
         ] {
             assert!(found.failures.iter().any(|l| l == line), "{found:#?}");
         }
+        let [detail] = found.details.as_slice() else {
+            panic!("{found:#?}");
+        };
+        assert_eq!(detail.differences, [".text (4 bytes in both)"]);
         assert_eq!(found.compared, 20);
     }
 }

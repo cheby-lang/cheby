@@ -6,7 +6,8 @@
 //! The first part is the whole file. The parts after it are the file's
 //! sections in the order of their bytes, what lies between them, and the
 //! files that `cheby build` writes beside it: those of the `.dSYM` for macOS
-//! and the PDB for Windows. Together they hold every byte.
+//! and the PDB for Windows. Together they hold every byte. A PDB is taken
+//! apart too ([`super::pdb`]).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -15,6 +16,8 @@ use std::path::{Path, PathBuf};
 
 use object::{Object as _, ObjectSection as _, ObjectSegment as _};
 use siphasher::sip128::{Hasher128 as _, SipHasher13};
+
+use super::pdb;
 
 /// The name of the first part.
 pub const WHOLE: &str = "the whole file";
@@ -30,7 +33,7 @@ pub struct Part {
 }
 
 impl Part {
-    fn new(name: impl Into<String>, bytes: &[u8]) -> Self {
+    pub(super) fn new(name: impl Into<String>, bytes: &[u8]) -> Self {
         let mut hasher = SipHasher13::new();
         hasher.write(bytes);
         Self {
@@ -54,10 +57,10 @@ pub fn of(path: &Path) -> Result<Vec<Part>, String> {
         name.push(suffix);
         PathBuf::from(name)
     };
-    let pdb = beside(".pdb");
-    if pdb.is_file() {
-        let bytes = fs::read(&pdb).map_err(|e| format!("{}: {e}", pdb.display()))?;
-        parts.push(Part::new("the PDB", &bytes));
+    let file = beside(".pdb");
+    if file.is_file() {
+        let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        parts.extend(pdb::of(&bytes).map_err(|e| format!("{}: {e}", file.display()))?);
     }
     let bundle = beside(".dSYM");
     if bundle.is_dir() {
@@ -182,27 +185,53 @@ pub fn read(text: &str) -> Result<Vec<Part>, String> {
 }
 
 /// The parts that hold a hash of the others or their places, so they differ
-/// whenever another part does: the build ID of an executable for Linux, and
-/// the headers, which hold the UUID for macOS and the time stamp for Windows.
-const FOLLOWING: [&str; 2] = [".note.gnu.build-id", HEADERS];
+/// whenever another part does: the build ID of an executable for Linux, the
+/// headers, which hold the UUID for macOS and the time stamp for Windows, and
+/// `.rdata`, which holds the hash of the PDB.
+const FOLLOWING: [&str; 5] = [
+    ".rdata",
+    pdb::PDB_HEADER,
+    pdb::PDB,
+    ".note.gnu.build-id",
+    HEADERS,
+];
 
 /// The name of the bytes before the first section.
 const HEADERS: &str = "the headers";
 
-/// Where `a` and `b`, the parts of two executables, differ: the first part
-/// that does, with its sizes, and the names of the next ones. The parts that
-/// only follow another's difference come last. `None` when the executables are
-/// the same bytes.
+/// Where `a` and `b`, the parts of two executables, differ: the first of
+/// [`differences()`] and the next ones. `None` when the executables are the
+/// same bytes.
 #[must_use]
 pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
+    let mut said = differences(a, b).into_iter();
+    let first = said.next()?;
+    let next: Vec<String> = said.by_ref().take(3).collect();
+    let more = match said.count() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    if next.is_empty() {
+        return Some(first);
+    }
+    Some(format!("{first}, then {}{more}", next.join(", ")))
+}
+
+/// Each part of two executables that differs, with its sizes. The parts that
+/// only follow another's difference come last. Empty when the executables are
+/// the same bytes.
+#[must_use]
+pub fn differences(a: &[Part], b: &[Part]) -> Vec<String> {
     if a == b {
-        return None;
+        return Vec::new();
     }
     // The whole file differs whenever a part does.
     let (a, b) = (
         a.get(1..).unwrap_or_default(),
         b.get(1..).unwrap_or_default(),
     );
+    // Where both have as many parts, a part with another name is the same one.
+    let paired = a.len() == b.len();
     let mut differing = Vec::new();
     for at in 0..a.len().max(b.len()) {
         match (a.get(at), b.get(at)) {
@@ -216,7 +245,6 @@ pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
                 differing.push((x.name.as_str(), sizes));
             }
             (x, y) => {
-                // From here on the parts are not the same ones.
                 let name = |part: Option<&Part>| {
                     part.map_or_else(
                         || "the end of the file".to_owned(),
@@ -225,22 +253,17 @@ pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
                 };
                 let names = format!("{} in one is {} in the other", name(x), name(y));
                 differing.push(("", names));
-                break;
+                if !paired {
+                    break;
+                }
             }
         }
     }
     differing.sort_by_key(|(name, _)| FOLLOWING.contains(name));
-    let mut said = differing.into_iter().map(|(_, said)| said);
-    let first = said.next().unwrap_or_else(|| WHOLE.to_owned());
-    let next: Vec<String> = said.by_ref().take(3).collect();
-    let more = match said.count() {
-        0 => String::new(),
-        n => format!(" and {n} more"),
-    };
-    if next.is_empty() {
-        return Some(first);
+    if differing.is_empty() {
+        return vec![WHOLE.to_owned()];
     }
-    Some(format!("{first}, then {}{more}", next.join(", ")))
+    differing.into_iter().map(|(_, said)| said).collect()
 }
 
 #[cfg(test)]
@@ -280,7 +303,6 @@ mod tests {
         let program = scratch.path().join("app");
         fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
         let alone = of(&program).unwrap();
-        fs::write(scratch.path().join("app.pdb"), "pdb").unwrap();
         let dwarf = scratch.path().join("app.dSYM/Contents/Resources");
         fs::create_dir_all(&dwarf).unwrap();
         fs::write(dwarf.join("app"), "dwarf").unwrap();
@@ -288,7 +310,10 @@ mod tests {
         let (executable, beside) = all.split_at(alone.len());
         assert_eq!(executable, alone);
         let names: Vec<&str> = beside.iter().map(|part| part.name.as_str()).collect();
-        assert_eq!(names, ["the PDB", ".dSYM/Contents/Resources/app"]);
+        assert_eq!(names, [".dSYM/Contents/Resources/app"]);
+        // `cheby_link`'s tests take a PDB apart, which they link.
+        fs::write(scratch.path().join("app.pdb"), "pdb").unwrap();
+        assert!(of(&program).unwrap_err().contains("it is no PDB"));
     }
 
     // @decisions: D-3246
