@@ -19,9 +19,6 @@
 //! cargo nextest run -p cheby_runtime sched::park_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                       | Mirrors (path under `crates/cheby_runtime/src/`, function)        |
 //! | -------------------------------- | ----------------------------------------------------------------- |
 //! | `Parker::park`                   | `sched/park.rs` `Parker::park`                                    |

@@ -20,9 +20,6 @@
 //! cargo nextest run -p cheby_runtime sched::io_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                 | Mirrors (`crates/cheby_runtime/src/`, function)                 |
 //! | -------------------------- | ---------------------------------------------------------------- |
 //! | `wait`                     | `sched/io.rs` `IoHandle::wait`                                   |

@@ -18,8 +18,6 @@
 //! cargo nextest run -p cheby_runtime sched::case_models
 //! ```
 //!
-//! Every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                      | Mirrors (path under `crates/cheby_runtime/src/`, function)            |
 //! | ------------------------------- | --------------------------------------------------------------------- |
 //! | the intercept                   | `sched/case.rs` `held_by_case`, from `sched/mod.rs` `Shared::schedule` |

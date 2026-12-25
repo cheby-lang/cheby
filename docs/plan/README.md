@@ -204,7 +204,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-680     | OQ-P8: integrated `mio` poller, no io_uring in v1                                                                |
 | D-681     | Sockets move from M2 to M3                                                                                       |
 | D-696     | The unwinding backend is chosen by measurement at the slice checkpoint                                           |
-| D-714     | Windows: thread backend with unwinding until M6                                                                  |
+| D-714     | Windows: thread backend with unwinding until M6 (superseded by D-3147)                                           |
 | D-719     | The reference-evaluator fuzzer moves to M3                                                                       |
 | D-721     | Sanitizers on a scheduled, dated-nightly workflow                                                                |
 | D-722     | Every example runs at `CHEBY_THREADS` unset, 1 and 2                                                             |
@@ -1058,6 +1058,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3143 | Generated code for Windows probes large frames                                            |
 | D-3144 | Windows runs the tests of generated code that starts no fiber                             |
 | D-3145 | The dumps name a module's file with `-` for `::`                                          |
+| D-3146 | Windows grows a fiber's stack by its guard page                                           |
+| D-3147 | No thread backend: every program runs on fibers                                           |
+| D-3148 | Windows on aarch64 waits for W13 without a runtime                                        |
 
 ## Open questions
 

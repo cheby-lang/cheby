@@ -1406,6 +1406,7 @@ fn a_scope_without_a_cause_succeeds_and_take_failure_reports_one() {
 /// what completes without waiting works, and what would start a fiber or
 /// wait ends the program with a fatal error naming the std function. Runs
 /// itself in a child process per operation.
+// @decisions: D-3147
 #[test]
 fn without_a_runtime_only_what_does_not_wait_works() {
     const CHILD: &str = "CHEBY_RT_TEST_NO_RUNTIME";

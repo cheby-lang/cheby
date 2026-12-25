@@ -25,8 +25,7 @@
 //!    fibers (D-799), which keep running after the entry (D-194). A panic
 //!    is printed by the runtime, and the entry unwinds by the return flag:
 //!    its pads release what its frames held (D-712, D-733). No leak check
-//!    runs (D-458). Where fibers are not supported (Windows until M6,
-//!    D-714), the body runs isolated on its own thread instead.
+//!    runs (D-458).
 //! 5. The value of a final expression, or of a `use` that ends the entry,
 //!    prints as `<debug text> : <type>`, nothing for `Nil` (D-546,
 //!    D-1535); what the entry returned is marked shared

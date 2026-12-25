@@ -190,7 +190,7 @@ pub(crate) struct FiberSched {
     /// The fiber's number within its runtime; 0 for isolated entries.
     id: u64,
     /// The runtime the fiber belongs to; `None` for isolated entries
-    /// (constant evaluation, the REPL, the thread backend, D-690, D-714).
+    /// (constant evaluation, D-690).
     runtime: Option<Arc<Shared>>,
     /// The id of the case the fiber belongs to (D-2038), or 0 outside
     /// every case: set for the body's fiber when its case begins, copied

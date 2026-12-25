@@ -14,9 +14,6 @@
 //! cargo nextest run -p cheby_runtime fiber_ops::select_models
 //! ```
 //!
-//! loom runs the model on generator coroutines that switch stacks, so it is
-//! ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                                   | Mirrors (under `crates/cheby_runtime/src/`)                                                  |
 //! | -------------------------------------------- | -------------------------------------------------------------------------------------------- |
 //! | `Header::try_settle`, `try_cancel`, `get`    | `sched/wait.rs` `WaitHeader::try_settle_arm`, `try_cancel`, `state` and `arm`                |

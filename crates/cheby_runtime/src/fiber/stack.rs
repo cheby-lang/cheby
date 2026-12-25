@@ -146,7 +146,7 @@ pub enum StackError {
         /// The requested alignment.
         align: usize,
     },
-    /// This platform has no stack regions (the browser, D-714).
+    /// This platform has no stack regions (the browser).
     Unsupported,
 }
 
@@ -1211,7 +1211,7 @@ mod os {
     }
 }
 
-/// The browser (D-714): there are no regions, and [`StackPool::take`] fails
+/// The browser: there are no regions, and [`StackPool::take`] fails
 /// with [`StackError::Unsupported`].
 #[cfg(not(any(unix, windows)))]
 mod os {

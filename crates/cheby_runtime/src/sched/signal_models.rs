@@ -28,8 +28,7 @@
 //! handler installed again at every arm from 0, and a signal charged to
 //! whichever scopes were armed when it was drained.
 //!
-//! loom runs each model on generator coroutines that switch stacks, so the
-//! models are ignored on Windows until M6, like the fiber tests.
+//! The models are ignored on Windows until W5 brings its signals.
 
 // The probes: `std` atomics for what a model only records, never for its
 // protocol.

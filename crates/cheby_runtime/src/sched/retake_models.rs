@@ -48,9 +48,6 @@
 //! cargo nextest run -p cheby_runtime sched::retake_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows, like the fiber tests.
-//!
 //! | Model step              | Mirrors (path under `crates/cheby_runtime/src/`, function)                        |
 //! | ----------------------- | --------------------------------------------------------------------------------- |
 //! | `Slot::put`             | `sched/worker.rs` `WorkerShared::put_next`, from `sched/mod.rs` `Shared::place` |

@@ -2,7 +2,7 @@
 //! switch for x86-64 System V (ELF and Mach-O), x86-64 Windows and AAPCS64
 //! (Linux and Apple).
 //! Windows on aarch64, until W13, and every other target get
-//! `unsupported`'s stubs, with [`SUPPORTED`] false (D-714).
+//! `unsupported`'s stubs, with [`SUPPORTED`] false (D-3148).
 //!
 //! The switch is called only from Rust, so it saves exactly the C
 //! callee-saved registers of the platform: the generated code's frames

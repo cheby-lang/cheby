@@ -32,18 +32,14 @@
 #   `cheby check` on a package that may pass the front end, the
 #   `parity/examples/*` group, and the UI parity trials whose golden has no
 #   front-end error, as their check tests are.
-#   From M2 the rule extends to the runtime (D-714): `Runtime::new` returns
-#   `Unsupported` on Windows until M6, so the runtime's unit tests that
-#   switch stacks or run a `Runtime`, the blocking pool's tests and the
-#   `loom` models carry `#[cfg_attr(windows, ignore = …)]` there, and
-#   programs that start no fiber still run on the thread backend.
+#   Windows on aarch64 has no context switch until W13, so its job runs only
+#   the tests of the crates that run no program (D-3148, `tests` below).
 #   Tests that need Unix pipes, a shell or FIFOs are not built on Windows
 #   (D-874): `cheby_cli`'s tests/blocking_io.rs,
 #   tests/closed_streams.rs, tests/repl_runtime.rs and tests/test_parallel.rs
 #   (`#![cfg(unix)]`), besides tests/run.rs (`#![cfg(not(windows))]`, D-641);
 #   and `cheby_driver`'s runner and stuck-test modules in src/test.rs and
-#   the FIFO test in src/lifecycle_tests.rs. `cheby_jit`'s
-#   src/start_root_tests.rs is built there, and its one test is ignored.
+#   the FIFO test in src/lifecycle_tests.rs.
 #   The harnesses follow tests/milestone (D-288); only the job `js` sets a
 #   strict-run variable (D-544).
 #   Every job that runs tests of `cheby_js` or `cheby_cli` installs Node 24,
@@ -168,7 +164,11 @@ jobs:
           - { name: linux-aarch64, os: ubuntu-24.04-arm }
           - { name: macos-aarch64, os: macos-15, scale: 5 }
           - { name: windows-x86_64, os: windows-2025 }
-          - { name: windows-aarch64, os: windows-11-arm }
+          - name: windows-aarch64
+            os: windows-11-arm
+            tests: >-
+              not test(/@js$/) and
+              not package(/^cheby_(runtime|jit|driver|repl|lsp|cli|rt_exe)$/)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -245,8 +245,10 @@ jobs:
         if: runner.os == 'macOS'
         run: sudo DevToolsSecurity -enable
       - name: Every test under cargo-nextest (D-1553, D-1558)
-        run: cargo xtask test --profile ci -E 'not test(/@js$/)'
+        run: cargo xtask test --profile ci -E "$TESTS"
+        shell: bash
         env:
+          TESTS: ${{ matrix.tests || 'not test(/@js$/)' }}
           CHEBY_HARNESS_SCALE: ${{ matrix.scale || 1 }}
       - name: Upload the JUnit report
         if: success() || failure()

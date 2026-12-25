@@ -28,9 +28,8 @@
 //! only through `raise_panic` (D-697). Arguments are borrowed and results
 //! owned (D-187).
 //!
-//! **Without a runtime** (D-692, architecture §5.1): an isolated entry (the
-//! REPL, constant evaluation never gets here, the thread backend on
-//! Windows) runs these kernels too. What completes without waiting works:
+//! **Without a runtime** (D-692, architecture §5.1): an isolated entry
+//! (constant evaluation, which never gets here, and tests) runs these kernels too. What completes without waiting works:
 //! `channel::new`, a `send` with room, a `receive` of a buffered value or
 //! of a closed channel, a `scope` whose body spawns nothing. Starting a
 //! fiber or waiting ends the program with a fatal runtime error naming the

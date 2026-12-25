@@ -12,9 +12,6 @@
 //! cargo nextest run -p cheby_runtime fiber_ops::models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! Models (4) and (5) run with a preemption bound of three by default
 //! ([`Search::Bounded`]). Two `#[ignore]`d variants search further and take
 //! about a minute each optimized (minutes unoptimized): `model_4_exhaustive`

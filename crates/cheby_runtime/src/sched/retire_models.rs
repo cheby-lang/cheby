@@ -28,9 +28,6 @@
 //! cargo nextest run -p cheby_runtime sched::retire_models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step              | Mirrors (path under `crates/cheby_runtime/src/`, function)                         |
 //! | ----------------------- | ---------------------------------------------------------------------------------- |
 //! | `Slot::resume`          | `sched/worker.rs` `Worker::run` (the look at the loop's top), `Worker::run_fiber`  |

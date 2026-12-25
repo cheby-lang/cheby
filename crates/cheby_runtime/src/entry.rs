@@ -2,11 +2,10 @@
 //! own stack and reports how it ended; `run_main` adds `cheby run`'s
 //! policy (exit statuses, flushing, the debug leak check).
 //!
-//! Two backends run entries. `run_main` and the hosts of `cheby test` and
-//! `xtask test-std` run them as root fibers of a [`Runtime`] made for the
-//! run (D-690, [`crate::sched`]). Isolated entries, constant evaluation
-//! and the REPL (D-713), and every entry where fibers are not supported
-//! (Windows until M6, D-714), run on a dedicated OS thread with the
+//! `run_main` and the hosts of `cheby test`, the REPL and `xtask test-std`
+//! run entries as root fibers of a [`Runtime`] (D-690, D-3147,
+//! [`crate::sched`]). Isolated entries, those of constant evaluation
+//! (D-713), run on a dedicated OS thread with the
 //! requested stack size: [`run_entry`] and [`run_task`] (D-457). A panic
 //! unwinds the entry to its catch point by the return flag (D-733), its
 //! cleanup pads release its objects, its thread or fiber ends normally
@@ -183,7 +182,7 @@ pub struct EntryConfig {
     /// generation options.
     pub unwind_edges: bool,
     /// The test's session record (D-1830) for an isolated entry, which has
-    /// no group (the thread backend, D-714): stored in its control block
+    /// no group: stored in its control block
     /// with a property counter of its own (D-1964). A root of a runtime
     /// ignores it and reads its group's session instead
     /// ([`crate::DetachedGroup::for_test`]).

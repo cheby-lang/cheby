@@ -40,9 +40,7 @@
 //! at once as the runtime has threads when each one starts (§13.6). One
 //! host thread starts them and waits for any of them on one channel; it
 //! tears each test's group down when the test ends, in the order they end,
-//! and judges the test on its own domain. Where fibers are not supported
-//! (Windows until M6, D-714), tests run one after another on the thread
-//! backend instead, uncaptured.
+//! and judges the test on its own domain.
 //!
 //! Each selected test gets a session record (D-1830, D-1964): the run's
 //! seed (`--seed`, 0 by default) and default number of cases (`--cases`,

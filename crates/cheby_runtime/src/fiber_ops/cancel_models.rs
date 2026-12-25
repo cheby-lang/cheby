@@ -17,9 +17,6 @@
 //! | the new fiber's start   | `fiber_ops/base.rs` `fiber_main` (`cancel::check` before `f`)                           |
 //! | the panicker            | `unwind/record.rs` `start_panic` → `fiber_ops/scope.rs` `ScopeState::record_panic`     |
 //! | its target check        | `fiber_ops/scope.rs` `panicker_is_cancelled_here` → `fiber_ops/cancel.rs` `targeted_within` |
-//!
-//! loom runs each model on generator coroutines that switch stacks, so the
-//! models are ignored on Windows until M6, like the fiber tests.
 
 // The probes: `std` atomics for what a model only records, never for its
 // protocol (as in `models.rs`).

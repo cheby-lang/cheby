@@ -33,9 +33,6 @@
 //! cargo nextest run -p cheby_runtime ffi::models
 //! ```
 //!
-//! loom runs each model on generator coroutines that switch stacks, so
-//! every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step          | Mirrors (path under `crates/cheby_runtime/src/`, function)        |
 //! | ------------------- | ----------------------------------------------------------------- |
 //! | `Thread::free`      | `alloc.rs` `free_in` and `drain` (the worklist)                   |
