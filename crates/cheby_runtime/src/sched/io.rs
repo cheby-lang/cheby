@@ -524,6 +524,40 @@ impl IoHandle {
         Self::register_on(io, source, interest)
     }
 
+    /// A handle on something that is no source of the system's poller: its
+    /// readiness comes from another thread, by [`IoHandle::deliver`]. On
+    /// Windows a child's end and the operations on its pipes are such
+    /// (D-3152).
+    ///
+    /// # Errors
+    ///
+    /// As for [`IoHandle::register`], but for the system's.
+    #[cfg(windows)]
+    pub(crate) fn register_foreign(runtime: &Shared) -> io::Result<Self> {
+        let Some(io) = runtime.driver.io() else {
+            return Err(io::Error::other("the runtime has no system poller"));
+        };
+        Ok(Self {
+            entry: io.insert()?,
+            io: Arc::clone(io),
+        })
+    }
+
+    /// Delivers readiness in `dir` to a handle of
+    /// [`IoHandle::register_foreign`], as a poll's dispatch does.
+    #[cfg(windows)]
+    pub(crate) fn deliver(&self, dir: Direction) {
+        self.io.deliver(self.entry.token, dir.bit());
+    }
+
+    /// [`IoHandle::deregister`] for a handle of
+    /// [`IoHandle::register_foreign`].
+    #[cfg(windows)]
+    pub(crate) fn deregister_foreign(&self) {
+        self.io.remove(&self.entry);
+        self.close();
+    }
+
     /// [`IoHandle::register_for`] on the shared part `io`.
     fn register_on(
         io: &Arc<IoShared>,

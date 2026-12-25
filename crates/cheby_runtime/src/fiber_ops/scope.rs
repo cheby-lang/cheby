@@ -794,7 +794,7 @@ impl ScopeState {
     }
 
     /// Whether the scope is armed for signals (D-1073).
-    #[cfg(all(test, unix))]
+    #[cfg(all(test, any(unix, windows)))]
     pub(crate) fn interrupt_armed(&self) -> bool {
         slot_of(self.interrupt.load(Ordering::Relaxed)).is_some()
     }

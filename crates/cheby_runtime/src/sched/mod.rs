@@ -246,8 +246,8 @@ pub(crate) struct Shared {
     /// (D-1917, `process/registry.rs`): unique in the process, never
     /// reused, so the end of one runtime's run is never another's.
     #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+        not(any(unix, windows)),
+        expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
     )]
     pub(crate) child_owner: u64,
     /// The worker slots, by index (D-795).

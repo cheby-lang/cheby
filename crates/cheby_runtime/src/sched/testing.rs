@@ -108,8 +108,8 @@ pub(crate) fn trimming(threads: usize, idle_trim: Duration) -> Runtime {
 
 /// A runtime of `threads` workers whose scopes signals reach, as
 /// `run_main`'s (D-1073, `RuntimeConfig::signals`), with deadlock detection
-/// when `detect_deadlocks`. Unix only, as the signal tests.
-#[cfg(unix)]
+/// when `detect_deadlocks`.
+#[cfg(any(unix, windows))]
 pub(crate) fn with_signals(threads: usize, detect_deadlocks: bool) -> Runtime {
     Runtime::tuned(
         &RuntimeConfig {

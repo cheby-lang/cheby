@@ -3795,7 +3795,6 @@ mod failure_file_tests {
     /// which got no verdict, are left alone, and no entry is added. The
     /// marker, not a fixed sleep, orders the exit after entry 5's replay.
     #[test]
-    #[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
     fn entries_an_exit_outside_a_case_cut_off_are_left_alone() {
         let [five, seven, three] = tokens();
         let header = "[app \"exits outside\" 1]";

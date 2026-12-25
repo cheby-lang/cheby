@@ -376,7 +376,7 @@ type TurnGuardOf<'a> = crate::sched::turn::TurnGuard<'a>;
 
 /// What a `File` given to a child as one of its streams stands for
 /// (D-1909, `process.rs`).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Debug)]
 pub(crate) enum ChildStream {
     /// A standard stream's handle: that stream of the program, 0 to 2
@@ -387,7 +387,7 @@ pub(crate) enum ChildStream {
     Disk(Arc<Disk>),
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl FileState {
     /// What this handle stands for as a child's stream (D-1909).
     ///
@@ -409,7 +409,7 @@ impl FileState {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Disk {
     /// A copy of the descriptor, for a child's stream (D-1909), made on
     /// the blocking pool under the buffer's lock, which waits for a refill

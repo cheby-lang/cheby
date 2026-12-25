@@ -7,7 +7,7 @@
 //!
 //! Each test waits for a marker line the program prints once it waits
 //! (never a fixed delay, R26), then sends the signal with the shell's
-//! `kill`. A signal that the test's own process ignores (a job started in
+//! `kill`, or on Windows a Ctrl-Break to the program's own group (D-3153). A signal that the test's own process ignores (a job started in
 //! the background by a non-interactive shell ignores SIGINT) would stay
 //! ignored in the program, which then rightly keeps it ignored (D-1073's
 //! "as before"), so in that case the program is started through `perl`,
@@ -178,6 +178,9 @@ fn build(root: &Path, exe: &Path, cache: &HarnessCache) {
 /// Whether this process ignores SIGINT: a shell it starts then survives
 /// sending SIGINT to itself.
 fn sigint_ignored() -> bool {
+    if cfg!(windows) {
+        return false;
+    }
     let out = Command::new("sh")
         .args(["-c", "kill -INT $$; echo survived"])
         .output()
@@ -202,6 +205,30 @@ fn command(program: &Path, args: &[&str]) -> Command {
         let mut cmd = Command::new(program);
         cmd.args(args);
         cmd
+    }
+}
+
+/// The signals that the tests send: Windows has no way to send a program what
+/// stands for SIGTERM there, the end of its console (D-3153).
+const SIGNALS: &[&str] = if cfg!(windows) {
+    &["INT"]
+} else {
+    &["INT", "TERM"]
+};
+
+/// A command that runs the package `name` at `root`: its executable, built in
+/// `dir`, or on Windows, which has none until W11 (D-935), `cheby run`.
+fn program(dir: &Path, root: &Path, name: &str, cache: &HarnessCache) -> impl Fn() -> Command {
+    let exe = dir.join("exe").join(name);
+    if !cfg!(windows) {
+        build(root, &exe, cache);
+    }
+    move || {
+        if cfg!(windows) {
+            command(Path::new(CHEBY), &["--color=never", "run"])
+        } else {
+            command(&exe, &[])
+        }
     }
 }
 
@@ -281,6 +308,7 @@ impl Running {
         for (key, value) in env {
             cmd.env(key, value);
         }
+        process::interruptible(&mut cmd);
         let mut child = cmd.spawn().unwrap();
         let (tx, lines) = mpsc::channel();
         let (release, out_release) = mpsc::channel();
@@ -322,13 +350,9 @@ impl Running {
         }
     }
 
-    /// Sends `signal` (`INT`, `TERM`) with the shell's `kill`.
+    /// Sends `signal`, one of [`SIGNALS`].
     fn signal(&self, signal: &str) {
-        let status = Command::new("sh")
-            .args(["-c", &format!("kill -{signal} {}", self.child.id())])
-            .status()
-            .unwrap();
-        assert!(status.success(), "kill -{signal} failed");
+        process::interrupt(&self.child, signal).unwrap();
     }
 
     /// Waits until the program ends or `line` arrives, at most `bound`;
@@ -383,10 +407,11 @@ fn killed_by(status: ExitStatus) -> Option<i32> {
     status.signal()
 }
 
-/// No signal ends a process outside Unix.
-#[cfg(not(unix))]
-fn killed_by(_status: ExitStatus) -> Option<i32> {
-    None
+/// The signal that a process ended by a console event stands for, if one
+/// ended it: the status is `STATUS_CONTROL_C_EXIT` (D-3153).
+#[cfg(windows)]
+fn killed_by(status: ExitStatus) -> Option<i32> {
+    (status.code().map(i32::cast_unsigned) == Some(0xC000_013A)).then_some(2)
 }
 
 /// The lines of one stream, in order.
@@ -422,34 +447,28 @@ fn interrupt_once(cmd: Command, dir: &Path, cache: &HarnessCache, signal: &str, 
 /// `main`, which prints `interrupted` and returns `Ok(Nil)`: its output is
 /// flushed and its status is 0.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn until_interrupted_sigint_and_sigterm_end_an_executable_through_main() {
     let tmp = FreshDir::create("interrupt-exe").unwrap();
     let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();
     let root = package(tmp.path(), "interrupted", INTERRUPTED);
     let exe = tmp.path().join("exe").join("interrupted");
     build(&root, &exe, &cache);
-    for signal in ["INT", "TERM"] {
+    for &signal in SIGNALS {
         interrupt_once(command(&exe, &[]), &root, &cache, signal, "executable");
     }
 }
 
 /// D-1073: the same under `cheby run`, whose runtime runs in the `cheby`
-/// process: SIGINT and SIGTERM reach `main`'s scope.
-// @decisions: D-1073
+/// process: SIGINT and SIGTERM reach `main`'s scope, and on Windows a
+/// Ctrl-Break does.
+// @decisions: D-1073, D-3153
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
 fn until_interrupted_sigint_and_sigterm_end_cheby_run_through_main() {
     let tmp = FreshDir::create("interrupt-run").unwrap();
     let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();
     let root = package(tmp.path(), "interrupted", INTERRUPTED);
-    for signal in ["INT", "TERM"] {
+    for &signal in SIGNALS {
         let cmd = command(Path::new(CHEBY), &["--color=never", "run"]);
         interrupt_once(cmd, &root, &cache, signal, "cheby run");
     }
@@ -460,19 +479,14 @@ fn until_interrupted_sigint_and_sigterm_end_cheby_run_through_main() {
 /// the signal, while the first one cancelled both scopes (the other
 /// scope's fiber reports it).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
 fn until_interrupted_a_second_sigint_ends_a_stuck_executable() {
     let tmp = FreshDir::create("interrupt-stuck").unwrap();
     let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();
     let root = package(tmp.path(), "stuck", STUCK);
-    let exe = tmp.path().join("exe").join("stuck");
-    build(&root, &exe, &cache);
+    let program = program(tmp.path(), &root, "stuck", &cache);
     // Two workers at least: one stays blocked in the write.
     let env = [("CHEBY_THREADS", "4")];
-    let mut running = Running::start(command(&exe, &[]), &root, &cache, &env, Some("waiting"));
+    let mut running = Running::start(program(), &root, &cache, &env, Some("waiting"));
     running.wait_for(&Line::Out("waiting".to_owned()));
     running.signal("INT");
     running.wait_for(&Line::Err("first signal".to_owned()));
@@ -491,25 +505,20 @@ fn until_interrupted_a_second_sigint_ends_a_stuck_executable() {
 /// default action stays, so a second SIGINT always ends the program.
 // @decisions: D-1299
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
 fn until_interrupted_a_signal_between_short_scopes_is_never_lost() {
     let tmp = FreshDir::create("interrupt-spin").unwrap();
     let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();
     let root = package(tmp.path(), "spin", SPIN);
-    let exe = tmp.path().join("exe").join("spin");
-    build(&root, &exe, &cache);
+    let program = program(tmp.path(), &root, "spin", &cache);
     let bound = scaled_timeout(Duration::from_secs(30)).unwrap();
     let mut endings = [0_usize; 2];
     for trial in 0..40_u64 {
-        let (signal, number) = if trial % 2 == 0 {
+        let (signal, number) = if trial % 2 == 0 || SIGNALS.len() == 1 {
             ("INT", 2)
         } else {
             ("TERM", 15)
         };
-        let mut running = Running::start(command(&exe, &[]), &root, &cache, &[], None);
+        let mut running = Running::start(program(), &root, &cache, &[], None);
         running.wait_for(&Line::Out("ready".to_owned()));
         // Not a wait for anything: it moves the signal to another point of
         // the loop in each trial.

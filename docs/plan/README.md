@@ -1064,6 +1064,9 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3149 | The slow-path stubs and the backtrace entries on x86-64 Windows                           |
 | D-3150 | A loopback connection asks once on Windows                                                |
 | D-3151 | A write to a socket goes out in pieces of 64 KiB on Windows                               |
+| D-3152 | Children on Windows: handles, thread-pool waits, three ways to end one                    |
+| D-3153 | Console events interrupt a program on Windows                                             |
+| D-3154 | The tests find Unix's tools in Git for Windows                                            |
 
 ## Open questions
 

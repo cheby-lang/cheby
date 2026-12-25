@@ -219,7 +219,6 @@ fn process_exit_in_a_property_fails_only_its_case() {
 /// property shows it once, from the run its report shows, though every
 /// run of the case, the shrinker's included, started a child.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_the_output_of_a_child_in_a_case_shows_once() {
     let tmp = FreshDir::create("process-child-in-case").unwrap();
     let root = package(

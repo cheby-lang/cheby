@@ -10,7 +10,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -178,6 +178,87 @@ pub fn run(mut cmd: Command, stdin: Option<&[u8]>, timeout: Duration) -> Result<
     })
 }
 
+/// The `PATH` on which the tests find `sh` and Unix's other tools, when
+/// this process's own lacks them: on Windows, with the tools of the Git that
+/// is on it at its end, so that no program of Windows gives way to one of
+/// them (D-3154). `None` when `sh` is there already, or no such Git is.
+#[must_use]
+pub fn path_with_unix_tools() -> Option<OsString> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let path = std::env::var_os("PATH")?;
+    let mut places: Vec<_> = std::env::split_paths(&path).collect();
+    if places.iter().any(|place| place.join("sh.exe").is_file()) {
+        return None;
+    }
+    // `git.exe` is in `cmd` or `bin` of its directory.
+    let tools = places
+        .iter()
+        .filter(|place| place.join("git.exe").is_file())
+        .filter_map(|place| Some(place.parent()?.join("usr").join("bin")))
+        .find(|tools| tools.join("sh.exe").is_file())?;
+    places.push(tools);
+    std::env::join_paths(places).ok()
+}
+
+/// Lets [`interrupt`] reach the child that `cmd` starts, and no other
+/// process. On Windows an interrupt is an event for a group of processes on
+/// one console: the child gets a group of its own, and this process a
+/// console when it has none (D-3153).
+pub fn interruptible(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+
+        use windows_sys::Win32::System::Console::{AllocConsole, GetConsoleCP};
+        use windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP;
+        // SAFETY: neither call takes a pointer.
+        unsafe {
+            if GetConsoleCP() == 0 {
+                AllocConsole();
+            }
+        }
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+/// Sends `signal`, such as `INT`, to `child`, which [`interruptible`] made
+/// ready. On Windows the one signal is Ctrl-Break, which stands for `INT`: a
+/// group of its own ignores Ctrl-C (D-3153).
+///
+/// # Errors
+///
+/// Returns a message when the signal cannot be sent.
+pub fn interrupt(child: &Child, signal: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+        if signal != "INT" {
+            return Err(format!("Windows has no {signal}"));
+        }
+        // SAFETY: the call takes no pointer.
+        if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, child.id()) } == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let status = Command::new("sh")
+            .args(["-c", &format!("kill -{signal} {}", child.id())])
+            .status()
+            .map_err(|e| format!("cannot run sh: {e}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("kill -{signal} failed"))
+        }
+    }
+}
+
 fn read_in_background(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut buf = Vec::new();
@@ -273,5 +354,19 @@ mod tests {
             Duration::from_secs(18_000)
         );
         assert_eq!(scale_timeout(Duration::MAX, 2), Duration::MAX);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    /// D-3154: the tests find `sh`, on the `PATH` they have or on the one
+    /// they are given.
+    // @decisions: D-3154
+    #[test]
+    fn unix_tools_are_found() {
+        let path = super::path_with_unix_tools()
+            .or_else(|| std::env::var_os("PATH"))
+            .expect("a PATH");
+        assert!(std::env::split_paths(&path).any(|place| place.join("sh.exe").is_file()));
     }
 }

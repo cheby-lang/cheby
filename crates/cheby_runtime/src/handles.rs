@@ -147,20 +147,20 @@ pub(crate) enum HandleKind {
     Connection,
     /// A child process, `std::process.Child` (49, D-1919).
     #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+        all(not(any(unix, windows)), not(test)),
+        expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
     )]
     Child,
     /// The reading end of a child's pipe, `std::process.Reader` (50).
     #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+        all(not(any(unix, windows)), not(test)),
+        expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
     )]
     Reader,
     /// The writing end of a child's pipe, `std::process.Writer` (51).
     #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+        all(not(any(unix, windows)), not(test)),
+        expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
     )]
     Writer,
     /// A hash in progress, `std::digest.Hasher` (52, D-2133).

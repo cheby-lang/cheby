@@ -1,5 +1,7 @@
 //! Starting a child (D-1908, D-1909, D-1916): the description checked on
-//! the fiber, then the start as one blocking-pool job over Rust data.
+//! the fiber, then the start as one blocking-pool job over Rust data. What
+//! follows on descriptors, signals and the search is Unix's
+//! (`spawn/unix.rs`); `spawn/windows.rs` says what Windows does (D-3152).
 //!
 //! - **Checks** ([`Spec::check`]), before anything starts: kind 13 for
 //!   U+0000 in the program, an argument, the directory, a variable's name
@@ -52,22 +54,28 @@
 //!   kqueue with `EVFILT_PROC` and `NOTE_EXIT` elsewhere, where `ESRCH`
 //!   means that the child already exited (`child.rs`).
 
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::child::{Process, exit_descriptor};
+use super::child::{ExitEvent, Process, exit_descriptor};
 use super::error::ProcError;
+use super::pipes::ProgramEnd;
 use super::registry;
 use crate::file::{ChildStream, Disk};
 
-/// The `PATH` searched when the child gets none, as `execvp` has it.
-const DEFAULT_PATH: &str = "/usr/bin:/bin";
+#[cfg(unix)]
+#[path = "spawn/unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "spawn/windows.rs"]
+mod sys;
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+pub(super) use sys::set_cloexec;
+use sys::{OwnedEnd, duplicate, null_device, pipe, resolve, start};
 
 /// Where one of a child's streams goes: `sys_start`'s codes (D-1909).
 #[derive(Debug)]
@@ -162,10 +170,13 @@ impl Spec {
             std::env::vars_os().collect()
         };
         for (name, value) in &self.env {
-            vars.retain(|(known, _)| known.as_os_str() != OsStr::new(name));
+            vars.retain(|(known, _)| !sys::same_name(known, OsStr::new(name)));
             if let Some(value) = value {
                 vars.push((OsString::from(name), OsString::from(value)));
             }
+        }
+        if self.clear_env {
+            sys::complete(&mut vars, &self.env);
         }
         vars
     }
@@ -180,9 +191,9 @@ impl Spec {
 pub(super) struct Spawned {
     pub(super) process: Process,
     /// `None` when the child exited before the descriptor was made.
-    pub(super) exit: Option<OwnedFd>,
+    pub(super) exit: Option<ExitEvent>,
     /// The program's ends of the pipes of standard input, output and error.
-    pub(super) pipes: [Option<OwnedFd>; 3],
+    pub(super) pipes: [Option<ProgramEnd>; 3],
     /// The temporary files of captured standard output and error.
     pub(super) captured: [Option<fs::File>; 2],
 }
@@ -193,7 +204,7 @@ enum ChildFd {
     /// That same descriptor of the program, inherited.
     Same,
     /// A descriptor of the runtime, made the child's.
-    Own(OwnedFd),
+    Own(OwnedEnd),
 }
 
 /// The start's job (module documentation).
@@ -202,21 +213,21 @@ enum ChildFd {
 ///
 /// The start's failure (D-1916).
 pub(super) fn spawn(spec: &Spec) -> Result<Spawned, ProcError> {
+    #[cfg(unix)]
     registry::default_ignored_sigchld();
     let env = spec.environment();
     let path = resolve(&spec.program, &env).map_err(|error| ProcError::of_start(&error))?;
     let mut captured: [Option<fs::File>; 2] = [None, None];
-    let mut pipes: [Option<OwnedFd>; 3] = [None, None, None];
+    let mut pipes: [Option<ProgramEnd>; 3] = [None, None, None];
     let [stdin, stdout, stderr] = &spec.slots;
     let other = |error: io::Error| ProcError::of_other(&error);
     let child_stdin = match stdin {
         Slot::Inherit | Slot::SameAsStdout => ChildFd::Same,
         Slot::Discard => ChildFd::Own(null_device(false).map_err(other)?),
         Slot::Piped => {
-            let (read, write) = pipe().map_err(other)?;
-            set_nonblocking(&write).map_err(other)?;
-            pipes[0] = Some(write);
-            ChildFd::Own(read)
+            let (child, program) = pipe(false).map_err(other)?;
+            pipes[0] = Some(program);
+            ChildFd::Own(child)
         }
         Slot::File(file) => file_fd(file, 0, spec, &mut captured)?,
     };
@@ -270,19 +281,18 @@ fn output_fd(
     index: usize,
     spec: &Spec,
     captured: &mut [Option<fs::File>; 2],
-    pipes: &mut [Option<OwnedFd>; 3],
+    pipes: &mut [Option<ProgramEnd>; 3],
 ) -> Result<ChildFd, ProcError> {
     let other = |error: io::Error| ProcError::of_other(&error);
     match slot {
         Slot::Inherit | Slot::SameAsStdout => inherited(index, index, spec, captured),
         Slot::Discard => Ok(ChildFd::Own(null_device(true).map_err(other)?)),
         Slot::Piped => {
-            let (read, write) = pipe().map_err(other)?;
-            set_nonblocking(&read).map_err(other)?;
+            let (child, program) = pipe(true).map_err(other)?;
             if let Some(end) = pipes.get_mut(index) {
-                *end = Some(read);
+                *end = Some(program);
             }
-            Ok(ChildFd::Own(write))
+            Ok(ChildFd::Own(child))
         }
         Slot::File(file) => file_fd(file, index, spec, captured),
     }
@@ -306,15 +316,14 @@ fn inherited(
             Some(file) => file,
             None => slot.insert(capture_file(&spec.temp_parent).map_err(other)?),
         };
-        return Ok(ChildFd::Own(OwnedFd::from(
+        return Ok(ChildFd::Own(OwnedEnd::from(
             file.try_clone().map_err(other)?,
         )));
     }
     if stream == index {
         return Ok(ChildFd::Same);
     }
-    let raw = libc::c_int::try_from(stream).map_err(|_| ProcError::invalid_input())?;
-    Ok(ChildFd::Own(duplicate(raw).map_err(other)?))
+    Ok(ChildFd::Own(duplicate(stream).map_err(other)?))
 }
 
 /// The child's descriptor `index` for a `File` (D-1909): a standard
@@ -343,126 +352,8 @@ fn file_fd(
 /// A copy of a file's descriptor (`Disk::child_descriptor`).
 fn disk_fd(disk: &Arc<Disk>, input: bool) -> Result<ChildFd, ProcError> {
     disk.child_descriptor(input)
-        .map(|file| ChildFd::Own(OwnedFd::from(file)))
+        .map(|file| ChildFd::Own(OwnedEnd::from(file)))
         .map_err(ProcError::from)
-}
-
-/// The program to run: a path the program's own working directory does
-/// not change (module documentation).
-///
-/// # Errors
-///
-/// `NotFound` or `PermissionDenied` from the search, or the working
-/// directory's error.
-pub(super) fn resolve(program: &str, env: &[(OsString, OsString)]) -> io::Result<PathBuf> {
-    if program.starts_with('/') {
-        return Ok(PathBuf::from(program));
-    }
-    let cwd = std::env::current_dir()?;
-    if program.contains('/') {
-        return Ok(cwd.join(program));
-    }
-    let search = env
-        .iter()
-        .find(|(name, _)| name.as_os_str() == OsStr::new("PATH"))
-        .map_or_else(|| OsString::from(DEFAULT_PATH), |(_, value)| value.clone());
-    let mut denied = false;
-    for dir in search.as_bytes().split(|&byte| byte == b':') {
-        let dir = if dir.is_empty() {
-            Path::new(".")
-        } else {
-            Path::new(OsStr::from_bytes(dir))
-        };
-        let candidate = cwd.join(dir).join(program);
-        if fs::metadata(&candidate).is_ok_and(|found| found.is_file()) {
-            if executable(&candidate) {
-                return Ok(candidate);
-            }
-            denied = true;
-        }
-    }
-    Err(io::Error::from(if denied {
-        io::ErrorKind::PermissionDenied
-    } else {
-        io::ErrorKind::NotFound
-    }))
-}
-
-/// Whether the program may execute `path`.
-fn executable(path: &Path) -> bool {
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
-        return false;
-    };
-    // SAFETY: `path` is a NUL-terminated string that outlives the call.
-    unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 }
-}
-
-/// A new pipe, both ends close-on-exec and blocking: `(read, write)`.
-fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds: [libc::c_int; 2] = [-1, -1];
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: `fds` holds the two descriptors the call writes.
-    let made = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    // SAFETY: as above.
-    let made = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if made != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let [read, write] = fds;
-    // SAFETY: the call made both descriptors, owned by nothing else.
-    let ends = unsafe { (OwnedFd::from_raw_fd(read), OwnedFd::from_raw_fd(write)) };
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
-    {
-        // Not atomic: only this platform's `posix_spawn` with
-        // `POSIX_SPAWN_CLOEXEC_DEFAULT` starts children (module
-        // documentation).
-        set_cloexec(&ends.0)?;
-        set_cloexec(&ends.1)?;
-    }
-    Ok(ends)
-}
-
-/// Sets `FD_CLOEXEC` on `fd`.
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub(super) fn set_cloexec(fd: &impl AsRawFd) -> io::Result<()> {
-    // SAFETY: `fcntl` on a live descriptor, with no pointer.
-    if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// Sets `O_NONBLOCK` on `fd`, the program's end of a pipe.
-fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
-    let raw = fd.as_raw_fd();
-    // SAFETY: `fcntl` on a live descriptor, with no pointer.
-    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-    // SAFETY: as above.
-    if flags == -1 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-/// A close-on-exec copy of the program's descriptor `raw`.
-fn duplicate(raw: libc::c_int) -> io::Result<OwnedFd> {
-    // SAFETY: `fcntl` with no pointer; a bad descriptor fails.
-    let copy = unsafe { libc::fcntl(raw, libc::F_DUPFD_CLOEXEC, 3) };
-    if copy == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: the call made `copy`, owned by nothing else.
-    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
-}
-
-/// The null device, opened for writing or for reading.
-fn null_device(write: bool) -> io::Result<OwnedFd> {
-    let file = fs::OpenOptions::new()
-        .read(!write)
-        .write(write)
-        .open("/dev/null")?;
-    Ok(OwnedFd::from(file))
 }
 
 /// A new temporary file for a child's captured output (D-1918), already
@@ -473,267 +364,7 @@ fn null_device(write: bool) -> io::Result<OwnedFd> {
 ///
 /// The creation's or the unlink's error.
 pub(super) fn capture_file(parent: &Path) -> io::Result<fs::File> {
-    let (path, file) = crate::file::new_random_name(parent, "cheby-output-", |path| {
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-    })?;
+    let (path, file) = crate::file::new_random_name(parent, "cheby-output-", sys::open_private)?;
     fs::remove_file(&path)?;
     Ok(file)
-}
-
-/// The arguments and the environment as C strings: `argv` starts with the
-/// program as given.
-#[cfg(target_vendor = "apple")]
-fn c_strings(
-    spec: &Spec,
-    env: &[(OsString, OsString)],
-) -> io::Result<(Vec<CString>, Vec<CString>)> {
-    let invalid = |_| io::Error::from(io::ErrorKind::InvalidInput);
-    let argv = std::iter::once(&spec.program)
-        .chain(&spec.args)
-        .map(|arg| CString::new(arg.as_bytes()).map_err(invalid))
-        .collect::<io::Result<Vec<_>>>()?;
-    let envp = env
-        .iter()
-        .map(|(name, value)| {
-            let mut entry = name.as_bytes().to_vec();
-            entry.push(b'=');
-            entry.extend_from_slice(value.as_bytes());
-            CString::new(entry).map_err(invalid)
-        })
-        .collect::<io::Result<Vec<_>>>()?;
-    Ok((argv, envp))
-}
-
-/// A null-terminated array of pointers to `strings`, valid while they
-/// live.
-#[cfg(target_vendor = "apple")]
-fn pointers(strings: &[CString]) -> Vec<*mut libc::c_char> {
-    strings
-        .iter()
-        .map(|text| text.as_ptr().cast_mut())
-        .chain(std::iter::once(std::ptr::null_mut()))
-        .collect()
-}
-
-#[cfg(target_vendor = "apple")]
-unsafe extern "C" {
-    /// Apple's file action that keeps a descriptor in a child started with
-    /// `POSIX_SPAWN_CLOEXEC_DEFAULT` (`<spawn.h>`, macOS 10.7).
-    fn posix_spawn_file_actions_addinherit_np(
-        actions: *mut libc::posix_spawn_file_actions_t,
-        fd: libc::c_int,
-    ) -> libc::c_int;
-}
-
-/// The result of a `posix_spawn` family call: 0 or the error number.
-#[cfg(target_vendor = "apple")]
-fn spawn_call(code: libc::c_int) -> io::Result<()> {
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::from_raw_os_error(code))
-    }
-}
-
-/// The file actions and attributes of one `posix_spawn`, destroyed on
-/// drop.
-#[cfg(target_vendor = "apple")]
-struct SpawnSetup {
-    actions: libc::posix_spawn_file_actions_t,
-    attr: libc::posix_spawnattr_t,
-}
-
-#[cfg(target_vendor = "apple")]
-impl Drop for SpawnSetup {
-    fn drop(&mut self) {
-        // SAFETY: both were initialized by `SpawnSetup::new` and are
-        // destroyed once, here.
-        unsafe {
-            libc::posix_spawn_file_actions_destroy(&raw mut self.actions);
-            libc::posix_spawnattr_destroy(&raw mut self.attr);
-        }
-    }
-}
-
-#[cfg(target_vendor = "apple")]
-impl SpawnSetup {
-    /// Initialized actions and attributes.
-    fn new() -> io::Result<Self> {
-        let mut actions: libc::posix_spawn_file_actions_t = std::ptr::null_mut();
-        // SAFETY: `actions` is a live slot the call initializes.
-        spawn_call(unsafe { libc::posix_spawn_file_actions_init(&raw mut actions) })?;
-        let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
-        // SAFETY: `attr` is a live slot the call initializes.
-        if let Err(error) = spawn_call(unsafe { libc::posix_spawnattr_init(&raw mut attr) }) {
-            // SAFETY: initialized above, destroyed once.
-            unsafe { libc::posix_spawn_file_actions_destroy(&raw mut actions) };
-            return Err(error);
-        }
-        Ok(Self { actions, attr })
-    }
-}
-
-/// Starts the child (module documentation): its process id.
-#[cfg(target_vendor = "apple")]
-fn start(
-    path: &Path,
-    spec: &Spec,
-    env: &[(OsString, OsString)],
-    fds: [&ChildFd; 3],
-) -> io::Result<libc::pid_t> {
-    let (argv, envp) = c_strings(spec, env)?;
-    let invalid = |_| io::Error::from(io::ErrorKind::InvalidInput);
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(invalid)?;
-    let dir = spec
-        .dir
-        .as_ref()
-        .map(|dir| CString::new(dir.as_bytes()).map_err(invalid))
-        .transpose()?;
-    let mut setup = SpawnSetup::new()?;
-    let flags = libc::POSIX_SPAWN_CLOEXEC_DEFAULT
-        | libc::POSIX_SPAWN_SETSIGMASK
-        | libc::POSIX_SPAWN_SETSIGDEF;
-    let flags = libc::c_short::try_from(flags).map_err(|_| io::Error::other("spawn flags"))?;
-    // SAFETY: the attributes and actions are initialized and live; the
-    // signal sets are live locals the calls read; every descriptor named is
-    // live until the spawn returns; every string outlives the spawn.
-    unsafe {
-        spawn_call(libc::posix_spawnattr_setflags(&raw mut setup.attr, flags))?;
-        let mut mask: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&raw mut mask);
-        spawn_call(libc::posix_spawnattr_setsigmask(
-            &raw mut setup.attr,
-            &raw const mask,
-        ))?;
-        let mut defaults: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&raw mut defaults);
-        libc::sigaddset(&raw mut defaults, libc::SIGPIPE);
-        spawn_call(libc::posix_spawnattr_setsigdefault(
-            &raw mut setup.attr,
-            &raw const defaults,
-        ))?;
-        for (target, fd) in (0..).zip(fds) {
-            spawn_call(match fd {
-                ChildFd::Same => {
-                    posix_spawn_file_actions_addinherit_np(&raw mut setup.actions, target)
-                }
-                ChildFd::Own(fd) => libc::posix_spawn_file_actions_adddup2(
-                    &raw mut setup.actions,
-                    fd.as_raw_fd(),
-                    target,
-                ),
-            })?;
-        }
-        if let Some(dir) = &dir {
-            spawn_call(libc::posix_spawn_file_actions_addchdir_np(
-                &raw mut setup.actions,
-                dir.as_ptr(),
-            ))?;
-        }
-        let arg_ptrs = pointers(&argv);
-        let envp = pointers(&envp);
-        let mut pid: libc::pid_t = 0;
-        let started = spawn_call(libc::posix_spawn(
-            &raw mut pid,
-            path.as_ptr(),
-            &raw const setup.actions,
-            &raw const setup.attr,
-            arg_ptrs.as_ptr(),
-            envp.as_ptr(),
-        ));
-        match started {
-            // D-1926: a file the system refuses to execute, such as a
-            // script without `#!`, runs through `/bin/sh` with its path and
-            // arguments, as glibc's `execvp` does: `/bin/sh path args...`.
-            Err(error) if error.raw_os_error() == Some(libc::ENOEXEC) => {
-                let shell = c"/bin/sh";
-                let script: Vec<CString> = [shell.to_owned(), path]
-                    .into_iter()
-                    .chain(argv.iter().skip(1).cloned())
-                    .collect();
-                let script = pointers(&script);
-                spawn_call(libc::posix_spawn(
-                    &raw mut pid,
-                    shell.as_ptr(),
-                    &raw const setup.actions,
-                    &raw const setup.attr,
-                    script.as_ptr(),
-                    envp.as_ptr(),
-                ))?;
-            }
-            other => other?,
-        }
-        Ok(pid)
-    }
-}
-
-/// The child's step before `exec` on Linux (D-1923): marks every
-/// descriptor from 3 up close-on-exec with `close_range`, so descriptors
-/// that foreign code opened without the flag stay out of the child. Any
-/// failure, `ENOSYS` and `EINVAL` before Linux 5.11 among them, is that
-/// fallback: only the runtime's descriptors, all close-on-exec, are kept
-/// out, and the start goes on. Async-signal-safe: one system call.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the signature `CommandExt::pre_exec` takes"
-)]
-fn close_on_exec_from_3() -> io::Result<()> {
-    let first: libc::c_uint = 3;
-    // SAFETY: `close_range` takes three integers and touches no memory of
-    // the caller.
-    let _ = unsafe {
-        libc::syscall(
-            libc::SYS_close_range,
-            first,
-            libc::c_uint::MAX,
-            libc::CLOSE_RANGE_CLOEXEC,
-        )
-    };
-    Ok(())
-}
-
-/// Starts the child (module documentation): its process id.
-#[cfg(not(target_vendor = "apple"))]
-fn start(
-    path: &Path,
-    spec: &Spec,
-    env: &[(OsString, OsString)],
-    fds: [&ChildFd; 3],
-) -> io::Result<libc::pid_t> {
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    let to_stdio = |fd: &ChildFd| -> io::Result<Stdio> {
-        Ok(match fd {
-            ChildFd::Same => Stdio::inherit(),
-            ChildFd::Own(fd) => Stdio::from(fd.try_clone()?),
-        })
-    };
-    let [stdin, stdout, stderr] = fds;
-    let mut command = Command::new(path);
-    command
-        .arg0(&spec.program)
-        .args(&spec.args)
-        .env_clear()
-        .envs(env.iter().map(|(name, value)| (name, value)))
-        .stdin(to_stdio(stdin)?)
-        .stdout(to_stdio(stdout)?)
-        .stderr(to_stdio(stderr)?);
-    if let Some(dir) = &spec.dir {
-        command.current_dir(dir);
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: the hook runs in the child between `fork` and `exec` and
-    // makes one raw system call, which is async-signal-safe, and reads
-    // `errno`; it allocates nothing and takes no lock.
-    unsafe {
-        command.pre_exec(close_on_exec_from_3);
-    }
-    let child = command.spawn()?;
-    libc::pid_t::try_from(child.id()).map_err(|_| io::Error::other("the child's id"))
 }

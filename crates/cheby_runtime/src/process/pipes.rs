@@ -1,13 +1,15 @@
 //! A child's pipes on the poller (D-1914, D-984): the `Reader` and
 //! `Writer` handles' states.
 //!
-//! - **On the poller.** The program's end of each pipe is non-blocking and
+//! - **On the poller.** On Unix the program's end of each pipe is non-blocking and
 //!   registered once on the runtime's poller, in its one direction
 //!   (`IoHandle::register_for`), and the child's end stays blocking. A read
 //!   or a write tries its system call first and waits on the seam on
 //!   `WouldBlock`, as a socket's does (`net.rs`): a cancellation
 //!   interrupts the wait at once, and the seam checks for one before every
-//!   try (D-670).
+//!   try (D-670). On Windows a try starts an operation that the system
+//!   finishes on its thread pool, which then wakes the wait
+//!   (`pipes/windows.rs`, D-3152).
 //! - **Reads** go through one read-ahead buffer per `Reader`
 //!   (`io::LineReader`, as `std::file`'s, D-995), under the reader's turn
 //!   (`sched/turn.rs`), so they are served one at a time (D-1001). Bytes a
@@ -29,13 +31,10 @@
 //! - **A stream that is not piped** gives a handle whose every operation is
 //!   kind 13 (D-1914), and kind 12 once the child finished.
 
-use std::fs;
-use std::io::{self, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mio::unix::SourceFd;
 use parking_lot::Mutex;
 
 use super::error::ProcError;
@@ -49,26 +48,27 @@ use crate::sched::Shared;
 use crate::sched::io::{Direction, IoHandle};
 use crate::sched::turn::{Turn, TurnError, TurnGuard};
 
-/// A work function's outcome: a cancellation, or the result.
-pub(super) type Work<T> = Result<Result<T, ProcError>, Cancelled>;
+#[cfg(unix)]
+#[path = "pipes/unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "pipes/windows.rs"]
+mod sys;
 
-/// The owner of a pipe's descriptor: it deregisters the descriptor from the
-/// poller, then closes it, when the last reference goes. A system call holds
-/// a reference while it runs.
-#[derive(Debug)]
-pub(super) struct PipeFd {
-    file: fs::File,
-    /// The descriptor's entry on the poller, for the deregistration.
-    io: IoHandle,
-}
+use sys::PipeFd;
+pub(super) use sys::ProgramEnd;
 
-impl Drop for PipeFd {
-    fn drop(&mut self) {
-        // Then `file` drops, which closes the descriptor.
-        let raw = self.file.as_raw_fd();
-        self.io.deregister(&mut SourceFd(&raw));
+/// The reads of a [`LineReader`] from a pipe.
+struct Input<'a>(&'a PipeFd);
+
+impl Read for Input<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.0.read(out)
     }
 }
+
+/// A work function's outcome: a cancellation, or the result.
+pub(super) type Work<T> = Result<Result<T, ProcError>, Cancelled>;
 
 /// The program's end of one pipe, on the poller, with its turn.
 #[derive(Debug)]
@@ -82,22 +82,13 @@ pub(super) struct Pipe {
 }
 
 impl Pipe {
-    /// Registers `fd`, non-blocking, on `runtime`'s poller for `dir`.
+    /// Puts `end` on `runtime`'s poller for `dir`.
     ///
     /// # Errors
     ///
-    /// The registration's error; `fd` is then closed.
-    pub(super) fn new(runtime: &Shared, fd: OwnedFd, dir: Direction) -> io::Result<Self> {
-        let raw = fd.as_raw_fd();
-        let interest = match dir {
-            Direction::Read => mio::Interest::READABLE,
-            Direction::Write => mio::Interest::WRITABLE,
-        };
-        let io = IoHandle::register_for(runtime, &mut SourceFd(&raw), interest)?;
-        let owner = PipeFd {
-            file: fs::File::from(fd),
-            io: io.share(),
-        };
+    /// The registration's error; `end` is then closed.
+    pub(super) fn new(runtime: &Shared, end: ProgramEnd, dir: Direction) -> io::Result<Self> {
+        let (io, owner) = PipeFd::register(runtime, end, dir)?;
         Ok(Self {
             io,
             fd: Mutex::new(Some(Arc::new(owner))),
@@ -126,7 +117,7 @@ impl Pipe {
         &self,
         me: &ExecCtx,
         dir: Direction,
-        op: &mut dyn FnMut(&fs::File) -> io::Result<T>,
+        op: &mut dyn FnMut(&PipeFd) -> io::Result<T>,
     ) -> Work<T> {
         let outcome = self.io.wait(me, dir, &mut || {
             let owner =
@@ -134,7 +125,7 @@ impl Pipe {
                     io::Error::new(io::ErrorKind::NotConnected, "the pipe is closed")
                 })?;
             loop {
-                match op(&owner.file) {
+                match op(&owner) {
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                     done => return done,
                 }
@@ -226,9 +217,8 @@ impl ReaderState {
             if let Some(taken) = taken {
                 return Ok(taken.map_err(|error| ProcError::of_pipe(&error)));
             }
-            let filled = pipe.wait(me, Direction::Read, &mut |file| {
-                let mut input = file;
-                self.buffer.lock().read_available(&mut input)
+            let filled = pipe.wait(me, Direction::Read, &mut |fd| {
+                self.buffer.lock().read_available(&mut Input(fd))
             })?;
             if let Err(error) = filled {
                 return Ok(Err(error));
@@ -308,12 +298,13 @@ impl WriterState {
             Ok(turn) => turn,
             Err(error) => return Ok(Err(error)),
         };
+        #[cfg(windows)]
+        if let Some(fd) = pipe.fd.lock().as_ref() {
+            fd.begin_write();
+        }
         let mut rest = data;
         while !rest.is_empty() {
-            let written = pipe.wait(me, Direction::Write, &mut |file| {
-                let mut output = file;
-                output.write(rest)
-            })?;
+            let written = pipe.wait(me, Direction::Write, &mut |fd| fd.write(rest))?;
             match written {
                 Ok(0) => {
                     return Ok(Err(ProcError::other(

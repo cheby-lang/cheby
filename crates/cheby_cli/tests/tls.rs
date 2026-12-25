@@ -13,10 +13,7 @@
 /// handshake for `localhost` succeeds, and the body arrives; the server
 /// read a request for `/` with `localhost` as its host.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
+#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn tls_https_get_with_the_test_root_reads_the_body() {
     #[cfg(not(windows))]
     https::with_the_test_root();
@@ -26,10 +23,7 @@ fn tls_https_get_with_the_test_root_reads_the_body() {
 /// so the test CA's leaf is a TLS failure (`http::is_tls`), and the server
 /// gets no request.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
+#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn tls_https_get_without_the_test_root_is_a_tls_failure() {
     #[cfg(not(windows))]
     https::without_the_test_root();
@@ -39,10 +33,7 @@ fn tls_https_get_without_the_test_root_is_a_tls_failure() {
 /// runtime archive reads `CHEBY_RT_TEST_TLS_ROOT` as `cheby run` does: with
 /// the test root it trusts the test CA, and the body arrives.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
+#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn tls_executable_with_the_test_root_reads_the_body() {
     #[cfg(not(windows))]
     https::executable_with_the_test_root();
@@ -52,10 +43,7 @@ fn tls_executable_with_the_test_root_reads_the_body() {
 /// `webpki-roots`: it connects, its handshake fails, and the server reads
 /// no request.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "sockets and signals on Windows are M6 (D-935, D-983)"
-)]
+#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn tls_executable_without_the_test_root_is_a_tls_failure() {
     #[cfg(not(windows))]
     https::executable_without_the_test_root();
