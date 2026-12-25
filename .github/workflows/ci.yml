@@ -416,12 +416,18 @@ jobs:
         run: CHEBY_RC=naive cargo xtask test-std
 
   js:
-    name: js (${{ matrix.host }})
+    name: js (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        host: [node, bun]
-    runs-on: ubuntu-24.04
+        include:
+          - { name: node, host: node, os: ubuntu-24.04 }
+          - { name: bun, host: bun, os: ubuntu-24.04 }
+          - { name: node-windows, host: node, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       CHEBY_JS_HOST: ${{ matrix.host }}
     steps:
@@ -454,17 +460,21 @@ jobs:
         if: (success() || failure()) && hashFiles('target/nextest/ci/junit.xml') != ''
         run: >
           cargo xtask junit-report
-          --title 'js, ${{ matrix.host }}'
-          --html 'target/nextest/ci/junit-js-${{ matrix.host }}.html'
+          --title 'js, ${{ matrix.name }}'
+          --html 'target/nextest/ci/junit-js-${{ matrix.name }}.html'
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload the HTML report
         if: (success() || failure()) && steps.render.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          path: target/nextest/ci/junit-js-${{ matrix.host }}.html
+          path: target/nextest/ci/junit-js-${{ matrix.name }}.html
           archive: false
       - name: The standard library's tests on the host
         run: cargo xtask test-std --target js --host '${{ matrix.host }}'
+      # On Linux the job `std-tests` runs them.
+      - name: The standard library's tests on native
+        if: runner.os == 'Windows'
+        run: cargo xtask test-std
 
   browsers:
     runs-on: ubuntu-24.04

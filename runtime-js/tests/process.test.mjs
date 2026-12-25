@@ -14,6 +14,7 @@ import { start as startProgram } from "../program.mjs";
 import { AS_STDOUT, ending, INHERIT, PIPE, sh, start, started } from "./children.mjs";
 import { fn, value, wait } from "./fibers.mjs";
 
+const isWindows = globalThis.process.platform === "win32";
 const root = fs.mkdtempSync(join(tmpdir(), "cheby-test-"));
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -51,7 +52,10 @@ test("a child's output and its status are read", () =>
   value(function* () {
     assert.deepEqual(yield* output("echo", ["a b", "$HOME"]), ["a b $HOME\n", "code 0"]);
     assert.deepEqual(yield* output("sh", ["-c", "exit 3"]), ["", "code 3"]);
-    assert.deepEqual(yield* output("sh", ["-c", "kill -TERM $$"]), ["", "signal 15"]);
+    // No process of Windows ends by a signal that is its own.
+    if (!isWindows) {
+      assert.deepEqual(yield* output("sh", ["-c", "kill -TERM $$"]), ["", "signal 15"]);
+    }
     const big = yield* output("sh", ["-c", "head -c 3000000 /dev/zero"]);
     assert.deepEqual([big[0].length, big[1]], [3_000_000, "code 0"]);
   }));
@@ -147,15 +151,20 @@ test("the program is found and refused as on native", () =>
     };
     assert.equal(yield* no("no-such-program-here"), "error 1");
     assert.equal(yield* no("/no/such/program"), "error 1");
-    assert.equal(yield* no("/etc/passwd"), "error 2");
+    const plain = join(root, "plain");
+    fs.writeFileSync(plain, "", { mode: 0o644 });
+    // Windows knows a program by its extension.
+    assert.equal(yield* no(plain), isWindows ? "error 1" : "error 2");
     assert.equal(yield* no("true", [], { dir: "/no/such/dir" }), "error 1");
-    assert.equal(yield* no("true", [], { dir: "/etc/passwd" }), "error 0 Not a directory");
+    assert.equal(yield* no("true", [], { dir: plain }), "error 0 Not a directory");
     assert.equal(yield* no(""), "error 13");
     assert.equal(yield* no("true", ["a\0b"]), "error 13");
     assert.equal(yield* no("true", [], { env: { "": "x" } }), "error 13");
     assert.equal(yield* no("true", [], { env: { "a=b": "x" } }), "error 13");
-    assert.equal(yield* no("true", ["x".repeat(3_000_000)]), "error 0 Argument list too long");
-    // It is searched in the child's PATH.
+    const long = `error 0 ${isWindows ? "File name" : "Argument list"} too long`;
+    assert.equal(yield* no("true", ["x".repeat(3_000_000)]), long);
+    // It is searched in the child's PATH. Windows starts no script by its text.
+    if (isWindows) return;
     fs.mkdirSync(join(root, "bin"));
     const path = join(root, "bin", "tool");
     fs.writeFileSync(path, "#!/bin/sh\necho tool\n", { mode: 0o644 });
@@ -184,10 +193,22 @@ test("the environment is inherited and edited, or empty", () =>
       return (yield* output("sh", ["-c", script], options))[0];
     };
     const dir = fs.realpathSync(root);
-    assert.equal(yield* run({ env: { CHEBY_TEST_B: "b" }, dir }), `[a][b]\n${dir}\n`);
-    assert.equal(yield* run({ env: { CHEBY_TEST_A: null }, dir }), `[][]\n${dir}\n`);
+    // The shell of Windows writes its own form of a path.
+    const pwd = isWindows ? (yield* output("sh", ["-c", "pwd"], { dir }))[0].trim() : dir;
+    assert.equal(yield* run({ env: { CHEBY_TEST_B: "b" }, dir }), `[a][b]\n${pwd}\n`);
+    assert.equal(yield* run({ env: { CHEBY_TEST_A: null }, dir }), `[][]\n${pwd}\n`);
     const env = { A: "1" };
-    assert.deepEqual(yield* output("env", [], { clear: true, env }), ["A=1\n", "code 0"]);
+    if (isWindows) {
+      // Windows's own programs need `SystemRoot`, and the search needs `PATH`.
+      env.PATH = globalThis.process.env.PATH;
+      const [text] = yield* output("env", [], { clear: true, env });
+      // Node adds a few names that no edit can take away, such as USERNAME.
+      const names = text.trim().split("\n").map((line) => line.replace(/=.*/, "").toUpperCase());
+      for (const name of ["A", "SYSTEMROOT"]) assert.ok(names.includes(name));
+      assert.ok(!names.includes("CHEBY_TEST_A"));
+    } else {
+      assert.deepEqual(yield* output("env", [], { clear: true, env }), ["A=1\n", "code 0"]);
+    }
     delete globalThis.process.env.CHEBY_TEST_A;
   }));
 
@@ -198,7 +219,8 @@ test("a cancelled wait takes nothing, and signals reach the child", () =>
     assert.equal(show(yield* wait(process.sys_read_line(reader))).f0, "ready");
     assert.equal((yield* within(10, () => ending(child))).t, 1);
     assert.equal(show(process.sys_signal(child, 1)), undefined);
-    assert.equal(yield* ending(child), "code 7");
+    // Windows ends the child at once (D-3152).
+    assert.equal(yield* ending(child), isWindows ? "signal 15" : "code 7");
     assert.equal(show(process.sys_signal(child, 1)), undefined);
     yield* finish(child);
     $drop(reader);

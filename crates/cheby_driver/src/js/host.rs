@@ -115,9 +115,12 @@ pub(crate) fn replace_process(mut command: Command) -> Result<i32, Error> {
     Err(cannot_run(&command, &e))
 }
 
-/// [`run`]: the system has no way to replace a process.
+/// [`run`]: the system has no way to replace a process. The console's
+/// events, such as Ctrl-C, are the host's alone.
 #[cfg(not(unix))]
 pub(crate) fn replace_process(command: Command) -> Result<i32, Error> {
+    #[cfg(windows)]
+    cheby_runtime::process::leave_events_to_child();
     run(command)
 }
 
