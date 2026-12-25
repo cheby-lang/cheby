@@ -11,9 +11,10 @@
 //! `--since` leaves out the runs before a day, for the day from which the exit
 //! counts, M6's third checkpoint. `--require` fails below a number of nights.
 //!
-//! A run that was started again has the result of its last attempt, and the
-//! report names it, so that a person can judge whether the first one failed
-//! for a reason that a new attempt only hides.
+//! A run that was started again is green only when no job of an earlier
+//! attempt had begun and not ended in success, which means that GitHub had no
+//! machine for it (D-3235). The fuzzers and the random seeds draw new input at
+//! every start, so a new attempt can pass over a bug that the first one found.
 
 use std::path::Path;
 use std::process::Command;
@@ -67,6 +68,9 @@ struct Run {
     conclusion: Option<String>,
     /// 1, or more when it was started again.
     attempt: u64,
+    /// The job of an earlier attempt that keeps the run from being green.
+    failed_before: Option<String>,
+    id: u64,
     url: String,
 }
 
@@ -152,10 +156,10 @@ fn streak<'a>(runs: &'a [Run], since: Option<&str>, today: i64) -> Result<Streak
             streak.skipped.push(run);
         }
         later = number;
-        match run.conclusion.as_deref() {
-            None => {}
-            Some("success") => streak.green.push(run),
-            Some(_) => {
+        match (run.conclusion.as_deref(), &run.failed_before) {
+            (None, None) => {}
+            (Some("success"), None) => streak.green.push(run),
+            (_, _) => {
                 streak.end = Some(End::Red(run));
                 break;
             }
@@ -181,6 +185,11 @@ fn parse(json: &str) -> Result<Vec<Run>, String> {
                     .map(str::to_owned)
                     .ok_or_else(|| format!("a run has no `{key}`"))
             };
+            let number = |key: &str| {
+                run.get(key)
+                    .and_then(serde_json::Value::as_u64)
+                    .ok_or_else(|| format!("a run has no `{key}`"))
+            };
             let ended = text("status")? == "completed";
             Ok(Run {
                 created: text("created_at")?,
@@ -189,10 +198,9 @@ fn parse(json: &str) -> Result<Vec<Run>, String> {
                 } else {
                     None
                 },
-                attempt: run
-                    .get("run_attempt")
-                    .and_then(serde_json::Value::as_u64)
-                    .ok_or("a run has no `run_attempt`")?,
+                attempt: number("run_attempt")?,
+                failed_before: None,
+                id: number("id")?,
                 url: text("html_url")?,
             })
         })
@@ -201,15 +209,41 @@ fn parse(json: &str) -> Result<Vec<Run>, String> {
     Ok(runs)
 }
 
-fn runs_of(root: &Path, workflow: &str) -> Result<Vec<Run>, String> {
-    // Not `gh run list`, whose older versions do not know a run's attempts.
-    let path = format!(
-        "repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs\
-         ?branch=main&event=schedule&per_page={RUNS}"
-    );
+/// The first job of an attempt that began and did not end in success. A job
+/// for which GitHub had no machine is `cancelled` with no runner, and one that
+/// was stopped at its time limit, which may be a hang, is `cancelled` with one.
+fn failed_job(json: &str) -> Result<Option<String>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("gh printed no JSON: {e}"))?;
+    let jobs = value
+        .get("jobs")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("gh printed no list of jobs")?;
+    let total = value.get("total_count").and_then(serde_json::Value::as_u64);
+    if jobs.is_empty() || total != u64::try_from(jobs.len()).ok() {
+        return Err("gh did not print every job of an attempt".to_owned());
+    }
+    for job in jobs {
+        let text = |key: &str| job.get(key).and_then(serde_json::Value::as_str);
+        let no_machine = job.get("runner_id").and_then(serde_json::Value::as_u64) == Some(0);
+        match text("conclusion") {
+            Some("success" | "skipped") => {}
+            Some("cancelled") if no_machine => {}
+            _ => {
+                return Ok(Some(
+                    text("name").unwrap_or("a job without a name").to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// What GitHub's API answers for a path under the repository.
+fn api(root: &Path, path: &str) -> Result<String, String> {
     let out = Command::new("gh")
         .current_dir(root)
-        .args(["api", &path])
+        .args(["api", &format!("repos/{{owner}}/{{repo}}/actions/{path}")])
         .output()
         .map_err(|e| format!("gh cannot be run: {e}"))?;
     if !out.status.success() {
@@ -218,7 +252,25 @@ fn runs_of(root: &Path, workflow: &str) -> Result<Vec<Run>, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    parse(&String::from_utf8_lossy(&out.stdout))
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn runs_of(root: &Path, workflow: &str) -> Result<Vec<Run>, String> {
+    // Not `gh run list`, whose older versions do not know a run's attempts.
+    let mut runs = parse(&api(
+        root,
+        &format!("workflows/{workflow}/runs?branch=main&event=schedule&per_page={RUNS}"),
+    )?)?;
+    for run in &mut runs {
+        for attempt in 1..run.attempt {
+            let path = format!("runs/{}/attempts/{attempt}/jobs?per_page=100", run.id);
+            if let Some(job) = failed_job(&api(root, &path)?)? {
+                run.failed_before = Some(format!("{job}, attempt {attempt}"));
+                break;
+            }
+        }
+    }
+    Ok(runs)
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
@@ -234,12 +286,13 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             .map_or_else(String::new, |run| format!(" since {}", run.day()));
         println!("{workflow}: {} green in a row{from}", streak.green.len());
         match streak.end {
-            Some(End::Red(run)) => println!(
-                "  before them {}: {} {}",
-                run.day(),
-                run.conclusion.as_deref().unwrap_or_default(),
-                run.url
-            ),
+            Some(End::Red(run)) => {
+                let why = match &run.failed_before {
+                    Some(job) => format!("started again after a failure ({job})"),
+                    None => run.conclusion.clone().unwrap_or_default(),
+                };
+                println!("  before them {}: {why} {}", run.day(), run.url);
+            }
             Some(End::Pause(run)) => println!(
                 "  before them no run for more than {MAX_PAUSE} days after {}",
                 run.day()
@@ -251,7 +304,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         }
         for run in streak.green.iter().filter(|run| run.attempt > 1) {
             println!(
-                "  green at attempt {} on {}: {}",
+                "  green at attempt {} on {}, had no machine before: {}",
                 run.attempt,
                 run.day(),
                 run.url
@@ -269,13 +322,15 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{End, Run, day, day_number, parse, streak};
+    use super::{End, Run, day, day_number, failed_job, parse, streak};
 
     fn run(day: &str, conclusion: Option<&str>) -> Run {
         Run {
             created: format!("{day}T10:44:04Z"),
             conclusion: conclusion.map(str::to_owned),
             attempt: 1,
+            failed_before: None,
+            id: 1,
             url: String::new(),
         }
     }
@@ -323,6 +378,53 @@ mod tests {
         assert_eq!(stale.end, Some(End::Pause(&runs[0])));
     }
 
+    /// A night that was started again after a failure is red, whatever the new
+    /// attempt says, also while it runs.
+    // @decisions: D-3235
+    #[test]
+    fn nights_started_again_after_a_failure_are_red() {
+        let today = day_number(2027, 1, 3);
+        for conclusion in [Some("success"), None] {
+            let mut again = run("2027-01-02", conclusion);
+            again.attempt = 2;
+            again.failed_before = Some("fuzz (check), attempt 1".to_owned());
+            let runs = [run("2027-01-03", Some("success")), again];
+            let streak = streak(&runs, None, today).unwrap();
+            assert_eq!(streak.green, [&runs[0]]);
+            assert_eq!(streak.end, Some(End::Red(&runs[1])));
+        }
+    }
+
+    /// Only a job that never had a machine is no failure.
+    // @decisions: D-3235
+    #[test]
+    fn nights_tell_a_failure_from_a_missing_machine() {
+        let attempt = |jobs: &str| failed_job(&format!(r#"{{"total_count":2,"jobs":[{jobs}]}}"#));
+        let good = r#"{"name":"a","conclusion":"success","runner_id":5}"#;
+        let job = |conclusion: &str, runner: u64| {
+            attempt(&format!(
+                r#"{good},{{"name":"b","conclusion":"{conclusion}","runner_id":{runner}}}"#
+            ))
+        };
+        assert_eq!(job("cancelled", 0), Ok(None));
+        assert_eq!(job("skipped", 0), Ok(None));
+        for (conclusion, runner) in [
+            ("failure", 5),
+            ("failure", 0),
+            ("cancelled", 5),
+            ("timed_out", 5),
+        ] {
+            assert_eq!(
+                job(conclusion, runner),
+                Ok(Some("b".to_owned())),
+                "{conclusion}"
+            );
+        }
+        // A list that GitHub cut short proves nothing.
+        assert!(attempt(good).is_err());
+        assert!(failed_job(r#"{"total_count":0,"jobs":[]}"#).is_err());
+    }
+
     #[test]
     fn nights_number_the_days() {
         assert_eq!(day_number(1970, 1, 1), 0);
@@ -337,9 +439,9 @@ mod tests {
     #[test]
     fn nights_read_ghs_list() {
         let json = r#"{"total_count":2,"workflow_runs":[
-            {"run_attempt":2,"conclusion":"success","created_at":"2026-12-24T10:35:21Z",
+            {"id":7,"run_attempt":2,"conclusion":"success","created_at":"2026-12-24T10:35:21Z",
              "status":"completed","html_url":"b"},
-            {"run_attempt":1,"conclusion":null,"created_at":"2026-12-25T10:44:04Z",
+            {"id":8,"run_attempt":1,"conclusion":null,"created_at":"2026-12-25T10:44:04Z",
              "status":"in_progress","html_url":"a"}
         ]}"#;
         let runs = parse(json).unwrap();
