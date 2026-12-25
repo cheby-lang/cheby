@@ -45,7 +45,8 @@ A1 is done when this is green on the host.
 ## Order
 
 1. **W1, the JIT.** Done: `cheby run` prints from example 001 (D-3142 to D-3145).
-2. **W2, fibers.** Done: every program runs on them (D-3146 to D-3148). Then **W3**, the backtrace's walk.
+2. **W2, fibers.** Done: every program runs on them (D-3146 to D-3148).
+   **W3**, the backtrace's walk. Done: the slow-path stubs are System V's (D-3149).
 3. **W4, W5 and W6**: sockets and timers, files and processes, TLS.
 4. **W7, the tests come back.** 714 tests carry `#[cfg_attr(windows, ignore = …)]` before W1, 523 of them for fibers. Take an
    attribute off in the package that makes its test pass, and leave W7 the rest.

@@ -61,7 +61,7 @@
 //! releases up to four counted parameters when it starts an unwinding
 //! (D-775); no slow path takes more than six arguments, so none passes one
 //! on the stack on System V x86-64. The slow paths save
-//! every register generated code may use, so on aarch64 and x86-64
+//! every register generated code may use, so on x86-64, and on aarch64
 //! outside Windows they are called with Cranelift's `preserve_all`
 //! convention, which clobbers nothing: the values that live across the
 //! check, a self tail call's loop-carried ones included, stay in registers

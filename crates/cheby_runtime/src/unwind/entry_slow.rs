@@ -45,7 +45,7 @@ use crate::ctx::ExecCtx;
 use crate::panic::{fatal, stack_slow_at, stack_slow_frame_at};
 #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
 use crate::panic::{restore_all_aarch64, save_all_aarch64};
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
 use crate::rc;
 
@@ -104,10 +104,10 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
 /// # Safety
 ///
 /// As for the AAPCS64 stub.
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
+pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_unwind(
     ctx: *mut ExecCtx,
     location: Word,
     p0: Word,
@@ -131,16 +131,16 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
 }
 
 /// The releasing slow path (above), a plain function under Miri and on
-/// Windows until M6 (D-1040).
+/// Windows on aarch64 (D-1040).
 ///
 /// # Safety
 ///
 /// As above.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
     ctx: *mut ExecCtx,
@@ -154,29 +154,31 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
     unsafe { stack_slow_unwind_from(ctx, location, p0, p1, p2, p3, 0) }
 }
 
-/// The body of [`cheby_rt_stack_slow_unwind`]: `record` is the address of
-/// the stub's own frame record, which holds the generated caller's frame
-/// pointer and return address, or 0 (D-1040).
-///
-/// # Safety
-///
-/// As for [`cheby_rt_stack_slow_unwind`]; `record` is 0 or the address of
-/// two readable words on the running fiber's stack.
-unsafe extern "C" fn stack_slow_unwind_from(
-    ctx: *mut ExecCtx,
-    location: Word,
-    p0: Word,
-    p1: Word,
-    p2: Word,
-    p3: Word,
-    record: usize,
-) {
-    // SAFETY: forwarded from the caller.
-    let start = unsafe { start_of(record) };
-    // SAFETY: forwarded from the caller.
-    unsafe { stack_slow_at(ctx, location, start) };
-    // SAFETY: forwarded from the caller.
-    unsafe { release_if_unwinding(ctx, [p0, p1, p2, p3]) }
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_stack_slow_unwind`]: `record` is the address of
+    /// the stub's own frame record, which holds the generated caller's frame
+    /// pointer and return address, or 0 (D-1040).
+    ///
+    /// # Safety
+    ///
+    /// As for [`cheby_rt_stack_slow_unwind`]; `record` is 0 or the address of
+    /// two readable words on the running fiber's stack.
+    unsafe fn stack_slow_unwind_from(
+        ctx: *mut ExecCtx,
+        location: Word,
+        p0: Word,
+        p1: Word,
+        p2: Word,
+        p3: Word,
+        record: usize,
+    ) {
+        // SAFETY: forwarded from the caller.
+        let start = unsafe { start_of(record) };
+        // SAFETY: forwarded from the caller.
+        unsafe { stack_slow_at(ctx, location, start) };
+        // SAFETY: forwarded from the caller.
+        unsafe { release_if_unwinding(ctx, [p0, p1, p2, p3]) }
+    }
 }
 
 /// [`cheby_rt_stack_slow_unwind`] for the outer function of a large frame,
@@ -230,10 +232,10 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
 /// # Safety
 ///
 /// As for the AAPCS64 stub.
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
+pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_frame_unwind(
     ctx: *mut ExecCtx,
     location: Word,
     p0: Word,
@@ -257,16 +259,16 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
 }
 
 /// A large function's releasing slow path (above), a plain function under
-/// Miri and on Windows until M6 (D-1040).
+/// Miri and on Windows on aarch64 (D-1040).
 ///
 /// # Safety
 ///
 /// As for the AAPCS64 stub.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
     ctx: *mut ExecCtx,
@@ -280,37 +282,39 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
     unsafe { stack_slow_frame_unwind_from(ctx, location, p0, p1, p2, p3, 0) }
 }
 
-/// The body of [`cheby_rt_stack_slow_frame_unwind`]: `record` as for
-/// [`stack_slow_unwind_from`]. It reads the frame size before anything
-/// else runs on the fiber.
-///
-/// # Safety
-///
-/// As for [`stack_slow_unwind_from`]; the frame size at
-/// [`crate::abi::CTX_FRAME_SIZE`] is the caller's.
-unsafe extern "C" fn stack_slow_frame_unwind_from(
-    ctx: *mut ExecCtx,
-    location: Word,
-    p0: Word,
-    p1: Word,
-    p2: Word,
-    p3: Word,
-    record: usize,
-) {
-    // SAFETY: forwarded from the caller: `ctx` is the running fiber's
-    // live control block.
-    let Some(fiber) = (unsafe { ctx.as_ref() }) else {
-        fatal(format_args!(
-            "a stack check ran without an execution context"
-        ));
-    };
-    let frame_size = fiber.frame_size();
-    // SAFETY: forwarded from the caller.
-    let start = unsafe { start_of(record) };
-    // SAFETY: forwarded from the caller.
-    unsafe { stack_slow_frame_at(ctx, location, frame_size, start) };
-    // SAFETY: forwarded from the caller.
-    unsafe { release_if_unwinding(ctx, [p0, p1, p2, p3]) }
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_stack_slow_frame_unwind`]: `record` as for
+    /// [`stack_slow_unwind_from`]. It reads the frame size before anything
+    /// else runs on the fiber.
+    ///
+    /// # Safety
+    ///
+    /// As for [`stack_slow_unwind_from`]; the frame size at
+    /// [`crate::abi::CTX_FRAME_SIZE`] is the caller's.
+    unsafe fn stack_slow_frame_unwind_from(
+        ctx: *mut ExecCtx,
+        location: Word,
+        p0: Word,
+        p1: Word,
+        p2: Word,
+        p3: Word,
+        record: usize,
+    ) {
+        // SAFETY: forwarded from the caller: `ctx` is the running fiber's
+        // live control block.
+        let Some(fiber) = (unsafe { ctx.as_ref() }) else {
+            fatal(format_args!(
+                "a stack check ran without an execution context"
+            ));
+        };
+        let frame_size = fiber.frame_size();
+        // SAFETY: forwarded from the caller.
+        let start = unsafe { start_of(record) };
+        // SAFETY: forwarded from the caller.
+        unsafe { stack_slow_frame_at(ctx, location, frame_size, start) };
+        // SAFETY: forwarded from the caller.
+        unsafe { release_if_unwinding(ctx, [p0, p1, p2, p3]) }
+    }
 }
 
 /// The start a releasing stub's frame record at `record` names: the
@@ -636,7 +640,7 @@ pub(crate) mod tests {
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     #[repr(C, align(16))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -659,22 +663,22 @@ pub(crate) mod tests {
     const ARGUMENTS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
     /// The number of general registers in [`Regs`].
-    #[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     const GENERAL: usize = 9;
 
     /// The number of words of vector registers in [`Regs`].
-    #[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     const VECTOR_WORDS: usize = 32;
 
     /// Where in [`Regs::x`] the C convention's integer arguments go:
     /// `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`.
-    #[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     const ARGUMENTS: [usize; 6] = [4, 3, 2, 1, 5, 6];
 
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     impl Regs {
         /// Every word a distinct pattern.
@@ -790,7 +794,7 @@ pub(crate) mod tests {
     /// `stub` is one of the slow paths' stubs, and the arguments `input`
     /// passes in registers are ones it accepts. Every slow path takes all
     /// its arguments in registers.
-    #[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "x86_64", not(miri)))]
     pub(crate) unsafe fn call_saving(stub: usize, input: &Regs) -> Regs {
         let mut output = Regs {
             x: [0; GENERAL],
@@ -859,7 +863,7 @@ pub(crate) mod tests {
                 in("r12") from,
                 in("r13") to,
                 in("r14") stub,
-                clobber_abi("C"),
+                clobber_abi("sysv64"),
             );
         }
         output
@@ -870,21 +874,24 @@ pub(crate) mod tests {
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     #[expect(clippy::as_conversions, reason = "functions' addresses")]
     fn stub_of(case: usize) -> (usize, Option<u64>, bool) {
         use crate::panic::{cheby_rt_stack_slow, cheby_rt_stack_slow_frame};
-        type Releasing = unsafe extern "C" fn(*mut ExecCtx, Word, Word, Word, Word, Word);
-        let plain: unsafe extern "C" fn(*mut ExecCtx, Word) = cheby_rt_stack_slow;
-        let frame: unsafe extern "C" fn(*mut ExecCtx, Word, u64) = cheby_rt_stack_slow_frame;
-        let unwind: Releasing = cheby_rt_stack_slow_unwind;
-        let frame_unwind: Releasing = cheby_rt_stack_slow_frame_unwind;
         match case {
-            0 => ((plain as *const ()).addr(), None, false),
-            1 => ((frame as *const ()).addr(), Some(1 << 10), false),
-            2 => ((unwind as *const ()).addr(), None, true),
-            _ => ((frame_unwind as *const ()).addr(), Some(1 << 10), true),
+            0 => ((cheby_rt_stack_slow as *const ()).addr(), None, false),
+            1 => (
+                (cheby_rt_stack_slow_frame as *const ()).addr(),
+                Some(1 << 10),
+                false,
+            ),
+            2 => ((cheby_rt_stack_slow_unwind as *const ()).addr(), None, true),
+            _ => (
+                (cheby_rt_stack_slow_frame_unwind as *const ()).addr(),
+                Some(1 << 10),
+                true,
+            ),
         }
     }
 
@@ -897,7 +904,7 @@ pub(crate) mod tests {
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     fn saving_input(
         ctx: &ExecCtx,
@@ -939,11 +946,12 @@ pub(crate) mod tests {
     /// releasing stub's four words, given 0 to 4 shared objects and 0 for
     /// the rest: each object keeps both references after a yield and loses
     /// the one the stub was given after a cancellation or an overflow.
+    // @decisions: D-3149
     #[test]
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     fn entry_slow_stubs_preserve_every_register() {
         for case in 0..4 {
@@ -966,7 +974,7 @@ pub(crate) mod tests {
     #[cfg(all(
         any(target_arch = "aarch64", target_arch = "x86_64"),
         not(miri),
-        not(windows)
+        not(all(target_arch = "aarch64", windows))
     ))]
     fn check_stub_registers(case: usize, n: usize, way: &'static str) {
         const LOCATION: &str = "a.cheby:7:3";

@@ -842,7 +842,6 @@ fn normalize_clif(text: &str) -> String {
 /// `io::println`, which keeps the caller's frame (D-2081), the static
 /// strings. The same twice (D-264).
 #[test]
-#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn clif_of_hello_world() {
     let (out, clif) = dump_clif(&example("001_hello_world")).unwrap();
     assert_eq!(out.render(), "");
@@ -894,7 +893,6 @@ fn mir_of_instruction_kernels() {
 /// `uextend` and `imul`, and no call but the entry check's slow path and
 /// the box of the result.
 #[test]
-#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn clif_of_instruction_kernels() {
     let (out, clif) = dump_clif(&test_package("instr_kernels")).unwrap();
     assert!(!out.has_errors(), "{}", out.render());
@@ -939,7 +937,6 @@ fn mir_of_byte_reads() {
 /// `==` on strings compares the lengths before it calls
 /// `cheby_rt_str_eq`.
 #[test]
-#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn clif_of_byte_reads() {
     let (out, clif) = dump_clif(&test_package("byte_reads")).unwrap();
     assert!(!out.has_errors(), "{}", out.render());

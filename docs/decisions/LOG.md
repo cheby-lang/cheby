@@ -6106,3 +6106,15 @@ Open:
 - The documents of `std::property`, `std::net` and the spec still describe cases on the thread backend (D-2036, D-2072). W7 changes them with the code.
 
 Plan: `docs/plan/architecture.md` §3.2, `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change until W7. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the slow paths and the backtrace on Windows
+
+Goal: settle how W3 gives Windows the entry check's stubs and the backtrace's start.
+
+- **D-3149 The stubs on x86-64 Windows**: The stubs that save every register, those of the entry check (D-1775) and of allocations and frees (D-1784), are the same code on Windows as on System V x86-64, and generated code calls them with `preserve_all` there too. Cranelift passes the arguments of `preserve_all` as System V does on every x86-64 target, so the stubs and their Rust bodies are `extern "sysv64"`, and rustc turns the bodies' calls into Win64's. The four entries that only pass on their caller's frame (D-1040, D-1230), `cheby_rt_panic`, `cheby_rt_ffi_value`, `option::panic_at` and `fiber::raise`, keep the C convention and get a Win64 stub each. Where the body takes more than four arguments, the stub makes a small frame and calls the body, as the caller leaves no room for a fifth argument. Windows on aarch64 keeps the plain functions until W13. Why: one text of the saving stubs has one register test, which now runs on Windows. Rejected: a Win64 text of each saving stub, which would move six registers around the call; a jump to a System V body from the four entries, which would lose `rdi`, `rsi` and `xmm6` to `xmm15` that their Win64 caller keeps values in. Refines D-1040, D-1230 and D-1775.
+
+Open:
+
+- Windows on aarch64 has no stubs that save every register, so generated code there calls the helpers. W13 looks at it with the switch.
+
+Plan: `docs/plan/architecture.md` §3.1, `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

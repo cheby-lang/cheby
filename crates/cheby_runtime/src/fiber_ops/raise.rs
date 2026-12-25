@@ -67,18 +67,35 @@ pub(crate) unsafe extern "C" fn cheby_fiber_sys_raise(
     core::arch::naked_asm!("mov rcx, rbp", "jmp {body}", body = sym raise_from)
 }
 
-/// The plain entry under Miri and on Windows until M6 (D-1040): its
+/// As the AAPCS64 stub, on x86-64 Windows (D-3149): the arguments are in
+/// `rcx`, `rdx` and `r8`; `rbp` goes to `r9`.
+///
+/// # Safety
+///
+/// As for the AAPCS64 stub; the caller's frame record is at `rbp`.
+#[cfg(all(target_arch = "x86_64", not(miri), windows))]
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_fiber_sys_raise(
+    ctx: *mut ExecCtx,
+    message: Word,
+    location: Word,
+) -> Word {
+    core::arch::naked_asm!("mov r9, rbp", "jmp {body}", body = sym raise_from)
+}
+
+/// The plain entry under Miri and on Windows on aarch64 (D-1040): its
 /// backtrace has no start.
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's control block, and `message` and
 /// `location` are live `String`s, borrowed.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_fiber_sys_raise(
     ctx: *mut ExecCtx,

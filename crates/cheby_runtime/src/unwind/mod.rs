@@ -1360,15 +1360,27 @@ mod tests {
                 }
             }
             let text = String::from_utf8_lossy(&code).into_owned();
-            for (at, keyword) in text.match_indices("extern \"C\" fn") {
+            // A `stub_body!` is one too, whose convention the macro adds.
+            let functions = ["extern \"C\" fn", "extern \"sysv64\" fn", "stub_body! {"]
+                .into_iter()
+                .flat_map(|start| text.match_indices(start));
+            for (at, keyword) in functions {
+                let keyword = if keyword.ends_with('{') {
+                    let to = text.get(at..).and_then(|t| t.find("unsafe fn")).unwrap();
+                    text.get(at..at.saturating_add(to).saturating_add(9))
+                        .unwrap()
+                } else {
+                    keyword
+                };
                 let after = at.saturating_add(keyword.len());
                 let rest = text.get(after..).unwrap_or_default().trim_start();
                 let ident: String = rest
                     .chars()
                     .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
                     .collect();
-                // A function type, not a function.
-                if ident.is_empty() {
+                // A function type, or `stub_body!`'s own definition, whose
+                // uses are looked at instead.
+                if ident.is_empty() || ident == "$" {
                     continue;
                 }
                 found = found.saturating_add(1);

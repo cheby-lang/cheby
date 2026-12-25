@@ -1097,7 +1097,6 @@ fn spin_root(p: &mut Prog, index: u32, root: u32, spin: DefId) -> DefId {
 /// cannot let a root end unpreempted, and every round ends with the state
 /// the same steps give in Rust.
 #[test]
-#[cfg_attr(windows, ignore = "the saving slow paths on Windows are M6 (D-1775)")]
 fn a_float_loop_survives_preemption() {
     const K: u32 = 3_000_000;
     let mut p = Prog::default();
