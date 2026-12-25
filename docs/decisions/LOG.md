@@ -6351,3 +6351,15 @@ Open:
 - `z3-5.5.0-2` is not published. After it is, one commit sets `Z3_RELEASE` in `solver.rs` and copies the two Windows lines of its `SHA256SUMS` into `z3.sha256`. Until then `cheby verify` works on Windows as before: on x86-64 only with MinGW's DLLs on `PATH`, or with `CHEBY_Z3`.
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §13.14.6. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, what the macOS stub must not offer
+
+Goal: bring back D-930's second line of defence on macOS, which the links with `lld` alone lost.
+
+- **D-3198 The macOS stub never has a name of Cheby's own**: The text stub of `libSystem` (D-2793) leaves out every open name that starts with `cheby_rt_` or with `cb$`, the prefix of generated symbols. `lld` then refuses a link in which live code uses such a name and nothing defines it, first of all the runtime ID (D-930). A name that only dead code uses stops no link. Why: the stub is made of the names that the link leaves open, so an archive without the runtime ID linked, with the ID as an import of `libSystem`, and the executable failed only when the loader started it. The other two lines have no such gap: the stubs for Linux come from pinned lists of glibc's names (D-2755, D-3185), and Microsoft's libraries are real. The other names in the macOS stub are the archive's, which `check-native-libs` compares with the host's `libSystem` (D-2797), and those of a package's externals, which E0053 checks before a build on macOS links and which macOS reports at the start after a build elsewhere (D-943, D-3185). Rejected: `-u` with the runtime ID on the line, which `lld` satisfies from the stub; a check of the open names in `cheby` before the link, which would refuse names of dead code too. Refines D-930 and D-2793.
+
+Open:
+
+- Nothing is open.
+
+Plan: no change. Spec: no change. No new diagnostic code. Tree-sitter: no change.

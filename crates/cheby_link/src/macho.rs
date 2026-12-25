@@ -13,7 +13,9 @@
 //!   version 4), which [`tbd`] writes for each link from the names the
 //!   link imports ([`imports`]): every name that an object or a member
 //!   of the runtime archive imports and none of them defines, but the
-//!   names `lld` defines itself ([`is_linker_defined`]). Each goes into
+//!   names `lld` defines itself ([`is_linker_defined`]) and Cheby's own
+//!   ([`is_chebys`]), which no library of the system has, so that `lld`
+//!   refuses a link that lacks one (D-3198). Each goes into
 //!   the stub of `libSystem.B.dylib`, but the names of libiconv's
 //!   interface ([`ICONV_NAMES`]), which go into the stub of
 //!   `libiconv.2.dylib` (D-2793, D-2794). macOS has no symbol versions,
@@ -34,6 +36,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
+use cheby_codegen_clif::mangle;
 use object::read::archive::ArchiveFile;
 use object::{Object as _, ObjectSymbol as _};
 
@@ -117,6 +120,16 @@ pub fn is_linker_defined(name: &str) -> bool {
     LINKER_DEFINED.contains(&name) || BOUNDS_PREFIXES.iter().any(|p| name.starts_with(p))
 }
 
+/// Whether `name` is one that only Cheby's own code defines: a function of
+/// the runtime or its ID (D-930), or a generated symbol. The stubs must not
+/// have it: they would then define a function that the runtime archive
+/// lacks, and the executable would fail only when it starts (D-3198).
+#[must_use]
+pub fn is_chebys(name: &str) -> bool {
+    name.strip_prefix('_')
+        .is_some_and(|name| name.starts_with("cheby_rt_") || name.starts_with(mangle::PREFIX))
+}
+
 /// The flags of D-2792's line, before the output and the inputs.
 #[must_use]
 pub fn lld_flags() -> Vec<String> {
@@ -169,7 +182,7 @@ pub fn lld_command(
 /// The names a link imports from the system (D-2793): those that
 /// `objects` or a member of `archive` (the runtime archive's bytes, read
 /// from `archive_path`) import and that none of them defines, but those
-/// `lld` defines ([`is_linker_defined`]). A member that is not an object,
+/// `lld` defines ([`is_linker_defined`]) and Cheby's own ([`is_chebys`]). A member that is not an object,
 /// such as rustc's `lib.rmeta`, and a name that is not UTF-8 count for
 /// nothing.
 ///
@@ -202,7 +215,7 @@ pub fn imports(
     let Names { imported, defined } = names;
     Ok(imported
         .into_iter()
-        .filter(|name| !defined.contains(name) && !is_linker_defined(name))
+        .filter(|name| !defined.contains(name) && !is_linker_defined(name) && !is_chebys(name))
         .collect())
 }
 
