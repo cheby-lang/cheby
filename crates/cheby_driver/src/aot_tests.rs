@@ -351,7 +351,9 @@ fn aot_001_hello_world_record_unchanged() {
         // bytes (D-3103): 8 bytes less.
         // Version 7 holds the unwind data of code for Windows, which is
         // empty here (D-3210): 4 bytes more.
-        assert_eq!(sizes["hello_world"], (4468, 0xd0ad_e386_4e71_6336));
+        // Version 8 holds the locals that are constants (D-3227), of which
+        // 001 has none: the same size.
+        assert_eq!(sizes["hello_world"], (4468, 0x651d_735e_4e50_6e53));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");
