@@ -519,7 +519,6 @@ fn windows_commits_only_what_a_fiber_used() {
     let slot = pool.take(8 << 20).unwrap();
     assert_eq!((slot.top(), slot.committed_bottom()), (top, warm));
     assert!(!accessible(warm - page) && !accessible(low));
-    drop(slot);
     // Released whole: the control block's page stays readable, and the slot
     // is as a fresh one when it is handed out again.
     let slots: Vec<_> = (0..=FREE_KEEP)
