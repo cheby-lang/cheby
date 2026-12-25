@@ -13,6 +13,7 @@ import {
   invalidInput,
   IS_A_DIRECTORY,
   NOT_A_DIRECTORY,
+  NOT_FOUND,
   osFailure,
   PERMISSION_DENIED,
   streamFailure,
@@ -176,6 +177,21 @@ const directoryFirst = (e, path) => {
   return osFailure(e);
 };
 
+/** Windows says of a file that no directory is there. */
+const fileFirst = (e, path) => {
+  if (fileKind(e) === NOT_FOUND && isThere(path)) return failure(NOT_A_DIRECTORY);
+  return osFailure(e);
+};
+
+const isThere = (path) => {
+  try {
+    fs.lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const isDirectory = (path) => {
   try {
     return fs.lstatSync(path).isDirectory();
@@ -240,7 +256,7 @@ export const sys_remove_dir = (path) =>
   onPath(path, () => {
     fs.rmdirSync(path);
     return done;
-  });
+  }, fileFirst);
 
 export const sys_remove_dir_all = (path) =>
   onPath(path, () => {
@@ -301,7 +317,9 @@ const TRIES = 64;
 
 /** A new directory that only the user may enter, under `root`. */
 const newDirectory = (root, prefix) => {
-  const start = root === "" || root.endsWith("/") ? root : root + "/";
+  const { sep } = $builtin("path");
+  const isWhole = root === "" || root.endsWith("/") || root.endsWith(sep);
+  const start = isWhole ? root : root + sep;
   for (let n = 1; ; n++) {
     const [a, b] = globalThis.crypto.getRandomValues(new Uint32Array(2));
     const name = a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0");

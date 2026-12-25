@@ -208,6 +208,13 @@ export class StreamInput {
 }
 
 /**
+ * How much one call gives the system. While a socket's buffer has any room,
+ * Windows takes a piece of any size, so a long write would never wait there
+ * (D-3151).
+ */
+const PIECE = globalThis.process?.platform === "win32" ? 65_536 : Infinity;
+
+/**
  * The writing side of the host's stream `stream`. It gives the host one
  * operation at a time, so one that is cancelled while it waits for its turn
  * has done nothing.
@@ -240,10 +247,24 @@ export class StreamOutput {
     const { stream } = this;
     return this.start(op, (callback) => {
       if (data.length === 0) return done;
-      if (this.ended || stream.destroyed) return this.fail(this.reason(BROKEN));
-      stream.write(data, callback);
-      // The system took all of it at once. The host calls back later.
-      return stream.writableLength === 0 && !stream.errored ? done : null;
+      let from = 0;
+      const next = (e) => {
+        while (!e && from < data.length) {
+          if (this.ended || stream.destroyed) return this.fail(this.reason(BROKEN));
+          const piece = data.subarray(from, from + PIECE);
+          from += piece.length;
+          let isTaken = false;
+          stream.write(piece, (e) => {
+            if (!isTaken) next(e);
+          });
+          // The system took all of it at once. The host calls back later.
+          isTaken = stream.writableLength === 0 && !stream.errored;
+          if (!isTaken) return null;
+        }
+        callback(e);
+        return done;
+      };
+      return next(null);
     });
   }
 

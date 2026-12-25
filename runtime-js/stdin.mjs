@@ -49,6 +49,16 @@ class GivenInput {
   }
 }
 
+/**
+ * Whether the descriptor 0 is a pipe of Windows, of which `fstat` says only
+ * that it is no file, as of a device such as NUL. The host makes a socket of
+ * a pipe alone.
+ */
+const isWindowsPipe = (found) =>
+  globalThis.process.platform === "win32" &&
+  !found.isFile() &&
+  globalThis.process.stdin instanceof $builtin("net").Socket;
+
 /** The host's standard input, by what the descriptor 0 is. */
 const hostInput = () => {
   const fs = $builtin("fs");
@@ -61,7 +71,7 @@ const hostInput = () => {
     // Closed when the program started: at its end (D-474).
     return { read: (take) => take(atEnd()) };
   }
-  if (found.isFIFO() || found.isSocket() || $builtin("tty").isatty(0)) {
+  if (found.isFIFO() || found.isSocket() || $builtin("tty").isatty(0) || isWindowsPipe(found)) {
     const { stdin } = globalThis.process;
     return new StreamInput(stdin, new Alive(stdin), streamFailure, false);
   }

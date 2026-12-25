@@ -67,6 +67,9 @@
 //! - **Without a scheduler** (D-983, D-1919): every kernel of children ends
 //!   the program with a fatal runtime error that names its operation.
 
+#[cfg(windows)]
+pub use crate::sched::signal::leave_events_to_child;
+
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::abi::{Word, status};

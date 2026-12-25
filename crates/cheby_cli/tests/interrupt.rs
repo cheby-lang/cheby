@@ -37,6 +37,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use cheby_test_support::cache::{FreshDir, HarnessCache};
+use cheby_test_support::js::JsHost;
 use cheby_test_support::process::{self, scaled_timeout};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -471,6 +472,24 @@ fn until_interrupted_sigint_and_sigterm_end_cheby_run_through_main() {
     for &signal in SIGNALS {
         let cmd = command(Path::new(CHEBY), &["--color=never", "run"]);
         interrupt_once(cmd, &root, &cache, signal, "cheby run");
+    }
+}
+
+/// D-2285, D-3159: the same for a program on a JavaScript host, which has the
+/// place of `cheby`.
+// @decisions: D-3159
+#[test]
+fn until_interrupted_ends_a_program_on_a_javascript_host() {
+    let Ok(host) = JsHost::from_env().unwrap() else {
+        return;
+    };
+    let tmp = FreshDir::create("interrupt-js").unwrap();
+    let cache = HarnessCache::create_with("cli-interrupt", None).unwrap();
+    let root = package(tmp.path(), "interrupted", INTERRUPTED);
+    for &signal in SIGNALS {
+        let mut cmd = command(Path::new(CHEBY), &["--color=never", "run"]);
+        cmd.args(host.flags());
+        interrupt_once(cmd, &root, &cache, signal, "cheby run --target js");
     }
 }
 

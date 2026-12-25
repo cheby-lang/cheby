@@ -78,6 +78,13 @@ use super::Shared;
 use crate::fiber_ops::cancel;
 use crate::fiber_ops::scope::ScopeState;
 
+/// Leaves the console's events to the child that takes this process's place
+/// (`cheby run --target js`, D-3159).
+#[cfg(windows)]
+pub fn leave_events_to_child() {
+    sys::leave_to_child();
+}
+
 /// Where a runtime's SIGINT and SIGTERM go (`RuntimeConfig::signals`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reach {
@@ -624,6 +631,22 @@ mod sys {
             park_forever();
         }
         1
+    }
+
+    /// Leaves every event of the console to a child that runs in this
+    /// process's place, and that shares its console: this process waits for
+    /// the child's end and gives its status. A child does not inherit it, as
+    /// it would a Ctrl-C that is ignored.
+    pub(super) fn leave_to_child() {
+        unsafe extern "system" fn ignore(event: u32) -> i32 {
+            if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+                park_forever();
+            }
+            1
+        }
+        // SAFETY: `ignore` is a handler for the rest of the process. Without
+        // it the process only ends before its child.
+        unsafe { SetConsoleCtrlHandler(Some(ignore), 1) };
     }
 
     /// Keeps the system waiting while the program ends itself.

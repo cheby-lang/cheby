@@ -6173,3 +6173,15 @@ Open:
 - Tests that pin symbolic links stay for Unix, since Windows lets a user make them only with a right that few have.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §12.5's note, §10.12 and §13.11 without the notes on Windows, `docs/stdlib/net.md` and `docs/stdlib/property.md` likewise. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, JavaScript on Windows
+
+Goal: settle where a program on Node behaves otherwise on Windows, and who gets the console's events under `cheby run --target js` (W8).
+
+- **D-3159 JavaScript on Windows**: On Windows the kernels for Node do what native does there (D-3150 to D-3154), with the means of the host. `until_interrupted` hears Ctrl-C, Ctrl-Break and the console's close, and an event that no scope noticed ends the program with `STATUS_CONTROL_C_EXIT`. A write to a socket goes out in pieces of 64 KiB. `cheby run --target js` stays while the host runs, leaves every event of the console to it and gives its status. Three things differ from native. A child whose environment starts empty also gets the names that Node adds, such as `USERNAME` and `TEMP`. An error without a kind of its own has the text that Linux has for it, as Node gives a code and no text of the system. A connection to a loopback port where nobody listens is refused as the host refuses it. Why: a program must not depend on its target, and these three are inside the host, where no kernel reaches. Without the second rule Ctrl-C would end `cheby` first, and the shell would show its prompt while the program still writes. Rejected: a Ctrl-C that `cheby` ignores by `SetConsoleCtrlHandler(NULL)`, which the child inherits; the texts of Windows from a table of ours, which the language of the system changes. Refines D-2285 and D-3153.
+
+Open:
+
+- Bun on Windows is not tested. Its CI job stays on Linux.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: no change, `docs/stdlib/process.md`. No new diagnostic code. Tree-sitter: no change.

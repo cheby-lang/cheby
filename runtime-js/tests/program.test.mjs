@@ -142,7 +142,11 @@ test("a reader that has gone ends the program with status 1, silently", async ()
   assert.equal((await run("handled_close", { also })).status, 5);
 });
 
-test("a signal cancels the scope that is armed, and then ends the program", async () => {
+// Windows has no signal that another process can send. The CLI's tests send a
+// console event there.
+const noSignals = { skip: process.platform === "win32" };
+
+test("a signal cancels the scope that is armed, and then ends the program", noSignals, async () => {
   let asked = 0;
   const also = (child) => {
     child.stdout.on("data", () => {
@@ -157,7 +161,8 @@ test("a signal cancels the scope that is armed, and then ends the program", asyn
 
 test("a signal that no scope noticed takes its action after all", async () => {
   const { stdout, stderr, status } = await run("unnoticed");
-  assert.deepEqual([stdout, stderr, status], ["", "", "SIGTERM"]);
+  const ended = process.platform === "win32" ? 0xc000013a : "SIGTERM";
+  assert.deepEqual([stdout, stderr, status], ["", "", ended]);
 });
 
 test("arguments, environment and name", async () => {
