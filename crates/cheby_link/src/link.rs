@@ -80,7 +80,8 @@
 //!   every failure is ignored: the sweep only tidies up, and runs on every
 //!   link, also one that fails later. A process in another pid namespace
 //!   that shares the directory looks dead, and its directories may go
-//!   (D-1127). Windows sweeps nothing until M6 (D-1127, D-935).
+//!   (D-1127). On Windows the owner of the directory is asked for, and a
+//!   process that cannot be opened because there is none is gone (D-3172).
 //! - A `cc` that cannot be started and a failed link are tool errors that
 //!   show the linker's output, which is never parsed (D-933).
 //! - A `--cfg cheby_sanitize` build adds its sanitizer's runtime to the
@@ -816,23 +817,18 @@ fn create_private(path: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(path)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn create_private(path: &Path) -> std::io::Result<()> {
-    std::fs::create_dir(path)
+    crate::access::create_private(path)
 }
 
 /// D-1112, on D-1127's model: deletes every `<prefix>-<pid>-<n>`
 /// directory directly under `parent` that the effective user owns and
 /// whose process is dead, ignoring every failure (module documentation).
-#[cfg(unix)]
-pub(crate) fn sweep_dead(parent: &Path, prefix: &str) {
-    use std::os::unix::fs::MetadataExt as _;
+pub fn sweep_dead(parent: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
-    // SAFETY: `geteuid` takes no arguments, cannot fail and touches no
-    // memory of ours.
-    let euid = unsafe { libc::geteuid() };
     let own = std::process::id();
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -846,24 +842,32 @@ pub(crate) fn sweep_dead(parent: &Path, prefix: &str) {
             continue;
         }
         let path = entry.path();
-        // `symlink_metadata` never follows a symbolic link, so a link is
-        // not a directory here and is never deleted.
-        let owned_dir =
-            std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir() && m.uid() == euid);
-        if !owned_dir || process_alive(pid) {
+        if !is_own_directory(&path) || process_alive(pid) {
             continue;
         }
         let _ = std::fs::remove_dir_all(&path);
     }
 }
 
-/// Windows: nothing is swept until M6 (D-1127, D-935).
-#[cfg(not(unix))]
-pub(crate) fn sweep_dead(_parent: &Path, _prefix: &str) {}
+#[cfg(windows)]
+use crate::access::is_own_directory;
+#[cfg(windows)]
+pub use crate::access::process_alive;
+
+/// Whether `path` is a directory of the effective user. `symlink_metadata`
+/// never follows a symbolic link, so a link is not a directory here and is
+/// never deleted.
+#[cfg(unix)]
+fn is_own_directory(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    // SAFETY: `geteuid` takes no arguments, cannot fail and touches no
+    // memory of ours.
+    let euid = unsafe { libc::geteuid() };
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == euid)
+}
 
 /// The process id in a link directory's name `<prefix>-<pid>-<n>`, two
 /// non-empty runs of ASCII digits, or `None` for any other name.
-#[cfg(unix)]
 fn leftover_pid(name: &str, prefix: &str) -> Option<u32> {
     let (pid, n) = name
         .strip_prefix(prefix)?

@@ -60,7 +60,6 @@ fn names(dir: &Path) -> BTreeSet<String> {
 /// directory and its staging directory in the output directory, keeps a
 /// live process's, removes its own, and the executable runs.
 #[test]
-#[cfg_attr(windows, ignore = "sweeps on Windows are M6 (D-1127)")]
 fn build_sweeps_dead_link_dirs() {
     let work = FreshDir::create("cheby-build-sweep").unwrap();
     let tmp = work.path().join("tmp");
@@ -73,7 +72,12 @@ fn build_sweeps_dead_link_dirs() {
         &root,
     );
 
-    let mut child = Command::new("true").spawn().unwrap();
+    let mut child = if cfg!(windows) {
+        Command::new("cmd").args(["/c", "exit"]).spawn()
+    } else {
+        Command::new("true").spawn()
+    }
+    .unwrap();
     let dead = child.id();
     child.wait().unwrap();
     // This test's process: alive while `cheby` runs, and not `cheby`'s.
@@ -89,7 +93,7 @@ fn build_sweeps_dead_link_dirs() {
     cmd.args(["build", "-o", exe.to_str().unwrap()])
         .current_dir(&root)
         .env("NO_COLOR", "1")
-        .env("TMPDIR", &tmp);
+        .env(if cfg!(windows) { "TMP" } else { "TMPDIR" }, &tmp);
     cache.apply(&mut cmd);
     let built = process::run(cmd, None, TIMEOUT).unwrap();
     assert_eq!(built.status, Some(0), "{}", built.stderr);

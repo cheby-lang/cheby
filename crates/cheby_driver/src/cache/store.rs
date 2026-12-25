@@ -823,32 +823,35 @@ fn touch_if_older(path: &Path, modified: SystemTime, now: SystemTime) {
     }
 }
 
-/// Creates `dir` and its missing parents, owner-only on Unix.
+/// Creates `dir` and its missing parents, each for its owner alone.
 pub(crate) fn create_private_dir_all(dir: &Path) -> Result<(), StoreError> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    set_private_mode(&mut builder);
-    builder.create(dir).map_err(|e| StoreError::io(dir, e))
+    if dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
+        create_private_dir_all(parent)?;
+    }
+    create_private_dir(dir)
 }
 
-/// Creates `dir` owner-only on Unix; an existing directory is fine.
+/// Creates `dir` for its owner alone; an existing directory is fine.
 fn create_private_dir(dir: &Path) -> Result<(), StoreError> {
-    let mut builder = fs::DirBuilder::new();
-    set_private_mode(&mut builder);
-    match builder.create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(StoreError::io(dir, e)),
-        _ => Ok(()),
+    match create_private(dir) {
+        Err(_) if dir.is_dir() => Ok(()),
+        made => made.map_err(|e| StoreError::io(dir, e)),
     }
 }
 
-/// Makes `builder` create directories that only their owner can use.
+/// Creates the directory `dir`, which only its owner can use.
 #[cfg(unix)]
-fn set_private_mode(builder: &mut fs::DirBuilder) {
+pub(crate) fn create_private(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::DirBuilderExt as _;
-    builder.mode(0o700);
+    fs::DirBuilder::new().mode(0o700).create(dir)
 }
 
-/// On Windows a new directory inherits its parent's access list, which is
-/// the user's own under `%LocalAppData%` (D-1118).
-#[cfg(not(unix))]
-fn set_private_mode(_builder: &mut fs::DirBuilder) {}
+/// Creates the directory `dir`, which only its owner, the system and the
+/// administrators can use (D-3171).
+#[cfg(windows)]
+pub(crate) fn create_private(dir: &Path) -> io::Result<()> {
+    cheby_link::access::create_private(dir)
+}

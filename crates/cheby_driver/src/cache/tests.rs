@@ -655,16 +655,24 @@ fn cache_location_unwritable_root_falls_back_to_a_temporary_store() {
 /// back once its process is gone; a live process's store, a directory
 /// without the store's README and other names are kept
 /// (D-1127, wave 2 review SND-3).
-#[cfg(unix)]
-// @decisions: D-1127
+// @decisions: D-1127, D-3172
 #[test]
 fn cache_location_fallback_sweeps_dead_temporaries() {
     use super::location::temporary_pid;
     let dir = TestDir::new("sweep");
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let command = |windows: &[&str], unix: &[&str]| {
+        let words = if cfg!(windows) { windows } else { unix };
+        std::process::Command::new(words[0])
+            .args(&words[1..])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut child = command(&["cmd", "/c", "exit"], &["true"]);
     let dead = child.id();
     child.wait().unwrap();
-    let alive = std::os::unix::process::parent_id();
+    let mut running = command(&["ping", "-n", "600", "127.0.0.1"], &["sleep", "600"]);
+    let alive = running.id();
     let plant = |name: &str, readme: bool| {
         let path = dir.path().join(name);
         fs::create_dir_all(path.join("v1/blob")).unwrap();
@@ -678,6 +686,8 @@ fn cache_location_fallback_sweeps_dead_temporaries() {
     let no_readme = plant(&format!("cheby-cache-{dead}-1"), false);
     let other_name = plant(&format!("cheby-cache-{dead}"), true);
     let store = Store::temporary(dir.path(), BUILD).unwrap();
+    running.kill().unwrap();
+    running.wait().unwrap();
     assert!(!leftover.exists(), "a dead process's store is swept");
     for kept in [&live, &no_readme, &other_name] {
         assert!(kept.exists(), "{}", kept.display());
@@ -777,6 +787,40 @@ fn cache_permissions_writable_by_others_is_an_error_without_fallback() {
     }
     // Nothing was created inside the unsafe root.
     assert!(!root.join("v1").exists());
+}
+
+/// A root that others may write is an error on Windows too, a new one is
+/// the user's alone wherever it is, and one that Windows itself made in the
+/// user's profile is fine.
+// @decisions: D-3171
+#[cfg(windows)]
+#[test]
+fn cache_permissions_of_an_access_list() {
+    let dir = TestDir::new("perm-list");
+    let open = dir.path().join("open");
+    fs::create_dir(&open).unwrap();
+    let granted = std::process::Command::new("icacls")
+        .arg(&open)
+        .args(["/grant", "*S-1-5-11:(OI)(CI)M"])
+        .output()
+        .unwrap();
+    assert!(granted.status.success(), "{granted:?}");
+    let err = Store::open(&open, BUILD).unwrap_err();
+    assert!(
+        matches!(&err, StoreError::UnsafeRoot { why, .. } if why.contains("write it; `icacls ")),
+        "{err}"
+    );
+    let e = env(open.to_str(), None, None, None);
+    assert!(matches!(
+        Store::open_or_temporary(&e, BUILD),
+        Err(StoreError::UnsafeRoot { .. })
+    ));
+    assert!(!open.join("v1").exists());
+    // Beside it, below the same open directory.
+    Store::open(&open.join("own"), BUILD).unwrap();
+    let plain = dir.path().join("plain");
+    fs::create_dir(&plain).unwrap();
+    Store::open(&plain, BUILD).unwrap();
 }
 
 #[cfg(unix)]

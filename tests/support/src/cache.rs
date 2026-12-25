@@ -111,7 +111,7 @@ fn owner_only_dir(path: &Path) -> std::io::Result<()> {
         std::fs::DirBuilder::new().mode(0o700).create(path)
     }
     // Windows: the directory inherits the temporary directory's access
-    // list, which is the user's own; W14 checks it (D-1118).
+    // list, which is the user's own (D-3171).
     #[cfg(not(unix))]
     {
         std::fs::DirBuilder::new().create(path)

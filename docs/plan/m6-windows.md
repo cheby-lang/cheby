@@ -51,7 +51,7 @@ A1 is done when this is green on the host.
 4. **W7, the tests come back.** Done: what is still ignored builds an executable or C code (D-3158).
 5. **W8**, JS. Done (D-3159). **W9**, COFF. Done (D-3160). **W11**, executables. Done, with W10's last check (D-3161 to D-3165).
    **W12**, C code. Done: `cargo xtask test` finds Visual Studio's compiler by itself (D-3166 to D-3169).
-   **W13**, aarch64. Done, read from CI (D-3170).
+   **W13**, aarch64. Done, read from CI (D-3170). **W14**, the cache. Done (D-3171, D-3172).
    The tests that build executables need Microsoft's libraries: `cargo xtask windows-libs --pinned` fetches them once you
    have accepted the terms, and `cargo xtask test` finds them.
 6. The rest follows the tables of `m6-v1.md`. Checkpoint CP1 is reached with W7. The user waived its stop (D-3157).

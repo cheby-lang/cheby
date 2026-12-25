@@ -1554,7 +1554,6 @@ fn release_records_one_body_edit_compiles_one_module() {
 /// edit is the same bytes as one built on a fresh cache.
 // @decisions: D-2590
 #[test]
-#[cfg_attr(windows, ignore = "builds executables; Windows support is M6 (D-545)")]
 fn release_records_build_the_same_executable() {
     let scratch = Scratch::new("release-build");
     let dir = rel_package(&scratch.path().join("rel"), REL_NUMBERS);

@@ -6241,3 +6241,16 @@ Open:
 - None.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the cache on Windows
+
+Goal: settle who may write the cache on Windows, and what is deleted there after a killed command (W14).
+
+- **D-3171 The cache's access list on Windows**: The root's owner must be the current user, the system or the administrators, and no entry of its access list may let another identity add, delete or change something in it: `FILE_WRITE_DATA`, `FILE_APPEND_DATA`, `FILE_DELETE_CHILD`, `DELETE`, `WRITE_DAC`, `WRITE_OWNER` and the generic rights that hold them. An entry that only children inherit does not count, nor does one for a packaged app or its capability (`S-1-15-2-…`, `S-1-15-3-…`), one that denies something is ignored, and a directory without a list may be written by everyone. Another root is D-959's tool error, which names the identity and the `icacls` command that takes the right away. A directory that `cheby` makes for itself, the root, a temporary cache and a link's directories, gets a list of its own: the user, the system and the administrators, inherited by everything in it. Why: `cheby run` executes code from the cache, so D-959's rule must hold here too. The system and the administrators can change every file anyway, and an elevated process makes files that the administrators own. Windows gives packaged apps entries on `%LocalAppData%`, and a sandboxed app gets in only where its user may go too, so they let no other user write. A directory straight under a drive's root inherits a list that lets every signed-in user write it, so a `CHEBY_CACHE` there is only safe with a list of its own. Rejected: trusting `%LocalAppData%` and checking nothing, since `CHEBY_CACHE` names any directory; asking the system for the effective rights of all users, which no call answers. Refines D-959 and D-1118.
+- **D-3172 Sweeps on Windows**: D-1127's sweep of temporary caches and D-1112's of link directories run on Windows too. A process is gone when no process has its id or the one that has it has ended, and one that may not be asked counts as running. A directory is the user's own when its owner is the user or the owner of what the process makes. A junction is a link and never followed. The same sweep now takes the directories `cheby-native-<pid>-<n>` of commands without a cache, on every host (D-3168). Why: closing the console's window or the Task Manager ends a command as a signal does, and D-3168 leaves a directory on every exit. Refines D-1112, D-1127 and D-3168.
+
+Open:
+
+- None.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.4. No new diagnostic code. Tree-sitter: no change.
