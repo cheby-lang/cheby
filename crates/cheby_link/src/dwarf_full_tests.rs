@@ -25,8 +25,9 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol,
-    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDataReloc, RecordDebug,
+    RecordFunction, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
+    SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::object::{DebugInfo, replay, replay_with};
@@ -129,6 +130,84 @@ pub(crate) fn record() -> CodeRecord {
         unwind: RecordUnwind::default(),
     }
 }
+
+/// [`record`] with a string and a word that names it in `data`, and with
+/// variables of `f` that are constants (D-3227): numbers, the string's
+/// address, the value in the word, and one that is a constant first and in a
+/// register then.
+pub(crate) fn constants_record() -> CodeRecord {
+    let mut record = record();
+    let (text, word) = (2, 3);
+    for name in ["cb$str$app$0", "cb$imp$app$0"] {
+        record.symbols.push(RecordSymbol {
+            name: name.to_owned(),
+            kind: RecordKind::Data { writable: false },
+            linkage: SymbolLinkage::Local,
+        });
+    }
+    // The string names the word, so that a linker which keeps the one keeps
+    // the other.
+    record.data = vec![
+        RecordData {
+            symbol: word,
+            align: Some(8),
+            contents: RecordContents::Bytes(WORD.to_le_bytes().to_vec()),
+            relocs: Vec::new(),
+        },
+        RecordData {
+            symbol: text,
+            align: Some(8),
+            contents: RecordContents::Bytes([*TEXT, [0; 8]].concat()),
+            relocs: vec![RecordDataReloc {
+                offset: 8,
+                symbol: word,
+                addend: 0,
+            }],
+        },
+    ];
+    let all = |loc| vec![range(8, 64, loc)];
+    let half = VarLoc::Const(0.5_f64.to_bits());
+    let mut debug = record.function_debug().unwrap();
+    debug[0].vars = vec![
+        var("small", "Int", Repr::Int, false, all(VarLoc::Const(7))),
+        var(
+            "minus",
+            "Int",
+            Repr::Int,
+            false,
+            all(VarLoc::Const(u64::MAX)),
+        ),
+        var("half", "Float", Repr::Float, false, all(half)),
+        var("yes", "Bool", Repr::Bool, false, all(VarLoc::Const(1))),
+        var(
+            "text",
+            "String",
+            Repr::Value,
+            false,
+            all(VarLoc::Object(text)),
+        ),
+        var(
+            "none",
+            "Option<Int>",
+            Repr::Value,
+            false,
+            all(VarLoc::Word(word)),
+        ),
+        var(
+            "mixed",
+            "Int",
+            Repr::Int,
+            false,
+            vec![range(0, 8, VarLoc::Const(7)), range(8, 16, VarLoc::Reg(3))],
+        ),
+    ];
+    record.debug = RecordDebug::of(&debug);
+    record
+}
+
+/// The first bytes of the string of [`constants_record`], and its word.
+pub(crate) const TEXT: &[u8; 8] = b"a string";
+pub(crate) const WORD: u64 = 0x1234_5678;
 
 /// The DWARF sections of `bytes` with every relocation applied, as
 /// `dwarf_tests.rs` reads them.
@@ -352,6 +431,41 @@ fn dwarf_full_read_back() {
     let mut want = expected.to_vec();
     want.sort();
     assert_eq!(sorted, want, "{lines:#?}");
+}
+
+/// D-3227: a variable that is a constant has the constant for its place: the
+/// number, the address of the object, or the memory that holds the value.
+// @decisions: D-3227
+#[test]
+fn dwarf_full_constants() {
+    let isa = isa::isa_for(&triple()).unwrap();
+    let bytes = replay_with(&constants_record(), isa, "app", DebugInfo::Full).unwrap();
+    let f = address(&bytes, "cb$fn$app$f");
+    let found = entries(&relocated(&bytes));
+    let at = |name: &str| {
+        let file = ::object::File::parse(&*bytes).unwrap();
+        let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+        symbol.address().to_le_bytes().to_vec()
+    };
+    let half = 0.5_f64.to_le_bytes().to_vec();
+    let (text, word) = (at("cb$str$app$0"), at("cb$imp$app$0"));
+    let (constant, address, stack, implicit) = (0x11, 0x03, 0x9f, 0x9e);
+    for (name, from, to, expression) in [
+        ("small", 8, 64, vec![constant, 7, stack]),
+        ("minus", 8, 64, vec![constant, 0x7f, stack]),
+        ("half", 8, 64, [vec![implicit, 8], half].concat()),
+        ("yes", 8, 64, vec![0x31, stack]),
+        ("text", 8, 64, [vec![address], text, vec![stack]].concat()),
+        ("none", 8, 64, [vec![address], word].concat()),
+        ("mixed", 0, 8, vec![constant, 7, stack]),
+    ] {
+        let (_, _, attrs) = found
+            .iter()
+            .find(|(_, _, attrs)| attrs.contains(&format!("DW_AT_name={name} ")))
+            .unwrap();
+        let place = format!("={:#x}..{:#x} {expression:02x?}", f + from, f + to);
+        assert!(attrs.contains(&place), "no {place} in {attrs}");
+    }
 }
 
 /// D-2644: line tables only by default, so the same record gives the

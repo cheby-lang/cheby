@@ -11,11 +11,11 @@
 )]
 
 use cheby_iface::ModuleId;
-use cheby_mir::{DebugVar, Local, MirModule, Pos, PosRef, Positions, UnitKind};
+use cheby_mir::{Const, DebugVar, Local, MirModule, Pos, PosRef, Positions, UnitKind, VarScope};
 
 use crate::record::{
-    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordUnwind,
-    RecordingModule,
+    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordUnwind, RecordVar,
+    RecordingModule, Repr, SymbolKind, VarLoc, VarRange,
 };
 use crate::record_tests::{code, code_model_unit, located_unit, named, record};
 use crate::{CodegenOptions, SourceRow, UnitCx, compile_unit, isa};
@@ -181,6 +181,8 @@ fn variables_change_no_machine_code() {
                     local: Local::from_u32(i as u32),
                     name: format!("v{i}").into(),
                     ty: "Int".into(),
+                    scope: VarScope::WHOLE,
+                    constant: (i % 3 == 0).then_some(Const::Bool(true)),
                 })
                 .collect();
         }
@@ -298,13 +300,14 @@ fn record_positions_same_unit_twice_same_bytes() {
 }
 
 /// A record of version 1, which had no positions, is refused like any
-/// other version, and the version is 7 (D-938; 3 since the module records
+/// other version, and the version is 8 (D-938; 3 since the module records
 /// name their functions, D-1041; 4 since records hold their profile; 5
 /// since they hold debug info, D-2645; 6 since they hold it in one
-/// piece, D-3103; 7 since they hold unwind data, D-3210).
+/// piece, D-3103; 7 since they hold unwind data, D-3210; 8 since a
+/// variable can be a constant, D-3227).
 #[test]
 fn record_positions_old_version_refused() {
-    assert_eq!(RECORD_VERSION, 7);
+    assert_eq!(RECORD_VERSION, 8);
     let mut bytes = record(&with_positions(code_model_unit())).encode();
     bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
     assert_eq!(CodeRecord::decode(&bytes), Err(RecordError::Version(1)));
@@ -385,6 +388,57 @@ fn record_positions_checked() {
     assert!(CodeRecord::decode(&long).is_err());
 }
 
+/// D-3227: the place of a constant survives the encoding, and one that
+/// names no symbol of the record, or a function, is refused.
+// @decisions: D-3227
+#[test]
+fn debug_info_names_data_objects() {
+    let good = record(&with_positions(code_model_unit()));
+    let symbol = |data: bool| {
+        let mut kinds = good.symbols.iter().map(|s| s.kind);
+        kinds
+            .position(|kind| matches!(kind, SymbolKind::Data { .. }) == data)
+            .unwrap() as u32
+    };
+    let with = |loc| {
+        let mut debug = vec![FunctionDebug::default(); good.functions.len()];
+        debug[0].vars.push(RecordVar {
+            name: "v".into(),
+            ty: "String".into(),
+            repr: Repr::Value,
+            param: false,
+            ranges: vec![VarRange {
+                start: 0,
+                end: 1,
+                loc,
+            }],
+        });
+        let mut r = good.clone();
+        r.debug = RecordDebug::of(&debug);
+        (r, debug)
+    };
+    let data = symbol(true);
+    for loc in [
+        VarLoc::Const(0),
+        VarLoc::Const(u64::MAX),
+        VarLoc::Object(data),
+        VarLoc::Word(data),
+    ] {
+        let (r, debug) = with(loc);
+        assert_eq!(r.check(), Ok(()));
+        assert_eq!(CodeRecord::decode(&r.encode()).unwrap(), r);
+        assert_eq!(r.function_debug().unwrap(), debug);
+    }
+    let past = good.symbols.len() as u32;
+    for loc in [
+        VarLoc::Object(past),
+        VarLoc::Word(past),
+        VarLoc::Object(symbol(false)),
+    ] {
+        assert!(with(loc).0.function_debug().is_err(), "{loc:?}");
+    }
+}
+
 /// D-3103: a record takes its debug info as bytes, which only
 /// [`CodeRecord::function_debug`] reads and refuses: cut short, with a byte
 /// more, or of another number of functions.
@@ -396,6 +450,8 @@ fn debug_info_is_read_where_it_is_asked_for() {
             local: Local::from_u32(0),
             name: "v".into(),
             ty: "Int".into(),
+            scope: VarScope::WHOLE,
+            constant: None,
         }];
     }
     let good = record(&unit);

@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use cheby_diag::Span;
+use cheby_diag::{Span, TextRange};
 use cheby_iface::{Generics, Ice, Idx, Name, Ty};
 use cheby_types::thir::{self, ExprId};
 
@@ -22,7 +22,7 @@ use crate::lower::closure::{LocalContracts, local_contracts};
 use crate::lower::contract::{Ensures, Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::{LowerCx, Pending};
-use crate::positions::Pos;
+use crate::positions::{Pos, VarScope};
 use crate::repr::{Repr, repr_of};
 
 /// Lowers a function, constant or test body into a Cheby-ABI function.
@@ -93,6 +93,7 @@ pub(super) fn lower_body(
         dict_params: Vec::new(),
         site: None,
         mc,
+        scope: VarScope::WHOLE,
         frame: Frame::default(),
         ensures: None,
         contracts: Rc::clone(&contracts),
@@ -115,6 +116,7 @@ pub(super) fn lower_body(
             dict_params: Vec::new(),
             site: None,
             mc: Some(mc.into_clone()),
+            scope: VarScope::WHOLE,
             frame: Frame::default(),
             ensures: None,
             contracts,
@@ -162,6 +164,7 @@ pub(super) fn lower_checked_external(
         dict_params: Vec::new(),
         site: None,
         mc: None,
+        scope: VarScope::WHOLE,
         frame: Frame::default(),
         ensures: None,
         contracts: Rc::new(local_contracts(checks)),
@@ -192,6 +195,15 @@ pub(super) fn new_builder(
     Ok(b)
 }
 
+/// Where a scope starts ([`BodyCx::enter_scope`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ScopeStart {
+    /// After this span: a `let`'s value.
+    After(Span),
+    /// With this span: an arm's first pattern, a block or a local function.
+    At(Span),
+}
+
 /// The state of lowering one body.
 pub(super) struct BodyCx<'a, 'cx> {
     pub(super) cx: &'a LowerCx<'cx>,
@@ -216,6 +228,9 @@ pub(super) struct BodyCx<'a, 'cx> {
     /// The state of lowering a function with calls modulo cons, or its
     /// clone (D-2248); `None` for every other body.
     pub(super) mc: Option<ModCons<'a>>,
+    /// Where a name bound now is in scope (D-3227): all of the function
+    /// outside of a block and an arm.
+    pub(super) scope: VarScope,
     /// The function this body belongs to, for its `ensures` clauses.
     pub(super) frame: Frame<'a>,
     /// The `ensures` clauses of the body, once its contract is met
@@ -284,7 +299,7 @@ impl<'a> BodyCx<'a, '_> {
                 .ok_or_else(|| Ice::new("a parameter without its local"))?;
             let repr = self.repr_of(decl.ty);
             let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
-            self.record_var(local, decl.name, decl.ty);
+            self.record_var(local, decl.name, decl.ty, VarScope::WHOLE);
             self.bind(p, local)?;
             self.frame.params.push(ParamBinding::Local(p, local));
         }
@@ -315,7 +330,7 @@ impl<'a> BodyCx<'a, '_> {
                 .ok_or_else(|| Ice::new("a parameter without its local"))?;
             let repr = self.repr_of(decl.ty);
             let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
-            self.record_var(local, decl.name, decl.ty);
+            self.record_var(local, decl.name, decl.ty, VarScope::WHOLE);
             self.bind(p, local)?;
             self.frame.params.push(ParamBinding::Local(p, local));
         }
@@ -474,6 +489,31 @@ impl<'a> BodyCx<'a, '_> {
         self.b.restore_position(previous)
     }
 
+    /// Makes `from` the start of the scope of the names bound next and the
+    /// end of `around`, a block or an arm, its end, and returns the scope to
+    /// put back (D-3227). Without `around`, and for a span outside the
+    /// unit's file, that side stays as it is.
+    pub(super) fn enter_scope(&mut self, from: ScopeStart, around: Option<Span>) -> VarScope {
+        let from = match from {
+            ScopeStart::After(span) => self.end_position(span),
+            ScopeStart::At(span) => self.pending.position(self.cx, span),
+        };
+        let to = around.and_then(|span| self.end_position(span));
+        let scope = VarScope {
+            from: from.unwrap_or(self.scope.from),
+            to: to.unwrap_or(self.scope.to),
+        };
+        std::mem::replace(&mut self.scope, scope)
+    }
+
+    /// The position right after `span`, as [`Pending::position`] gives the
+    /// one of its start.
+    fn end_position(&self, span: Span) -> Option<Pos> {
+        let end = span.range.end();
+        let end = Span::new(span.file, TextRange::empty(end));
+        self.pending.position(self.cx, end)
+    }
+
     /// Appends a statement to the current block.
     pub(super) fn emit(&mut self, stmt: Stmt) -> Result<(), Ice> {
         self.b.push(stmt)
@@ -519,18 +559,18 @@ impl<'a> BodyCx<'a, '_> {
                 l
             }
         };
-        self.record_var(local, name, ty);
+        self.record_var(local, name, ty, self.scope);
         self.bind(id, local)
     }
 
     /// Records that `local` holds the binding `name` of type `ty`, a
     /// variable of full debug info (D-2646), when the function keeps
     /// positions.
-    fn record_var(&mut self, local: Local, name: Name, ty: Ty) {
+    fn record_var(&mut self, local: Local, name: Name, ty: Ty, scope: VarScope) {
         if self.b.records_positions() {
             let text = self.cx.defs.globals.names.get(name);
             let shown = self.show(ty);
-            self.b.record_var(local, text, shown);
+            self.b.record_var(local, text, shown, scope);
         }
     }
 

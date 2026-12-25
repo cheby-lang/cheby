@@ -23,6 +23,15 @@ use crate::session::{SessionName, SessionNames, is_entry_module};
 use crate::sig;
 use crate::{CallMode, CodegenError, ForeignImport};
 
+/// The static object of a constant ([`Decls::constant_object`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ConstObject {
+    /// A generated object, which text reaches PC-relative.
+    Generated(DataId),
+    /// The import word that holds the address of the runtime's (D-913).
+    Imported(DataId),
+}
+
 /// A declared function of generated code.
 #[derive(Clone, Debug)]
 pub struct FuncDecl {
@@ -778,6 +787,56 @@ impl Decls {
         self.pending_consts.push(id);
         self.consts.insert(def, id);
         Ok(id)
+    }
+
+    /// The static object that the constant `c` of the function `key` of
+    /// `unit` stands for, and `None` for a constant that is no object: a
+    /// raw value, a code word or the context.
+    ///
+    /// # Errors
+    ///
+    /// An ICE for an object that was not declared.
+    pub(crate) fn constant_object(
+        &self,
+        unit: &MirModule,
+        key: FnKey,
+        c: &Const,
+    ) -> Result<Option<ConstObject>, CodegenError> {
+        let runtime = |symbol: &str| self.import(symbol).map(ConstObject::Imported);
+        Ok(Some(match c {
+            Const::Str(id) => ConstObject::Generated(self.string(key, *id)?),
+            Const::Nil => runtime(abi::sym::STATIC_NIL)?,
+            Const::EmptyList => runtime(abi::sym::STATIC_EMPTY_LIST)?,
+            Const::ErrNil => runtime(abi::sym::STATIC_ERR_NIL)?,
+            Const::BuiltinDesc(desc) => runtime(&builtin_desc_symbol(*desc))?,
+            Const::StaticCtor(def) => {
+                // A builtin constructor's static is the runtime's, a user
+                // one's is generated.
+                if let Some(id) = builtin_layout_id(&LayoutRef::Ctor(*def)) {
+                    runtime(abi::sym::static_ctor(id).ok_or_else(|| {
+                        CodegenError::ice(format!("the builtin constructor {def:?} is not nullary"))
+                    })?)?
+                } else {
+                    ConstObject::Generated(self.ctor_object(*def)?)
+                }
+            }
+            Const::FnValue(def) => {
+                let symbol = mangle::item(Kind::FnVal, &self.def_name(unit, *def)?);
+                ConstObject::Generated(self.static_object(&symbol)?)
+            }
+            Const::Static(id) => {
+                let object = unit
+                    .static_object(*id)
+                    .ok_or_else(|| CodegenError::ice(format!("unknown static {id:?}")))?;
+                ConstObject::Generated(self.static_object(&self.static_symbol(object))?)
+            }
+            Const::Int(_)
+            | Const::Float(_)
+            | Const::Bool(_)
+            | Const::Sized { .. }
+            | Const::Code(_)
+            | Const::Ctx => return Ok(None),
+        }))
     }
 
     pub(crate) fn string(&self, key: FnKey, id: StrId) -> Result<DataId, CodegenError> {

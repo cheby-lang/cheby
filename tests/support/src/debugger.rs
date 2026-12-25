@@ -78,6 +78,41 @@ pub fn cdb() -> Option<PathBuf> {
     )
 }
 
+/// What a person types into `cdb` or `WinDbg` before a breakpoint by line: a
+/// line of Cheby has code in more than one place, and the debugger refuses it
+/// otherwise.
+const RESOLVE: &str = "dx @$debuggerRootNamespace.Debugger.Settings.EngineInitialization.\
+                       ResolveAmbiguousBreakpoints = true";
+
+/// The command that runs `commands` in `cdb` on `exe`, from a file beside it.
+/// Breakpoints by line work, and `cdb` looks for symbols beside the executable
+/// alone, never on a server.
+///
+/// # Errors
+///
+/// When the file cannot be written.
+// @decisions: D-3260
+pub fn cdb_command(cdb: &Path, exe: &Path, commands: &[&str]) -> std::io::Result<Command> {
+    let dir = exe.parent().unwrap_or_else(|| Path::new("."));
+    let script = dir.join("cdb.txt");
+    let mut text = format!("{RESOLVE}\n");
+    for command in commands {
+        text.push_str(command);
+        text.push('\n');
+    }
+    std::fs::write(&script, text)?;
+    let mut cmd = Command::new(cdb);
+    cmd.args(["-lines", "-y"])
+        .arg(dir)
+        .arg("-cf")
+        .arg(script)
+        .arg(exe)
+        .current_dir(dir)
+        .env_remove("_NT_SYMBOL_PATH")
+        .env_remove("_NT_ALT_SYMBOL_PATH");
+    Ok(cmd)
+}
+
 /// The directories of `PATH`.
 fn path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH").map_or_default(|path| std::env::split_paths(&path).collect())

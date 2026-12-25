@@ -32,6 +32,7 @@ use crate::ir::{Callee, Const, LayoutRef, Operand, Rvalue, Terminator};
 use crate::lower::body::{BodyCx, new_builder};
 use crate::lower::closure::{Captures, count, free_locals, owner_of};
 use crate::lower::contract::Frame;
+use crate::positions::VarScope;
 use crate::repr::Repr;
 
 impl BodyCx<'_, '_> {
@@ -142,6 +143,7 @@ impl BodyCx<'_, '_> {
                 dict_params: vec![None; self.dict_params.len()],
                 site: None,
                 mc: None,
+                scope: VarScope::WHOLE,
                 frame: Frame::default(),
                 ensures: None,
                 contracts: Rc::clone(&self.contracts),

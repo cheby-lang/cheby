@@ -72,14 +72,16 @@
 //! its type, its representation as a `u8` (0 `Value`, 1 `Int`, 2 `Float`,
 //! 3 `Bool`, 4 to 7 `I8` to `I64`, 8 to 11 `U8` to `U64`, 12 `F32`), a
 //! `u8` that is 1 for a parameter, and a count of ranges, each its start,
-//! its length and its place: 0 then a DWARF register number, or 1 then an
-//! offset from the canonical frame address, zigzag-encoded.
+//! its length and its place ([`VarLoc`]): 0 then a DWARF register number,
+//! 1 then an offset from the canonical frame address, zigzag-encoded, 2 then
+//! a value's bits, or 3 or 4 then the symbol of the data object that the
+//! value points at or that holds it.
 //!
 //! Version 2 (D-938) added the source and the positions; version 1, which
 //! had neither, is refused like every other ([`RecordError::Version`]).
 //! Version 4 added the profile, and version 5 the debug info, which
 //! version 6 moved behind the data (D-3103). Version 7 added the unwind
-//! data (D-3210).
+//! data (D-3210), and version 8 the places 2 to 4 of a variable (D-3227).
 //!
 //! [`CodeRecord::decode`] reads exactly this form and never panics
 //! (D-422): every length and count is checked against the bytes that
@@ -111,8 +113,9 @@ pub use cheby_mir::Repr;
 /// Version 3 (D-1041) holds the module records' function names. Version 4
 /// holds the profile. Version 5 holds each function's debug info (D-2645,
 /// D-2646), and version 6 holds it in one piece (D-3103). Version 7 holds
-/// the unwind data of code for Windows (D-3210).
-pub const RECORD_VERSION: u32 = 7;
+/// the unwind data of code for Windows (D-3210), and version 8 the variables
+/// that are constants (D-3227).
+pub const RECORD_VERSION: u32 = 8;
 
 /// The first bytes of an encoded record.
 const MAGIC: [u8; 4] = *b"cbcr";
@@ -409,6 +412,15 @@ pub enum VarLoc {
     /// The stack, this many bytes from the canonical frame address, the
     /// caller's stack pointer before the call.
     Frame(i64),
+    /// Nowhere: the value is a constant (D-3227), and these are its bits, in
+    /// the low bytes that its representation has.
+    Const(u64),
+    /// Nowhere: the value is the address of this data object, by its symbol's
+    /// index, such as a string literal's.
+    Object(u32),
+    /// In this data object of 8 bytes, by its symbol's index: the import word
+    /// of a static object of the runtime (D-913).
+    Word(u32),
 }
 
 /// A data object's contents.
@@ -625,13 +637,24 @@ impl RecordingModule {
 
     /// Gives the function `func`, defined already, what full debug info
     /// adds to its rows (D-2645, D-2646), as
-    /// [`crate::DefinedCode::debug`] holds it.
+    /// [`crate::DefinedCode::debug`] holds it, with a data object where a
+    /// record names its symbol.
     ///
     /// # Errors
     ///
     /// [`RecordError::Malformed`] if `func` is not a function the record
-    /// defines.
-    pub fn set_debug(&mut self, func: FuncId, debug: FunctionDebug) -> Result<(), RecordError> {
+    /// defines, or a variable's place is not a data object it declares.
+    pub fn set_debug(&mut self, func: FuncId, mut debug: FunctionDebug) -> Result<(), RecordError> {
+        for range in debug.vars.iter_mut().flat_map(|var| &mut var.ranges) {
+            match &mut range.loc {
+                VarLoc::Object(data) | VarLoc::Word(data) => {
+                    *data = self
+                        .data_symbol(DataId::from_u32(*data))
+                        .ok_or(RecordError::Malformed("a variable in an unknown object"))?;
+                }
+                VarLoc::Reg(_) | VarLoc::Frame(_) | VarLoc::Const(_) => {}
+            }
+        }
         let place = self
             .defined_at(func)
             .and_then(|at| self.debug.get_mut(at))
@@ -1401,7 +1424,24 @@ impl CodeRecord {
         self.functions
             .iter()
             .zip(debug)
-            .try_for_each(|(function, debug)| check_debug(debug, function.bytes.len()))
+            .try_for_each(|(function, debug)| {
+                check_debug(debug, function.bytes.len())?;
+                let known = debug
+                    .vars
+                    .iter()
+                    .flat_map(|v| &v.ranges)
+                    .all(|r| match r.loc {
+                        VarLoc::Object(symbol) | VarLoc::Word(symbol) => self
+                            .symbol_at(symbol)
+                            .is_some_and(|s| matches!(s.kind, SymbolKind::Data { .. })),
+                        VarLoc::Reg(_) | VarLoc::Frame(_) | VarLoc::Const(_) => true,
+                    });
+                if known {
+                    Ok(())
+                } else {
+                    Err(RecordError::Malformed("a variable in an unknown object"))
+                }
+            })
     }
 
     fn check_target(&self, symbol: u32) -> Result<(), RecordError> {
@@ -1770,6 +1810,18 @@ impl Writer {
                         self.u8(1);
                         self.uleb(zigzag(offset));
                     }
+                    VarLoc::Const(bits) => {
+                        self.u8(2);
+                        self.uleb(bits);
+                    }
+                    VarLoc::Object(symbol) => {
+                        self.u8(3);
+                        self.uleb(u64::from(symbol));
+                    }
+                    VarLoc::Word(symbol) => {
+                        self.u8(4);
+                        self.uleb(u64::from(symbol));
+                    }
                 }
             }
         }
@@ -1942,6 +1994,9 @@ impl<'a> Reader<'a> {
                 let loc = match self.u8()? {
                     0 => VarLoc::Reg(u16::try_from(self.uleb()?).map_err(|_| too_large())?),
                     1 => VarLoc::Frame(unzigzag(self.uleb()?)),
+                    2 => VarLoc::Const(self.uleb()?),
+                    3 => VarLoc::Object(u32::try_from(self.uleb()?).map_err(|_| too_large())?),
+                    4 => VarLoc::Word(u32::try_from(self.uleb()?).map_err(|_| too_large())?),
                     _ => {
                         return Err(RecordError::Malformed(
                             "an unknown kind of variable location",

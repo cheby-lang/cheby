@@ -6538,6 +6538,32 @@ Open:
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §10.9's note. No new diagnostic code. Tree-sitter: no change.
 
+## 2026-12-25: M6, locals that a debugger did not find
+
+Goal: give a debugger every local that is still read. CI's first run of GDB on the formatters' test showed a string constant as `<optimized out>`.
+
+- **D-3227 A binding of a constant has the constant for its place**: For a local whose value is a constant of any type, a code record of version 8 holds the constant itself, the address of its object, or the import word that holds the value. It holds this for all the code whose source position lies in the binding's scope, from the end of its `let` or the start of its pattern to the end of its block or arm. MIR records each binding's scope and constant when it lowers the binding. DWARF gives the number or the address as a value, and the import word as memory. CodeView has no local symbol without a register or a frame, so there the variable is a static of its function. Its memory is the import word, or 8 bytes beside the function, which the linker drops with it. Why: constant propagation replaces each use of such a local and removes it, and Cranelift writes a small number into the instruction that uses it, so a register held the value at most for an instruction, and D-2646's labels gave no place. Names do not shadow (§5.2.3), so the positions tell the scope. Rejected: no constant propagation in debug code, which gives strings a register but not numbers, and slows `cheby run`; a load of each constant at its `let`, kept alive to the end of the scope, which adds code and registers for the debugger alone; changing the test, since the string is read after the line. Refines D-2646 and D-2645.
+- **D-3228 A named value is computed where its `let` is**: In debug code the value of a local with a source name passes through a cast to its own type, unless it comes from a call, a load, another instruction with an effect, or a constant. The cast is no instruction on x86-64 and arm64, but Cranelift does not look through it. Why: Cranelift computes a pure instruction inside the one that uses it, so for `let big = n > 2` with a later `case big` the comparison became part of the branch, and no register ever held `big`. Every debug build has the cast, with `--debug-info` or without, so both have the same code (D-2645). It costs a `setcc` and a test at such a branch. Release code is as before. Rejected: labels on what the comparison reads, since DWARF would then have to compute the value and CodeView cannot; the cast only for `--debug-info`, which would need its own code records. Refines D-2646.
+
+Open:
+
+- On Windows the static is there in the whole function, so a debugger shows a constant before its `let` and after its block. A name that is a constant in one arm and a computed value in another has only the places of the computed value there.
+- A name that two arms bind with different types is one variable with the first type (D-2646), and has no place in the other arm.
+
+Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, breakpoints by line in cdb
+
+Goal: let a person stop at a line in `cdb` and WinDbg. On CI's first run with a debugger, `bp` with a line failed with "Ambiguous symbol error" on both Windows architectures.
+
+- **D-3260 A line keeps an entry for each of its stretches, and cdb's setting resolves it**: The CodeView of a function names the line of all its code, in both levels of debug info, also where a line comes back: in the rare code behind the function's end, such as a call that panics, a slow path or a cleanup, and in a loop. `cdb` and WinDbg refuse a breakpoint on such a line, and on a line with code in two functions, such as a closure's, until the person sets `Debugger.Settings.EngineInitialization.ResolveAmbiguousBreakpoints` to true. Then the breakpoint is at the line's lowest address in each function, which is the common code. §13.12.5 says so, and the tests with `cdb` set it. Why: a stack trace reads the same entries, and it must show a right line (D-2480). In a debug build almost every line has rare code, and most of that code makes calls, so it is in stack traces: the frame of the function that panicked is one. A probe on CI wrote the entries in nine ways. The breakpoint resolved in three, and each lost the line of the rare code: without an entry the code has the line of whatever stands before it, a wrong one, and with the line `0xfeefee` or `0xf00f00`, which debuggers hide, it has none. None of the three helped a line with code in two functions, so the setting would be needed all the same. The programs of `cl` and `clang-cl` get the same error, optimized ones of both and `clang-cl`'s debug builds. Rejected: those three, for both levels or for full debug info alone, where the person who debugs a panic needs the line most; the entry's statement bit, an end line, and a second block of lines for the rare code, which change nothing in `cdb`; rare code beside the common code of its line, which makes debug info change the code (D-2645) or slows every program. Refines D-3212.
+
+Open:
+
+- The probe read lines by address and set breakpoints, but `cdb` crashed before it stepped. The tests in CI step through example 012.
+
+Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.5's note. No new diagnostic code. Tree-sitter: no change.
+
 ## 2026-12-25: M6, one executable for Windows from every host
 
 Goal: give an executable for Windows the same bytes from every host, say what of it depends on its name, and let no job of the comparison fail unseen.

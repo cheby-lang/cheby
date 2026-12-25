@@ -52,10 +52,11 @@ use crate::ir::{
     Abi, Callee, Const, FnKey, Function, LayoutRef, Local, Operand, Rvalue, Terminator,
 };
 use crate::lower::LowerCx;
-use crate::lower::body::{BodyCx, new_builder};
+use crate::lower::body::{BodyCx, ScopeStart, new_builder};
 use crate::lower::contract::{Frame, ParamBinding, has_requires};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::refine::Fail;
+use crate::positions::VarScope;
 use crate::repr::Repr;
 
 pub(crate) use free::{LocalContracts, free_locals, local_contracts, subtree, uses};
@@ -91,7 +92,9 @@ impl<'a> BodyCx<'a, '_> {
         let Some(closure) = self.make_closure(Some(local), params, body, span)? else {
             return Ok(None);
         };
+        let outer = self.enter_scope(ScopeStart::At(span), None);
         self.bind_name(local, name, ty, closure)?;
+        self.scope = outer;
         Ok(Some(Operand::Const(Const::Nil)))
     }
 
@@ -332,6 +335,7 @@ impl<'a> BodyCx<'a, '_> {
             dict_params: vec![None; self.dict_params.len()],
             site: None,
             mc,
+            scope: VarScope::WHOLE,
             frame: Frame::default(),
             ensures: None,
             contracts: Rc::clone(&self.contracts),
@@ -354,6 +358,7 @@ impl<'a> BodyCx<'a, '_> {
                 dict_params: vec![None; self.dict_params.len()],
                 site: None,
                 mc: Some(mc),
+                scope: VarScope::WHOLE,
                 frame: Frame::default(),
                 ensures: None,
                 contracts: Rc::clone(&self.contracts),

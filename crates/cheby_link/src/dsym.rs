@@ -33,11 +33,11 @@
 //! Nothing here depends on the host or on where the build ran, so the
 //! `.dSYM` is the same bytes wherever the executable is (D-934, D-2491).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use cheby_codegen_clif::record::CodeRecord;
+use cheby_codegen_clif::record::{CodeRecord, SymbolKind, SymbolLinkage};
 use object::Endianness;
 use object::endian::{U32, U64};
 use object::macho::{
@@ -101,7 +101,11 @@ pub(crate) fn write(
     let text = std::fs::read(map).map_err(|e| io("read", map, e))?;
     let text = String::from_utf8_lossy(&text);
     let image = Image::read(&exe)?;
-    let records = locate(debug.records, &link_map::placements(&text)?, object_file)?;
+    let placements = link_map::placements(&text)?;
+    let mut records = locate(debug.records, &placements, &object_file)?;
+    if debug.level == DebugInfo::Full {
+        locate_data(&mut records, debug.records, &placements, &object_file);
+    }
     for address in records.iter().flat_map(|r| &r.addresses).flatten() {
         if !image.is_code(*address) {
             return Err(dsym_error("a function outside of the executable's code"));
@@ -184,7 +188,11 @@ fn locate<'a>(
                 (entry.size >= len && taken.insert(entry.address)).then_some(entry.address)
             })
             .collect();
-        out.push(LinkedRecord { record, addresses });
+        out.push(LinkedRecord {
+            record,
+            addresses,
+            data: BTreeMap::new(),
+        });
     }
     let functions = records.iter().any(|(_, r)| !r.functions.is_empty());
     if functions && taken.is_empty() {
@@ -193,6 +201,40 @@ fn locate<'a>(
         ));
     }
     Ok(out)
+}
+
+/// Gives each of `out`, which [`locate`] made from `records`, the addresses
+/// of its data objects, which a variable that is a constant names (D-3227):
+/// one that the record defines from its own object, and another from the
+/// object that has it, since such a name is one in the program.
+fn locate_data(
+    out: &mut [LinkedRecord<'_>],
+    records: &[(&str, &CodeRecord)],
+    placements: &Placements<'_>,
+    object_file: impl Fn(&str) -> String,
+) {
+    let mut shared: BTreeMap<&str, u64> = BTreeMap::new();
+    for (&(_, name), entry) in placements {
+        shared.entry(name).or_insert(entry.address);
+    }
+    for (out, &(module, record)) in out.iter_mut().zip(records) {
+        let file = object_file(module);
+        for (index, symbol) in (0..).zip(&record.symbols) {
+            if !matches!(symbol.kind, SymbolKind::Data { .. }) {
+                continue;
+            }
+            let name = format!("_{}", symbol.name);
+            let address = if symbol.linkage == SymbolLinkage::Import {
+                shared.get(name.as_str()).copied()
+            } else {
+                let entry = placements.get(&(file.as_str(), name.as_str()));
+                entry.map(|entry| entry.address)
+            };
+            if let Some(address) = address {
+                out.data.insert(index, address);
+            }
+        }
+    }
 }
 
 /// The `Info.plist` of the `.dSYM` of the executable `name`, as

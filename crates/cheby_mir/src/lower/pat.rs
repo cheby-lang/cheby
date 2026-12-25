@@ -25,7 +25,7 @@ use cheby_iface::{Ice, Ty};
 use cheby_types::thir::{self, Arm, ExprId, ExprKind, PatKind};
 
 use crate::ir::{Local, Operand, Rvalue};
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, ScopeStart};
 use crate::lower::pat::emit::{ArmPlan, OnFail, Then};
 use crate::lower::pat::tree::{Input, bound_locals, decide};
 use crate::repr::Repr;
@@ -73,6 +73,7 @@ impl BodyCx<'_, '_> {
                 },
                 locals: bound_locals(a.pats.iter()),
                 span: a.pats.first().map(|p| p.span),
+                whole: Some(a.span),
             })
             .collect();
         self.emit_decision(&decision, &locals, plans, OnFail::Unreachable, span)
@@ -83,6 +84,16 @@ impl BodyCx<'_, '_> {
         let Some(op) = self.expr(init, false)? else {
             return Ok(None);
         };
+        let value = ScopeStart::After(self.expr_data(init)?.span);
+        let outer = self.enter_scope(value, None);
+        let bound = self.let_pat(pat, init, op)?;
+        self.scope = outer;
+        Ok(bound)
+    }
+
+    /// Binds the names of the `let` pattern `pat` to `op`, the value of
+    /// `init`.
+    fn let_pat(&mut self, pat: &thir::Pat, init: ExprId, op: Operand) -> Result<Option<()>, Ice> {
         let init_ty = self.ty(init)?;
         match &pat.kind {
             PatKind::Bind(id) => {
@@ -139,7 +150,11 @@ impl BodyCx<'_, '_> {
             message,
             at: pat.span,
         };
-        self.destructure(pat, value, ty, on_fail)
+        let init = ScopeStart::After(self.expr_data(init)?.span);
+        let outer = self.enter_scope(init, None);
+        let bound = self.destructure(pat, value, ty, on_fail)?;
+        self.scope = outer;
+        Ok(bound)
     }
 
     /// Binds a closure, local-function, `use`, capture or pipe parameter
@@ -184,6 +199,7 @@ impl BodyCx<'_, '_> {
             then: Then::Continue,
             locals: bound_locals([pat]),
             span: Some(pat.span),
+            whole: None,
         };
         let done = self.emit_decision(&decision, &[value], vec![plan], on_fail, pat.span)?;
         Ok(done.map(|_| ()))

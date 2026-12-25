@@ -51,7 +51,7 @@ use cheby_iface::Ice;
 
 #[cfg(test)]
 use crate::ir::MirModule;
-use crate::ir::{Block, Function, Stmt};
+use crate::ir::{Block, Const, Function, Stmt};
 
 /// A position in a source file (D-421): a line and a column counted from
 /// 1, the column in Unicode code points.
@@ -166,7 +166,7 @@ impl PosRef {
 /// info gives a debugger. Lowering records one for each name it binds in a
 /// function that keeps positions; a pass that moves a binding into a new
 /// local records that local too.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DebugVar {
     /// The local that holds the value.
     pub local: crate::ir::Local,
@@ -174,6 +174,41 @@ pub struct DebugVar {
     pub name: Box<str>,
     /// The type, as users write it: `Int`, `List<String>`.
     pub ty: Box<str>,
+    /// Where the name is in scope.
+    pub scope: VarScope,
+    /// The value, when it is a constant (D-3227). Constant propagation
+    /// ([`crate::const_prop`]) and Cranelift then keep it in no register,
+    /// so debug info gives the constant itself. Its string is one of the
+    /// function's.
+    pub constant: Option<Const>,
+}
+
+/// The source text in which a binding is in scope (D-3227): from the end of
+/// its `let`, or the start of its arm's pattern, up to the end of the block
+/// or the arm around it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct VarScope {
+    /// The first position in scope.
+    pub from: Pos,
+    /// The first position after it.
+    pub to: Pos,
+}
+
+impl VarScope {
+    /// The whole function: the scope of a parameter and of a capture.
+    pub const WHOLE: Self = Self {
+        from: Pos { line: 0, column: 0 },
+        to: Pos {
+            line: u32::MAX,
+            column: u32::MAX,
+        },
+    };
+
+    /// Whether the code at `pos` sees the binding.
+    #[must_use]
+    pub fn contains(self, pos: Pos) -> bool {
+        self.from <= pos && pos < self.to
+    }
 }
 
 /// A function's positions (D-938): the table its blocks' [`PosRef`]s

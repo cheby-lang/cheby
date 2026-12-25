@@ -28,6 +28,14 @@
 //! is a uniform word (D-273): a structure of 8 bytes that has the Cheby
 //! type's name and the base [`VALUE`], by which natvis finds it (D-3217).
 //!
+//! A local symbol has no form for a value that no code keeps, so a variable
+//! that is a constant is a static of the function instead (D-3227), whose
+//! memory holds the value: the word that the code itself reads, or 8 bytes
+//! that `coff.rs` adds beside the function. A static has no ranges, so a
+//! debugger also shows it before its `let`. A name that is a constant in one
+//! part of the code and something else in another keeps the places of the
+//! something else.
+//!
 //! `CodeView` measures a record in 16 bits, so a name is cut at
 //! [`MAX_NAME`] bytes. Everything is little-endian and aligned to 4 bytes.
 
@@ -58,6 +66,7 @@ const DEBUG_S_INLINEELINES: u32 = 0xf6;
 /// The kinds of symbols.
 const S_END: u16 = 0x0006;
 const S_OBJNAME: u16 = 0x1101;
+const S_LDATA32: u16 = 0x110c;
 const S_GDATA32: u16 = 0x110d;
 const S_LPROC32: u16 = 0x110f;
 const S_GPROC32: u16 = 0x1110;
@@ -119,6 +128,26 @@ pub(crate) struct Symbols {
     /// the function's place in its section plus `offset`, and after them two
     /// for the section's number.
     pub places: Vec<Place>,
+    /// Where they name the memory of a constant, in the same form.
+    pub constants: Vec<Constant>,
+}
+
+/// A variable's constant that [`Symbols::bytes`] name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Constant {
+    pub at: u32,
+    pub memory: Memory,
+}
+
+/// The memory that holds a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Memory {
+    /// The data object of this symbol of the record.
+    Word(u32),
+    /// 8 bytes of its own with the address of that data object.
+    AddressOf(u32),
+    /// 8 bytes of its own with this value.
+    Value(u64),
 }
 
 /// A place in a function's code that [`Symbols::bytes`] name.
@@ -245,6 +274,7 @@ pub(crate) fn table(name: &str) -> Result<TableView, LinkError> {
         symbols: Symbols {
             bytes: out.0,
             places,
+            constants: Vec::new(),
         },
         types: types.out.0,
     })
@@ -315,6 +345,21 @@ struct Code<'a> {
     arch: Architecture,
 }
 
+/// The memory of the constant that `var` is wherever it has a place, and
+/// `None` for any other variable.
+fn constant(var: &RecordVar) -> Option<Memory> {
+    let (first, rest) = var.ranges.split_first()?;
+    if rest.iter().any(|range| range.loc != first.loc) {
+        return None;
+    }
+    match first.loc {
+        VarLoc::Reg(_) | VarLoc::Frame(_) => None,
+        VarLoc::Const(bits) => Some(Memory::Value(bits)),
+        VarLoc::Object(symbol) => Some(Memory::AddressOf(symbol)),
+        VarLoc::Word(symbol) => Some(Memory::Word(symbol)),
+    }
+}
+
 /// A stretch of a function's code in one scope and with one row.
 #[derive(Clone, Copy)]
 struct Piece {
@@ -330,6 +375,7 @@ impl Code<'_> {
         let pieces = self.pieces();
         let mut out = Buffer::default();
         let mut places = Vec::new();
+        let mut constants = Vec::new();
         out.u32(SIGNATURE);
         out.subsection(DEBUG_S_SYMBOLS, |out| {
             let kind = if self.local { S_LPROC32 } else { S_GPROC32 };
@@ -349,7 +395,17 @@ impl Code<'_> {
                 out.name(self.name);
             })?;
             for var in &self.debug.vars {
-                self.variable(out, var, types, &mut places)?;
+                if let Some(memory) = constant(var) {
+                    let (number, _) = types.of(var)?;
+                    out.symbol(S_LDATA32, |out| {
+                        out.u32(number);
+                        let place = out.place(0);
+                        constants.extend(place.map(|Place { at, .. }| Constant { at, memory }));
+                        out.name(&var.name);
+                    })?;
+                } else {
+                    self.variable(out, var, types, &mut places)?;
+                }
             }
             self.sites(out, &pieces, types, inlinees)?;
             out.symbol(S_END, |_| {})
@@ -375,6 +431,7 @@ impl Code<'_> {
         Ok(Symbols {
             bytes: out.0,
             places,
+            constants,
         })
     }
 
@@ -397,6 +454,7 @@ impl Code<'_> {
                 VarLoc::Frame(offset) => i32::try_from(offset.saturating_add(FRAME_TO_CFA))
                     .ok()
                     .map(|offset| (frame_pointer(self.arch), Some(offset))),
+                VarLoc::Const(_) | VarLoc::Object(_) | VarLoc::Word(_) => None,
             };
             found.extend(place.map(|place| (range.start, range.end.min(self.len), place)));
         }
@@ -490,7 +548,10 @@ impl Code<'_> {
         (parts.next()? == self.source).then_some(line)
     }
 
-    /// Where the line changes in the code that belongs to `scope`.
+    /// Where the line changes in the code that belongs to `scope`. A line has
+    /// an entry for each of its stretches, though `cdb` then calls a
+    /// breakpoint there ambiguous: without them a frame in rare code, such as
+    /// the call that panics, has no line or a wrong one (D-3260).
     fn lines(&self, pieces: &[Piece], scope: u32) -> Vec<(u32, u32)> {
         let mut out: Vec<(u32, u32)> = Vec::new();
         for &piece in pieces {
