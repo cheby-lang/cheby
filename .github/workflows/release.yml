@@ -8,6 +8,14 @@
 # has not passed on it; it replaces the assets of the prerelease
 # `nightly` and moves its tag.
 #
+# A manual dispatch with `dry_run` set takes the whole path of a nightly
+# from any branch, whether or not ci.yml has passed, and publishes nothing
+# (D-3189): `publish` and `z3-publish`, the only jobs that may write to the
+# repository, exclude it in their own conditions, and it waits for no
+# release and holds none up. Its artifacts are deleted after three days. A
+# cache that it fills on a branch serves that branch alone, by GitHub's
+# rules, unless the branch is `main`.
+#
 # - `lld`: `cargo xtask lld` on each of the five hosts, the pinned `lld`
 #   that `cheby` embeds (D-2598, D-2603), kept in GitHub's cache under the
 #   hash of `xtask/src/lld.rs`, so that LLVM is built again only when the
@@ -57,12 +65,18 @@ on:
         description: "Build and publish only Z3's mirror, from this branch (D-2764)"
         type: boolean
         default: false
+      dry_run:
+        description: "Build and check a nightly from this branch, and publish nothing (D-3189)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+# A dry run is in a group of its own, so it neither waits for a release nor
+# holds one up. `inputs` is empty but for a manual dispatch.
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -93,6 +107,7 @@ jobs:
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           MIRROR: ${{ inputs.mirror }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
@@ -105,6 +120,15 @@ jobs:
               echo "::error::the tag $tag is not v$version, the workspace version (D-2120)"
               exit 1
             fi
+          elif [ "$DRY_RUN" = true ]; then
+            # A nightly in all but the last step, from any branch: it has no
+            # tag, and `publish` runs only with one (D-3189).
+            if [ "$MIRROR" = true ]; then
+              echo "::error::\`mirror\` publishes and \`dry_run\` does not: set one of them (D-3189)"
+              exit 1
+            fi
+            channel=nightly
+            tag=
           elif [ "$MIRROR" = true ]; then
             # Z3's mirror alone, from any branch (D-2764).
             channel=mirror
@@ -122,7 +146,12 @@ jobs:
               skip=true
             fi
           fi
-          passed=$(gh run list --workflow ci.yml --commit "$sha" --status success --json databaseId --jq length)
+          if [ "$DRY_RUN" = true ]; then
+            passed=unasked
+            echo "::notice::a dry run of $sha: nothing is published (D-3189)"
+          else
+            passed=$(gh run list --workflow ci.yml --commit "$sha" --status success --json databaseId --jq length)
+          fi
           if [ "$passed" = 0 ]; then
             if [ "$channel" != nightly ]; then
               echo "::error::ci.yml has not passed on $sha (D-2120)"
@@ -143,6 +172,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
     strategy:
+      # Each host builds on, so its hour of LLVM reaches the cache when
+      # another fails.
+      fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -188,6 +220,8 @@ jobs:
           name: lld-${{ matrix.target }}
           path: target/lld/${{ matrix.target }}
           if-no-files-found: error
+          # 0 is the repository's own number of days.
+          retention-days: ${{ inputs.dry_run && 3 || 0 }}
 
   z3-plan:
     needs: plan
@@ -287,10 +321,12 @@ jobs:
           name: z3-${{ matrix.target }}
           path: target/z3/z3-*.tar.gz
           if-no-files-found: error
+          retention-days: ${{ inputs.dry_run && 3 || 0 }}
 
   z3-publish:
     needs: [plan, z3-plan, z3]
-    if: needs.z3-plan.outputs.missing == 'true'
+    # Never in a dry run, whatever the jobs before it did (D-3189).
+    if: ${{ !inputs.dry_run && needs.z3-plan.outputs.missing == 'true' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -431,6 +467,8 @@ jobs:
     needs: [plan, lld]
     if: needs.plan.outputs.skip != 'true' && needs.plan.outputs.channel != 'mirror'
     strategy:
+      # Each platform reports its own result.
+      fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -481,6 +519,7 @@ jobs:
             target/dist/cheby-${{ matrix.target }}.tar.gz
             target/dist/version.txt
           if-no-files-found: error
+          retention-days: ${{ inputs.dry_run && 3 || 0 }}
 
   smoke:
     name: smoke (${{ matrix.system }})
@@ -626,6 +665,15 @@ jobs:
 
   publish:
     needs: [plan, build, smoke, z3-check]
+    # Never in a dry run, whatever the jobs before it did, and never without
+    # a tag to publish under, which a dry run does not have (D-3189). Each
+    # job is named, since the implied `success()` also asks for the jobs
+    # before those: it is false when `z3-publish` was skipped because the
+    # mirror exists.
+    if: >-
+      !cancelled() && !inputs.dry_run && needs.plan.outputs.tag != '' &&
+      needs.plan.result == 'success' && needs.build.result == 'success' &&
+      needs.smoke.result == 'success' && needs.z3-check.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

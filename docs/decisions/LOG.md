@@ -6309,3 +6309,16 @@ Open:
 - None.
 
 Plan: the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, a release run that publishes nothing
+
+Goal: settle how the release's `lld` is built on Windows, after the first run there took another compiler, and how the release workflow is tried before it publishes.
+
+- **D-3188 `cargo xtask lld` names Visual Studio's tools on Windows**: Both calls of `cmake` get `INCLUDE`, `LIB` and `PATH` of a Visual Studio prompt, found by `find-msvc-tools`. With Ninja, `cmake` also gets the path of each tool: `cl` for C and C++, `link`, `lib` and, on x86-64, `ml64` from the compiler's directory, and `rc` and `mt` from the Windows SDK. A tool that is missing is an error before the build. LLVM's use of the DIA SDK is off, since `lld` does not read PDB files through it. The finished `lld.exe` must import no DLL of a C or C++ runtime, neither Microsoft's nor MinGW's. Why: `cmake` with Ninja takes the first compiler on `PATH`, which on GitHub's image is MinGW's `gcc`, and LLVM's first tool then failed to start. With `gcc`, the option for the static C runtime (D-2479) has no effect either, so the check reads the result. Rejected: a step of the workflow that opens a Visual Studio prompt, which a run of the command elsewhere would lack; Visual Studio's generator in place of Ninja, which is slower; only `PATH` in the right order, which holds as long as no name is missing in the first directories. Refines D-2598 and D-2603.
+- **D-3189 A dry run of the release publishes nothing**: `release.yml`'s manual dispatch takes the input `dry_run`. The run then does all that a nightly does, `lld`, the archives, the smoke tests and the check of Z3, on any branch, whether or not `ci.yml` has passed there and the tag `nightly` names the commit. It makes no tag, no release and no attestation. `publish` and `z3-publish`, the only jobs with a permission to write, have a condition of their own that excludes a dry run, and `publish` also needs a tag, which a dry run does not have. A dry run with `mirror` is an error. When Z3's mirror is missing, a dry run builds Z3 and leaves the check out. It has a concurrency group of its own, and its artifacts last three days. The matrices of `lld` and `build` no longer cancel the other platforms when one fails. `publish` names the jobs that must have succeeded, since GitHub's implied condition also asks for the jobs before them and is false when `z3-publish` was skipped because the mirror exists. Why: the workflow runs on no pull request, so an error in it showed only in a nightly from `main`, and one failed platform threw away the hour that each other one had spent on LLVM. Rejected: a second workflow for the rehearsal, whose jobs would drift from the real ones; a dry run that needs `ci.yml`, which would delay the test of a workflow by a run that does not cover it. Refines D-2120.
+
+Open:
+
+- None.
+
+Plan: the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

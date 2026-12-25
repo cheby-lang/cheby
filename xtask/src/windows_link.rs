@@ -88,6 +88,10 @@ const MIMALLOC_CALLS: &[&str] = &[
 const RUNTIME_DLLS: &[&str] = &[
     "api-ms-win-crt-",
     "concrt",
+    // MinGW's.
+    "libgcc_s",
+    "libstdc++",
+    "libwinpthread",
     "msvcp",
     "msvcr",
     "ucrtbase",
@@ -320,7 +324,7 @@ fn object(arch: Arch, functions: &[&str], calls: &[&str]) -> Result<Vec<u8>, Str
 
 /// Prints the DLLs that `program` imports from with the number of functions
 /// and their names, and fails on one of a redistributable C runtime.
-fn report_imports(program: &[u8]) -> Result<(), String> {
+pub(crate) fn report_imports(program: &[u8]) -> Result<(), String> {
     let error = |e: object::Error| format!("the program cannot be read: {e}");
     let file = PeFile64::parse(program).map_err(error)?;
     let mut imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -409,6 +413,8 @@ mod tests {
             "msvcp140.dll",
             "ucrtbase.dll",
             "api-ms-win-crt-heap-l1-1-0.dll",
+            "libstdc++-6.dll",
+            "libwinpthread-1.dll",
         ] {
             assert!(is_runtime_dll(dll), "{dll}");
         }

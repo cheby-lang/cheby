@@ -12,10 +12,14 @@
 //!    platform's C library (and, on Linux, glibc's versions of the build
 //!    machine: the release builds it in `manylinux_2_28`, D-2119). The C++
 //!    library is linked statically on Linux and Windows, where the C
-//!    runtime is static too (D-2479); macOS links Apple's `libc++`, which
+//!    runtime is static too (D-2479), and the command fails when the
+//!    executable imports a DLL of one; macOS links Apple's `libc++`, which
 //!    every macOS has. The checkout's path is mapped to `/llvm-project`,
 //!    and symbols are stripped at the link. It uses Ninja when `ninja` is
-//!    on `PATH`, and `cmake`'s default generator otherwise.
+//!    on `PATH`, and `cmake`'s default generator otherwise. On Windows the
+//!    compiler is Visual Studio's `cl`, whatever `PATH` holds: both `cmake`
+//!    calls get the variables of a Visual Studio prompt, and `cmake` gets the
+//!    path of each tool of the build ([`Msvc`], D-3188).
 //! 4. The executable goes to `target/lld/<target>/lld` (`lld.exe`), or
 //!    `--out`, beside `LICENSE.TXT`, lld's licence, which `cargo xtask
 //!    dist` adds to the archive's notices.
@@ -24,6 +28,7 @@
 //! keeps its output in GitHub's cache under the hash of this file, so it
 //! runs again only when this file changes.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -83,7 +88,16 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
     .to_vec();
     if target.contains("-windows-") {
         // The static C runtime, as executables get it (D-2479).
-        options.push("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded".to_owned());
+        // Without a Visual Studio prompt's `VSINSTALLDIR`, LLVM would look
+        // for the DIA SDK, which reads PDB files and which `lld` does not
+        // use, in a wrong place.
+        options.extend(
+            [
+                "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                "LLVM_ENABLE_DIA_SDK=OFF",
+            ]
+            .map(str::to_owned),
+        );
     } else if target.contains("-apple-") {
         options.extend(
             [
@@ -105,37 +119,85 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
     options
 }
 
+/// The tools of Visual Studio that build `lld` on Windows (D-3188).
+struct Msvc {
+    /// `INCLUDE`, `LIB` and `PATH` of a Visual Studio prompt; empty inside
+    /// one.
+    env: Vec<(OsString, OsString)>,
+    /// The `cmake` cache entries that name each tool.
+    options: Vec<String>,
+}
+
+impl Msvc {
+    /// The tools for `target`, found as `cc` finds them, without a prompt.
+    fn find(target: &str) -> Result<Self, String> {
+        let cl = find_msvc_tools::find_tool(target, "cl.exe").ok_or_else(|| {
+            format!("Visual Studio's C++ tools for {target} were not found (D-3188)")
+        })?;
+        let env: Vec<(OsString, OsString)> = cl.env().into_iter().cloned().collect();
+        let path = env
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone())
+            .or_else(|| std::env::var_os("PATH"))
+            .unwrap_or_default();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        let options = msvc_options(target, cl.path(), &dirs)?;
+        Ok(Self { env, options })
+    }
+}
+
+/// The `cmake` cache entries that name every tool of a build with `cl`, by
+/// path, so that no tool of another toolchain on `PATH` is taken: MinGW's
+/// `cc` and `windres`, or the `link` of Git's `usr\bin`. The compiler's own
+/// tools are beside it, and those of the Windows SDK are in the first of
+/// `dirs` that has them.
+fn msvc_options(target: &str, cl: &Path, dirs: &[PathBuf]) -> Result<Vec<String>, String> {
+    let beside: &[(&str, &str)] = &[
+        ("CMAKE_C_COMPILER", "cl.exe"),
+        ("CMAKE_CXX_COMPILER", "cl.exe"),
+        ("CMAKE_LINKER", "link.exe"),
+        ("CMAKE_AR", "lib.exe"),
+    ];
+    // BLAKE3's x86-64 code is in MASM; its arm64 code is in C.
+    let masm: &[(&str, &str)] = if target.starts_with("x86_64-") {
+        &[("CMAKE_ASM_MASM_COMPILER", "ml64.exe")]
+    } else {
+        &[]
+    };
+    let sdk = [("CMAKE_RC_COMPILER", "rc.exe"), ("CMAKE_MT", "mt.exe")];
+    let mut options = Vec::new();
+    let mut add = |name: &str, tool: &str, path: Option<PathBuf>| {
+        let path = path
+            .filter(|path| path.is_file())
+            .ok_or_else(|| format!("Visual Studio's `{tool}` was not found (D-3188)"))?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
+        // `cmake` reads a backslash in some of these as an escape.
+        options.push(format!("{name}={}", path.replace('\\', "/")));
+        Ok::<(), String>(())
+    };
+    for (name, tool) in beside.iter().chain(masm) {
+        add(name, tool, cl.parent().map(|dir| dir.join(tool)))?;
+    }
+    for (name, tool) in sdk {
+        let found = dirs.iter().map(|dir| dir.join(tool)).find(|p| p.is_file());
+        add(name, tool, found)?;
+    }
+    Ok(options)
+}
+
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let target = host_target(root)?;
+    let msvc = if target.contains("-windows-") {
+        Some(Msvc::find(&target)?)
+    } else {
+        None
+    };
     let work = root.join("target").join("lld-build");
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let tarball_name = format!("llvm-project-{LLVM_VERSION}.src.tar.xz");
-    let tarball = if let Some(path) = &args.source {
-        std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
-    } else {
-        let path = work.join(&tarball_name);
-        if !path.is_file() {
-            download(&tarball_name, &path)?;
-        }
-        path
-    };
-    check_sha256(&tarball)?;
-
-    let top = format!("llvm-project-{LLVM_VERSION}.src");
-    let src = work.join(&top);
-    if !src.join("llvm").join("CMakeLists.txt").is_file() {
-        // `tar` runs in the work directory with a relative name where it
-        // can: GNU tar reads `D:\…` as a remote host's file.
-        let name = if tarball.parent() == Some(work.as_path()) {
-            PathBuf::from(&tarball_name)
-        } else {
-            tarball
-        };
-        let mut tar = Command::new("tar");
-        tar.current_dir(&work).arg("-xf").arg(name);
-        tar.args(TREES.map(|tree| format!("{top}/{tree}")));
-        status(&mut tar, "tar")?;
-    }
+    let src = source(&work, args)?;
 
     let build = work.join(format!("build-{target}"));
     let ninja = Command::new("ninja")
@@ -155,8 +217,19 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         cmake.arg(format!("-DCMAKE_C_FLAGS={map}"));
         cmake.arg(format!("-DCMAKE_CXX_FLAGS={map}"));
     }
+    if let Some(msvc) = &msvc {
+        cmake.envs(msvc.env.iter().cloned());
+        // Without Ninja the generator is Visual Studio's, which takes the
+        // tools of its own installation.
+        if ninja {
+            cmake.args(msvc.options.iter().map(|option| format!("-D{option}")));
+        }
+    }
     status(&mut cmake, "cmake")?;
     let mut make = Command::new("cmake");
+    if let Some(msvc) = &msvc {
+        make.envs(msvc.env.iter().cloned());
+    }
     make.arg("--build")
         .arg(&build)
         .args(["--target", "lld", "--config", "Release"]);
@@ -173,6 +246,12 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     .into_iter()
     .find(|path| path.is_file())
     .ok_or_else(|| format!("the build left no `{exe}` under {}", build.display()))?;
+    if msvc.is_some() {
+        let bytes =
+            std::fs::read(&executable).map_err(|e| format!("{}: {e}", executable.display()))?;
+        crate::windows_link::report_imports(&bytes)
+            .map_err(|e| format!("{}: {e} (D-2598)", executable.display()))?;
+    }
     let out = args
         .out
         .clone()
@@ -194,6 +273,39 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let size = std::fs::metadata(&lld).map_or(0, |meta| meta.len());
     println!("{}: {size} bytes, {version}", lld.display());
     Ok(())
+}
+
+/// The source of LLVM under `work`: `args`'s tarball or the downloaded one,
+/// checked, and its [`TREES`] unpacked.
+fn source(work: &Path, args: &Args) -> Result<PathBuf, String> {
+    let tarball_name = format!("llvm-project-{LLVM_VERSION}.src.tar.xz");
+    let tarball = if let Some(path) = &args.source {
+        std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        let path = work.join(&tarball_name);
+        if !path.is_file() {
+            download(&tarball_name, &path)?;
+        }
+        path
+    };
+    check_sha256(&tarball)?;
+
+    let top = format!("llvm-project-{LLVM_VERSION}.src");
+    let src = work.join(&top);
+    if !src.join("llvm").join("CMakeLists.txt").is_file() {
+        // `tar` runs in the work directory with a relative name where it
+        // can: GNU tar reads `D:\…` as a remote host's file.
+        let name = if tarball.parent() == Some(work) {
+            PathBuf::from(&tarball_name)
+        } else {
+            tarball
+        };
+        let mut tar = Command::new("tar");
+        tar.current_dir(work).arg("-xf").arg(name);
+        tar.args(TREES.map(|tree| format!("{top}/{tree}")));
+        status(&mut tar, "tar")?;
+    }
+    Ok(src)
 }
 
 /// The host's target triple, from `rustc -vV`.
@@ -256,7 +368,55 @@ pub(crate) fn status(command: &mut Command, what: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::cmake_options;
+    use super::{cmake_options, msvc_options};
+
+    /// Every tool of a build on Windows is Visual Studio's, by its path,
+    /// although another toolchain's comes first on `PATH`, and a missing one
+    /// is an error (D-3188).
+    // @decisions: D-3188
+    #[test]
+    fn lld_msvc_options() {
+        let top = std::env::temp_dir().join(format!("cheby-lld-msvc-{}", std::process::id()));
+        let dir = |name: &str, tools: &[&str]| {
+            let dir = top.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for tool in tools {
+                std::fs::write(dir.join(tool), "").unwrap();
+            }
+            dir
+        };
+        let git = dir("git", &["link.exe", "cc.exe", "windres.exe"]);
+        let vc = dir("vc", &["cl.exe", "link.exe", "lib.exe", "ml64.exe"]);
+        let arm = dir("arm", &["cl.exe", "link.exe", "lib.exe"]);
+        let sdk = dir("sdk", &["rc.exe", "mt.exe"]);
+        let later = dir("later", &["rc.exe", "mt.exe"]);
+        let dirs = [git.clone(), vc.clone(), sdk.clone(), later];
+        let entry = |name: &str, dir: &std::path::Path, tool: &str| {
+            let path = dir.join(tool).to_str().unwrap().replace('\\', "/");
+            format!("{name}={path}")
+        };
+
+        let x86_64 = msvc_options("x86_64-pc-windows-msvc", &vc.join("cl.exe"), &dirs).unwrap();
+        assert_eq!(
+            x86_64,
+            [
+                entry("CMAKE_C_COMPILER", &vc, "cl.exe"),
+                entry("CMAKE_CXX_COMPILER", &vc, "cl.exe"),
+                entry("CMAKE_LINKER", &vc, "link.exe"),
+                entry("CMAKE_AR", &vc, "lib.exe"),
+                entry("CMAKE_ASM_MASM_COMPILER", &vc, "ml64.exe"),
+                entry("CMAKE_RC_COMPILER", &sdk, "rc.exe"),
+                entry("CMAKE_MT", &sdk, "mt.exe"),
+            ]
+        );
+        let arm64 = msvc_options("aarch64-pc-windows-msvc", &arm.join("cl.exe"), &dirs).unwrap();
+        assert!(!arm64.iter().any(|option| option.contains("MASM")));
+        assert!(arm64.contains(&entry("CMAKE_LINKER", &arm, "link.exe")));
+
+        let error = msvc_options("aarch64-pc-windows-msvc", &arm.join("cl.exe"), &[git]);
+        assert!(error.unwrap_err().contains("`rc.exe`"));
+        std::fs::remove_dir_all(&top).unwrap();
+    }
 
     /// Every platform builds `lld` with the two targets and nothing
     /// optional; the C++ and C runtimes are linked statically where the
@@ -283,11 +443,12 @@ mod tests {
                 target.contains("-linux-"),
                 "{target}"
             );
-            assert_eq!(
-                has("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"),
-                target.contains("-windows-"),
-                "{target}"
-            );
+            for option in [
+                "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                "LLVM_ENABLE_DIA_SDK=OFF",
+            ] {
+                assert_eq!(has(option), target.contains("-windows-"), "{target}");
+            }
         }
     }
 }
