@@ -19,8 +19,7 @@
 # - `lld`: `cargo xtask lld` on each of the five hosts, the pinned `lld`
 #   that `cheby` embeds (D-2598, D-2603), kept in GitHub's cache under the
 #   hash of `xtask/src/lld.rs` and `native_build.rs`, so that LLVM is built again only when the
-#   pin or its options change. Linux builds run in `manylinux_2_28`. The
-#   Windows builds wait for Windows archives (D-2114).
+#   pin or its options change. Linux builds run in `manylinux_2_28`.
 # - `z3-plan`, `z3` and `z3-publish`: the mirror of Z3 that `cheby verify`
 #   fetches (D-2540, D-2704, D-2705), the release that `Z3_RELEASE` of
 #   `xtask/src/z3.rs` names: `z3-<version>`, or `z3-<version>-<n>` for a
@@ -44,8 +43,8 @@
 #   (D-2476, D-3190), Linux in `manylinux_2_28`: the runtime archive that a
 #   build for the platform links. Every `cheby` holds the sums of all five,
 #   so they are built before any `cheby`.
-# - `build`: `cargo xtask dist --lld --packs` on each platform (D-2118,
-#   D-3191). Linux builds run in `manylinux_2_28`, so they bind no symbol newer than
+# - `build`: `cargo xtask dist --lld --packs` on each of the five platforms
+#   (D-2118, D-3191, D-3240). Linux builds run in `manylinux_2_28`, so they bind no symbol newer than
 #   glibc 2.28, while the release supports glibc 2.36 and later (D-2119,
 #   D-2767).
 # - `smoke`: each archive installed by dist/install.sh from the run's own
@@ -56,11 +55,16 @@
 #   its pack from the run's own files once, works without them afterwards,
 #   and refuses a changed one (D-3193). One system's failure cancels no
 #   other.
+# - `smoke-windows`: the same on Windows on both architectures, installed by
+#   dist/install.ps1 in each PowerShell, with no compiler within reach
+#   (D-3244). `cheby build` for Windows links Microsoft's libraries, and
+#   nobody has accepted their terms for this workflow, so its step is off:
+#   `ACCEPT_MICROSOFT_TERMS` below is the one place that turns it on.
 # A manual dispatch with `mirror` set builds and publishes only Z3's
 # mirror, from any branch whose head ci.yml has passed, and makes no
 # toolchain release (D-2764).
 #
-# - `publish`: `SHA256SUMS`, `version.txt`, `install.sh`, the attestations
+# - `publish`: `SHA256SUMS`, `version.txt`, the two installers, the attestations
 #   of the archives and the packs, and the release, once `z3-check` has
 #   passed. A nightly keeps the packs of earlier nightlies for 30 days, since
 #   a `cheby` fetches them from the release it came with (D-3192).
@@ -94,6 +98,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # `true` once the owner of the repository has accepted Microsoft's terms for
+  # this workflow, as for ci.yml's Windows jobs (D-3165, D-3244).
+  ACCEPT_MICROSOFT_TERMS: "false"
 
 defaults:
   run:
@@ -641,6 +648,12 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-24.04-arm
             container: quay.io/pypa/manylinux_2_28_aarch64
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            container: ""
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            container: ""
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     steps:
@@ -671,8 +684,10 @@ jobs:
           CHANNEL: ${{ needs.plan.outputs.channel }}
           TARGET: ${{ matrix.target }}
         run: |
-          chmod +x "target/lld/$TARGET/lld"
-          cargo xtask dist --channel "$CHANNEL" --lld "target/lld/$TARGET/lld" --packs target/packs
+          lld=target/lld/$TARGET/lld
+          if [ "$RUNNER_OS" = Windows ]; then lld=$lld.exe; fi
+          chmod +x "$lld"
+          cargo xtask dist --channel "$CHANNEL" --lld "$lld" --packs target/packs
       # The table of the stub libraries against the archive this release
       # ships and against glibc 2.28 itself (D-2758).
       - name: The stubs' table at glibc 2.28
@@ -874,8 +889,248 @@ jobs:
           cat "$RUNNER_TEMP/changed.txt"
           grep -q 'does not match the checksum' "$RUNNER_TEMP/changed.txt"
 
+  smoke-windows:
+    name: smoke (${{ matrix.system }})
+    needs: [plan, build]
+    strategy:
+      # Each system reports its own result (D-2123).
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            system: windows-2025-x86_64
+            runner: windows-2025
+            # The machine's number in an executable's header.
+            machine: 34404
+            platform: windows-x86_64
+            other: windows-aarch64
+          - target: aarch64-pc-windows-msvc
+            system: windows-11-aarch64
+            runner: windows-11-arm
+            machine: 43620
+            platform: windows-aarch64
+            other: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          sparse-checkout: |
+            dist/install.ps1
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: releases/latest/download
+      # Where this `cheby` looks for its packs: the release it came with.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          merge-multiple: true
+          path: releases/download/${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.tag || 'nightly' }}
+      # The image has Visual Studio, MinGW, LLVM and Rust. Every later step
+      # reads this first, and then has the `PATH` of a plain Windows.
+      - name: A Windows with no compiler within reach
+        run: |
+          @'
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = "$env:USERPROFILE\.cheby\bin"
+          $env:Path = "$bin;$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($name in 'INCLUDE', 'LIB', 'LIBPATH', 'CC', 'VCINSTALLDIR', 'VSINSTALLDIR') {
+            [Environment]::SetEnvironmentVariable($name, [NullString]::Value)
+          }
+          foreach ($tool in 'cl', 'clang-cl', 'clang', 'gcc', 'cc', 'link', 'lld-link', 'rustc') {
+            if (Get-Command "$tool.exe" -ErrorAction Ignore) { throw "$tool is within reach" }
+          }
+          $releases = 'file:///' + ("$env:GITHUB_WORKSPACE\releases" -replace '\\', '/')
+
+          # The paths of a build machine in $file, also those in UTF-16.
+          function Assert-NoBuildPath([string] $file, [string] $pattern) {
+            $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file))
+            $found = foreach ($form in $text, ($text -replace "`0", '')) {
+              [regex]::Matches($form, $pattern) | ForEach-Object Value
+            }
+            if ($found) {
+              $found | Sort-Object -Unique | Select-Object -First 20 | Write-Host
+              throw "$file holds paths of a build machine (D-2118, D-3241)"
+            }
+            Write-Host "$file holds no path of a build machine"
+          }
+          $windowsPath = '(?i)[a-z]:[\\/](a[\\/](cheby|_temp)|users[\\/]runner)[ -~]*'
+          $unixPath = '(/home/|/Users/|/__w/|/github/)[ -~]*'
+          '@ | Set-Content "$env:RUNNER_TEMP\plain.ps1"
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $asset = Get-Item releases\latest\download\cheby-*.tar.gz
+          $sum = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$($asset.DirectoryName)\SHA256SUMS", "$sum  $($asset.Name)`n")
+      - name: Install with install.ps1
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $env:CHEBY_RELEASES_URL = $releases
+          $env:Path = $env:Path.Replace("$bin;", '')
+          $script = "$PWD\dist\install.ps1"
+          $shells = "$env:SystemRoot\System32", "$env:SystemRoot\SysWOW64" |
+            ForEach-Object { "$_\WindowsPowerShell\v1.0\powershell.exe" }
+
+          # Windows PowerShell 5.1 installs, and adds the directory to PATH.
+          & $shells[0] -NoProfile -ExecutionPolicy Bypass -File $script
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($path -split ';')[0] -ne $bin) { throw "the user's PATH is $path" }
+
+          # PowerShell 7 installs over a `cheby` that runs.
+          $start = [Diagnostics.ProcessStartInfo]::new("$bin\cheby.exe", 'lsp')
+          $start.RedirectStandardInput = $true
+          $running = [Diagnostics.Process]::Start($start)
+          Start-Sleep -Seconds 1
+          & (Get-Process -Id $PID).Path -NoProfile -File $script
+          if ($running.HasExited) { throw 'the running cheby ended' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -ne $path) { throw 'PATH has changed' }
+          if (-not (Test-Path "$bin\.cheby-old-*.exe")) { throw 'the running cheby has no file' }
+          # The next `cheby` after it has ended deletes its file.
+          $running.StandardInput.Close()
+          $running.WaitForExit()
+          foreach ($try in 1..20) {
+            & "$bin\cheby.exe" --version
+            if (-not (Test-Path "$bin\.cheby-old-*.exe")) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          if (Test-Path "$bin\.cheby-old-*.exe") { throw 'the old cheby is still there' }
+
+          # A 32-bit PowerShell gets the machine's own archive too.
+          & $shells[1] -NoProfile -ExecutionPolicy Bypass -File $script -NoModifyPath
+          $bytes = [IO.File]::ReadAllBytes("$bin\cheby.exe")
+          $header = [BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes, $header + 4)
+          if ($machine -ne $env:MACHINE) { throw "cheby.exe is for the machine $machine" }
+      # Windows on arm64 also runs programs for x64, and tells them that the
+      # machine is one. Whether its PowerShell starts that way is Windows's
+      # choice, so only an x64 one that fails is an error.
+      - name: Install from a PowerShell for x64 on arm64
+        if: matrix.platform == 'windows-aarch64'
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $env:CHEBY_RELEASES_URL = $releases
+          $seen = "$env:RUNNER_TEMP\x64.txt"
+          @"
+          [IO.File]::WriteAllText('$seen', `$env:PROCESSOR_ARCHITECTURE)
+          & '$PWD\dist\install.ps1' -NoModifyPath
+          [IO.File]::AppendAllText('$seen', ' installed')
+          "@ | Set-Content "$env:RUNNER_TEMP\x64.ps1"
+          $PSNativeCommandUseErrorActionPreference = $false
+          # `cmd` would hand PowerShell 7's modules to Windows PowerShell.
+          Remove-Item Env:PSModulePath
+          cmd /c start /wait /b /machine amd64 "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$env:RUNNER_TEMP\x64.ps1"
+          $text = if (Test-Path $seen) { [IO.File]::ReadAllText($seen) } else { 'nothing' }
+          Write-Host "a PowerShell asked to run as x64 saw: $text"
+          if ($text -eq 'AMD64') { throw 'the installer failed in a PowerShell for x64' }
+          if ($text -ne 'AMD64 installed') { Write-Host '::warning::no PowerShell for x64 was started' }
+          $bytes = [IO.File]::ReadAllBytes("$bin\cheby.exe")
+          if ([BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4) -ne 0xaa64) {
+            throw 'the installer took the archive for x64'
+          }
+          exit 0
+      - name: New, run, test
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $line = (Get-Content releases\latest\download\version.txt -TotalCount 1)
+          if ((cheby --version) -ne $line) { throw "cheby is not $line" }
+          Set-Location $env:RUNNER_TEMP
+          cheby new smoke
+          Set-Location smoke
+          cheby run
+          cheby test
+      - name: Self update
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $env:CHEBY_RELEASES_URL = $releases
+          cheby self update --stable
+          # A release whose `cheby` is not the one it says changes nothing.
+          $sum = (Get-FileHash "$bin\cheby.exe").Hash
+          Copy-Item -Recurse releases "$env:RUNNER_TEMP\wrong"
+          Set-Content "$env:RUNNER_TEMP\wrong\latest\download\version.txt" 'cheby 9.9.9 (00000000 2026-01-01)'
+          $env:CHEBY_RELEASES_URL = 'file:///' + ("$env:RUNNER_TEMP\wrong" -replace '\\', '/')
+          $PSNativeCommandUseErrorActionPreference = $false
+          $text = cheby self update --stable 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $text -notmatch 'not the release') { throw "it said: $text" }
+          if ((Get-FileHash "$bin\cheby.exe").Hash -ne $sum) { throw 'cheby.exe has changed' }
+          if (Test-Path "$bin\.cheby-update-*") { throw 'the directory of the update is left' }
+          exit 0
+      - name: A build for Windows asks for Microsoft's terms
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          Set-Location "$env:RUNNER_TEMP\smoke"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $text = cheby build 2>&1 | Out-String
+          Write-Host $text
+          if ($LASTEXITCODE -eq 0) { throw 'cheby build linked without Microsoft''s libraries' }
+          if ($text -notmatch 'CHEBY_MICROSOFT_LICENSE') { throw 'it does not say what it needs' }
+          exit 0
+      # Off: see `ACCEPT_MICROSOFT_TERMS` above.
+      - name: Builds for Windows
+        if: env.ACCEPT_MICROSOFT_TERMS == 'true'
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
+          OTHER: ${{ matrix.other }}
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          $env:CHEBY_RELEASES_URL = $releases
+          Set-Location "$env:RUNNER_TEMP\smoke"
+          cheby build
+          .\build\native\smoke.exe
+          cheby build --platform $env:OTHER
+          Assert-NoBuildPath "$PWD\build\native\smoke.exe" $windowsPath
+          Assert-NoBuildPath "$PWD\build\$env:OTHER\smoke.exe" $windowsPath
+      # Each is linked by the embedded lld (D-2599), and holds no path of the
+      # machine that built its pack.
+      - name: Builds for other platforms fetch their packs once
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          Set-Location "$env:RUNNER_TEMP\smoke"
+          $env:CHEBY_CACHE = "$env:RUNNER_TEMP\packs-cache"
+          foreach ($platform in 'macos-aarch64', 'linux-x86_64', 'linux-aarch64') {
+            $env:CHEBY_RELEASES_URL = $releases
+            cheby build --platform $platform
+            if (-not (Test-Path "$env:CHEBY_CACHE\v1\packs\$platform-*")) { throw "$platform has no pack" }
+            Remove-Item "build\$platform\smoke"
+            # The pack is in the cache, so the release may be gone.
+            $env:CHEBY_RELEASES_URL = "$releases/gone"
+            cheby build --platform $platform
+            Assert-NoBuildPath "$PWD\build\$platform\smoke" $unixPath
+          }
+          # A changed pack is refused.
+          $env:CHEBY_CACHE = "$env:RUNNER_TEMP\packs-cache-2"
+          Copy-Item -Recurse "$env:GITHUB_WORKSPACE\releases" "$env:RUNNER_TEMP\changed"
+          foreach ($pack in Get-Item "$env:RUNNER_TEMP\changed\download\*\pack-linux-aarch64-*.tar.gz") {
+            [IO.File]::AppendAllText($pack, 'x')
+          }
+          $env:CHEBY_RELEASES_URL = 'file:///' + ("$env:RUNNER_TEMP\changed" -replace '\\', '/')
+          $PSNativeCommandUseErrorActionPreference = $false
+          $text = cheby build --platform linux-aarch64 2>&1 | Out-String
+          Write-Host $text
+          if ($LASTEXITCODE -eq 0) { throw 'cheby linked a changed pack (D-2476)' }
+          if (($text -replace '\s+', ' ') -notmatch 'does not match the checksum') { throw 'the error is another' }
+          exit 0
+      # The packs for Windows are what every executable for it is linked from.
+      - name: No path of a build machine in cheby and the packs for Windows
+        run: |
+          . "$env:RUNNER_TEMP\plain.ps1"
+          Assert-NoBuildPath "$bin\cheby.exe" $windowsPath
+          Set-Location (New-Item -ItemType Directory "$env:RUNNER_TEMP\packs")
+          foreach ($pack in Get-Item "$env:GITHUB_WORKSPACE\releases\download\*\pack-windows-*.tar.gz") {
+            tar -xzf $pack
+          }
+          $archives = @(Get-Item pack-windows-*\cheby_rt_exe.lib)
+          if ($archives.Count -ne 2) { throw "there are $($archives.Count) packs for Windows" }
+          foreach ($archive in $archives) { Assert-NoBuildPath $archive $windowsPath }
+
   publish:
-    needs: [plan, build, smoke, z3-check]
+    needs: [plan, build, smoke, smoke-windows, z3-check]
     # Never in a dry run, whatever the jobs before it did, and never without
     # a tag to publish under, which a dry run does not have (D-3189). Each
     # job is named, since the implied `success()` also asks for the jobs
@@ -884,7 +1139,8 @@ jobs:
     if: >-
       !cancelled() && !inputs.dry_run && needs.plan.outputs.tag != '' &&
       needs.plan.result == 'success' && needs.build.result == 'success' &&
-      needs.smoke.result == 'success' && needs.z3-check.result == 'success'
+      needs.smoke.result == 'success' && needs.smoke-windows.result == 'success' &&
+      needs.z3-check.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -915,14 +1171,16 @@ jobs:
             exit 1
           fi
           cp packs/pack-*.tar.gz assets/
-          count=$(find assets -name 'pack-*.tar.gz' | wc -l)
-          if [ "$count" -ne 5 ]; then
-            echo "::error::a release needs five packs, and the builds made $count"
-            exit 1
-          fi
-          cp dist/install.sh assets/
+          for kind in cheby pack; do
+            count=$(find assets -name "$kind-*.tar.gz" | wc -l)
+            if [ "$count" -ne 5 ]; then
+              echo "::error::a release needs five assets $kind-*.tar.gz, and the builds made $count"
+              exit 1
+            fi
+          done
+          cp dist/install.sh dist/install.ps1 assets/
           cd assets
-          sha256sum cheby-*.tar.gz pack-*.tar.gz install.sh version.txt > SHA256SUMS
+          sha256sum cheby-*.tar.gz pack-*.tar.gz install.sh install.ps1 version.txt > SHA256SUMS
           cat SHA256SUMS version.txt
       - uses: actions/attest-build-provenance@v3
         with:
@@ -938,13 +1196,15 @@ jobs:
         run: |
           set -euo pipefail
           line=$(cat assets/version.txt)
-          install="curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.sh | sh"
+          latest=https://github.com/cheby-lang/cheby/releases/latest/download
+          install="curl -fsSL $latest/install.sh | sh"
+          windows="irm $latest/install.ps1"
           if [ "$CHANNEL" = stable ]; then
-            notes=$(printf '%s\n\nInstall with:\n\n    %s\n\nor update an installed toolchain with:\n\n    cheby self update\n' "$line" "$install")
+            notes=$(printf '%s\n\nInstall on macOS and Linux with:\n\n    %s\n\non Windows, in PowerShell, with:\n\n    %s | iex\n\nor update an installed toolchain with:\n\n    cheby self update\n' "$line" "$install" "$windows")
             gh release create "$TAG" assets/* --draft --verify-tag --title "Cheby ${TAG#v}" --notes "$notes"
             echo "::notice::the release $TAG is a draft: publish it by hand (D-2120)"
           else
-            notes=$(printf '%s, built from %s.\n\nInstall with:\n\n    %s -s -- --nightly\n' "$line" "$SHA" "$install")
+            notes=$(printf '%s, built from %s.\n\nInstall on macOS and Linux with:\n\n    %s -s -- --nightly\n\non Windows, in PowerShell, with:\n\n    & ([scriptblock]::Create((%s))) -Nightly\n' "$line" "$SHA" "$install" "$windows")
             if gh release view nightly > /dev/null 2>&1; then
               gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" -f sha="$SHA" -F force=true
               gh release upload nightly assets/* --clobber
