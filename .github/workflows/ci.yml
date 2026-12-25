@@ -79,7 +79,8 @@
 #   and of the examples' `src/` must be in `cheby fmt`'s form at its width
 #   of 100 columns: `cheby fmt --check` fails on any file it would change
 #   (D-1029, D-1252). This job runs it because it already builds
-#   `cheby_cli`. On Linux x86-64 and macOS.
+#   `cheby_cli`. On Linux x86-64, macOS and Windows on both architectures
+#   (D-3199).
 # - `cross-archives`, `cross-build` and `cross-run`: every example without C
 #   code, built on each platform's runner for each platform with `cheby
 #   build --platform`, and run on the platform it was built for (D-2475,
@@ -104,8 +105,8 @@
 #   `Accepted-Slowdown: D-NNN`, naming a live decision that the change
 #   itself adds, turns a failure into a note (D-896).
 # - `sanitize-cfg`: clippy of the workspace with each value of
-#   `--cfg cheby_sanitize` (`address`, `thread`) on stable, on Linux x86-64
-#   and macOS arm64, and `cargo check` of the fuzz targets, which are
+#   `--cfg cheby_sanitize` (`address`, `thread`) on stable, on Linux x86-64,
+#   macOS arm64 and Windows (D-3199), and `cargo check` of the fuzz targets, which are
 #   outside the workspace, with the `address` value and `--locked`, so the
 #   code that only the nightly workflow builds (D-721, nightly.yml) cannot
 #   rot between its runs (D-883, D-1561). A build that sets the cfg without
@@ -505,12 +506,24 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04 }
           - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
+      # As in `test`: the owner accepted Microsoft's terms for the jobs on
+      # Windows, and the files are never cached (D-3165).
+      - name: Microsoft's libraries (D-3165)
+        if: runner.os == 'Windows'
+        run: cargo xtask windows-libs --pinned
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive
@@ -797,7 +810,12 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04 }
           - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
@@ -821,6 +839,13 @@ jobs:
       # Outside the workspace (fuzz/Cargo.toml); cargo-fuzz builds them with
       # the address cfg. `--locked` keeps fuzz/Cargo.lock up to date.
       - name: The fuzz targets with cheby_sanitize="address"
-        run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
+        run: |
+          # The check links nothing. On Windows, where nobody runs the fuzz
+          # targets, it does not compile libFuzzer's C++ either: the crate
+          # leaves it out when this names a library, which is never opened.
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CUSTOM_LIBFUZZER_PATH=C:/none/fuzzer.lib
+          fi
+          cargo check --manifest-path fuzz/Cargo.toml --bins --locked
         env:
           RUSTFLAGS: -D warnings --cfg cheby_sanitize="address"

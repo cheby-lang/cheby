@@ -6376,3 +6376,15 @@ Open:
 - Whether CI's Linux and macOS jobs may accept Microsoft's terms, so that they build for Windows too. The owner decides, and the condition of the step in `cross-build` then goes.
 
 Plan: `docs/plan/testing.md` §1. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, two more CI jobs on Windows
+
+Goal: check the examples, the determinism of builds and the sanitizer code on Windows too.
+
+- **D-3199 `examples` and `sanitize-cfg` run on Windows**: CI's two jobs also run on `windows-2025` and `windows-11-arm`. `examples` fetches Microsoft's libraries as the `test` job does (D-3165), and `check-determinism` gives every `cheby` it starts the variables of a Visual Studio prompt, not `cheby build` alone, since `cheby run` compiles the C code of example 020 as well (D-3169). `sanitize-cfg` checks the fuzz targets without compiling libFuzzer's C++. Why: the same bytes from any path (D-264, D-934) must hold on each host that builds, and code under `cheby_sanitize` that names a function of Unix would break the build on Windows unseen. The C++ is not what the job checks, and libFuzzer's code for Microsoft's compiler names x86 and 32-bit ARM only. Rejected: the x86-64 half alone, since `test` already runs on both. Refines D-3165 and D-3169.
+
+Open:
+
+- Whether both jobs pass on Windows: the first run of CI tells.
+
+Plan: `.github/workflows/ci.yml` names the platforms. Spec: no change. No new diagnostic code. Tree-sitter: no change.
