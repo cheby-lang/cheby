@@ -161,7 +161,7 @@ fn a_heartbeat_is_trimmed(threads: usize) {
     let beats = root(&runtime, |me| {
         let start = Instant::now();
         let mut beats: u64 = 0;
-        while shared_of(me).probe.trims().len() < 3 && start.elapsed() < cap() * 6 {
+        while shared_of(me).probe.trims().len() < 3 && start.elapsed() < cap().saturating_mul(6) {
             sleep(me, Duration::from_millis(5));
             churn(8);
             beats = beats.wrapping_add(1);
