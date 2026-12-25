@@ -255,7 +255,7 @@ impl StackSlot {
 
     /// Records how low the stack of the fiber that ran on the slot is
     /// committed: the `StackLimit` its last switch saved (D-3146).
-    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[cfg(windows)]
     pub(crate) fn set_committed(&mut self, limit: usize) {
         if !(self.usable_bottom()..=self.committed).contains(&limit) {
             fatal(format_args!(
