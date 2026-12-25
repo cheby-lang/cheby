@@ -508,9 +508,9 @@ test("the children of a case end with it", async () => {
   let pid;
   const before = performance.now();
   const got = await oneCase(function* () {
-    const child = yield* started("sh", ["-c", "echo $$; exec sleep 100"]);
-    const line = yield* wait(process.sys_read_line(process.sys_output(child, 1)));
-    pid = Number(line.f0.f0);
+    // Not `$$` of a shell: on Windows it is a number of MSYS's own.
+    pid = (yield* started("sleep", ["100"])).process.pid;
+    globalThis.process.kill(pid, 0);
   });
   assert.equal(got.panic, null);
   assert.ok(performance.now() - before < 5000);
