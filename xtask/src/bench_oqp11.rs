@@ -1120,6 +1120,11 @@ mod tests {
                 .arg(&file)
                 .output()
                 .ok()?;
+            // Windows without Python has a `python3` that only names the
+            // Microsoft Store and exits with 9009, "command not found".
+            if cfg!(windows) && out.status.code() == Some(9009) {
+                return None;
+            }
             Some((
                 out.status.code().unwrap_or(-1),
                 String::from_utf8_lossy(&out.stdout).into_owned(),
