@@ -1243,12 +1243,12 @@ mod tests {
         assert!(!spec_test_present(&modules, "a", "moved"));
     }
 
-    /// A milestone `M0` to `M6` as its number.
+    /// A milestone `M0` to `M7` as its number.
     fn milestone_number(text: &str) -> Result<u8, String> {
         let text = text.trim();
         match text.as_bytes() {
-            [b'M', digit @ b'0'..=b'6'] => Ok(digit.saturating_sub(b'0')),
-            _ => Err(format!("unknown milestone `{text}`, expected M0 to M6")),
+            [b'M', digit @ b'0'..=b'7'] => Ok(digit.saturating_sub(b'0')),
+            _ => Err(format!("unknown milestone `{text}`, expected M0 to M7")),
         }
     }
 
@@ -1673,11 +1673,11 @@ mod tests {
     fn milestone_numbers() {
         assert_eq!(milestone_number("M2\n"), Ok(2));
         assert_eq!(milestone_number(" M0 "), Ok(0));
-        assert_eq!(milestone_number("M6"), Ok(6));
-        for bad in ["M7", "M", "2", "m2", "M02", "M2x", ""] {
+        assert_eq!(milestone_number("M7"), Ok(7));
+        for bad in ["M8", "M", "2", "m2", "M02", "M2x", ""] {
             assert!(milestone_number(bad).is_err(), "{bad}");
         }
-        assert!(milestone_in_effect() <= 6);
+        assert!(milestone_in_effect() <= 7);
     }
 
     /// The list is in the guard's format: every milestone parses.

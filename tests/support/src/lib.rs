@@ -13,6 +13,7 @@
 
 pub mod aot;
 pub mod cache;
+pub mod cross;
 pub mod decisions;
 pub mod example;
 pub mod git_fixture;

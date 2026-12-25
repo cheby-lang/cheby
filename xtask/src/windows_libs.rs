@@ -13,7 +13,8 @@
 //!   anything. Then it fetches every package of the new list, as `cheby
 //!   build` will, into `target/windows-libs/`.
 //! - `--pinned` leaves the whole list as it is, and fetches what it pins
-//!   for the Windows that the command runs on (D-3165).
+//!   for the Windows that the command runs on (D-3165), or with `--both` for
+//!   both Windows platforms, on any host (D-3197).
 //! - `--sdk-only` leaves the rows of the C runtime as they are, and
 //!   downloads no package.
 //!
@@ -61,6 +62,9 @@ pub(crate) struct Args {
     /// Leave the list as it is, and fetch what it pins for this Windows
     #[arg(long, conflicts_with_all = ["sdk", "toolset", "sdk_only"])]
     pinned: bool,
+    /// Fetch for both Windows platforms, on any host, for builds with `--platform`
+    #[arg(long, requires = "pinned")]
+    both: bool,
 }
 
 /// Runs the command.
@@ -69,7 +73,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let old = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let old = List::parse(&old)?;
     if args.pinned {
-        return fetch_pinned(root, &old);
+        return fetch_pinned(root, &old, args.both);
     }
     let mut list = List::default();
     let mut sdk = Vec::new();
@@ -134,8 +138,23 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
 
 /// Fetches what `list` pins for the host into `target/windows-libs/`, where
 /// `cargo xtask test` finds it (D-3165), once the terms are accepted.
-fn fetch_pinned(root: &Path, list: &List) -> Result<(), String> {
-    let arch = Arch::host().ok_or("only Windows links with Microsoft's libraries here")?;
+fn fetch_pinned(root: &Path, list: &List, both: bool) -> Result<(), String> {
+    let arches = if both {
+        vec![Arch::X86_64, Arch::Aarch64]
+    } else {
+        vec![Arch::host().ok_or(
+            "a build for this host links without Microsoft's libraries; `--both` fetches them for \
+             builds with `--platform`",
+        )?]
+    };
+    for arch in arches {
+        fetch_for(root, list, arch)?;
+    }
+    Ok(())
+}
+
+/// Fetches what `list` pins for `arch`.
+fn fetch_for(root: &Path, list: &List, arch: Arch) -> Result<(), String> {
     let dir = root.join("target").join("windows-libs");
     let mut prompt = libs::ask_on_terminal;
     let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();

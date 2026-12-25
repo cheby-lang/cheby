@@ -487,7 +487,9 @@ fn warm_difference(
 }
 
 /// `cheby <args>` with `cache` and `jobs`, reading no dump directory and
-/// writing no lookup log unless the caller sets one.
+/// writing no lookup log unless the caller sets one. On Windows it finds
+/// the C compiler and Microsoft's libraries, which `cheby run` needs for
+/// the C code of example 020 (D-3169).
 fn cheby_command(cheby: &Path, cache: &Path, jobs: Option<usize>, args: &[&str]) -> Command {
     let mut cmd = Command::new(cheby);
     cmd.args(jobs_args(jobs))
@@ -495,7 +497,8 @@ fn cheby_command(cheby: &Path, cache: &Path, jobs: Option<usize>, args: &[&str])
         .args(args)
         .env("CHEBY_CACHE", cache)
         .env_remove("CHEBY_CACHE_LOG")
-        .env_remove("CHEBY_DUMP_DIR");
+        .env_remove("CHEBY_DUMP_DIR")
+        .envs(crate::link_env::of_run().iter().cloned());
     cmd
 }
 

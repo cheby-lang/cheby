@@ -63,6 +63,7 @@ pub enum Milestone {
     M4,
     M5,
     M6,
+    M7,
 }
 
 impl FromStr for Milestone {
@@ -77,7 +78,8 @@ impl FromStr for Milestone {
             "M4" => Self::M4,
             "M5" => Self::M5,
             "M6" => Self::M6,
-            other => return Err(format!("unknown milestone `{other}`, expected M0 to M6")),
+            "M7" => Self::M7,
+            other => return Err(format!("unknown milestone `{other}`, expected M0 to M7")),
         })
     }
 }
@@ -701,7 +703,7 @@ mod tests {
     #[test]
     fn parses_milestones() {
         assert_eq!("M3\n".parse::<Milestone>(), Ok(Milestone::M3));
-        assert!("M7".parse::<Milestone>().is_err());
+        assert!("M8".parse::<Milestone>().is_err());
     }
 
     #[test]
