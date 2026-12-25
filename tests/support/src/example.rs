@@ -187,6 +187,20 @@ impl Example {
         self.dir.join("cheby.lock").is_file()
     }
 
+    /// Whether an executable of the example may come from another platform
+    /// (D-2475, D-3197): a plain run of it ends, and neither it nor a
+    /// dependency has C code, which only its own platform compiles
+    /// (D-2477).
+    #[must_use]
+    pub fn runs_from_elsewhere(&self) -> bool {
+        // A manifest that cannot be read is a failure of the build trial.
+        let native = std::fs::read_to_string(self.dir.join("cheby.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .is_some_and(|manifest| manifest.contains_key("native"));
+        !self.config.skip_run && !native && !self.has_git_dependencies()
+    }
+
     /// Whether the example is a server that a session tests (D-1892).
     #[must_use]
     pub fn has_session(&self) -> bool {

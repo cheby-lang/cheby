@@ -1104,6 +1104,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3193 | L6: tests fetch packs by a `file:` URL, and the release's smoke test fetches real ones    |
 | D-3194 | Z3 for Windows is built by Visual Studio's tools; its machine and imports are checked     |
 | D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
+| D-3196 | A2: every example also runs in the release profile, on the JIT and as an executable       |
+| D-3197 | A2: `@cross` trials build on each host for each platform and run there, by an artifact    |
 
 ## Open questions
 
