@@ -6281,7 +6281,7 @@ Goal: `cheby build --platform` (L5): what a `cheby` needs of each platform, wher
 
 Open:
 
-- Whether CI's Linux jobs may accept Microsoft's terms, so that `platforms` builds for Windows too (D-3165, D-3187). The owner decides.
+- ~~Whether CI's Linux jobs may accept Microsoft's terms, so that `platforms` builds for Windows too (D-3165, D-3187). The owner decides.~~ → D-3232
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §12.5.1 and §13.1. No new diagnostic code. Tree-sitter: no change.
 
@@ -6373,7 +6373,7 @@ Goal: give M6's exit criteria their trials: every example in both profiles, and 
 
 Open:
 
-- Whether CI's Linux and macOS jobs may accept Microsoft's terms, so that they build for Windows too. The owner decides, and the condition of the step in `cross-build` then goes.
+- ~~Whether CI's Linux and macOS jobs may accept Microsoft's terms, so that they build for Windows too. The owner decides, and the condition of the step in `cross-build` then goes.~~ → D-3232
 
 Plan: `docs/plan/testing.md` §1. Spec: no change. No new diagnostic code. Tree-sitter: no change.
 
@@ -6402,7 +6402,7 @@ Goal: give Windows what D-2114 to D-2123 give macOS and Linux: an archive, an in
 
 Open:
 
-- Whether the release workflow may accept Microsoft's terms, as CI's Windows jobs do (D-3165). With a yes, `ACCEPT_MICROSOFT_TERMS` becomes `"true"`.
+- ~~Whether the release workflow may accept Microsoft's terms, as CI's Windows jobs do (D-3165). With a yes, `ACCEPT_MICROSOFT_TERMS` becomes `"true"`.~~ → D-3232
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §13.1's note on `cheby self update`. No new diagnostic code. Tree-sitter: no change.
 
@@ -6417,3 +6417,15 @@ Open:
 - Nothing is open.
 
 Plan: no change. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, Microsoft's terms in the rest of CI
+
+Goal: settle where CI may use Microsoft's libraries, which L7 and W15 wait for.
+
+- **D-3232 CI's Linux and macOS jobs and the release workflow accept Microsoft's terms**: The owner of the repository accepted the licence terms of the Windows SDK's and the C runtime's libraries on 2026-12-25 for CI's jobs on Linux and macOS and for `release.yml`, beside CI's Windows jobs (D-3165). So every host in `cross-build` builds for both Windows platforms, and `smoke-windows` builds and runs a program for Windows with `ACCEPT_MICROSOFT_TERMS` set to `"true"`. The files come from Microsoft's own hosts in each run. They are never cached, uploaded or put into a release, and the artifacts hold linked executables alone. Why: D-2491 asks for the same bytes from every host for every platform, which 6 of the 25 pairs could not show, and a release for Windows must show that `cheby build` works on a clean machine. An acceptance still covers only the places it names, and a new workflow asks again. Rejected: comparing the 19 pairs that need no terms, which leaves the exit criterion open. Refines D-3165, D-3197 and D-3244.
+
+Open:
+
+- Nothing is open.
+
+Plan: `docs/plan/testing.md` §1. Spec: no change. No new diagnostic code. Tree-sitter: no change.

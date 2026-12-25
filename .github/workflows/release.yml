@@ -57,9 +57,9 @@
 #   other.
 # - `smoke-windows`: the same on Windows on both architectures, installed by
 #   dist/install.ps1 in each PowerShell, with no compiler within reach
-#   (D-3244). `cheby build` for Windows links Microsoft's libraries, and
-#   nobody has accepted their terms for this workflow, so its step is off:
-#   `ACCEPT_MICROSOFT_TERMS` below is the one place that turns it on.
+#   (D-3244). `cheby build` for Windows links Microsoft's libraries, whose
+#   terms the owner of the repository accepted for this job (D-3232):
+#   `ACCEPT_MICROSOFT_TERMS` below is the one place that turns it off.
 # A manual dispatch with `mirror` set builds and publishes only Z3's
 # mirror, from any branch whose head ci.yml has passed, and makes no
 # toolchain release (D-2764).
@@ -98,9 +98,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # `true` once the owner of the repository has accepted Microsoft's terms for
-  # this workflow, as for ci.yml's Windows jobs (D-3165, D-3244).
-  ACCEPT_MICROSOFT_TERMS: "false"
+  # The owner of the repository accepted Microsoft's terms for this workflow on
+  # 2026-12-25, as for ci.yml's jobs (D-3165, D-3232).
+  ACCEPT_MICROSOFT_TERMS: "true"
 
 defaults:
   run:
@@ -1071,7 +1071,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'cheby build linked without Microsoft''s libraries' }
           if ($text -notmatch 'CHEBY_MICROSOFT_LICENSE') { throw 'it does not say what it needs' }
           exit 0
-      # Off: see `ACCEPT_MICROSOFT_TERMS` above.
+      # See `ACCEPT_MICROSOFT_TERMS` above.
       - name: Builds for Windows
         if: env.ACCEPT_MICROSOFT_TERMS == 'true'
         env:

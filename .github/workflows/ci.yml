@@ -87,9 +87,9 @@
 #   D-3197). The first job builds the five runtime archives, and an artifact
 #   takes the executables to their platform. The trials are pending while M6
 #   is in progress, so they are reported, but for 001 from Linux x86-64 on
-#   Linux arm64 and macOS, which must pass (D-3187). Only the runners on
-#   Windows build for Windows: one condition in `cross-build` waits for the
-#   owner's word on Microsoft's terms in the jobs on Linux and macOS.
+#   Linux arm64 and macOS, which must pass (D-3187). Every host
+#   builds for Windows too, with Microsoft's libraries, whose terms the owner
+#   of the repository accepted for these jobs (D-3232).
 # - `bench`: generates benchmark projects and reports, never enforces, the
 #   results (D-247), and times the compiler on them (I1): checking, checking
 #   with code generation, and the edit-to-run latency, in the step summary.
@@ -601,13 +601,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest@0.9.151
-      # The one place that decides which hosts build for Windows (D-3197).
-      # The owner of the repository accepted Microsoft's terms for CI's jobs
-      # on Windows (D-3165). Without the condition the Linux and macOS jobs
-      # accept them too, which is the owner's to decide. The harness builds
-      # for the platforms whose libraries are here.
-      - name: Microsoft's libraries (D-3165)
-        if: runner.os == 'Windows'
+      # Every host builds for Windows too. The owner of the repository
+      # accepted Microsoft's terms for these jobs on Linux and macOS as well
+      # (D-3232). The files are downloaded in each run and never cached or
+      # uploaded.
+      - name: Microsoft's libraries (D-3165, D-3232)
         run: |
           cargo xtask windows-libs --pinned --both
           libs="$PWD/target/windows-libs"
