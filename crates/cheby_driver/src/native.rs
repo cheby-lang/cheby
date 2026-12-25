@@ -21,7 +21,7 @@
 //! 3. Refuses a C object that defines a name the runtime exports (D-944),
 //!    reading the object's symbol table, before anything links or loads.
 //! 4. Links the package's shared library ([`cheby_link::shlib`], D-941)
-//!    from the forwarder, the objects and the `libraries`, stored as a
+//!    with the `lld` that links executables ([`crate::linker`], D-3182), from the forwarder, the objects and the `libraries`, stored as a
 //!    plain file `v1/lib/<key>.so` (`.dylib` on macOS, `.dll` on Windows) under a
 //!    [`KeyKind::NativeLib`] key of its inputs, so changed C code gets a
 //!    new path (D-712), and opens it with `dlopen(RTLD_NOW | RTLD_LOCAL)`,
@@ -47,6 +47,7 @@ use cheby_link::shlib::{self, ShlibError};
 use cheby_package::NativeTable;
 
 use crate::cache::{Hash128, Key, KeyKind, Store, StoreError};
+use crate::linker::{self, Lld};
 use crate::{Cache, Error};
 
 /// The directory of packages' shared libraries under `v1/`
@@ -178,17 +179,23 @@ pub(crate) fn prepare_unless(
         objects.push((source.clone(), object));
     }
     let names = shlib::library_names(&table.libraries, bound).map_err(shlib_error)?;
+    let lld = place.linker()?;
     let job = shlib::SharedJob {
         package,
         objects: &objects,
         libraries: &table.libraries,
         names: &names,
+        lld: &lld.path,
     };
-    let inputs = library_key(crate::cache::BuildId([0; 16]), &job, &identity).hash();
+    let tools = Tools {
+        compiler: &identity,
+        linker: &lld,
+    };
+    let inputs = library_key(crate::cache::BuildId([0; 16]), &job, tools).hash();
     if known == Some(inputs) {
         return Ok(None);
     }
-    let library = place.library(&job, &identity)?;
+    let library = place.library(&job, tools)?;
     Ok(Some(PackageNative {
         objects,
         libraries: table.libraries.clone(),
@@ -196,6 +203,13 @@ pub(crate) fn prepare_unless(
         source,
         inputs: Some(inputs),
     }))
+}
+
+/// The programs that make a package's shared library.
+#[derive(Clone, Copy)]
+struct Tools<'a> {
+    compiler: &'a CompilerIdentity,
+    linker: &'a Lld,
 }
 
 /// The prefixes of the names the toolchain keeps for itself, whatever the
@@ -267,7 +281,9 @@ fn cc_error(error: CcError) -> Error {
 fn shlib_error(error: ShlibError) -> Error {
     match error {
         ShlibError::NoCc(message) => no_cc(CcError::NoCc(message)),
-        other @ (ShlibError::Failed { .. } | ShlibError::Io(_)) => Error::new(other.to_string()),
+        other @ (ShlibError::NoLld(_) | ShlibError::Failed { .. } | ShlibError::Io(_)) => {
+            Error::new(other.to_string())
+        }
     }
 }
 
@@ -284,6 +300,14 @@ impl<'a> Place<'a> {
             Some(cache) => Ok(Self::Cache(cache)),
             None => TempDir::new().map(Self::Temporary),
         }
+    }
+
+    /// The `lld` that links the library.
+    fn linker(&self) -> Result<Lld, Error> {
+        linker::find(match self {
+            Self::Cache(cache) => linker::Place::Cache(cache),
+            Self::Temporary(temp) => linker::Place::Directory(&temp.path),
+        })
     }
 
     /// The directory of `cheby.h`, with the header written into it when
@@ -344,7 +368,7 @@ impl<'a> Place<'a> {
     fn library(
         &self,
         job: &shlib::SharedJob<'_>,
-        identity: &CompilerIdentity,
+        tools: Tools<'_>,
     ) -> Result<Arc<NativeLibrary>, Error> {
         let package = job.package;
         let link = || shlib::link_shared(job).map_err(shlib_error);
@@ -364,7 +388,7 @@ impl<'a> Place<'a> {
             }
             Self::Cache(cache) => {
                 let store = &cache.store;
-                let key = library_key(store.build_id(), job, identity);
+                let key = library_key(store.build_id(), job, tools);
                 let dir = store.layout_dir().join(LIB_DIR);
                 let extension = if cfg!(windows) {
                     "dll"
@@ -413,21 +437,20 @@ fn object_key(
 
 /// The key of a package's shared library: everything that goes into its
 /// link (D-941, D-1197).
-fn library_key(
-    build: crate::cache::BuildId,
-    job: &shlib::SharedJob<'_>,
-    identity: &CompilerIdentity,
-) -> Key {
+fn library_key(build: crate::cache::BuildId, job: &shlib::SharedJob<'_>, tools: Tools<'_>) -> Key {
     let shlib::SharedJob {
         package,
         objects,
         libraries,
         names,
+        // Its identity is in `tools`.
+        ..
     } = *job;
     let mut builder = Key::builder(KeyKind::NativeLib, build)
         .str(package)
-        .bytes(identity.path.as_os_str().as_encoded_bytes())
-        .bytes(&identity.version)
+        .bytes(tools.compiler.path.as_os_str().as_encoded_bytes())
+        .bytes(&tools.compiler.version)
+        .bytes(&tools.linker.identity)
         .str(&shlib::flags().join(" "))
         .str(shlib::FORWARDER_SOURCE)
         .u64(u64::try_from(objects.len()).unwrap_or(u64::MAX));

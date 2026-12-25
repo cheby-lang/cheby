@@ -192,8 +192,4 @@ if [ "$on_path" = no ]; then
   fi
 fi
 
-if ! command -v cc >/dev/null 2>&1; then
-  say "warning: there is no cc on PATH, and cheby build needs a C compiler to link executables"
-  say "         (on macOS: xcode-select --install; on Linux: install gcc or clang)"
-fi
 say "run \`cheby new hello\` to start a package, and \`cheby guide\` for what differs from other languages"

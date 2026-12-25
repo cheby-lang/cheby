@@ -1,12 +1,12 @@
 //! What `cheby build` needs on Windows and a development build of `cheby`
-//! does not hold (D-3165): the `lld` of the Rust toolchain through
-//! `CHEBY_LLD`, and the libraries of Microsoft that `cargo xtask
-//! windows-libs` fetched through `CHEBY_WINDOWS_LIBS`. The commands that
-//! run `cheby build` set both, unless the caller has. A build without the
+//! does not hold (D-3165): the libraries of Microsoft that `cargo xtask
+//! windows-libs` fetched, through `CHEBY_WINDOWS_LIBS`. The commands that
+//! run `cheby build` set it, unless the caller has. A build without the
 //! libraries fails and says how to get them; no test is skipped (D-929).
+//! The `lld` is the Rust toolchain's, which such a `cheby` finds itself
+//! (D-3180).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 use cheby_driver::windows_libs::{self as libs, Arch, List};
@@ -19,11 +19,6 @@ pub(crate) fn variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
     };
     let unset = |name: &str| std::env::var_os(name).is_none_or(|value| value.is_empty());
     let mut out = Vec::new();
-    if unset(cheby_link::linker::LLD_VAR)
-        && let Ok(lld) = rust_lld()
-    {
-        out.push((cheby_link::linker::LLD_VAR, lld));
-    }
     let dir = root.join("target").join("windows-libs");
     if unset(libs::LIBS_VAR) {
         let here = List::parse(libs::PINNED).is_ok_and(|list| {
@@ -108,15 +103,6 @@ pub(crate) fn of_run() -> &'static [(&'static str, PathBuf)] {
 
 /// The Rust toolchain's `rust-lld`.
 pub(crate) fn rust_lld() -> Result<PathBuf, String> {
-    let out = Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .map_err(|e| format!("cannot run rustc: {e}"))?;
-    let libdir = String::from_utf8_lossy(&out.stdout);
-    let name = format!("rust-lld{}", std::env::consts::EXE_SUFFIX);
-    Path::new(libdir.trim())
-        .parent()
-        .map(|dir| dir.join("bin").join(name))
-        .filter(|path| path.is_file())
+    cheby_link::linker::toolchain_lld()
         .ok_or_else(|| "the Rust toolchain has no rust-lld: name an lld with --lld".to_owned())
 }

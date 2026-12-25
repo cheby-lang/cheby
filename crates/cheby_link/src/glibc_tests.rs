@@ -212,8 +212,8 @@ fn stubs_read_back() {
 #[test]
 fn crt_object_reads_back() {
     for arch in ARCHES {
-        let bytes = crt::start_object(arch).unwrap();
-        assert_eq!(bytes, crt::start_object(arch).unwrap());
+        let bytes = crt::start_object(arch, crt::Start::Stubs).unwrap();
+        assert_eq!(bytes, crt::start_object(arch, crt::Start::Stubs).unwrap());
         let file = ::object::File::parse(&*bytes).unwrap();
         let mut defined = BTreeSet::new();
         let mut imported = BTreeSet::new();
@@ -270,19 +270,6 @@ fn glibc_rows_hold_on_the_host() {
     let found = glibc::host::foreign("strlen").unwrap();
     assert_eq!(found.library, Library::C);
     assert!(found.version.is_some());
-}
-
-/// The toolchain's `rust-lld`, the one `lld` on every machine that
-/// builds `cheby`.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn rust_lld() -> std::path::PathBuf {
-    let libdir = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(libdir.status.success(), "{libdir:?}");
-    let libdir = std::path::PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    libdir.parent().unwrap().join("bin/rust-lld")
 }
 
 /// One function or datum of the test program: its section, name,
@@ -507,7 +494,7 @@ fn needs(exe: &[u8]) -> (Vec<String>, Vec<(String, String)>) {
 // @decisions: D-2754
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn lld_line_links_and_runs_without_cc() {
+fn lld_line_links_and_runs() {
     let arch = Arch::host().unwrap();
     let dir = std::env::temp_dir().join(format!("cheby-lld-line-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -516,7 +503,7 @@ fn lld_line_links_and_runs_without_cc() {
     std::fs::write(&archive, b"!<arch>\n").unwrap();
     let output = dir.join("prog");
     let objects = test_objects(arch);
-    let lld = rust_lld();
+    let lld = crate::macho_tests::rust_lld();
     let job = link::LinkJob {
         objects: &objects,
         c_objects: &[],
@@ -524,10 +511,10 @@ fn lld_line_links_and_runs_without_cc() {
         archive: &archive,
         system: &[],
         output: &output,
-        lld: Some(&lld),
+        lld: &lld,
         debug: None,
     };
-    assert_eq!(link::without_cc(&job), Some(link::LldLine::Elf(arch)));
+    assert_eq!(link::LldLine::host(), Some(link::LldLine::Elf(arch)));
     link::link(&job).unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
     assert_eq!(
@@ -567,53 +554,46 @@ fn lld_line_links_and_runs_without_cc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `cheby build` link takes `lld` alone only with an `lld`, on a host
-/// with a line, Linux with glibc or macOS on arm64, and with no
-/// `[native]` code (D-2759, D-2796); D-2754's line has D-1112's
-/// flags in `lld`'s spelling, the start object first and the stubs last,
-/// each as a relative path.
-// @decisions: D-2759
+/// D-2754's line has D-1112's flags in `lld`'s spelling, the start object
+/// first and the stubs last, each as a relative path. A link with
+/// `libraries` or C code takes the system's libraries, but for Windows,
+/// where the job has them (D-3181).
+// @decisions: D-1112, D-1253, D-2474
 #[test]
 fn lld_line_is_chosen_and_spelled() {
-    fn job<'a>(
-        objects: &'a [(String, Vec<u8>)],
-        lld: Option<&'a std::path::Path>,
-        libraries: &'a [String],
-    ) -> link::LinkJob<'a> {
-        link::LinkJob {
-            objects,
-            c_objects: &[],
-            libraries,
-            archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
-            system: &[],
-            output: std::path::Path::new("/out/app"),
-            lld,
-            debug: None,
-        }
-    }
     let objects = vec![("app".to_owned(), Vec::new())];
     let libraries = vec!["sqlite3".to_owned()];
-    let lld = std::path::Path::new("/cache/v1/linker/0/ld.lld");
-    assert_eq!(link::without_cc(&job(&objects, None, &[])), None);
-    // Every link for Windows is `lld` alone (D-3163).
-    let always = cfg!(windows).then_some(link::LldLine::Coff);
-    assert_eq!(
-        link::without_cc(&job(&objects, Some(lld), &libraries)),
-        always
-    );
-    let expected = if link::SANITIZER_RUNTIME.is_none() {
-        link::LldLine::host()
-    } else {
-        None
+    let job = link::LinkJob {
+        objects: &objects,
+        c_objects: &[],
+        libraries: &[],
+        archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
+        system: &[],
+        output: std::path::Path::new("/out/app"),
+        lld: std::path::Path::new("/cache/v1/linker/0/ld.lld"),
+        debug: None,
     };
-    assert_eq!(link::without_cc(&job(&objects, Some(lld), &[])), expected);
+    let with_libraries = link::LinkJob {
+        libraries: &libraries,
+        ..job
+    };
+    let with_c = link::LinkJob {
+        c_objects: &objects,
+        ..job
+    };
+    for line in [link::LldLine::Elf(Arch::X86_64), link::LldLine::MachO] {
+        let sanitized = link::SANITIZER_RUNTIME.is_some();
+        assert_eq!(link::needs_host_libs(&job, line), sanitized);
+        assert!(link::needs_host_libs(&with_libraries, line));
+        assert!(link::needs_host_libs(&with_c, line));
+    }
+    assert!(!link::needs_host_libs(&with_c, link::LldLine::Coff));
     for arch in ARCHES {
         let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
-        let stubs = vec!["stubs/libc.so.6".to_owned()];
+        let stubs = link::stub_args(&["stubs/libc.so.6".to_owned()]);
         let cmd = link::lld_command(
             arch,
-            lld,
-            &job(&objects, Some(lld), &[]),
+            &job,
             std::path::Path::new("/objects"),
             std::path::Path::new("/out/.cheby-link-1-0/app"),
             &names,

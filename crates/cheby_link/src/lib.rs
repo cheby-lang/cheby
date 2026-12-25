@@ -16,21 +16,23 @@
 //!   `cheby` or through `CHEBY_RT_ARCHIVE`, and must define this
 //!   compiler's runtime ID ([`archive`], D-929, D-930): `cheby build`
 //!   needs it, so `cargo build -p cheby_rt_exe` comes first.
-//! - [`link::link`] links with the fixed flags and input order of D-933
-//!   and D-1112: with an `lld` and no `[native]` code, `lld` alone, so
-//!   no C compiler and no Xcode tools are needed: on Linux with the start
-//!   object of [`crt`] and the stub libraries that [`stubs`] writes from
-//!   [`glibc`]'s table (D-2754 to D-2759), on macOS with the text stubs
-//!   that [`macho`] writes from the link's own imports (D-2792 to
-//!   D-2796); otherwise `cc`. [`native_libs`] holds the
-//!   archive's system libraries and the build resolver of E0053 (D-943).
+//! - [`link::link`] links with `lld` alone (D-2474), with the fixed flags
+//!   and input order of D-933 and D-1112, so no C compiler and no Xcode
+//!   tools are needed: on Linux with the start object of [`crt`] and the
+//!   stub libraries that [`stubs`] writes from [`glibc`]'s table (D-2754 to
+//!   D-2758), on macOS with the text stubs that [`macho`] writes from the
+//!   link's own imports (D-2792 to D-2795), on Windows with Microsoft's
+//!   libraries ([`windows`], D-3163). A link with C code takes the system's
+//!   own libraries, where the host's C compiler says they are
+//!   ([`host_libs`], D-3181). [`native_libs`] holds the archive's system
+//!   libraries and the build resolver of E0053 (D-943).
 //! - [`dsym`] writes the `.dSYM` beside a macOS executable, with one DWARF
 //!   for the program at the addresses of the linker's map file (D-2482,
 //!   D-2920 to D-2926).
 //! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
-//!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
-//!   `cc` links with it when `lld` alone does not (D-2472, D-2601,
-//!   D-2602).
+//!   in `cheby` with the feature `bundled-linker`, the one of the Rust
+//!   toolchain that built `cheby` without it, or one in `PATH` (D-2472,
+//!   D-2601, D-3180).
 //! - A package's `[native]` code (D-940): [`cc`] compiles each C source
 //!   with D-942's fixed flags and reports the files it read, with
 //!   `cheby.h` embedded ([`cc::HEADER`], D-945); [`shlib`] links the
@@ -66,6 +68,9 @@ pub mod gc;
 pub mod glibc;
 #[cfg(test)]
 mod glibc_tests;
+pub mod host_libs;
+#[cfg(test)]
+mod host_libs_tests;
 pub mod link;
 mod link_map;
 pub mod linker;
@@ -127,16 +132,16 @@ pub enum LinkError {
     /// The `lld` embedded in `cheby` does not decompress to what its
     /// build recorded (D-2599).
     BadEmbeddedLld(String),
-    /// `cc` could not be started (D-933).
-    NoCc(String),
-    /// The link failed: `cc`'s status and its output, unparsed (D-933).
-    LinkFailed { status: String, output: String },
-    /// No `lld` was found for a link that has no other linker (D-3163).
+    /// This system has no line of `lld` (D-892).
+    NoExecutables,
+    /// The C compiler, whose libraries a link with C code takes, does not
+    /// say where they are (D-3181).
+    NoHostLibs(String),
+    /// No `lld` was found, and nothing else links (D-2474).
     NoLinker,
-    /// `lld` could not be started for a link without `cc` (D-2754).
+    /// `lld` could not be started.
     NoLld { lld: PathBuf, message: String },
-    /// A link without `cc` failed: `lld`'s status and its output,
-    /// unparsed (D-2754).
+    /// The link failed: `lld`'s status and its output, unparsed (D-933).
     LldFailed { status: String, output: String },
     /// A temporary directory, an object file or the output could not be
     /// written.
@@ -204,15 +209,14 @@ impl fmt::Display for LinkError {
                 f,
                 "the `lld` embedded in this `cheby` is damaged ({message}); reinstall `cheby`"
             ),
-            Self::NoCc(message) => write!(
+            Self::NoExecutables => write!(
                 f,
-                "`cheby build --target native` needs a C compiler and linker, but `cc` could not \
-                 be run from PATH: {message}"
+                "`cheby build --target native` makes no executables on this system"
             ),
-            Self::LinkFailed { status, output } => {
-                write!(f, "linking with `cc` failed ({status})")?;
-                linker_output(f, output)
-            }
+            Self::NoHostLibs(message) => write!(
+                f,
+                "`[native]` code is linked with the libraries of the C compiler, but {message}"
+            ),
             Self::NoLinker => write!(
                 f,
                 "`cheby build` links with `lld`, but this `cheby` holds none, and `{}` is not in PATH; \
@@ -256,9 +260,9 @@ impl std::error::Error for LinkError {
             | Self::RelativeLldVar(_)
             | Self::MissingLld(_)
             | Self::BadEmbeddedLld(_)
-            | Self::NoCc(_)
+            | Self::NoExecutables
+            | Self::NoHostLibs(_)
             | Self::NoLinker
-            | Self::LinkFailed { .. }
             | Self::NoLld { .. }
             | Self::LldFailed { .. }
             | Self::Io(_) => None,

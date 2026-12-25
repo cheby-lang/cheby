@@ -88,7 +88,6 @@ pub fn native_libraries(job: &LinkJob<'_>) -> Result<Vec<PathBuf>, String> {
 /// documentation). `native` are the files of [`native_libraries`].
 #[must_use]
 pub fn lld_command(
-    lld: &Path,
     job: &LinkJob<'_>,
     objects: &Path,
     staged: &Path,
@@ -96,7 +95,7 @@ pub fn lld_command(
 ) -> Command {
     let mut out = std::ffi::OsString::from("/out:");
     out.push(staged);
-    let mut cmd = linker::command(lld, Flavor::Coff);
+    let mut cmd = linker::command(job.lld, Flavor::Coff);
     for var in LLD_REMOVED_VARS.iter().chain(&REMOVED_VARS) {
         cmd.env_remove(var);
     }

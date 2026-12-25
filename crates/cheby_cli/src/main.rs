@@ -8,7 +8,7 @@
 //!   command with status 1; `build` then links nothing, and `run` and
 //!   `test` run nothing (D-549).
 //! - `cheby build [module_path] [--target native|js] [-o PATH]` builds an
-//!   executable for the host (D-937, D-936), linked with `cc` against the
+//!   executable for the host (D-937, D-936), linked with `lld` against the
 //!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
 //!   builds (D-929); with `--target js` it writes a directory of ES modules
 //!   (D-2255).

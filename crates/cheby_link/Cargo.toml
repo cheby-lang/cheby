@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+# A `cheby` that embeds its `lld` (D-2599) names none of the machine that
+# built it (D-3180).
+[features]
+bundled-linker = []
+
 [dependencies]
 cheby_codegen_clif.workspace = true
 # The image's layout, the runtime ID's symbol and `cheby_rt_main` (D-925,

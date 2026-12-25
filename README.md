@@ -18,7 +18,7 @@ curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.
 
 Releases start with v0.1.0. The script puts `cheby` into `~/.cheby/bin` and adds that directory to `PATH` in your shell's startup file. Pass options after `sh -s --`: `--nightly` installs the newest nightly, `--version 0.1.0` that release, and `--no-modify-path` leaves the startup file alone. Later, `cheby self update` replaces the binary with the newest release of its channel.
 
-`cheby build` links executables with the `cc` on `PATH`. On macOS, install Xcode's command line tools with `xcode-select --install`. On Linux, install `gcc` or `clang`.
+`cheby build` needs nothing else installed. Only a package with C code, its own or a dependency's, needs a C compiler: on macOS, install Xcode's command line tools with `xcode-select --install`. On Linux, install `gcc` or `clang`.
 
 Every archive on the [releases page](https://github.com/cheby-lang/cheby/releases) is listed in the release's `SHA256SUMS` and has a build-provenance attestation, which `gh attestation verify cheby-aarch64-apple-darwin.tar.gz --repo cheby-lang/cheby` checks. macOS quarantines a `cheby` downloaded with a browser; `xattr -d com.apple.quarantine cheby` clears that.
 

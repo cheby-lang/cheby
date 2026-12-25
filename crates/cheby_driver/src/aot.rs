@@ -14,8 +14,7 @@
 //! into one object under its module path, in build order (D-915), and the
 //! entries unit, compiled alone too and never stored (D-964), goes into
 //! the program object with `cb$image` and the C `main` (D-1111). `lld`
-//! alone links them with the runtime archive, and `cc` does for `[native]`
-//! code on macOS and Linux (D-929, D-933, D-2759), and the linker
+//! links them with the runtime archive (D-929, D-933, D-2474), and
 //! drops the functions nothing reaches with their record entries
 //! (D-1253, `cheby_link`).
 //!
@@ -70,7 +69,7 @@ use cheby_mir::{MirModule, UnitKind};
 use cheby_package::{Manifest, ModulePath, Target};
 use rayon::prelude::*;
 
-use crate::{Cache, CheckOutput, Error, backend, frontend, windows_libs};
+use crate::{Cache, CheckOutput, Error, backend, frontend, linker, windows_libs};
 
 /// What `cheby build` builds (D-937).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -147,7 +146,7 @@ pub fn build_target(root: &Path, requested: Option<Target>) -> Result<Target, Er
 ///
 /// A tool error for a malformed or missing module path or `main` (as
 /// `prepare_run`), a missing or stale runtime archive (D-929, D-930), a
-/// missing `cc` or `lld` or a failed link (D-933, D-2754), a program `cheby build` cannot
+/// missing `lld` or a failed link (D-933, D-2754), a program `cheby build` cannot
 /// build yet (D-924: one that reaches a constant, until K5a), and on
 /// Windows Microsoft's libraries when their terms were not accepted
 /// (D-2479); an [`Error`] for internal failures. User layouts and
@@ -191,7 +190,7 @@ pub fn build_cached_with(
     cheby_link::archive::check_runtime_id(&archive).map_err(link_error)?;
     // The linker too: writing the embedded one is part of the build's
     // setting (D-2601).
-    let lld = linker(cache)?;
+    let lld = linker::find(linker::Place::Cache(cache))?;
     let (output, built) = match build_objects(root, options, Some(cache))? {
         Objects::CompileFailed(output) => return Ok(BuildOutcome::CompileFailed(output)),
         Objects::Ready { output, built } => (output, built),
@@ -215,7 +214,7 @@ pub fn build_cached_with(
         archive: &archive,
         system: &system,
         output: &built.executable,
-        lld: lld.as_deref(),
+        lld: &lld.path,
         debug: Some(cheby_link::dsym::DebugRecords {
             records: &records,
             level: built.debug,
@@ -255,37 +254,6 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
     let exe = std::env::current_exe()
         .map_err(|e| Error::new(format!("cannot find the running `cheby`: {e}")))?;
     cheby_link::archive::find_archive(None, &exe).map_err(link_error)
-}
-
-/// The `lld` a build links with (D-2601): the one `CHEBY_LLD` names, else
-/// the one embedded in `cheby` (D-2599), written into the cache under its
-/// hash (D-2600), else the host flavor's program in `PATH` (`ld.lld`,
-/// `ld64.lld`), else none, and `cc` links with its own linker until the
-/// lane's later packages make `lld` the only one (D-2474). On Linux and
-/// on macOS an `lld` links alone, with no `cc`, unless the package has
-/// `[native]` code (D-2759, D-2796).
-fn linker(cache: &Cache) -> Result<Option<PathBuf>, Error> {
-    let named = std::env::var_os(cheby_link::linker::LLD_VAR);
-    if let Some(path) = cheby_link::linker::named_lld(named.as_deref()).map_err(link_error)? {
-        return Ok(Some(path));
-    }
-    let flavor = cheby_link::linker::Flavor::host();
-    if let Some(lld) = cheby_link::linker::embedded() {
-        let file = flavor.file_name();
-        if let Some(path) = cache.store.linker(lld.hash, &file, lld.len) {
-            return Ok(Some(path));
-        }
-        let bytes = lld.decompress().map_err(link_error)?;
-        return cache
-            .store
-            .write_linker(lld.hash, &file, &bytes)
-            .map(Some)
-            .map_err(|e| Error::new(format!("cannot write the linker into the cache: {e}")));
-    }
-    Ok(cheby_link::linker::lld_on_path(
-        std::env::var_os("PATH").as_deref(),
-        flavor,
-    ))
 }
 
 /// The libraries of Microsoft that a link for Windows takes (D-2479),
@@ -1040,7 +1008,7 @@ fn unresolved_symbols(
     clippy::needless_pass_by_value,
     reason = "passed to `map_err`, which hands over the error"
 )]
-fn link_error(error: cheby_link::LinkError) -> Error {
+pub(crate) fn link_error(error: cheby_link::LinkError) -> Error {
     if error.is_tool_error() {
         Error::new(error.to_string())
     } else {

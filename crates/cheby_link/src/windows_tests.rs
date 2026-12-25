@@ -1,5 +1,5 @@
 //! Tests of the link for Windows (D-3163): its line, the names of the
-//! objects' files, and the build's error without an `lld`. The links
+//! objects' files. The links
 //! themselves are `cheby build`'s tests, since they need Microsoft's
 //! libraries.
 
@@ -17,7 +17,7 @@ fn job(system: &[PathBuf]) -> LinkJob<'_> {
         archive: Path::new("/rt/cheby_rt_exe.lib"),
         system,
         output: Path::new("/out/app.exe"),
-        lld: None,
+        lld: Path::new("/bin/lld"),
         debug: None,
     }
 }
@@ -33,7 +33,6 @@ fn windows_line() {
         PathBuf::from("/ms/kernel32.lib"),
     ];
     let command = lld_command(
-        Path::new("/bin/lld"),
         &job(&system),
         Path::new("/objects"),
         Path::new("/out/staged/app.exe"),
@@ -98,18 +97,4 @@ fn windows_object_files() {
     );
     assert_eq!(response(&names[..2]), "0.aux.obj\n1.std%%io.obj\n");
     assert!(!RESPONSE_FILE.contains([':', '/', '\\']));
-}
-
-/// Windows has no other linker, so a build without an `lld` says how to
-/// name one.
-#[cfg(windows)]
-#[test]
-fn windows_needs_an_lld() {
-    let error = crate::link::link(&job(&[])).unwrap_err();
-    assert!(error.is_tool_error());
-    assert_eq!(
-        error.to_string(),
-        "`cheby build` links with `lld`, but this `cheby` holds none, and `lld-link.exe` is not in \
-         PATH; CHEBY_LLD can name one, such as the `rust-lld` of a Rust toolchain"
-    );
 }

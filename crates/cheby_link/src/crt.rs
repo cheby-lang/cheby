@@ -440,21 +440,44 @@ const AARCH64: &[Function] = &[
     },
 ];
 
-/// The start object for `arch` (module documentation). Its bytes depend
-/// only on `arch`.
+/// What a start object is for: how much of the module's code it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// An executable that links stubs: all of it.
+    Stubs,
+    /// An executable that links the system's own libraries, for its C code
+    /// (D-3181): `_start`, `cb$crt$init` and `__dso_handle`. The rest would
+    /// stand before the system's functions, which C code may call for what
+    /// they do on this system, such as `__isoc23_strtol`.
+    HostLibs,
+    /// A shared library with C code (D-3182): `__dso_handle`, which
+    /// `atexit` of `libc_nonshared.a` names.
+    Shared,
+}
+
+/// The start object for `arch` and `start` (module documentation). Its bytes
+/// depend only on them.
 ///
 /// # Errors
 ///
 /// [`LinkError::Object`] if the `object` crate refuses the object.
-pub fn start_object(arch: Arch) -> Result<Vec<u8>, LinkError> {
+pub fn start_object(arch: Arch, start: Start) -> Result<Vec<u8>, LinkError> {
     let (architecture, functions, abs64) = match arch {
         Arch::X86_64 => (Architecture::X86_64, X86_64, elf::R_X86_64_64),
         Arch::Aarch64 => (Architecture::Aarch64, AARCH64, elf::R_AARCH64_ABS64),
     };
+    let functions: Vec<&Function> = functions
+        .iter()
+        .filter(|function| match start {
+            Start::Stubs => true,
+            Start::HostLibs => matches!(function.name, "_start" | "cb$crt$init"),
+            Start::Shared => false,
+        })
+        .collect();
     let mut object = Object::new(BinaryFormat::Elf, architecture, Endianness::Little);
     object.add_file_symbol(OBJECT_NAME.as_bytes().to_vec());
     let mut sections = Vec::with_capacity(functions.len());
-    for function in functions {
+    for function in &functions {
         let section = object.add_section(
             Vec::new(),
             function.section.as_bytes().to_vec(),

@@ -28,7 +28,7 @@ use ::object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SymbolFlags, SymbolKind, SymbolScope,
 };
 
-use crate::link::{self, LinkJob, LldLine};
+use crate::link::{LinkJob, LldLine};
 use crate::macho::{
     ICONV_NAMES, LIBICONV, LIBSYSTEM, STUB_VERSION, imports, is_linker_defined, lld_flags, stubs,
     tbd,
@@ -144,13 +144,12 @@ fn macho_line_is_spelled() {
         archive: Path::new("/rt/libcheby_rt_exe.a"),
         system: &[],
         output: Path::new("/out/app"),
-        lld: Some(lld),
+        lld,
         debug: None,
     };
     let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
-    let stubs = vec!["stubs/libSystem.tbd".to_owned()];
+    let stubs = ["stubs/libSystem.tbd".into()];
     let cmd = crate::macho::lld_command(
-        lld,
         &job,
         Path::new("/objects"),
         Path::new("/out/.cheby-link-1-0/app"),
@@ -203,32 +202,12 @@ fn macho_line_is_spelled() {
     }
 }
 
-/// The host's line without `cc` is macOS's on macOS on arm64 (D-2796),
-/// and a link with `[native]` code keeps `cc`.
+/// The host's line is macOS's on macOS on arm64, and nowhere else.
 // @decisions: D-2796
 #[test]
 fn macho_line_is_chosen_on_macos() {
-    fn job<'a>(objects: &'a [(String, Vec<u8>)], libraries: &'a [String]) -> LinkJob<'a> {
-        LinkJob {
-            objects,
-            c_objects: &[],
-            libraries,
-            archive: Path::new("/rt/libcheby_rt_exe.a"),
-            system: &[],
-            output: Path::new("/out/app"),
-            lld: Some(Path::new("/cache/v1/linker/0/ld64.lld")),
-            debug: None,
-        }
-    }
-    let objects = vec![("app".to_owned(), Vec::new())];
-    let libraries = vec!["sqlite3".to_owned()];
     let macos = cfg!(all(target_os = "macos", target_arch = "aarch64"));
     assert_eq!(LldLine::host() == Some(LldLine::MachO), macos);
-    if macos && link::SANITIZER_RUNTIME.is_none() {
-        assert_eq!(link::without_cc(&job(&objects, &[])), Some(LldLine::MachO));
-    }
-    let always = cfg!(windows).then_some(LldLine::Coff);
-    assert_eq!(link::without_cc(&job(&objects, &libraries)), always);
 }
 
 /// The names a link imports: what the objects and the archive's members
@@ -281,7 +260,7 @@ fn macho_sha256_known_answers() {
 }
 
 /// `rust-lld` links the hand-assembled program and the archive on
-/// D-2792's line with the stubs of D-2793 (D-2796): an arm64 executable
+/// D-2792's line with the stubs of D-2793: an arm64 executable
 /// for macOS 13.3 that loads `libSystem`, and libiconv only when it
 /// calls it, whose imports bind to their library by ordinal, with the
 /// same bytes from another directory (D-934), an ad-hoc signature of
@@ -308,10 +287,10 @@ fn macho_lld_links_without_xcode() {
                 archive: &archive,
                 system: &[],
                 output: &output,
-                lld: Some(&lld),
+                lld: &lld,
                 debug: None,
             };
-            link::link_with(&job, Some((LldLine::MachO, lld.as_path()))).unwrap();
+            crate::link::link_with(&job, LldLine::MachO).unwrap();
             std::fs::read(&output).unwrap()
         };
         let exe = link_into("a", "prog");
@@ -352,19 +331,7 @@ fn macho_lld_links_without_xcode() {
 /// builds `cheby`, which runs as `ld64.lld` with `-flavor darwin` and as
 /// `lld-link` with `-flavor link`.
 pub(crate) fn rust_lld() -> PathBuf {
-    let libdir = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(libdir.status.success(), "{libdir:?}");
-    let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    let lld = libdir
-        .parent()
-        .unwrap()
-        .join("bin")
-        .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
-    assert!(lld.is_file(), "{}", lld.display());
-    lld
+    crate::linker::toolchain_lld().expect("the Rust toolchain has a rust-lld")
 }
 
 #[cfg_attr(

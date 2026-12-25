@@ -168,19 +168,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
@@ -515,19 +502,6 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive

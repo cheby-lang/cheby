@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+# See `cheby_link`'s feature (D-3180).
+[features]
+bundled-linker = ["cheby_link/bundled-linker"]
+
 [dependencies]
 cheby_diag.workspace = true
 cheby_syntax.workspace = true

@@ -80,6 +80,7 @@ mod fix;
 mod frontend;
 pub mod grants;
 mod js;
+mod linker;
 mod load_set;
 mod native;
 pub mod phases;

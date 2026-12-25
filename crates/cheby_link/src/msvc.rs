@@ -64,14 +64,7 @@ pub const COMPILE_FLAGS: [&str; 9] = [
 pub const REMOVED_VARS: [&str; 4] = ["CL", "_CL_", "LINK", "_LINK_"];
 
 /// The flags of a DLL's link.
-pub const DLL_FLAGS: [&str; 6] = [
-    "/dll",
-    "/Brepro",
-    "/nodefaultlib",
-    "/noimplib",
-    "/noexp",
-    "/incremental:no",
-];
+pub const DLL_FLAGS: [&str; 5] = ["/nologo", "/dll", "/Brepro", "/nodefaultlib", "/noimplib"];
 
 /// The libraries of a DLL's link: the C runtime's DLLs, the system's, and
 /// the old names of C functions, such as `strdup`.
@@ -321,31 +314,24 @@ pub fn exports_file(names: &std::collections::BTreeMap<String, bool>) -> String 
 }
 
 /// The link of the DLL `output` in the directory `dir` from the files
-/// `inputs` there and `libraries`, exporting what the file `exports` lists.
-/// `cl`'s linker stands beside it: `link` in `PATH` may be another program,
-/// such as Git's.
+/// `inputs` there and `libraries` with the linker at `lld` (D-3182), exporting
+/// what the file `exports` lists. It finds [`DLL_LIBRARIES`] in the
+/// directories of `LIB`, or else in those of the newest Visual Studio.
 #[must_use]
 pub fn dll_command(
-    compiler: &Path,
+    lld: &Path,
     dir: &Path,
     inputs: &[String],
     libraries: &[PathBuf],
     exports: &str,
     output: &str,
 ) -> Command {
-    let mut cmd = match Tool::of(compiler) {
-        Tool::ClangCl => {
-            let mut cmd = command(compiler);
-            cmd.args(["/nologo", "/LD"]).args(inputs).arg("/link");
-            cmd
-        }
-        Tool::Cl => {
-            let mut cmd = command(&compiler.with_file_name("link.exe"));
-            cmd.arg("/nologo").args(inputs);
-            cmd
-        }
-    };
+    let mut cmd = crate::linker::command(lld, crate::linker::Flavor::Coff);
+    for var in crate::link::LLD_REMOVED_VARS.iter().chain(&REMOVED_VARS) {
+        cmd.env_remove(var);
+    }
     cmd.current_dir(dir)
+        .args(inputs)
         .args(DLL_FLAGS)
         .arg(format!("/def:{exports}"))
         .arg(format!("/out:{output}"))
