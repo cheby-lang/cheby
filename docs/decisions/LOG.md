@@ -6537,3 +6537,16 @@ Open:
 - The script has run only against a stand-in for `gh`. The first nightly after the merge shows whether GitHub renames and labels its assets as the documentation of its API says.
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §10.9's note. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, one executable for Windows from every host
+
+Goal: give an executable for Windows the same bytes from every host, and say what of it depends on its name.
+
+- **D-3254 The linker has one name in a PDB**: Every host writes `lld-link.exe` as the name of `lld` into a PDB, and gives `lld-link` the names of its inputs with `/`. Linux and macOS start `lld` under that name. Windows gives a program the name of its file whatever it was started as, so there the build script of `cheby_link` places the toolchain's `rust-lld.exe` in its output directory under that name, as a hard link or a copy, and a development `cheby` links with it. The embedded `lld` has the name already. After `cargo install` that directory is gone, and the toolchain's own file links, as D-3180 has it. Why: the first comparison of CI found every example for Windows to differ between a Linux host and the two Windows hosts, in the PDB and in the hashes of it that the executable holds, while the code was the same. Linux wrote `lld-link`, and Windows `rust-lld.exe`. An `lld` that `CHEBY_LLD` names on Windows still shows its own file name, and the linker is an input of an executable (D-934). Rejected: starting `lld` elsewhere as `rust-lld.exe`, which would make a release differ from a development build; a link or a copy of `lld` in the directory of each link, since Windows may refuse to delete it while another link runs the same file; leaving the PDB out of the comparison, since its hash is in the executable. Refines D-3180 and D-3213.
+- **D-3255 An executable for Windows shows its name**: An executable for Windows holds the name of its PDB. So the same program under another name of the same length differs in that name, in the PDB's id and in the time stamps, which are hashes, and under a name of another length what lies behind the name moves too. A test compares two names of one length and allows only these places. Why: D-934 names the output's basename as an input, and on macOS it shows as well. A debugger looks for the PDB under the name in the executable, and the PDB has the executable's name (D-3211). Rejected: one constant name in every executable, which debuggers would not find beside it; a name padded to a fixed length, which leaves the hashes; hashes that leave out the name, which needs the files rewritten after the link, as D-3213 rejected. Refines D-934.
+
+Open:
+
+- The next run of CI's `same-bytes` confirms D-3254: no host here can build for Windows as CI does, since Microsoft's libraries are needed.
+
+Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.6. No new diagnostic code. Tree-sitter: no change.
