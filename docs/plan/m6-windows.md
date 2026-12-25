@@ -6,15 +6,15 @@ dependencies and what "done" means are in [`m6-v1.md`](m6-v1.md). The rules for 
 
 ## Where M6 stands
 
-Everything that can be finished without Windows is merged into `m6`. 32 of the 88 steps are left:
+The Windows lane is done but for its debuggers, and everything is merged into `m6`. The rest of M6 needs no Windows host:
+CI's runners build and test both architectures.
 
-- 15 need the host: A1, W1 to W8, W11 to W15 and H3.3.
-- 14 come after those: W9, L4 to L7, A2, D4 to D7, R4, H3.4, H7 and X1. W9's COFF writer can be written on Linux.
-- W10 is built. Its last check is the same link on Windows, with the same bytes as on Linux (D-3136).
-- L2 and L3 wait for the release workflow, which runs from `main` only.
+- D4 to D7 wait for CI, where `cdb` steps through example 012 and prints values.
+- L7 waits for CI, which compares the executables of all 25 pairs of host and platform.
+- H7's thirty nights count on `main` alone, once `m6` is merged there. X1, the exit, follows them.
 
-Before W1 no code that Cheby generates had ever run on Windows. The header of `.github/workflows/ci.yml` lists what CI
-leaves out there and why (D-3144, D-3148).
+This file stays for a person who works on Cheby on Windows. The header of `.github/workflows/ci.yml` lists what CI leaves
+out there and why (D-3144, D-3148).
 
 ## Setting up the host (A1)
 
