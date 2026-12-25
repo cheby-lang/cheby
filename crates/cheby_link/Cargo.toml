@@ -51,6 +51,7 @@ windows-sys = { workspace = true, features = [
 cheby_diag.workspace = true
 cheby_iface.workspace = true
 cheby_mir.workspace = true
+cheby_test_support.workspace = true
 # The `dwarf_*` tests read the line tables back (D-938).
 gimli = { workspace = true, features = ["read"] }
 object.workspace = true

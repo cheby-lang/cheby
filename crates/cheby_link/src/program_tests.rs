@@ -513,8 +513,9 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
     archive_of_stub(dir)
 }
 
-/// `stub.c` of `dir` compiled into an archive there, or on Windows into an
-/// object, which `lld-link` takes in an archive's place.
+/// `stub.c` of `dir` compiled into an archive there. A link for Windows reads
+/// the archive's members (D-3222), and takes no object in its place, which
+/// `cheby build` never has (D-930).
 fn archive_of_stub(dir: &Path) -> std::path::PathBuf {
     if cfg!(windows) {
         std::fs::write(dir.join(crate::cc::HEADER_NAME), crate::cc::HEADER).unwrap();
@@ -524,9 +525,9 @@ fn archive_of_stub(dir: &Path) -> std::path::PathBuf {
             header_dir: dir,
         })
         .unwrap();
-        let object = dir.join("stub.obj");
-        std::fs::write(&object, compiled.object).unwrap();
-        return object;
+        let archive = dir.join("stub.lib");
+        std::fs::write(&archive, crate::pdb_tests::archive_of(&compiled.object)).unwrap();
+        return archive;
     }
     run(std::process::Command::new("cc")
         .current_dir(dir)

@@ -162,6 +162,22 @@ fn linker_toolchain_lld() {
     assert!(String::from_utf8_lossy(&version.stdout).starts_with("LLD "));
 }
 
+/// A PDB holds one name of `lld` on every host: the one that `lld-link` is
+/// started with, or on Windows the name of its file.
+// @decisions: D-3254
+#[test]
+fn linker_name_in_a_pdb() {
+    use crate::linker::{COFF_NAME, nameless_command};
+
+    let lld = crate::linker::toolchain_lld().unwrap();
+    let version = nameless_command(&lld).arg("--version").output().unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("LLD "));
+    if cfg!(windows) {
+        assert_eq!(lld.file_name().unwrap(), COFF_NAME);
+        assert_eq!(Flavor::host().file_name(), COFF_NAME);
+    }
+}
+
 /// The program of `link_program_imports_runtime_id`, linked with `lld`:
 /// a stub runtime archive whose `cheby_rt_main` returns 7. With
 /// `libraries`, the system's libraries take the stubs' place (D-3181).

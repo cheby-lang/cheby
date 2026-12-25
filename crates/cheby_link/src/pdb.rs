@@ -9,7 +9,9 @@
 //!   path of every input into a PDB. So every name on the line is relative to
 //!   the objects' directory, where [`Inputs`] places the archive and the
 //!   libraries under `libs/`, `lld-link` is started by its bare name, and
-//!   `/pdbsourcepath:.` stands where the directory would.
+//!   `/pdbsourcepath:.` stands where the directory would. The names are the
+//!   same ones on every host, as is `lld-link.exe` for `lld` itself
+//!   (D-3254).
 //! - The runtime archive is linked without its own `CodeView` and without
 //!   the directories of its members' names ([`strip_archive`]), which are
 //!   paths of the machine that built it: its functions have names in the PDB
@@ -47,7 +49,8 @@ pub fn file_name(name: &OsStr) -> OsString {
 #[derive(Debug)]
 pub(crate) struct Inputs<'a> {
     objects: &'a Path,
-    /// Their names, relative to the objects' directory, in the link's order.
+    /// Their names, relative to the objects' directory, in the link's order,
+    /// spelled the same way on every host (D-3254).
     pub names: Vec<PathBuf>,
 }
 
@@ -95,11 +98,10 @@ impl<'a> Inputs<'a> {
     /// Names the next input, the file at `path`: its place in the link comes
     /// first, since two directories may have a library of one name.
     fn name(&mut self, path: &Path) -> PathBuf {
-        let mut file = OsString::from(format!("{}.", self.names.len()));
-        file.push(path.file_name().unwrap_or_default());
-        let name = Path::new(LIBS_DIR).join(file);
+        let mut name = OsString::from(format!("{LIBS_DIR}/{}.", self.names.len()));
+        name.push(path.file_name().unwrap_or_default());
         let place = self.objects.join(&name);
-        self.names.push(name);
+        self.names.push(name.into());
         place
     }
 }
