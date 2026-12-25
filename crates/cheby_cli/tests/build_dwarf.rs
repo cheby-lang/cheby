@@ -36,12 +36,11 @@ use std::process::Command;
 use std::time::Duration;
 
 use cheby_test_support::cache::{FreshDir, HarnessCache};
+use cheby_test_support::debugger;
 use cheby_test_support::process::{self, RunOutput};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
-/// `lldb`'s first run on a Mac reads the system's libraries.
-const LLDB_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// 001, as `docs/examples` has it.
 fn example_001() -> PathBuf {
@@ -464,6 +463,7 @@ fn debug_entries(bytes: &[u8]) -> Vec<DebugEntry> {
 
 /// The tool `name` on `PATH`, or, when `versioned`, in the newest
 /// `/usr/lib/llvm-<n>/bin`, as Debian and Ubuntu install LLVM.
+#[cfg(target_os = "linux")]
 fn find_tool(name: &str, versioned: bool) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> =
         std::env::var_os("PATH").map_or_default(|path| std::env::split_paths(&path).collect());
@@ -628,12 +628,12 @@ fn check_probe_entries(debug: &[u8], release: &[u8]) {
     );
 }
 
-/// gdb and lldb, each when it is on `PATH`, stop the probe's debug
+/// gdb and lldb, each when the machine has it, stop the probe's debug
 /// executable `exe` at lines 12 and 14 and print its parameters and its
 /// locals (D-2650).
 #[cfg(target_os = "linux")]
 fn debuggers_print_variables(exe: &str) {
-    if let Some(gdb) = find_tool("gdb", false) {
+    if let Some(gdb) = debugger::gdb() {
         let out = run_tool(
             &gdb,
             &[
@@ -657,13 +657,9 @@ fn debuggers_print_variables(exe: &str) {
         for want in ["count = 21", "factor = 1.5", "doubled = 42", "product = 6"] {
             assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
         }
-    } else {
-        eprintln!("no gdb: gdb does not read the variables");
     }
-    if let Some(lldb) = find_tool("lldb", false) {
+    if let Some(lldb) = debugger::lldb() {
         lldb_prints_variables(&lldb, exe);
-    } else {
-        eprintln!("no lldb: lldb does not read the variables");
     }
 }
 
@@ -687,7 +683,7 @@ fn lldb_prints_variables(lldb: &Path, exe: &str) {
         "frame variable doubled product",
         exe,
     ]);
-    let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+    let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();
     assert_eq!(out.status, Some(0), "{}\n{}", out.stdout, out.stderr);
     for want in [
         "(Int) count = 21",
@@ -743,14 +739,14 @@ fn build_dwarf_debuggers_print_values() {
         + 1;
     let check = |mut cmd: Command| {
         cmd.env("CHEBY_THREADS", "1");
-        let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+        let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();
         let text = format!("{}\n{}", out.stdout, out.stderr);
         assert_eq!(out.status, Some(0), "{text}");
         for want in &wanted {
             assert!(text.contains(want), "no {want}: {text}");
         }
     };
-    if let Some(gdb) = with_python("gdb", &["-batch", "-nx", "-ex", "python print(6 * 7)"]) {
+    if let Some(gdb) = cfg!(target_os = "linux").then(debugger::gdb).flatten() {
         let mut cmd = Command::new(gdb);
         cmd.args(["-batch", "-nx", "-iex"])
             .arg(format!(
@@ -762,7 +758,7 @@ fn build_dwarf_debuggers_print_values() {
             .arg(&exe);
         check(cmd);
     }
-    if let Some(lldb) = with_python("lldb", &["--batch", "-o", "script print(6 * 7)"]) {
+    if let Some(lldb) = debugger::lldb() {
         let load = if cfg!(target_os = "macos") {
             "settings set target.load-script-from-symbol-file true".to_owned()
         } else {
@@ -780,22 +776,6 @@ fn build_dwarf_debuggers_print_values() {
             .arg(&exe);
         check(cmd);
     }
-}
-
-/// The debugger `name` on `PATH` when it runs Python, which `args` ask to
-/// print 42. A Mac in CI has one (D-2926).
-fn with_python(name: &str, args: &[&str]) -> Option<PathBuf> {
-    let found = find_tool(name, false).filter(|tool| {
-        let mut cmd = Command::new(tool);
-        cmd.args(args);
-        process::run(cmd, None, LLDB_TIMEOUT).is_ok_and(|out| out.stdout.contains("42\n"))
-    });
-    let needed = cfg!(target_os = "macos") && name == "lldb" && std::env::var_os("CI").is_some();
-    assert!(found.is_some() || !needed, "CI has no {name} with Python");
-    if found.is_none() {
-        eprintln!("no {name} with Python: it does not print the values");
-    }
-    found
 }
 
 /// Every file under `dir` with its relative path, sorted.
@@ -826,22 +806,6 @@ fn dsym_file(exe: &Path) -> Vec<u8> {
     std::fs::read(bundle.join("Contents/Resources/DWARF").join(name)).unwrap()
 }
 
-/// The `lldb` of Xcode or its command-line tools. A machine without it
-/// skips what needs it, but CI has it, so its absence there is a failure
-/// (D-2926).
-#[cfg(target_os = "macos")]
-fn lldb() -> Option<PathBuf> {
-    let lldb = find_tool("lldb", false);
-    assert!(
-        lldb.is_some() || std::env::var_os("CI").is_none(),
-        "CI has no lldb"
-    );
-    if lldb.is_none() {
-        eprintln!("no lldb: it does not step through the executable");
-    }
-    lldb
-}
-
 /// Runs `commands` in `lldb` on `exe`, in the directory `dir` and with one
 /// worker, so that the fiber of `main` stays on one thread, and gives what
 /// it printed and the place, `file:line`, of the frame that each
@@ -854,7 +818,7 @@ fn lldb_places(lldb: &Path, dir: &Path, exe: &Path, commands: &[&str]) -> (Strin
         .arg(exe)
         .current_dir(dir)
         .env("CHEBY_THREADS", "1");
-    let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+    let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();
     assert_eq!(out.status, Some(0), "{}\n{}", out.stdout, out.stderr);
     let mut places = Vec::new();
     let mut lines = out.stdout.lines();
@@ -930,7 +894,7 @@ fn build_dwarf_macos_dsym() {
     check_lines_and_paths(&dwarf, &[tmp.path(), caches[0].path(), caches[1].path()]);
     assert!(dwarf.units.iter().all(Unit::is_cheby), "{dwarf:#?}");
 
-    let Some(lldb) = lldb() else {
+    let Some(lldb) = debugger::lldb() else {
         return;
     };
     let (text, places) = lldb_places(
@@ -972,7 +936,7 @@ fn build_dwarf_macos_full_debug_info() {
     );
     check_probe_entries(&dsym_file(&debug), &dsym_file(&release));
 
-    let Some(lldb) = lldb() else {
+    let Some(lldb) = debugger::lldb() else {
         return;
     };
     lldb_prints_variables(&lldb, debug.to_str().unwrap());

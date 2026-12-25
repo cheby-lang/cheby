@@ -1118,6 +1118,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3220 | D6: an executable with full debug info brings its formatters                              |
 | D-3221 | D6: `cheby debugger-script` prints the formatters                                         |
 | D-3222 | One pass strips the runtime archive for Windows, in `cargo xtask dist` and at a link     |
+| D-3223 | D7: each debugger steps through example 012 and prints a string, a list and a record      |
+| D-3224 | D7: a missing debugger fails a test in CI, which installs GDB and LLDB on Linux           |
 | D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
 | D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
