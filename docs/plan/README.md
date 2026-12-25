@@ -1132,6 +1132,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3247 | L7: an executable names `lld` without its version; a macOS signature holds no path        |
 | D-3248 | R4: every example in both profiles on JS, and 030's session and tests in release          |
 | D-3249 | L7: `check-determinism` passes `--platform` with the host's name in one of two builds     |
+| D-3250 | Review: an unboxed `F32` field of a constant has the one NaN too                          |
+| D-3251 | Review: `pthread_create` starts a pool thread, which maps nothing after its start         |
+| D-3252 | Review: a nightly's packs first, its files by rename, sums and version last, then the tag |
+| D-3253 | Review: a pack's 30 days count from the nightly that replaced it, kept in its label       |
 
 ## Open questions
 
