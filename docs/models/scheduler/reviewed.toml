@@ -2,7 +2,7 @@
 # `cargo xtask model-guard --review`: the fingerprint of the model's .tla and
 # .cfg files, and of each function that code.toml names, as they were when
 # someone read the model against that code and found it right.
-model = "3bac1b35fb8d073e06657b8a8077c6ab"
+model = "48737557a170d8c3c8d6df2896e9aa10"
 
 [code]
 "crates/cheby_runtime/src/fiber_ops/cancel.rs: at_close" = "2fcf6b0cf334f3267e2f9ff35f67de8d"
