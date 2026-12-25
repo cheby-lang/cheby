@@ -24,9 +24,14 @@
 //!   library's bytes come back to the caller, which stores them
 //!   (D-1197).
 //!
+//! On Windows the library is the DLL `<package>.dll`, which exports the names
+//! that the objects define and those of the `libraries` that the program binds
+//! ([`crate::msvc`], D-3166).
+//!
 //! [`defined_symbols`] reads the global names a C object defines, for
 //! D-944's check that no package defines a name the runtime exports.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::process::Command;
@@ -171,7 +176,13 @@ const FORWARDER_FLAGS: [&str; 4] = ["-c", "-O2", "-fPIC", "-g0"];
 /// longer reach the names its package's externals bind.
 #[must_use]
 pub fn flags() -> Vec<String> {
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        crate::msvc::DLL_FLAGS
+            .iter()
+            .chain(&crate::msvc::DLL_LIBRARIES)
+            .map(|flag| (*flag).to_owned())
+            .collect()
+    } else if cfg!(target_os = "macos") {
         vec!["-dynamiclib".to_owned()]
     } else {
         vec![
@@ -183,10 +194,12 @@ pub fn flags() -> Vec<String> {
 }
 
 /// The library's file name for the package `package`: `lib<package>.so`,
-/// or `lib<package>.dylib` on macOS.
+/// `lib<package>.dylib` on macOS, or `<package>.dll` on Windows.
 #[must_use]
 pub fn file_name(package: &str) -> String {
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        format!("{package}.dll")
+    } else if cfg!(target_os = "macos") {
         format!("lib{package}.dylib")
     } else {
         format!("lib{package}.so")
@@ -202,6 +215,9 @@ pub struct SharedJob<'a> {
     pub objects: &'a [(String, Vec<u8>)],
     /// The package's `libraries`, in manifest order.
     pub libraries: &'a [String],
+    /// The names of the `libraries` that the library exports, from
+    /// [`library_names`].
+    pub names: &'a [String],
 }
 
 /// Why a shared library could not be made.
@@ -232,7 +248,8 @@ impl fmt::Display for ShlibError {
             } => {
                 write!(
                     f,
-                    "linking the native code of package `{package}` with `cc` failed ({status})"
+                    "linking the native code of package `{package}` with `{}` failed ({status})",
+                    crate::cc::compiler_name()
                 )?;
                 let output = output.trim_end();
                 if !output.is_empty() {
@@ -245,6 +262,25 @@ impl fmt::Display for ShlibError {
 }
 
 impl std::error::Error for ShlibError {}
+
+/// The names of `bound`, which a program's `@external`s bind, that `libraries`
+/// define and the shared library must export: none outside Windows, where the
+/// loader looks a name up in the libraries behind it too.
+///
+/// # Errors
+///
+/// [`ShlibError::Io`] for a library that is not found or cannot be read.
+pub fn library_names(
+    libraries: &[String],
+    bound: &BTreeSet<String>,
+) -> Result<Vec<String>, ShlibError> {
+    if !cfg!(windows) {
+        return Ok(Vec::new());
+    }
+    crate::msvc::library_files(libraries, &crate::msvc::lib_dirs())
+        .and_then(|files| crate::msvc::bound_in(&files, bound))
+        .map_err(ShlibError::Io)
+}
 
 /// Links `job` into a shared library and returns its bytes (module
 /// documentation).
@@ -267,6 +303,9 @@ pub fn link_shared(job: &SharedJob<'_>) -> Result<Vec<u8>, ShlibError> {
     };
     write(crate::cc::HEADER_NAME, crate::cc::HEADER.as_bytes())?;
     write("forwarder.c", FORWARDER_SOURCE.as_bytes())?;
+    if cfg!(windows) {
+        return link_dll(job, dir.path());
+    }
     run(
         dir.path(),
         job.package,
@@ -296,6 +335,52 @@ pub fn link_shared(job: &SharedJob<'_>) -> Result<Vec<u8>, ShlibError> {
         .map_err(|e| ShlibError::Io(format!("cannot read `{}`: {e}", path.display())))
 }
 
+/// [`link_shared`] on Windows, in the directory `dir` that holds the
+/// forwarder's source.
+fn link_dll(job: &SharedJob<'_>, dir: &Path) -> Result<Vec<u8>, ShlibError> {
+    use crate::msvc;
+    let io = |what: &str, path: &Path, e: &std::io::Error| {
+        ShlibError::Io(format!("cannot {what} `{}`: {e}", path.display()))
+    };
+    let compiler = crate::cc::compiler_identity()
+        .map_err(|e| ShlibError::NoCc(e.to_string()))?
+        .path;
+    let forwarder = dir.join("forwarder.o");
+    let compile = crate::cc::CompileJob {
+        root: dir,
+        source: "forwarder.c",
+        header_dir: dir,
+    };
+    run_command(
+        msvc::compile_command(&compiler, &compile, &forwarder, &dir.join("forwarder.d")),
+        job.package,
+    )?;
+    let forwarder = std::fs::read(&forwarder).map_err(|e| io("read", &forwarder, &e))?;
+    let mut inputs = vec!["forwarder.o".to_owned()];
+    let mut exports = definitions(&forwarder).map_err(ShlibError::Io)?;
+    for (index, (_, bytes)) in job.objects.iter().enumerate() {
+        let name = native_object_file(index);
+        let path = dir.join(&name);
+        std::fs::write(&path, bytes).map_err(|e| io("write", &path, &e))?;
+        inputs.push(name);
+        exports.extend(definitions(bytes).map_err(ShlibError::Io)?);
+    }
+    for name in job.names {
+        exports.entry(name.clone()).or_insert(false);
+    }
+    let list = dir.join("exports.def");
+    std::fs::write(&list, msvc::exports_file(&exports)).map_err(|e| io("write", &list, &e))?;
+    let libraries =
+        msvc::library_files(job.libraries, &msvc::lib_dirs()).map_err(ShlibError::Io)?;
+    let output = file_name(job.package);
+    run_command(
+        msvc::dll_command(&compiler, dir, &inputs, &libraries, "exports.def", &output),
+        job.package,
+    )?;
+    let path = dir.join(&output);
+    std::fs::read(&path).map_err(|e| io("read", &path, &e))
+}
+
 /// Runs `cc` with `args` in `dir`.
 fn run(
     dir: &Path,
@@ -306,9 +391,13 @@ fn run(
     for var in REMOVED_VARS {
         cmd.env_remove(var);
     }
-    cmd.env("SOURCE_DATE_EPOCH", "0")
-        .current_dir(dir)
-        .args(args);
+    cmd.current_dir(dir).args(args);
+    run_command(cmd, package)
+}
+
+/// Runs `cmd` for the library of `package`.
+fn run_command(mut cmd: Command, package: &str) -> Result<(), ShlibError> {
+    cmd.env("SOURCE_DATE_EPOCH", "0");
     let output = cmd.output().map_err(|e| ShlibError::NoCc(e.to_string()))?;
     if output.status.success() {
         return Ok(());
@@ -329,23 +418,49 @@ fn run(
 ///
 /// The `object` crate's message when the bytes are not an object.
 pub fn defined_symbols(bytes: &[u8]) -> Result<Vec<String>, String> {
-    use object::{Object as _, ObjectSymbol as _};
+    Ok(definitions(bytes)?.into_keys().collect())
+}
+
+/// [`defined_symbols`], each with whether it names data. A COFF object also
+/// holds copies of the inline functions of its headers, `printf` among them,
+/// of which a link takes any one. They are not the object's own, and are left
+/// out.
+fn definitions(bytes: &[u8]) -> Result<BTreeMap<String, bool>, String> {
+    use object::{ComdatKind, Object as _, ObjectComdat as _, ObjectSymbol as _, SymbolKind};
     let file = object::File::parse(bytes).map_err(|e| e.to_string())?;
     let mach_o = matches!(file.format(), object::BinaryFormat::MachO);
-    let mut names: Vec<String> = file
+    let copies: BTreeSet<usize> = file
+        .comdats()
+        .filter(|comdat| {
+            file.format() == object::BinaryFormat::Coff && comdat.kind() != ComdatKind::NoDuplicates
+        })
+        .flat_map(|comdat| {
+            comdat
+                .sections()
+                .map(|section| section.0)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    Ok(file
         .symbols()
         .filter(|symbol| symbol.is_global() && !symbol.is_undefined())
-        .filter_map(|symbol| symbol.name().ok().map(str::to_owned))
-        .map(|name| {
-            if mach_o {
+        .filter(|symbol| {
+            symbol
+                .section_index()
+                .is_none_or(|section| !copies.contains(&section.0))
+        })
+        .filter_map(|symbol| {
+            let data = symbol.kind() != SymbolKind::Text;
+            Some((symbol.name().ok()?.to_owned(), data))
+        })
+        .map(|(name, data)| {
+            let name = if mach_o {
                 name.strip_prefix('_')
                     .map_or_else(|| name.clone(), str::to_owned)
             } else {
                 name
-            }
+            };
+            (name, data)
         })
-        .collect();
-    names.sort();
-    names.dedup();
-    Ok(names)
+        .collect())
 }

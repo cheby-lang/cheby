@@ -402,7 +402,6 @@ fn build_without_a_working_cc() {
 /// compiler takes, the executable is the same bytes.
 // @decisions: D-933
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn build_ignores_the_environments_compiler() {
     let tmp = FreshDir::create("cheby-build-env").unwrap();
     let root = package_files(
@@ -1741,7 +1740,6 @@ fn copy_of_001(dir: &Path) -> PathBuf {
 /// unreached symbol, and the executable links and prints what `cheby run`
 /// prints.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn build_cache_native_objects_from_the_cache() {
     let tmp = FreshDir::create("cheby-build-cache-native").unwrap();
     let root = package_files(

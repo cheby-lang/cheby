@@ -1,18 +1,21 @@
 //! Tests `native_cc_*`, `native_shlib_*` and `native_pkg_*` of a
 //! package's native code in the driver ([`crate::native`], D-940 to
 //! D-944): cached C objects keyed without paths, the dependency check, the
-//! shared library and the tool errors. They run `cc`, which Windows has
-//! only from M6 (D-935).
+//! shared library and the tool errors. They run the platform's C compiler.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use cheby_link::cc::compiler_name;
 use cheby_package::NativeTable;
 
 use crate::Cache;
+use crate::Error;
 use crate::cache::{BuildId, CacheLog, Store};
-use crate::native::{LIB_DIR, PackageNative, prepare};
+#[cfg(windows)]
+use crate::native::write_atomically;
+use crate::native::{LIB_DIR, PackageNative};
 
 const BUILD: BuildId = BuildId([9; 16]);
 
@@ -47,6 +50,16 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// [`crate::native::prepare`] for a program that binds no name of a library.
+fn prepare(
+    root: &Path,
+    package: &str,
+    table: &NativeTable,
+    cache: Option<&Cache>,
+) -> Result<PackageNative, Error> {
+    crate::native::prepare(root, package, table, &BTreeSet::new(), cache)
 }
 
 /// A library that two packages name comes after both (D-1888).
@@ -129,7 +142,6 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// or cache path is in a key or a record.
 // @decisions: D-942
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_two_paths() {
     let a = package("two-a", 2);
     let b = package("two-paths-b", 2);
@@ -169,7 +181,6 @@ fn native_cc_two_paths() {
 /// source includes recompiles, and the library gets a new path (D-712).
 // @decisions: D-942
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_header_edit_recompiles() {
     let root = package("header", 2);
     let dir = Dir::new("header-cache");
@@ -194,7 +205,6 @@ fn native_cc_header_edit_recompiles() {
 /// D-944: a C object that defines a name the runtime exports is a tool
 /// error before anything links or loads (plan §7 Q6 (4)'s text).
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_runtime_export_is_a_tool_error() {
     let export = cheby_runtime::symbols()
         .iter()
@@ -225,12 +235,7 @@ fn native_cc_runtime_export_is_a_tool_error() {
         let definition = if export == cheby_link::program::RT_MAIN {
             "void cheby_rt_main(void) {}".to_owned()
         } else {
-            // `$` is not an identifier character in C: the name is given
-            // as an assembler label.
-            format!(
-                "const char cheby_id_data[1] __asm__(\"{}{export}\") = {{0}};",
-                label_prefix()
-            )
+            data_named(export)
         };
         root.write(
             "src/clash.c",
@@ -246,6 +251,77 @@ fn native_cc_runtime_export_is_a_tool_error() {
                  function another name"
             )
         );
+    }
+}
+
+/// A package's DLL exports what its C code defines, but not `printf`, whose
+/// copy `<stdio.h>` puts into the object, and of `winmm` the bound name
+/// alone. The key of the library knows the names.
+// @decisions: D-3167
+#[cfg(windows)]
+#[test]
+fn native_shlib_exports_bound_names() {
+    let root = Dir::new("exports");
+    root.write(
+        "src/app.c",
+        "#include <stdio.h>\nint app_counter = 7;\n\
+         int app_print(char *to) { return sprintf(to, \"%d\", app_counter); }\n",
+    );
+    let table = table(&["src/app.c"], &["winmm"]);
+    let cache = cache(&root);
+    let bound = |names: &[&str]| {
+        let names = names.iter().map(|n| (*n).to_owned()).collect();
+        let native =
+            crate::native::prepare(root.path(), "app", &table, &names, Some(&cache)).unwrap();
+        native.library.unwrap()
+    };
+    let one = bound(&["timeGetTime", "app_print", "no_such_name"]);
+    for name in ["app_print", "app_counter", "timeGetTime"] {
+        assert!(one.lookup(name).is_some(), "{name}");
+    }
+    for name in ["timeBeginPeriod", "sprintf", "printf", "no_such_name"] {
+        assert!(one.lookup(name).is_none(), "{name}");
+    }
+    let two = bound(&["timeGetTime", "timeBeginPeriod"]);
+    assert!(two.lookup("timeBeginPeriod").is_some());
+    assert_ne!(one.path(), two.path());
+}
+
+/// The file of a loaded DLL cannot be replaced: writing the same bytes again
+/// counts as done, and others are an error.
+// @decisions: D-3168
+#[cfg(windows)]
+#[test]
+fn native_shlib_of_a_loaded_dll_is_written_once() {
+    let root = package("loaded", 2);
+    let cache = cache(&root);
+    let native = prepare(
+        root.path(),
+        "app",
+        &table(&["src/app.c"], &[]),
+        Some(&cache),
+    )
+    .unwrap();
+    let path = native.library.as_ref().unwrap().path().to_path_buf();
+    let bytes = std::fs::read(&path).unwrap();
+    let dir = path.parent().unwrap();
+    write_atomically(dir, &path, &bytes).unwrap();
+    assert!(write_atomically(dir, &path, b"other").is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(twice(&native), 42);
+}
+
+/// The C definition of data with the symbol `name`. `$` is no identifier
+/// character in standard C, so the name is given as an assembler label, but
+/// for `cl`, which has none and allows `$`.
+fn data_named(name: &str) -> String {
+    if cfg!(windows) {
+        format!("const char {name}[1] = {{0}};")
+    } else {
+        format!(
+            "const char cheby_data[1] __asm__(\"{}{name}\") = {{0}};",
+            label_prefix()
+        )
     }
 }
 
@@ -273,28 +349,19 @@ fn clash_text(symbol: &str) -> String {
 /// D-1232, D-944, D-1201: a C object that defines
 /// a name with the prefix `cheby_rt_` or `cb$` is the same tool error as
 /// one that defines a runtime export, whether or not the runtime exports
-/// that name today (`cb$` through an assembler label, as C identifiers
-/// hold no `$`).
+/// that name today (`cb$` through [`data_named`]).
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_reserved_prefix_is_a_tool_error() {
     assert_eq!(
         clash_error("void cheby_rt_mine(void) {}"),
         clash_text("cheby_rt_mine")
     );
-    assert_eq!(
-        clash_error(&format!(
-            "const char cb_data[1] __asm__(\"{}cb$mine\") = {{0}};",
-            label_prefix()
-        )),
-        clash_text("cb$mine")
-    );
+    assert_eq!(clash_error(&data_named("cb$mine")), clash_text("cb$mine"));
 }
 
 /// D-944, D-1204: `cheby.h`'s functions are runtime exports, so a C object
 /// that defines one is the tool error too.
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_reserved_ffi_name_is_a_tool_error() {
     assert_eq!(
         clash_error("void *cheby_ffi_dup(void *v) { return v; }"),
@@ -317,7 +384,6 @@ fn label_prefix() -> &'static str {
 /// (4)).
 // @decisions: D-942
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_cc_failures_are_tool_errors() {
     let root = Dir::new("failures");
     root.write("src/bad.c", "int broken( {\n");
@@ -327,17 +393,19 @@ fn native_cc_failures_are_tool_errors() {
     );
     let err = prepare(root.path(), "app", &table(&["src/bad.c"], &[]), None).unwrap_err();
     assert!(
-        err.message()
-            .starts_with("compiling `src/bad.c` with `cc` failed (")
-            && err.message().contains("bad.c:"),
+        err.message().starts_with(&format!(
+            "compiling `src/bad.c` with `{}` failed (",
+            compiler_name()
+        )) && err.message().contains("bad.c"),
         "{}",
         err.message()
     );
     let err = prepare(root.path(), "app", &table(&["src/undef.c"], &[]), None).unwrap_err();
     assert!(
-        err.message()
-            .starts_with("linking the native code of package `app` with `cc` failed (")
-            && err.message().contains("app_nowhere"),
+        err.message().starts_with(&format!(
+            "linking the native code of package `app` with `{}` failed (",
+            compiler_name()
+        )) && err.message().contains("app_nowhere"),
         "{}",
         err.message()
     );
@@ -436,7 +504,6 @@ impl crate::session::Output for Printed {
 /// keeps the old library, which is never unloaded. A second `:reload` with
 /// nothing changed loads nothing.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_repl_reload_loads_the_new_library() {
     use crate::session::{Session, SessionOptions, Start};
     let root = package("repl-reload", 2);
@@ -496,17 +563,22 @@ fn native_pkg_repl_reload_loads_the_new_library() {
 /// nothing loads nothing; a package that names only `libraries` gets the
 /// forwarder alone.
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn native_shlib_without_a_cache() {
     let root = package("no-cache", 2);
     let native = prepare(root.path(), "app", &table(&["src/app.c"], &[]), None).unwrap();
     assert_eq!(twice(&native), 42);
-    assert!(!native.library.as_ref().unwrap().path().exists());
+    // Windows keeps the file of a loaded DLL.
+    assert_eq!(
+        native.library.as_ref().unwrap().path().exists(),
+        cfg!(windows)
+    );
     let empty = prepare(root.path(), "app", &table(&[], &[]), None).unwrap();
     assert!(empty.library.is_none() && empty.objects.is_empty());
     let libs = prepare(root.path(), "app", &table(&[], &["m"]), None).unwrap();
     let library = libs.library.as_ref().unwrap();
     assert!(library.lookup(cheby_link::shlib::FFI_TABLE).is_some());
-    assert!(library.lookup("cbrt").is_some());
+    // A DLL answers for its own exports alone, and `m` is the C runtime there,
+    // which the resolver finds in the process (D-3166).
+    assert_eq!(library.lookup("cbrt").is_some(), !cfg!(windows));
     assert_eq!(libs.libraries, ["m"]);
 }

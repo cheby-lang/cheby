@@ -172,7 +172,6 @@ fn whole_module_compiles_its_unreached_function() {
 /// D-554) and evaluates the same constants as D-510's build, with the same
 /// outcome.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn whole_every_example_builds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)

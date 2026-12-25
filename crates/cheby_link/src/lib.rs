@@ -72,6 +72,9 @@ mod linker_tests;
 pub mod macho;
 #[cfg(test)]
 mod macho_tests;
+pub mod msvc;
+#[cfg(test)]
+mod msvc_tests;
 pub mod native_libs;
 pub mod object;
 pub mod program;

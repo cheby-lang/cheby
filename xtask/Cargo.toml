@@ -16,6 +16,8 @@ cheby_link.workspace = true
 cheby_syntax.workspace = true
 cheby_test_support.workspace = true
 clap.workspace = true
+# `test` finds `cl` where no Visual Studio prompt is open (D-3166).
+find-msvc-tools.workspace = true
 # `dist` writes the release archive (D-2118).
 flate2.workspace = true
 # The allocator of `cheby`, for what the benchmarks measure in process (D-2371).

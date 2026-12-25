@@ -1887,7 +1887,6 @@ fn expect_wrapped(package: &Package) {
 /// is not proved.
 // @decisions: D-2882, D-2899, D-2903, D-2904
 #[test]
-#[cfg_attr(windows, ignore = "C compiles on Windows are M6 (D-935)")]
 fn a_function_value_that_leaves_a_verified_module_stays_wrapped() {
     let package = package(
         "capabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/host.c\"]\n\n\

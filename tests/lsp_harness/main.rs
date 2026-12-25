@@ -118,9 +118,6 @@
 //! (D-1043). `CHEBY_HARNESS_SCALE` multiplies the timeout of each wait
 //! (D-722). Packages are copied into a scratch directory of this process
 //! under `CARGO_TARGET_TMPDIR`.
-//!
-//! On Windows a trial that runs a package with `[native]` code is ignored
-//! until that works there (D-1202).
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -146,9 +143,7 @@ use cheby_test_support::lsp::text::{self, Bom, Lines, Position};
 use cheby_test_support::lsp::{Client, ClientKind, Encoding, Ended, Paths, StartOptions};
 use cheby_test_support::milestone::{Expectation, Milestone, POISON_ENV, Setting, Verdicts};
 use cheby_test_support::ui::{self, Mode, UiTest};
-use cheby_test_support::{
-    bless_enabled, files_with_extension, golden, platform, process, repo_root,
-};
+use cheby_test_support::{bless_enabled, files_with_extension, golden, process, repo_root};
 use libtest_mimic::{Arguments, Failed, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -2268,7 +2263,7 @@ fn rename_run_trial(
     let name = format!("rename_run/{}", ex.name);
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
-    let ignored = platform::waits_for_native(&ex.dir) || bless;
+    let ignored = bless;
     let env = Arc::clone(env);
     let trial_name = name.clone();
     Some(trial(
@@ -2773,7 +2768,7 @@ fn refactor_run_trial(
     let name = format!("refactor_run/{}", ex.name);
     let milestone = ex.config.milestone;
     let expectation = current.expectation(milestone);
-    let ignored = platform::waits_for_native(&ex.dir) || bless;
+    let ignored = bless;
     let env = Arc::clone(env);
     let trial_name = name.clone();
     Some(trial(
@@ -3685,7 +3680,7 @@ fn example_parity_trial(
     let milestone = ex.config.milestone;
     let env = Arc::clone(env);
     let trial_name = name.clone();
-    let ignored = platform::waits_for_native(&ex.dir) || bless;
+    let ignored = bless;
     trial(name, milestone, expectation, verdicts, ignored, move || {
         let scratch = Scratch::new(&trial_name)?;
         copy_dir(&ex.dir, scratch.path())?;

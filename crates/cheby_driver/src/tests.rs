@@ -175,7 +175,6 @@ fn the_front_end_is_deterministic() {
 /// an internal compiler error (D-464, D-510). Nothing runs: 001 runs in
 /// `hello_world_runs_without_leaks`, and the others may read input.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn run_never_fails_internally_on_examples() {
     let mut failures = Vec::new();
     for dir in examples() {
@@ -271,13 +270,8 @@ fn lower_package_roots(dir: &Path) -> Result<Option<usize>, String> {
 fn lowering_reports_no_e0038() {
     let mut failures = Vec::new();
     let mut lowered = 0_usize;
-    let mut not_yet = 0_usize;
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        if native::not_yet_here(&dir) {
-            not_yet += 1;
-            continue;
-        }
         match lower_package_roots(&dir) {
             Ok(Some(units)) => {
                 assert!(units > 0, "{name}");
@@ -292,7 +286,7 @@ fn lowering_reports_no_e0038() {
     }
     // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920), 35 with
     // 037 (D-2113), 36 with 035 (D-1847, D-1993) and 37 with 038 (D-2035, D-2193).
-    assert_eq!(lowered + not_yet, 37, "{}", failures.join("\n"));
+    assert_eq!(lowered, 37, "{}", failures.join("\n"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
     collect_ui_tests(&root, &mut cases);
@@ -316,9 +310,6 @@ fn lowering_reports_no_e0038() {
             Some("run-fail") => true,
             _ => continue,
         };
-        if native::not_yet_here(case) {
-            continue;
-        }
         let dir = if case.is_dir() {
             case.clone()
         } else {
@@ -1781,10 +1772,7 @@ fn iface_roundtrip_every_example_and_std() {
     let mut example_modules = 0_usize;
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "030_shop_service"
-            || LATER_EXAMPLES.contains(&name.as_str())
-            || native::not_yet_here(&dir)
-        {
+        if name == "030_shop_service" || LATER_EXAMPLES.contains(&name.as_str()) {
             continue;
         }
         let mut out = CheckOutput::default();

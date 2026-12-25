@@ -144,9 +144,8 @@ fn main() -> ExitCode {
         .iter()
         .filter(|test| test.header.release)
         .map(|test| {
-            let skipped = test.waits_for_native();
             release_trial(test.clone(), current, &verdicts, &cache, timeout)
-                .with_ignored_flag(bless || skipped)
+                .with_ignored_flag(bless)
         })
         .collect();
     let js_trials: Vec<Trial> = tests
@@ -169,7 +168,7 @@ fn main() -> ExitCode {
             // D-1141: a build test is never blessed, so `cargo
             // xtask bless` ignores it, as it ignores the `@aot` trials
             // (D-853, D-1025), and its goldens are written by hand.
-            let skipped = test.waits_for_native() || (test.builds_an_executable() && bless);
+            let skipped = test.builds_an_executable() && bless;
             Trial::test(name.clone(), move || {
                 let bless = bless && expectation != Expectation::Fail;
                 let result = run_test(&test, None, bless, &cache, timeout);

@@ -800,7 +800,6 @@ fn refused_urls() {
 /// A package from git has C sources, compiled where the store keeps them,
 /// which changes none of its files (D-940, D-1878, D-1888).
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn a_package_from_git_has_native_code() {
     let world = World::new("native");
     let manifest = library(

@@ -508,6 +508,24 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
         c.push_str("[16] = {0};\n");
     }
     std::fs::write(dir.join("stub.c"), c).unwrap();
+    archive_of_stub(dir)
+}
+
+/// `stub.c` of `dir` compiled into an archive there, or on Windows into an
+/// object, which `lld-link` takes in an archive's place.
+fn archive_of_stub(dir: &Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        std::fs::write(dir.join(crate::cc::HEADER_NAME), crate::cc::HEADER).unwrap();
+        let compiled = crate::cc::compile(&crate::cc::CompileJob {
+            root: dir,
+            source: "stub.c",
+            header_dir: dir,
+        })
+        .unwrap();
+        let object = dir.join("stub.obj");
+        std::fs::write(&object, compiled.object).unwrap();
+        return object;
+    }
     run(std::process::Command::new("cc")
         .current_dir(dir)
         .args(["-c", "-fPIC", "-o", "stub.o", "stub.c"]));
@@ -519,13 +537,26 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
     archive
 }
 
+/// What a link of this host needs besides its objects: on Windows the
+/// toolchain's `lld`, which `cargo xtask test` names, and the C runtime and
+/// the system's libraries of Visual Studio.
+fn host_link() -> (Option<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    if !cfg!(windows) {
+        return (None, Vec::new());
+    }
+    let names = ["libcmt", "libvcruntime", "libucrt", "kernel32", "ntdll"].map(str::to_owned);
+    (
+        std::env::var_os(crate::linker::LLD_VAR).map(Into::into),
+        crate::msvc::library_files(&names, &crate::msvc::lib_dirs()).unwrap(),
+    )
+}
+
 /// The program object imports the runtime ID's symbol, so a link against
 /// an archive without it fails even when `cheby build`'s check of the
 /// archive is bypassed (D-930); with the symbol, the same objects link
 /// into an executable whose `main` returns `cheby_rt_main`'s status with
 /// the image (D-925).
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn link_program_imports_runtime_id() {
     let dir = std::env::temp_dir().join(format!("cheby-link-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -533,7 +564,8 @@ fn link_program_imports_runtime_id() {
     let no_records: Vec<String> = Vec::new();
     let object = program_object(format.isa(), &spec(&no_records), &entries(&[0])).unwrap();
     let objects = vec![("cb$program".to_owned(), object)];
-    let output = dir.join("prog");
+    let (lld, system) = host_link();
+    let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
 
     let stale = stub_archive(&dir, false);
     let err = crate::link::link(&crate::link::LinkJob {
@@ -541,13 +573,15 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &stale,
-        system: &[],
+        system: &system,
         output: &output,
-        lld: None,
+        lld: lld.as_deref(),
         debug: None,
     })
     .unwrap_err();
-    let LinkError::LinkFailed { output: text, .. } = &err else {
+    let (LinkError::LinkFailed { output: text, .. } | LinkError::LldFailed { output: text, .. }) =
+        &err
+    else {
         panic!("not a failed link: {err:?}");
     };
     assert!(text.contains("cheby_rt_id$"), "{text}");
@@ -559,9 +593,9 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &good,
-        system: &[],
+        system: &system,
         output: &output,
-        lld: None,
+        lld: lld.as_deref(),
         debug: None,
     })
     .unwrap();
@@ -925,7 +959,6 @@ fn program_stubs_refuses_bad_names() {
 /// calls the archive's `cheby_rt_unresolved`, whose result `main`
 /// returns; and the executable exports neither stub.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn program_stubs_link_and_reach_unresolved() {
     let dir = std::env::temp_dir().join(format!("cheby-link-stubs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -947,22 +980,17 @@ fn program_stubs_link_and_reach_unresolved() {
          const unsigned char {symbol}[16] = {{0}};\n"
     );
     std::fs::write(dir.join("stub.c"), c).unwrap();
-    run(std::process::Command::new("cc")
-        .current_dir(&dir)
-        .args(["-c", "-fPIC", "-o", "stub.o", "stub.c"]));
-    let _ = std::fs::remove_file(dir.join("libstub.a"));
-    run(std::process::Command::new("ar")
-        .current_dir(&dir)
-        .args(["crs", "libstub.a", "stub.o"]));
-    let output = dir.join("prog");
+    let archive = archive_of_stub(&dir);
+    let (lld, system) = host_link();
+    let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
     crate::link::link(&crate::link::LinkJob {
         objects: &objects,
         c_objects: &[],
         libraries: &[],
-        archive: &dir.join("libstub.a"),
-        system: &[],
+        archive: &archive,
+        system: &system,
         output: &output,
-        lld: None,
+        lld: lld.as_deref(),
         debug: None,
     })
     .unwrap();

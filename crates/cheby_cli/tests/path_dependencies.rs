@@ -326,7 +326,6 @@ fn native_library(packages: &Packages, name: &str, symbol: &str, n: u32) {
 /// The C of each package is compiled in that package, and the program's has
 /// all of it, in the JIT and in executables (D-940, D-941, D-1888).
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_code_of_several_packages() {
     let packages = Packages::new("native", &[]);
     native_library(&packages, "one", "one_number", 1);
@@ -374,7 +373,6 @@ fn native_code_of_several_packages() {
 /// either (D-1857, D-1890).
 // @decisions: D-1890
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_code_of_two_majors() {
     let packages = Packages::new("native_majors", &[]);
     for (dir, version, n) in [("one", "1.0.0", 1), ("two", "2.0.0", 2)] {

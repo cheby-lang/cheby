@@ -37,6 +37,7 @@ fn windows_line() {
         &job(&system),
         Path::new("/objects"),
         Path::new("/out/staged/app.exe"),
+        &[PathBuf::from("/sdk/winmm.lib")],
     );
     let args: Vec<&str> = command
         .get_args()
@@ -56,6 +57,7 @@ fn windows_line() {
             "/out:/out/staged/app.exe",
             "@cb$objects.rsp",
             "/rt/cheby_rt_exe.lib",
+            "/sdk/winmm.lib",
             "/ms/libcmt.lib",
             "/ms/kernel32.lib",
         ]

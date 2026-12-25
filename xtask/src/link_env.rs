@@ -40,7 +40,58 @@ pub(crate) fn variables(root: &Path) -> Vec<(&'static str, PathBuf)> {
             );
         }
     }
+    out.extend(compiler(root));
     out
+}
+
+/// What the tests of C code need, where no Visual Studio prompt is open
+/// (D-3166): the variables of one, when `PATH` has no compiler or `LIB` is
+/// not set. `LIB` gets the directory of [`sqlite`] too.
+fn compiler(root: &Path) -> Vec<(&'static str, PathBuf)> {
+    let value = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
+    let here = value("PATH").is_some_and(|path| cheby_link::msvc::find(&path).is_some());
+    if !here || value("LIB").is_none() {
+        let Some(tool) = find_msvc_tools::find_tool(std::env::consts::ARCH, "cl.exe") else {
+            eprintln!("xtask: Visual Studio was not found, which the tests of C code need");
+            return out;
+        };
+        for name in ["INCLUDE", "LIB", "PATH"] {
+            if let Some((_, value)) = tool.env().into_iter().find(|(key, _)| key == name) {
+                out.push((name, PathBuf::from(value)));
+            }
+        }
+    }
+    let lib = out
+        .iter()
+        .find(|(name, _)| *name == "LIB")
+        .map(|(_, value)| value.clone().into_os_string())
+        .or_else(|| value("LIB"))
+        .unwrap_or_default();
+    if let Some(dir) = sqlite(root, &lib) {
+        let mut dirs = dir.into_os_string();
+        dirs.push(";");
+        dirs.push(lib);
+        out.retain(|(name, _)| *name != "LIB");
+        out.push(("LIB", PathBuf::from(dirs)));
+    }
+    out
+}
+
+/// A directory with Windows's own SQLite as `sqlite3.lib`, the name that
+/// example 030's dependency links it by (D-1889): the SDK's
+/// `winsqlite3.lib` from a directory of `lib`, copied.
+fn sqlite(root: &Path, lib: &std::ffi::OsStr) -> Option<PathBuf> {
+    let sdk = std::env::split_paths(lib)
+        .map(|dir| dir.join("winsqlite3.lib"))
+        .find(|file| file.is_file())?;
+    let dir = root.join("target").join("native-libs");
+    let copy = dir.join("sqlite3.lib");
+    if !copy.is_file() {
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::copy(sdk, &copy).ok()?;
+    }
+    Some(dir)
 }
 
 /// [`variables`] of the workspace, found once per command.

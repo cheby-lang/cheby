@@ -936,7 +936,6 @@ fn edits_of_the_set_of_modules() {
 
 /// C sources and headers of dependencies, and symbols that come and go.
 #[test]
-#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn edits_of_native_code() {
     let world = by_path("native_code");
     world.edit(
