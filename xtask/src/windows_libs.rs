@@ -14,7 +14,8 @@
 //!   build` will, into `target/windows-libs/`.
 //! - `--pinned` leaves the whole list as it is, and fetches what it pins
 //!   for the Windows that the command runs on (D-3165), or with `--both` for
-//!   both Windows platforms, on any host (D-3197).
+//!   both Windows platforms, on any host (D-3197). `--dir` names another
+//!   directory than `target/windows-libs/` (D-3256).
 //! - `--sdk-only` leaves the rows of the C runtime as they are, and
 //!   downloads no package.
 //!
@@ -22,7 +23,7 @@
 //! uploaded.
 
 use std::io::{self, IsTerminal as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use cheby_driver::fetch::{HTTPS, Origin, download, run_tool};
@@ -65,6 +66,10 @@ pub(crate) struct Args {
     /// Fetch for both Windows platforms, on any host, for builds with `--platform`
     #[arg(long, requires = "pinned")]
     both: bool,
+    /// Fetch into this directory instead of `target/windows-libs`;
+    /// `CHEBY_WINDOWS_LIBS` then names it for the builds
+    #[arg(long, requires = "pinned", value_name = "DIR")]
+    dir: Option<PathBuf>,
 }
 
 /// Runs the command.
@@ -73,7 +78,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let old = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let old = List::parse(&old)?;
     if args.pinned {
-        return fetch_pinned(root, &old, args.both);
+        let dir = match &args.dir {
+            Some(dir) => std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
+            None => root.join("target").join("windows-libs"),
+        };
+        return fetch_pinned(&dir, &old, args.both);
     }
     let mut list = List::default();
     let mut sdk = Vec::new();
@@ -136,9 +145,10 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// Fetches what `list` pins for the host into `target/windows-libs/`, where
-/// `cargo xtask test` finds it (D-3165), once the terms are accepted.
-fn fetch_pinned(root: &Path, list: &List, both: bool) -> Result<(), String> {
+/// Fetches what `list` pins for the host into `dir`, once the terms are
+/// accepted. `cargo xtask test` finds it in `target/windows-libs/` (D-3165).
+/// CI caches `target/` and names a directory elsewhere (D-3256).
+fn fetch_pinned(dir: &Path, list: &List, both: bool) -> Result<(), String> {
     let arches = if both {
         vec![Arch::X86_64, Arch::Aarch64]
     } else {
@@ -148,20 +158,19 @@ fn fetch_pinned(root: &Path, list: &List, both: bool) -> Result<(), String> {
         )?]
     };
     for arch in arches {
-        fetch_for(root, list, arch)?;
+        fetch_for(dir, list, arch)?;
     }
     Ok(())
 }
 
-/// Fetches what `list` pins for `arch`.
-fn fetch_for(root: &Path, list: &List, arch: Arch) -> Result<(), String> {
-    let dir = root.join("target").join("windows-libs");
+/// Fetches what `list` pins for `arch` into `dir`.
+fn fetch_for(dir: &Path, list: &List, arch: Arch) -> Result<(), String> {
     let mut prompt = libs::ask_on_terminal;
     let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
     let found = libs::locate(Request {
         list,
         arch,
-        dir: &dir,
+        dir,
         variable: std::env::var_os(LICENSE_VAR),
         ask: if terminal { Some(&mut prompt) } else { None },
         options: HTTPS,
