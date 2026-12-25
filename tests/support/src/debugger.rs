@@ -115,12 +115,17 @@ pub fn cdb_command(cdb: &Path, exe: &Path, commands: &[&str]) -> std::io::Result
 
 /// Whether `dx` of `cdb` printed in `text` a child `name` whose value starts
 /// with `value`. It prints `name : value [Type: type]`, with spaces between the
-/// name and the colon, and an offset before the name of a base or a member.
+/// name and the colon, and an offset before the name of a base or a member. A
+/// name that the natvis file computes is in `["` and `"]`.
 #[must_use]
 pub fn dx_shows(text: &str, name: &str, value: &str) -> bool {
+    let computed = format!("[\"{name}\"]");
     text.lines().any(|line| {
         line.split_once(" : ").is_some_and(|(left, right)| {
-            left.split_whitespace().next_back() == Some(name) && right.starts_with(value)
+            left.split_whitespace()
+                .next_back()
+                .is_some_and(|shown| shown == name || shown == computed)
+                && right.starts_with(value)
         })
     })
 }
@@ -172,15 +177,18 @@ fn present(found: Result<PathBuf, String>) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// What `cdb` 10.0 printed for a list, and for one with its elements.
+    /// What `cdb` 10.0 printed for a list with its elements, and a member.
     #[test]
     fn debugger_dx_shows() {
-        let text = "0:004> dx -r1 items\n\
+        let text = "0:003> dx -r2 items\n\
                     items            [Type: List<Int>]\n\
                     \x20   [+0x000] cheby_value      : list of 12 [Type: cheby_value]\n\
-                    \x20       [11]             : -120 [Type: cheby_value]\n";
+                    \x20           [<Raw View>]     [Type: cheby_value]\n\
+                    \x20           [\"[11]\"]         : -120 [Type: cheby_value]\n\
+                    \x20   [+0x010] radius           : 0.500000 [Type: double]\n";
         assert!(dx_shows(text, "cheby_value", "list of 12 ["));
         assert!(dx_shows(text, "[11]", "-120 ["));
+        assert!(dx_shows(text, "radius", "0.5"));
         assert!(!dx_shows(text, "[1]", "-120 ["));
         assert!(!dx_shows(text, "cheby_value", "list of 1 ["));
         assert!(!dx_shows(text, "items", ""));
