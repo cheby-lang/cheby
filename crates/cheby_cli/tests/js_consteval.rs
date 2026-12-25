@@ -314,10 +314,6 @@ fn has_node() -> bool {
 /// `PATH` that way fails, and native evaluation needs no host.
 // @decisions: D-2448
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn js_consteval_runs_on_the_host() {
     let root = Path::new(TMP).join("js_consteval_host");
     let _ = std::fs::remove_dir_all(&root);
@@ -349,10 +345,6 @@ fn js_consteval_runs_on_the_host() {
 
 // @decisions: D-2448
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn js_consteval_agrees_with_native() {
     if !has_node() {
         println!("skipped: no `node`");

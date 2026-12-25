@@ -90,7 +90,6 @@ fn examples_check_cleanly() {
 /// silent, and its other code checks. 030 still stops after phase A
 /// (D-446).
 #[test]
-#[cfg_attr(windows, ignore = "git dependencies on Windows are M6 (D-1878)")]
 fn later_examples_report_only_unshipped_modules() {
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -160,9 +159,6 @@ fn front_end_output(dir: &Path) -> (String, Vec<(String, Vec<u8>, String)>) {
 fn the_front_end_is_deterministic() {
     let mut modules = 0;
     for dir in examples() {
-        if dependencies::not_yet_here(&dir) {
-            continue;
-        }
         let first = front_end_output(&dir);
         let second = front_end_output(&dir);
         assert_eq!(first.0, second.0, "{}", dir.display());
@@ -179,10 +175,7 @@ fn the_front_end_is_deterministic() {
 /// an internal compiler error (D-464, D-510). Nothing runs: 001 runs in
 /// `hello_world_runs_without_leaks`, and the others may read input.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "[native] and git dependencies on Windows are M6 (D-1202, D-1878)"
-)]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn run_never_fails_internally_on_examples() {
     let mut failures = Vec::new();
     for dir in examples() {
@@ -202,10 +195,6 @@ fn run_never_fails_internally_on_examples() {
 /// a package, like the UI harness, or a package test as it is. Tool errors
 /// for a package without `main` are fine; an internal error is not.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "std::digest needs ring, which Windows gets in M6 (D-2130)"
-)]
 fn run_never_fails_internally_on_ui_tests() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
@@ -285,10 +274,6 @@ fn lowering_reports_no_e0038() {
     let mut not_yet = 0_usize;
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        // 030, which is not one of the 34 below.
-        if dependencies::not_yet_here(&dir) {
-            continue;
-        }
         if native::not_yet_here(&dir) {
             not_yet += 1;
             continue;

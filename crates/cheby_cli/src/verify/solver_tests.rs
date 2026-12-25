@@ -79,7 +79,7 @@ fn mirror(root: &Path, version: &str, answer: &str) -> String {
         .status()
         .unwrap();
     assert!(status.success());
-    let sum = cheby_pkg::sha256_hex(&fs::read(out.join(&name)).unwrap()).unwrap();
+    let sum = cheby_pkg::sha256_hex(&fs::read(out.join(&name)).unwrap());
     format!("# the mirror\n{sum}  {name}\n")
 }
 

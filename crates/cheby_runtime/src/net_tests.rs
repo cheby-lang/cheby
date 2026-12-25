@@ -1142,7 +1142,6 @@ fn net_connect_tries_each_address_in_order() {
 /// host thread with a `rustls` server over a blocking loopback socket,
 /// presenting the test CA's leaf; the fiber's client trusts the test CA
 /// through its own configuration (`net_tls_tests.rs`).
-#[cfg(not(windows))]
 mod tls {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -1709,7 +1708,6 @@ fn net_sockets_in_a_case_on_the_thread_backend_panic() {
 /// `local_port` counts one decision. Outside the case `listen` takes the
 /// operating system's path as before, and nothing leaks.
 #[test]
-#[cfg_attr(windows, ignore = "TLS on Windows is M6's W6 (D-983)")]
 fn net_kernels_work_on_the_network_of_a_case() {
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let runtime = detached_tests::runtime(2);

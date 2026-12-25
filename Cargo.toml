@@ -95,8 +95,7 @@ proptest = "1.12"
 # `cheby test` runs, so that both see the same code blocks (§13.10).
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rayon = "1.12"
-# HTTPS for `std::http`'s client (D-1011, D-1036): only on targets other
-# than Windows until M6.
+# HTTPS for `std::http`'s client (D-1011, D-1036) and hashes.
 ring = "0.17.14"
 # `cargo xtask model-guard` (D-2712).
 quote = { version = "1.0.47", default-features = false }

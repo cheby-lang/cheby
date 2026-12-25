@@ -1828,7 +1828,7 @@ fn fmt_one(out: Out, target: &FmtTarget, check: bool) -> Result<bool, ()> {
 /// is followed: its target is rewritten and the link stays a link. A
 /// read-only file is an error and is left alone (D-1154).
 fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let path = std::fs::canonicalize(path)?;
+    let path = cheby_pkg::canonicalize(path)?;
     if std::fs::metadata(&path)?.permissions().readonly() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -1877,7 +1877,7 @@ fn package_sources(src: &std::path::Path) -> std::io::Result<Vec<std::path::Path
     let mut seen_files = std::collections::BTreeSet::new();
     let mut dirs = vec![src.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        if !seen_dirs.insert(std::fs::canonicalize(&dir)?) {
+        if !seen_dirs.insert(cheby_pkg::canonicalize(&dir)?) {
             continue;
         }
         let mut entries = Vec::new();
@@ -1899,7 +1899,7 @@ fn package_sources(src: &std::path::Path) -> std::io::Result<Vec<std::path::Path
                 inner.push(path);
             } else if meta.is_file()
                 && path.extension().is_some_and(|e| e == "cheby")
-                && seen_files.insert(std::fs::canonicalize(&path)?)
+                && seen_files.insert(cheby_pkg::canonicalize(&path)?)
             {
                 files.push(path);
             }

@@ -81,7 +81,7 @@ impl<'a> Fetcher<'a> {
             dir
         } else {
             download(package, self.store)?;
-            self.store.tree(&package.source, &package.commit)?
+            self.store.tree(&package.source, &package.commit)
         };
         let shown = package.shown();
         let mut sources = SourceMap::new();
@@ -240,7 +240,7 @@ fn local_requirements(
     let mut queue: Vec<PathBuf> = vec![root.to_path_buf()];
     let mut is_root = true;
     while let Some(dir) = queue.pop() {
-        let dir = std::fs::canonicalize(&dir).map_err(|e| PkgError::io("read", &dir, &e))?;
+        let dir = cheby_package::canonicalize(&dir).map_err(|e| PkgError::io("read", &dir, &e))?;
         if !seen.insert(dir.clone()) {
             continue;
         }
@@ -388,12 +388,8 @@ fn declared(fetcher: &mut Fetcher<'_>, package: &LockedPackage) -> Option<Capabi
             .ok()?;
         Manifest::parse(file, text, &mut Vec::new()).map(|m| m.capabilities)
     };
-    let in_store = fetcher
-        .store
-        .tree(&package.source, &package.commit)
-        .ok()
-        .and_then(|dir| std::fs::read_to_string(dir.join(MANIFEST_FILE)).ok());
-    if let Some(text) = in_store {
+    let in_store = fetcher.store.tree(&package.source, &package.commit);
+    if let Ok(text) = std::fs::read_to_string(in_store.join(MANIFEST_FILE)) {
         return parse(&text);
     }
     let files = fetcher.tree(&package.source, &package.commit).ok()?;
@@ -477,7 +473,7 @@ fn download(package: &LockedPackage, store: &Store) -> Result<(), PkgError> {
         .with_help("its tag may have moved; `cheby update` locks what the tags name now"));
     }
     let files = mirror.files(&package.commit)?;
-    if crate::hash::checksum(&files)? != package.checksum {
+    if crate::hash::checksum(&files) != package.checksum {
         return Err(PkgError::new(format!(
             "the files of `{}` do not match the checksum in `{LOCK_FILE}`",
             package.shown()

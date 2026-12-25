@@ -6146,3 +6146,17 @@ Open:
 - No test sends the close of a console: nothing but the console itself can. The runtime's tests give the handler the event.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §10.7's note, `docs/stdlib/process.md`. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, TLS and git dependencies on Windows
+
+Goal: settle what W6 needs beside `ring` and `rustls` themselves, which Windows now builds, and whether CP1 stops the Windows lane.
+
+- **D-3155 The store of git packages on Windows**: On Windows the store writes, beside the directory of a commit's files, the file `<commit>.executable` with the paths of those that git marks as executable, one per line. The checksum reads the bit from there. The files are read-only, as elsewhere. A package with a file whose name Windows cannot store, such as `aux`, `a?` or a name that ends with a dot, is an error that names the file. Why: D-1878's checksum covers the executable bit, which Windows's files do not have, and one `cheby.lock` must hold on every system. An edit of the list is a mismatch like any other. Windows drops a dot at a name's end without a word, so without the check the mismatch would come later and name no cause. Rejected: a checksum without the bit, which changes every lockfile; an alternate data stream, which only NTFS keeps. Refines D-1877 and D-1878.
+- **D-3156 Paths without `\\?\` on Windows**: `cheby` writes the real path of a file on a drive as `C:\…`, in messages and to other programs, wherever that names the same file: it has at most 259 characters, and the system reads it unchanged. Why: Rust gives such paths in the long form, which reads badly, and C compilers, Git and Node refuse it. Rejected: a crate for one function.
+- **D-3157 CP1 does not stop the Windows lane**: After W7 the Windows packages go on in the order of their tables, each merged into `m6` and pushed when its tests pass, without a stop for the user's review at CP1. Why: the user decided so on 2026-12-25, so that the lane does not wait. The acceptance of Microsoft's licence (D-3133) stays the user's own act. Refines D-2492.
+
+Open:
+
+- A git tag whose name Windows allows in no file name, such as one with a quotation mark, cannot be fetched there, because git keeps a tag in a file. Git's newer storage of references would allow it.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §13.4's note, `docs/stdlib/digest.md`, `docs/stdlib/uuid.md`. No new diagnostic code. Tree-sitter: no change.

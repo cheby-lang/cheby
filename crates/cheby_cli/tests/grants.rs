@@ -3,10 +3,6 @@
 //! `cheby capabilities` print of them (D-2510, D-2511, D-2802 to D-2804): the built binary on real repositories on disk, as in
 //! `git_dependencies.rs`. Git's `insteadOf` maps the host
 //! `packages.example` to a directory, so no test uses the network.
-//!
-//! Programs do not run on Windows until M6, and git dependencies wait for it
-//! too, so this file is not built there (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -42,8 +38,8 @@ impl World {
         world.write(
             "gitconfig",
             &format!(
-                "[url \"file://{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
-                world.dir.display()
+                "[url \"{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
+                git_fixture::file_url(&world.dir)
             ),
         );
         world
@@ -121,6 +117,10 @@ impl World {
     /// Every command that builds fails with `stderr`, which it prints first.
     fn stops(&self, stderr: &str) {
         for args in [["check"].as_slice(), &["run"], &["test"], &["build"]] {
+            // Windows has no executables until M6 (D-935).
+            if cfg!(windows) && args == ["build"] {
+                continue;
+            }
             let out = self.cheby(args);
             assert_eq!(out.status, Some(1), "{args:?}: {}", out.stderr);
             assert!(

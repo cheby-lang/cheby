@@ -187,7 +187,7 @@ pub(crate) fn locate(named: Option<&OsStr>, mirror: &Mirror<'_>) -> Result<Solve
         .dir
         .join(format!("z3-{Z3_VERSION}-{platform}-{short}"));
     let path = dir.join(executable_name());
-    if installed(&dir, &path)? {
+    if installed(&dir, &path) {
         return Ok(Solver { path, named: false });
     }
     // A directory whose executable changed is fetched again.
@@ -196,7 +196,7 @@ pub(crate) fn locate(named: Option<&OsStr>, mirror: &Mirror<'_>) -> Result<Solve
             .map_err(|e| SolverError::new(format!("cannot remove `{}`: {e}", dir.display())))?;
     }
     fetch(mirror, platform, &asset, &sum, &dir)?;
-    if installed(&dir, &path)? {
+    if installed(&dir, &path) {
         Ok(Solver { path, named: false })
     } else {
         Err(SolverError::new(format!(
@@ -208,14 +208,11 @@ pub(crate) fn locate(named: Option<&OsStr>, mirror: &Mirror<'_>) -> Result<Solve
 
 /// Whether `dir` holds the executable `path` whose SHA-256 is the one
 /// written beside it when it was fetched (D-2707).
-fn installed(dir: &Path, path: &Path) -> Result<bool, SolverError> {
+fn installed(dir: &Path, path: &Path) -> bool {
     let Ok(recorded) = fs::read_to_string(dir.join(EXECUTABLE_SUM)) else {
-        return Ok(false);
+        return false;
     };
-    let Ok(bytes) = fs::read(path) else {
-        return Ok(false);
-    };
-    Ok(sha256(&bytes)? == recorded.trim())
+    fs::read(path).is_ok_and(|bytes| cheby_pkg::sha256_hex(&bytes) == recorded.trim())
 }
 
 /// Downloads, checks and unpacks `asset` into `dir` (D-2707).
@@ -233,7 +230,7 @@ fn fetch(
     download(&url, &archive, Origin::Anywhere, BY)?;
     let bytes = fs::read(&archive)
         .map_err(|e| SolverError::new(format!("cannot read `{}`: {e}", archive.display())))?;
-    if sha256(&bytes)? != sum {
+    if cheby_pkg::sha256_hex(&bytes) != sum {
         return Err(SolverError::new(format!(
             "the downloaded `{asset}` does not match the sum that this `cheby` holds, so \
              it was not run"
@@ -266,7 +263,7 @@ fn fetch(
         ))
     })?;
     let written = top.join(EXECUTABLE_SUM);
-    fs::write(&written, format!("{}\n", sha256(&bytes)?))
+    fs::write(&written, format!("{}\n", cheby_pkg::sha256_hex(&bytes)))
         .map_err(|e| SolverError::new(format!("cannot write `{}`: {e}", written.display())))?;
     if let Err(e) = fs::rename(&top, dir) {
         // Another command may have put the same solver there first.
@@ -381,24 +378,6 @@ pub(crate) fn sum_of(sums: &str, asset: &str) -> Option<String> {
             let well_formed = sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit());
             (name == asset && well_formed).then(|| sum.to_ascii_lowercase())
         })
-}
-
-/// The SHA-256 of `bytes`. `ring`, which is several times faster, is not
-/// built for Windows until M6 brings it up (D-1011).
-#[cfg(windows)]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the other platforms' hash can fail"
-)]
-fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
-    Ok(cheby_driver::proofs::sha256_hex(bytes))
-}
-
-/// The SHA-256 of `bytes`.
-#[cfg(not(windows))]
-fn sha256(bytes: &[u8]) -> Result<String, SolverError> {
-    cheby_pkg::sha256_hex(bytes)
-        .map_err(|e| SolverError::new(format!("cannot compute the solver's SHA-256: {e}")))
 }
 
 #[cfg(all(test, unix))]
