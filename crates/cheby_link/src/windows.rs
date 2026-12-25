@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::link::{LLD_REMOVED_VARS, LinkJob};
-use crate::{LinkError, linker, msvc, pdb};
+use crate::{LinkError, debuggers, linker, msvc, pdb};
 
 /// The flags before the output and the inputs.
 pub const FLAGS: [&str; 5] = [
@@ -101,6 +101,7 @@ pub fn lld_command(
     output: &OsStr,
     inputs: &[PathBuf],
     debug: bool,
+    formatters: bool,
 ) -> Command {
     let option = |name: &str, file: &OsStr| {
         let mut option = OsString::from(name);
@@ -118,6 +119,9 @@ pub fn lld_command(
     if debug {
         cmd.args(PDB_FLAGS)
             .arg(option("/pdb:", &pdb::file_name(output)));
+    }
+    if formatters {
+        cmd.arg(format!("/natvis:{}", debuggers::NATVIS_FILE));
     }
     cmd.arg(format!("@{RESPONSE_FILE}")).args(inputs);
     cmd

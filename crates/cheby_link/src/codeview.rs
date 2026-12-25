@@ -26,7 +26,7 @@
 //! register or the place on the stack. An unboxed number has the built-in
 //! type of its representation, which every debugger prints. Any other value
 //! is a uniform word (D-273): a structure of 8 bytes that has the Cheby
-//! type's name, by which a visualizer finds it.
+//! type's name and the base [`VALUE`], by which natvis finds it (D-3217).
 //!
 //! `CodeView` measures a record in 16 bits, so a name is cut at
 //! [`MAX_NAME`] bytes. Everything is little-endian and aligned to 4 bytes.
@@ -38,6 +38,7 @@ use cheby_codegen_clif::record::{CodeRecord, FunctionDebug, RecordScope, RecordV
 use object::Architecture;
 
 use crate::LinkError;
+use crate::debuggers::VALUE;
 use crate::dwarf::{DebugInfo, FRAME_TO_CFA, scope_ranges};
 
 /// What starts a `.debug$S` and a `.debug$T`: `CV_SIGNATURE_C13`.
@@ -57,6 +58,7 @@ const DEBUG_S_INLINEELINES: u32 = 0xf6;
 /// The kinds of symbols.
 const S_END: u16 = 0x0006;
 const S_OBJNAME: u16 = 0x1101;
+const S_GDATA32: u16 = 0x110d;
 const S_LPROC32: u16 = 0x110f;
 const S_GPROC32: u16 = 0x1110;
 const S_COMPILE3: u16 = 0x113c;
@@ -68,6 +70,7 @@ const S_INLINESITE_END: u16 = 0x114e;
 
 /// The kinds of types.
 const LF_PROCEDURE: u16 = 0x1008;
+const LF_BCLASS: u16 = 0x1400;
 const LF_ARGLIST: u16 = 0x1201;
 const LF_FIELDLIST: u16 = 0x1203;
 const LF_STRUCTURE: u16 = 0x1505;
@@ -80,6 +83,9 @@ const FIRST_TYPE: u32 = 0x1000;
 const T_VOID: u32 = 0x0003;
 /// The built-in type of an unsigned integer of 8 bytes.
 const T_UQUAD: u32 = 0x0023;
+
+/// The attributes of a public member or base.
+const PUBLIC: u16 = 3;
 
 /// The most bytes of code that one range of a variable covers: its length
 /// has 16 bits, and Microsoft's tools and LLVM stop here.
@@ -205,6 +211,43 @@ pub(crate) fn module(
         types: types.out.0,
         functions,
     }))
+}
+
+/// What [`table`] gives.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TableView {
+    /// The `.debug$S`, whose places are the variable's.
+    pub symbols: Symbols,
+    /// The `.debug$T`.
+    pub types: Vec<u8>,
+}
+
+/// The `CodeView` of the global variable `name`, an unsigned integer of 8
+/// bytes, and of the type [`VALUE`], which natvis names (D-3220).
+///
+/// # Errors
+///
+/// [`LinkError::Object`] for a section past 4 GiB.
+pub(crate) fn table(name: &str) -> Result<TableView, LinkError> {
+    let mut types = Types::new()?;
+    types.value()?;
+    let mut places = Vec::new();
+    let mut out = Buffer::default();
+    out.u32(SIGNATURE);
+    out.subsection(DEBUG_S_SYMBOLS, |out| {
+        out.symbol(S_GDATA32, |out| {
+            out.u32(T_UQUAD);
+            places.extend(out.place(0));
+            out.name(name);
+        })
+    })?;
+    Ok(TableView {
+        symbols: Symbols {
+            bytes: out.0,
+            places,
+        },
+        types: types.out.0,
+    })
 }
 
 /// The fields of `S_COMPILE3`: the language C, as in DWARF (D-2648), the
@@ -656,8 +699,8 @@ struct Types {
     procedure: u32,
     /// The structures made so far, by name.
     words: BTreeMap<String, u32>,
-    /// The members of each structure, once there is one.
-    members: Option<u32>,
+    /// What each structure holds, once there is one: its base alone.
+    base: Option<u32>,
 }
 
 impl Types {
@@ -669,7 +712,7 @@ impl Types {
             next: FIRST_TYPE,
             procedure: 0,
             words: BTreeMap::new(),
-            members: None,
+            base: None,
         };
         let arguments = types.add(LF_ARGLIST, |out| out.u32(0))?;
         types.procedure = types.add(LF_PROCEDURE, |out| {
@@ -709,37 +752,56 @@ impl Types {
         })
     }
 
-    /// The structure `name` of one uniform word, its member `word`.
+    /// The structure `name` of one uniform word, whose base is [`VALUE`].
     fn word(&mut self, name: &str) -> Result<u32, LinkError> {
-        const PUBLIC: u16 = 3;
         if let Some(&known) = self.words.get(name) {
             return Ok(known);
         }
-        let members = match self.members {
-            Some(members) => members,
-            None => self.add(LF_FIELDLIST, |out| {
-                out.u16(LF_MEMBER);
+        let base = if let Some(base) = self.base {
+            base
+        } else {
+            let value = self.value()?;
+            self.add(LF_FIELDLIST, |out| {
+                out.u16(LF_BCLASS);
                 out.u16(PUBLIC);
-                out.u32(T_UQUAD);
+                out.u32(value);
                 // Its place in the structure.
                 out.u16(0);
-                out.name("word");
-            })?,
+            })?
         };
-        self.members = Some(members);
-        let number = self.add(LF_STRUCTURE, |out| {
-            // One member, no properties, the members, no base, no table of
-            // methods, and the size.
+        self.base = Some(base);
+        let number = self.structure(name, base)?;
+        self.words.insert(name.to_owned(), number);
+        Ok(number)
+    }
+
+    /// The structure [`VALUE`], whose one member `word` is the word.
+    fn value(&mut self) -> Result<u32, LinkError> {
+        let members = self.add(LF_FIELDLIST, |out| {
+            out.u16(LF_MEMBER);
+            out.u16(PUBLIC);
+            out.u32(T_UQUAD);
+            // Its place in the structure.
+            out.u16(0);
+            out.name("word");
+        })?;
+        self.structure(VALUE, members)
+    }
+
+    /// The structure `name` of 8 bytes that holds `fields`, a member or a
+    /// base.
+    fn structure(&mut self, name: &str, fields: u32) -> Result<u32, LinkError> {
+        self.add(LF_STRUCTURE, |out| {
+            // One field, no properties, the fields, no list of derived
+            // structures, no table of methods, and the size.
             out.u16(1);
             out.u16(0);
-            out.u32(members);
+            out.u32(fields);
             out.u32(0);
             out.u32(0);
             out.u16(8);
             out.name(name);
-        })?;
-        self.words.insert(name.to_owned(), number);
-        Ok(number)
+        })
     }
 
     /// Adds a type and gives its number.

@@ -244,3 +244,50 @@ fn build_pdb_cdb_prints_locals() {
         );
     }
 }
+
+/// Values for the natvis file, each in a local that is live at line 13.
+const VALUES: &str = r#"//! Values for the formatters.
+
+import std::io
+
+type Shape {
+  Circle { center: (Int, Int), radius: Float },
+}
+
+fn main() {
+  let text = "plain"
+  let items = [1, 2, 3]
+  let record = Circle { center: (1, -2), radius: 0.5 }
+  io::println("stop here")
+  io::println("{text:?} {items:?} {record:?}")
+}
+"#;
+
+/// D6's done-when on Windows: `cdb` takes the natvis file from the PDB and
+/// shows a string, and the size or the name of a list and a record with what
+/// they hold (D-3219).
+// @decisions: D-2481, D-3217, D-3219, D-3220
+#[test]
+fn build_pdb_cdb_shows_values() {
+    let Some(cdb) = cdb() else {
+        return;
+    };
+    let tmp = FreshDir::create("cheby-build-pdb").unwrap();
+    let root = tmp.path().join("probe");
+    probe(&root);
+    std::fs::write(root.join("src/main.cheby"), VALUES).unwrap();
+    let exe = tmp.path().join("out/probe.exe");
+    build(&root, &exe, &["--debug-info"]);
+    let commands = [
+        "bp `probe!main.cheby:13`",
+        "g",
+        "dx text",
+        "dx -r1 items",
+        "dx -r1 record",
+        "q",
+    ];
+    let text = run_cdb(&cdb, &exe, &commands);
+    for want in ["\"plain\"", "list of 3", "Circle", "radius", "(1, -2)"] {
+        assert!(text.contains(want), "no `{want}`:\n{text}");
+    }
+}

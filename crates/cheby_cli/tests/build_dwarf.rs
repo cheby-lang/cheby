@@ -342,6 +342,43 @@ fn twice(n: Int) -> Int {
 }
 ";
 
+/// A value of every kind that the formatters print, each in a local that is
+/// live at the marked line, after which the program prints their debug texts.
+const VALUES: &str = r#"//! Values for the formatters.
+
+import std::io
+import std::list
+import std::map
+import std::set
+
+type Shape {
+  Circle { center: (Int, Int), radius: Float },
+  Label(String, Bool),
+  Empty,
+}
+
+fn main() {
+  show(42, 1.0, True)
+}
+
+fn show(number: Int, float: Float, flag: Bool) {
+  let text = "a \"quoted\" \{line}\n"
+  let items = [1, 2, 3]
+  let long = list::map(list::range(0, 100), fn(n) { n * n })
+  let pairs = map::from_list([("two", 2), ("one", 1)])
+  let unique = set::from_list([3, 1, 2])
+  let record = Circle { center: (1, -2), radius: 0.5 }
+  let variants = [Label("x", False), Empty]
+  let some = Some([Some("deep"), None])
+  let failed: Result<Int, String> = Err("no")
+  io::println("stop here")
+  io::println("number = {number:?}\nfloat = {float:?}\nflag = {flag:?}")
+  io::println("text = {text:?}\nitems = {items:?}\nlong = {long:?}")
+  io::println("pairs = {pairs:?}\nunique = {unique:?}\nrecord = {record:?}")
+  io::println("variants = {variants:?}\nsome = {some:?}\nfailed = {failed:?}")
+}
+"#;
+
 /// A debugging entry of a Cheby compile unit, read with `gimli`.
 #[derive(Debug, PartialEq, Eq)]
 struct DebugEntry {
@@ -660,6 +697,105 @@ fn lldb_prints_variables(lldb: &Path, exe: &str) {
     ] {
         assert!(out.stdout.contains(want), "no {want}: {}", out.stdout);
     }
+}
+
+/// D6's done-when on Linux and macOS (D-2481, D-3218, D-3220): an executable
+/// with full debug info brings the formatters, and one without does not; gdb
+/// and lldb, each when the machine has it with Python, print the locals of
+/// [`VALUES`] as the program itself prints them.
+// @decisions: D-2481, D-3217, D-3218, D-3220, D-3221
+#[test]
+fn build_dwarf_debuggers_print_values() {
+    let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
+    let root = probe_package(tmp.path());
+    std::fs::write(root.join("src/main.cheby"), VALUES).unwrap();
+    let cache = HarnessCache::create_with("cli-build-dwarf", None).unwrap();
+    let (exe, plain) = (tmp.path().join("x/values"), tmp.path().join("x/plain"));
+    build_with(&root, &exe, &cache, &["--debug-info"], None);
+    build_with(&root, &plain, &cache, &[], None);
+    let script = {
+        let mut cmd = Command::new(CHEBY);
+        cmd.args(["debugger-script", "lldb"]);
+        process::run(cmd, None, TIMEOUT).unwrap().stdout
+    };
+    let brings = |exe: &Path| {
+        if cfg!(target_os = "macos") {
+            let name = exe.file_name().unwrap().to_str().unwrap();
+            let file = format!("{name}.dSYM/Contents/Resources/Python/{name}.py");
+            std::fs::read_to_string(exe.with_file_name(file)).is_ok_and(|text| text == script)
+        } else {
+            let bytes = std::fs::read(exe).unwrap();
+            let script = script.as_bytes();
+            bytes.windows(script.len()).any(|part| part == script)
+        }
+    };
+    assert!(brings(&exe), "no formatters");
+    assert!(!brings(&plain), "formatters without full debug info");
+
+    let out = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let wanted: Vec<&str> = out.stdout.lines().skip(1).collect();
+    assert_eq!(wanted.len(), 12, "{}", out.stdout);
+    let line = VALUES
+        .lines()
+        .position(|line| line.contains("stop here"))
+        .unwrap()
+        + 1;
+    let check = |mut cmd: Command| {
+        cmd.env("CHEBY_THREADS", "1");
+        let out = process::run(cmd, None, LLDB_TIMEOUT).unwrap();
+        let text = format!("{}\n{}", out.stdout, out.stderr);
+        assert_eq!(out.status, Some(0), "{text}");
+        for want in &wanted {
+            assert!(text.contains(want), "no {want}: {text}");
+        }
+    };
+    if let Some(gdb) = with_python("gdb", &["-batch", "-nx", "-ex", "python print(6 * 7)"]) {
+        let mut cmd = Command::new(gdb);
+        cmd.args(["-batch", "-nx", "-iex"])
+            .arg(format!(
+                "add-auto-load-safe-path {}",
+                exe.parent().unwrap().display()
+            ))
+            .args(["-ex", &format!("break main.cheby:{line}"), "-ex", "run"])
+            .args(["-ex", "info args", "-ex", "info locals"])
+            .arg(&exe);
+        check(cmd);
+    }
+    if let Some(lldb) = with_python("lldb", &["--batch", "-o", "script print(6 * 7)"]) {
+        let load = if cfg!(target_os = "macos") {
+            "settings set target.load-script-from-symbol-file true".to_owned()
+        } else {
+            let file = tmp.path().join("cheby_debug.py");
+            std::fs::write(&file, &script).unwrap();
+            format!("command script import {}", file.display())
+        };
+        let mut cmd = Command::new(lldb);
+        cmd.args(["--no-lldbinit", "--batch", "-O", &load])
+            .args([
+                "-o",
+                &format!("breakpoint set --file main.cheby --line {line}"),
+            ])
+            .args(["-o", "run", "-o", "frame variable"])
+            .arg(&exe);
+        check(cmd);
+    }
+}
+
+/// The debugger `name` on `PATH` when it runs Python, which `args` ask to
+/// print 42. A Mac in CI has one (D-2926).
+fn with_python(name: &str, args: &[&str]) -> Option<PathBuf> {
+    let found = find_tool(name, false).filter(|tool| {
+        let mut cmd = Command::new(tool);
+        cmd.args(args);
+        process::run(cmd, None, LLDB_TIMEOUT).is_ok_and(|out| out.stdout.contains("42\n"))
+    });
+    let needed = cfg!(target_os = "macos") && name == "lldb" && std::env::var_os("CI").is_some();
+    assert!(found.is_some() || !needed, "CI has no {name} with Python");
+    if found.is_none() {
+        eprintln!("no {name} with Python: it does not print the values");
+    }
+    found
 }
 
 /// Every file under `dir` with its relative path, sorted.

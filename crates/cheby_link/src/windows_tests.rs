@@ -23,6 +23,7 @@ fn windows_line() {
             OsStr::new("app.exe"),
             &inputs,
             debug,
+            debug,
         )
     };
     let command = line(true);
@@ -46,6 +47,7 @@ fn windows_line() {
             "/pdbaltpath:%_PDB%",
             "/pdbsourcepath:.",
             "/pdb:app.pdb",
+            "/natvis:cheby.natvis",
             "@cb$objects.rsp",
             "libs/0.cheby_rt_exe.lib",
             "libs/1.libcmt.lib",

@@ -29,6 +29,9 @@
 //! - [`dsym`] writes the `.dSYM` beside a macOS executable, with one DWARF
 //!   for the program at the addresses of the linker's map file (D-2482,
 //!   D-2920 to D-2926).
+//! - [`debuggers`] holds the formatters that show a program's values in GDB,
+//!   LLDB and Windows's debuggers, and puts them where each finds them
+//!   (D-2481, D-3220).
 //! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
 //!   in `cheby` with the feature `bundled-linker`, the one of the Rust
 //!   toolchain that built `cheby` without it, or one in `PATH` (D-2472,
@@ -59,6 +62,7 @@ mod coff;
 #[cfg(test)]
 mod coff_tests;
 pub mod crt;
+pub mod debuggers;
 pub mod dsym;
 #[cfg(test)]
 mod dsym_tests;

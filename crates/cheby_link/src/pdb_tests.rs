@@ -38,7 +38,7 @@ use crate::object::replay_with;
 use crate::object_tests::{code_model_unit, coff_record};
 use crate::program::{PROGRAM_OBJECT_NAME, program_object};
 use crate::program_tests::{entries, spec};
-use crate::{dwarf_full_tests, pdb};
+use crate::{debuggers, dwarf_full_tests, pdb};
 
 /// An archive of `members`, with the index that `lld-link` reads.
 pub(crate) fn archive(members: &[(&[u8], &[&str])]) -> Vec<u8> {
@@ -174,7 +174,12 @@ fn build_calling(
     )
     .unwrap();
     let start = start();
-    let runtime = runtime(&[&module, &program, &start]);
+    let formatters = debuggers::windows_object(&module).unwrap();
+    let runtime = if level == DebugInfo::Full {
+        runtime(&[&module, &program, &start, &formatters])
+    } else {
+        runtime(&[&module, &program, &start])
+    };
     let names: Vec<String> = {
         let file: CoffFile<'_> = CoffFile::parse(&*runtime).unwrap();
         file.symbols()
@@ -398,6 +403,38 @@ fn pdb_full() {
             "    20..32 src\\main.cheby:4",
         ]
     );
+}
+
+/// With full debug info a PDB holds the natvis file and the type of the
+/// runtime's table that it reads, and with lines alone neither.
+// @decisions: D-3220
+#[test]
+fn pdb_holds_the_formatters() {
+    let table = |bytes: &[u8]| {
+        let mut pdb = PDB::open(Cursor::new(bytes)).unwrap();
+        let symbols = pdb.global_symbols().unwrap();
+        let mut found = Vec::new();
+        let mut each = symbols.iter();
+        while let Some(symbol) = each.next().unwrap() {
+            if let Ok(SymbolData::Data(data)) = symbol.parse() {
+                found.push((data.name.to_string().into_owned(), data.type_index.0));
+            }
+        }
+        found
+    };
+    let holds = |pdb: &[u8]| {
+        let natvis = debuggers::NATVIS.as_bytes();
+        // The file lies in blocks of 4 KiB, which need not follow each other.
+        natvis[..1024]
+            .chunks(256)
+            .all(|part| pdb.windows(part.len()).any(|w| w == part))
+    };
+    let full = build_twice(&record(), DebugInfo::Full);
+    assert_eq!(table(&full), [("cheby_rt_debug_layouts".to_owned(), 0x23)]);
+    assert!(holds(&full));
+    let lines = build_twice(&record(), DebugInfo::Lines);
+    assert_eq!(table(&lines), []);
+    assert!(!holds(&lines));
 }
 
 /// The PDB of a program holds the functions that the linker kept, and no

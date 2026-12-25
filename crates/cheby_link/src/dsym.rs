@@ -9,6 +9,7 @@
 //! ```text
 //! <exe>.dSYM/Contents/Info.plist
 //! <exe>.dSYM/Contents/Resources/DWARF/<exe>
+//! <exe>.dSYM/Contents/Resources/Python/<exe>.py
 //! ```
 //!
 //! - The addresses come from the linker's map file ([`crate::link_map`],
@@ -23,6 +24,8 @@
 //!   belong together, its `LC_BUILD_VERSION`, its symbols and its segments
 //!   and sections at their addresses but without contents, then the segment
 //!   `__DWARF`. The layout is `dsymutil`'s.
+//! - With full debug info the Python file holds the formatters that `lldb`
+//!   loads with the `.dSYM` ([`crate::debuggers`], D-3220).
 //! - The directory is made in the link's staging directory and moved into
 //!   place with the executable ([`install`], D-2921), so nothing that is half
 //!   written is ever at the final path.
@@ -45,6 +48,7 @@ use object::pod::bytes_of;
 use object::read::macho::{MachHeader as _, Nlist as _, Segment as _};
 
 use crate::LinkError;
+use crate::debuggers;
 use crate::dwarf::{self, DebugInfo, LinkedRecord};
 use crate::link_map::{self, Placements};
 
@@ -115,6 +119,12 @@ pub(crate) fn write(
         .map_err(|e| io("write", &plist, e))?;
     let file = dir.join(name);
     std::fs::write(&file, bytes).map_err(|e| io("write", &file, e))?;
+    if debug.level == DebugInfo::Full {
+        let dir = contents.join("Resources").join("Python");
+        std::fs::create_dir_all(&dir).map_err(|e| io("create", &dir, e))?;
+        let file = dir.join(format!("{}.py", debuggers::lldb_module(name)));
+        std::fs::write(&file, debuggers::PYTHON).map_err(|e| io("write", &file, e))?;
+    }
     Ok(bundle)
 }
 

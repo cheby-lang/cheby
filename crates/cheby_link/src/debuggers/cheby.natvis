@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Shows the values of Cheby programs in Visual Studio, WinDbg and cdb (D-2481,
+  D-3219). An executable that `cheby build` links for Windows with debug info
+  has this file in its PDB, where the debuggers find it. `cheby
+  debugger-script natvis` prints it.
+
+  A value that is no unboxed number is a structure with the name of its Cheby
+  type and the base `cheby_value`, whose one member `word` holds an integer,
+  shifted left by one with the lowest bit set, or an object's address. An
+  object's layout is in the upper 24 bits of its first word. The layouts are
+  those of `cheby_runtime`'s `abi.rs`, `list/node.rs`, `hamt/node.rs` and
+  `debug_table.rs`, which `cheby_rt_debug_layouts` is the table of.
+-->
+<AutoVisualizer xmlns="http://schemas.microsoft.com/vstudio/debugger/natvis/2010">
+  <Type Name="cheby_value">
+    <DisplayString Condition="word &amp; 1">{(__int64)word &gt;&gt; 1}</DisplayString>
+    <DisplayString Condition="word == 0 || (word &amp; 7) != 0">no value</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 1">{(char*)(word + 24),[*(unsigned int*)(word + 8)]s8}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 2">{*(unsigned __int64*)(word + 8)} bytes</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 3">{*(__int64*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 4">{*(double*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 5">{*(float*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 8">{*(unsigned __int64*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 6 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 13">&lt;fn&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 7 &amp;&amp; *(unsigned char*)(word + 4) == 2">({*(cheby_value*)(word + 8)}, {*(cheby_value*)(word + 16)})</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 7 &amp;&amp; *(unsigned char*)(word + 4) == 3">({*(cheby_value*)(word + 8)}, {*(cheby_value*)(word + 16)}, {*(cheby_value*)(word + 24)})</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 7">(...)</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 10">{*(cheby_value*)(word + 16)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 16">Nil</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 17">False</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 18">True</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 19">Less</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 20">Equal</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 21">Greater</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 23">None</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 22">Some({*(cheby_value*)(word + 8)})</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 24">Ok({*(cheby_value*)(word + 8)})</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 25">Err({*(cheby_value*)(word + 8)})</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 26 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 29">list of {*(unsigned __int64*)(word + 24)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 32">map of {*(unsigned __int64*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 33">set of {*(unsigned __int64*)(word + 8)}</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) &gt;= 34 &amp;&amp; (*(unsigned int*)(word + 4) &gt;&gt; 8) &lt;= 37">more entries</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 40">&lt;Sender&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 41">&lt;Receiver&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 42">&lt;Fiber&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 43">&lt;Scope&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 44">&lt;Selector&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 45">&lt;File&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 46">&lt;Listener&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 47">&lt;Connection&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 48">&lt;Context&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 49">&lt;Child&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 50">&lt;Reader&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 51">&lt;Writer&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 52">&lt;Hasher&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) &gt;= 64 &amp;&amp; (*(unsigned int*)(word + 4) &gt;&gt; 8) - 64 &lt; (&amp;cheby_rt_debug_layouts)[0] &amp;&amp; ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 1] == 0">&lt;{(char*)(((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 0] + ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 2] + 4),[*(unsigned int*)(((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 0] + ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 2])]s8b}&gt;</DisplayString>
+    <DisplayString Condition="(*(unsigned int*)(word + 4) &gt;&gt; 8) &gt;= 64 &amp;&amp; (*(unsigned int*)(word + 4) &gt;&gt; 8) - 64 &lt; (&amp;cheby_rt_debug_layouts)[0]">{(char*)(((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 0] + ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 2] + 4),[*(unsigned int*)(((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 0] + ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 2])]s8b}</DisplayString>
+    <DisplayString>object {word,x}</DisplayString>
+    <StringView Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; (*(unsigned int*)(word + 4) &gt;&gt; 8) == 1">(char*)(word + 24),[*(unsigned int*)(word + 8)]s8</StringView>
+    <Expand>
+      <Item Name="[0]" Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 22 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 24 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 25)">*(cheby_value*)(word + 8)</Item>
+      <ExpandedItem Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 10)">*(cheby_value*)(word + 16)</ExpandedItem>
+      <ArrayItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 2)">
+        <Size>*(unsigned __int64*)(word + 8)</Size>
+        <ValuePointer>(unsigned char*)(word + 24)</ValuePointer>
+      </ArrayItems>
+      <!-- A tuple of 255 elements or more has their number, an integer value, before them. -->
+      <ArrayItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 7 &amp;&amp; *(unsigned char*)(word + 4) &lt; 255)">
+        <Size>*(unsigned char*)(word + 4)</Size>
+        <ValuePointer>(cheby_value*)(word + 8)</ValuePointer>
+      </ArrayItems>
+      <ArrayItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 7 &amp;&amp; *(unsigned char*)(word + 4) == 255)">
+        <Size>*(unsigned __int64*)(word + 8) &gt;&gt; 1</Size>
+        <ValuePointer>(cheby_value*)(word + 16)</ValuePointer>
+      </ArrayItems>
+      <!-- A list: what is left of the head leaf, a part of the tree, and the tail leaf. -->
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 26 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 29)">
+        <Variable Name="i" InitialValue="(unsigned __int64)0" />
+        <Variable Name="head" InitialValue="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 29 ? *(unsigned __int64*)(word + 32) : (unsigned __int64)0" />
+        <Variable Name="first" InitialValue="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 29 ? *(unsigned __int64*)(word + 40) : (unsigned __int64)0" />
+        <Variable Name="tail" InitialValue="(*(unsigned int*)(word + 4) &gt;&gt; 8) == 29 ? *(unsigned __int64*)(word + 48) : (unsigned __int64)0" />
+        <Variable Name="before" InitialValue="(unsigned __int64)0" />
+        <Variable Name="after" InitialValue="(unsigned __int64)0" />
+        <Variable Name="node" InitialValue="(unsigned __int64)0" />
+        <Variable Name="at" InitialValue="(unsigned __int64)0" />
+        <Variable Name="child" InitialValue="(unsigned __int64)0" />
+        <Size>*(unsigned __int64*)(word + 24)</Size>
+        <If Condition="head != 0">
+          <Exec>before = *(unsigned int*)(head + 8) - first</Exec>
+        </If>
+        <If Condition="tail != 0">
+          <Exec>after = *(unsigned int*)(tail + 8)</Exec>
+        </If>
+        <Loop Condition="i &lt; *(unsigned __int64*)(word + 24)">
+          <If Condition="i &lt; before">
+            <Item>*(cheby_value*)(head + 16 + 8 * (first + i))</Item>
+          </If>
+          <Elseif Condition="i &gt;= *(unsigned __int64*)(word + 24) - after">
+            <Item>*(cheby_value*)(tail + 16 + 8 * (i + after - *(unsigned __int64*)(word + 24)))</Item>
+          </Elseif>
+          <Else>
+            <Exec>node = *(unsigned __int64*)(word + 8)</Exec>
+            <Exec>at = *(unsigned __int64*)(word + 16) + i - before</Exec>
+            <Loop Condition="(*(unsigned int*)(node + 4) &gt;&gt; 8) == 28">
+              <Exec>child = 0</Exec>
+              <Loop Condition="*(unsigned __int64*)(node + 272 + 8 * child) &lt;= at">
+                <Exec>child = child + 1</Exec>
+              </Loop>
+              <If Condition="child != 0">
+                <Exec>at = at - *(unsigned __int64*)(node + 264 + 8 * child)</Exec>
+              </If>
+              <Exec>node = *(unsigned __int64*)(node + 16 + 8 * child)</Exec>
+            </Loop>
+            <Item>*(cheby_value*)(node + 16 + 8 * at)</Item>
+          </Else>
+          <Exec>i = i + 1</Exec>
+        </Loop>
+      </CustomListItems>
+      <!-- A map or a set: the entries of its first node, and the nodes below as items. -->
+      <ExpandedItem Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; (((*(unsigned int*)(word + 4) &gt;&gt; 8) == 32 || (*(unsigned int*)(word + 4) &gt;&gt; 8) == 33) &amp;&amp; *(unsigned __int64*)(word + 8) != 0)">*(cheby_value*)(word + 24)</ExpandedItem>
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 34)">
+        <Variable Name="bits" InitialValue="*(unsigned int*)(word + 8)" />
+        <Variable Name="slot" InitialValue="word + 24" />
+        <Loop Condition="bits != 0">
+          <Item Name="[{*(cheby_value*)(slot)}]">*(cheby_value*)(slot + 8)</Item>
+          <Exec>slot = slot + 16</Exec>
+          <Exec>bits = bits &amp; (bits - 1)</Exec>
+        </Loop>
+        <Exec>bits = *(unsigned int*)(word + 12)</Exec>
+        <Loop Condition="bits != 0">
+          <Item Name="[more]">*(cheby_value*)(slot)</Item>
+          <Exec>slot = slot + 8</Exec>
+          <Exec>bits = bits &amp; (bits - 1)</Exec>
+        </Loop>
+      </CustomListItems>
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 36)">
+        <Variable Name="left" InitialValue="*(unsigned int*)(word + 16)" />
+        <Variable Name="slot" InitialValue="word + 24" />
+        <Loop Condition="left != 0">
+          <Item Name="[{*(cheby_value*)(slot)}]">*(cheby_value*)(slot + 8)</Item>
+          <Exec>slot = slot + 16</Exec>
+          <Exec>left = left - 1</Exec>
+        </Loop>
+      </CustomListItems>
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 35)">
+        <Variable Name="bits" InitialValue="*(unsigned int*)(word + 8)" />
+        <Variable Name="slot" InitialValue="word + 24" />
+        <Loop Condition="bits != 0">
+          <Item>*(cheby_value*)(slot)</Item>
+          <Exec>slot = slot + 8</Exec>
+          <Exec>bits = bits &amp; (bits - 1)</Exec>
+        </Loop>
+        <Exec>bits = *(unsigned int*)(word + 12)</Exec>
+        <Loop Condition="bits != 0">
+          <Item Name="[more]">*(cheby_value*)(slot)</Item>
+          <Exec>slot = slot + 8</Exec>
+          <Exec>bits = bits &amp; (bits - 1)</Exec>
+        </Loop>
+      </CustomListItems>
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) == 37)">
+        <Variable Name="left" InitialValue="*(unsigned int*)(word + 16)" />
+        <Variable Name="slot" InitialValue="word + 24" />
+        <Loop Condition="left != 0">
+          <Item>*(cheby_value*)(slot)</Item>
+          <Exec>slot = slot + 8</Exec>
+          <Exec>left = left - 1</Exec>
+        </Loop>
+      </CustomListItems>
+      <!-- A constructor's fields: 16 bytes each with the kind, the name and the offset. -->
+      <CustomListItems Condition="(word &amp; 7) == 0 &amp;&amp; word != 0 &amp;&amp; ((*(unsigned int*)(word + 4) &gt;&gt; 8) &gt;= 64 &amp;&amp; (*(unsigned int*)(word + 4) &gt;&gt; 8) - 64 &lt; (&amp;cheby_rt_debug_layouts)[0] &amp;&amp; ((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 1] != 0)">
+        <Variable Name="i" InitialValue="(unsigned __int64)0" />
+        <Variable Name="strings" InitialValue="((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 0]" />
+        <Variable Name="ctor" InitialValue="((unsigned __int64*)(&amp;cheby_rt_debug_layouts)[1])[3 * ((*(unsigned int*)(word + 4) &gt;&gt; 8) - 64) + 1]" />
+        <Variable Name="field" InitialValue="(unsigned __int64)0" />
+        <Exec>field = *(unsigned __int64*)(ctor + 24)</Exec>
+        <Loop Condition="i &lt; *(unsigned __int64*)(ctor + 16)">
+          <If Condition="*(unsigned int*)(ctor + 8) != 0">
+            <If Condition="*(unsigned int*)(field) == 0">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(cheby_value*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 1">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(__int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 2">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(double*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 3">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(bool*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 4">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(signed char*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 5">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(short*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 6">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(int*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 7">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(__int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 8">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(unsigned char*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 9">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(unsigned short*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 10">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(unsigned int*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 11">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(unsigned __int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 12">
+              <Item Name="{(char*)(strings + *(unsigned int*)(field + 4) + 4),[*(unsigned int*)(strings + *(unsigned int*)(field + 4))]s8b}">*(float*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+          </If>
+          <Else>
+            <If Condition="*(unsigned int*)(field) == 0">
+              <Item Name="[{i}]">*(cheby_value*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 1">
+              <Item Name="[{i}]">*(__int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 2">
+              <Item Name="[{i}]">*(double*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 3">
+              <Item Name="[{i}]">*(bool*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 4">
+              <Item Name="[{i}]">*(signed char*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 5">
+              <Item Name="[{i}]">*(short*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 6">
+              <Item Name="[{i}]">*(int*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 7">
+              <Item Name="[{i}]">*(__int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 8">
+              <Item Name="[{i}]">*(unsigned char*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 9">
+              <Item Name="[{i}]">*(unsigned short*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 10">
+              <Item Name="[{i}]">*(unsigned int*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 11">
+              <Item Name="[{i}]">*(unsigned __int64*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+            <If Condition="*(unsigned int*)(field) == 12">
+              <Item Name="[{i}]">*(float*)(word + *(unsigned int*)(field + 8))</Item>
+            </If>
+          </Else>
+          <Exec>field = field + 16</Exec>
+          <Exec>i = i + 1</Exec>
+        </Loop>
+      </CustomListItems>
+    </Expand>
+  </Type>
+</AutoVisualizer>

@@ -254,7 +254,7 @@ fn codeview_variables() {
         let bytes = [&float.to_le_bytes()[..], &[0; 8], &[6, 0]].concat();
         assert_eq!(ranges, [(0x1141, &*bytes)]);
         // One of a structure, which lives nowhere.
-        assert_eq!(of(&three.name), (0x1003, 1 << 8, Vec::new()));
+        assert_eq!(of(&three.name), (0x1005, 1 << 8, Vec::new()));
         // One whose range is cut in two.
         let (ty, flags, ranges) = of(&four.name);
         assert_eq!((ty, flags), (0x13, 0));
@@ -265,15 +265,20 @@ fn codeview_variables() {
         );
         let offsets: Vec<u32> = f.places.iter().map(|place| place.offset).collect();
         assert!(offsets.ends_with(&[0x40, 0xf040, 0]), "{offsets:x?}");
-        // The structure, its one member before it.
+        // The structure, after its base and the base's one member (D-3217).
         let types = records(&view.types[4..]);
         assert_eq!(
-            types[2..4],
+            types[2..6],
             [
                 (0x1203, &b"\x0d\x15\x03\0\x23\0\0\0\0\0word\0\xf1"[..]),
                 (
                     0x1505,
-                    &b"\x01\0\0\0\x02\x10\0\0\0\0\0\0\0\0\0\0\x08\0List<Int>\0"[..]
+                    &b"\x01\0\0\0\x02\x10\0\0\0\0\0\0\0\0\0\0\x08\0cheby_value\0\xf2\xf1"[..]
+                ),
+                (0x1203, &b"\0\x14\x03\0\x03\x10\0\0\0\0\xf2\xf1"[..]),
+                (
+                    0x1505,
+                    &b"\x01\0\0\0\x04\x10\0\0\0\0\0\0\0\0\0\0\x08\0List<Int>\0"[..]
                 ),
             ]
         );

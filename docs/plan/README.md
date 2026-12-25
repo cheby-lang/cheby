@@ -1111,6 +1111,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3214 | D4: the runtime's assembly stubs describe their frames to Windows                         |
 | D-3215 | D5: numbers have built-in types in CodeView, and other values a structure with their name |
 | D-3216 | The CodeView of a packaged runtime archive is hidden once, not at each link               |
+| D-3217 | D6: one type, `cheby_value`, lies between a uniform word and its Cheby type               |
+| D-3218 | D6: one Python file reads the values from memory for GDB and LLDB, with a table of names  |
+| D-3219 | D6: natvis shows a small value whole and unfolds a larger one                             |
+| D-3220 | D6: an executable with full debug info brings its formatters                              |
+| D-3221 | D6: `cheby debugger-script` prints the formatters                                         |
 
 ## Open questions
 
