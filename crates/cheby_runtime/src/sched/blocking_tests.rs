@@ -144,7 +144,7 @@ impl Seen {
 fn pool_detached_a_job_returns_its_result() {
     let runtime = runtime(2);
     let domain = Domain::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let probe = Arc::new(Probe::default());
     let seen = Arc::new(Seen::default());
     let gate = Gate::new();
@@ -193,7 +193,7 @@ fn pool_detached_a_cancellation_is_delivered_at_once() {
     let domain = Domain::new();
     let counts = runtime.shared.domains.of(&domain);
     let group = DetachedGroup::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let probe = Arc::new(Probe::default());
     let seen = Arc::new(Seen::default());
     let gate = Gate::new();
@@ -253,7 +253,7 @@ fn pool_detached_a_cancellation_pending_before_starts_no_job() {
     let runtime = runtime(2);
     let domain = Domain::new();
     let group = DetachedGroup::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let ready = Arc::new(AtomicBool::new(false));
     let ran = Arc::new(AtomicBool::new(false));
     let outcome = Arc::new(AtomicUsize::new(0));
@@ -297,30 +297,16 @@ fn pool_detached_a_cancellation_pending_before_starts_no_job() {
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
-/// D-1065: a detached job still queued when its fiber is cancelled (the
-/// pool's one thread is busy) never runs: the fiber abandons it at once,
-/// and the pool thread that later takes it skips it.
+/// D-1065: a detached job whose thread has not come to it when its fiber
+/// is cancelled (the test holds the new thread) never runs: the fiber
+/// abandons it at once, and the thread skips it.
 #[test]
 fn pool_detached_a_job_cancelled_before_it_starts_never_runs() {
     let runtime = runtime(2);
     let domain = Domain::new();
     let group = DetachedGroup::new();
-    let pool = Pool::private(1, Duration::from_secs(10));
-    // The pool's one thread waits at `busy`.
-    let busy = Gate::new();
-    let b = Arc::clone(&busy);
-    let (finished, done) = (Arc::new(AtomicBool::new(false)), mpsc::channel::<()>());
-    let f = Arc::clone(&finished);
-    let (done_tx, done_rx) = done;
-    assert!(matches!(
-        pool.submit(Box::new(move || {
-            b.pass();
-            f.store(true, Ordering::SeqCst);
-            done_tx.send(()).unwrap();
-        })),
-        crate::pool::Submitted::Queued
-    ));
-    wait_until(|| busy.entered());
+    let pool = Pool::private(testing::hang());
+    pool.hold_new_threads(true);
     let ran = Arc::new(AtomicBool::new(false));
     let outcome = Arc::new(AtomicUsize::new(0));
     let (r, o) = (Arc::clone(&ran), Arc::clone(&outcome));
@@ -347,30 +333,27 @@ fn pool_detached_a_job_cancelled_before_it_starts_never_runs() {
     .recv_timeout(testing::hang())
     .unwrap();
     assert!(matches!(root, EntryOutcome::Returned(_)), "{root:?}");
-    wait_until(|| group.blocked() == 1 && pool.queued() == 1);
+    wait_until(|| group.blocked() == 1 && pool.threads() == 1);
     let report = runtime.teardown(&group);
     assert_eq!((report.waited, report.skipped), (1, 0));
     assert_eq!(outcome.load(Ordering::SeqCst), CANCELLED);
-    busy.open();
-    done_rx.recv_timeout(testing::hang()).unwrap();
-    wait_until(|| pool.queued() == 0);
-    assert!(finished.load(Ordering::SeqCst));
-    // The skipped job was taken off the queue; give its thread a moment to
-    // have run it, had it run it.
-    thread::sleep(Duration::from_millis(50));
+    assert!(!ran.load(Ordering::SeqCst));
+    pool.hold_new_threads(false);
+    // Its thread is idle once it is done with the job.
+    wait_until(|| pool.idle() == 1);
     assert!(!ran.load(Ordering::SeqCst), "an abandoned job ran");
     runtime.shutdown();
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
-/// D-817: when the system refuses a pool thread and none runs, the
+/// D-2655: when the system refuses a pool thread, the
 /// detached job runs inline on the fiber's worker, with the mark, and its
 /// claim holds: the fiber returns its result.
 #[test]
 fn pool_detached_a_refused_thread_runs_the_job_inline() {
     let runtime = runtime(1);
     let domain = Domain::new();
-    let pool = Pool::private(1, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     pool.refuse_threads(true);
     let seen = Arc::new(Mutex::new(None));
     let s = Arc::clone(&seen);
@@ -397,7 +380,7 @@ fn pool_detached_a_refused_thread_runs_the_job_inline() {
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
-/// D-817 with D-1065 (review finding SOUND-W4B-1): after a refused thread
+/// D-2655 with D-1065 (review finding SOUND-W4B-1): after a refused thread
 /// the fiber's header is already published, so a cancellation's walk can
 /// win it before the fiber's own claim; the walk wakes the fiber only once
 /// its locks are released. The fiber must wait for that wake before it
@@ -412,7 +395,7 @@ fn pool_detached_a_refused_thread_waits_for_the_walks_wake() {
     let domain = Domain::new();
     let counts = runtime.shared.domains.of(&domain);
     let group = DetachedGroup::new();
-    let pool = Pool::private(1, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     pool.refuse_threads(true);
     let probe = Arc::new(Probe::default());
     probe.hold_refused.store(true, Ordering::SeqCst);
@@ -540,7 +523,7 @@ fn pool_detached_an_abandoned_job_does_not_hold_detection_off() {
     let domain = Domain::new();
     let counts = runtime.shared.domains.of(&domain);
     let group = DetachedGroup::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let seen = Arc::new(Seen::default());
     let gate = Gate::new();
     let (s, g) = (Arc::clone(&seen), Arc::clone(&gate));

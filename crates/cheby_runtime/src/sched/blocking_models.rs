@@ -73,10 +73,10 @@
 //!    else it stays in the reader (or in the input) and the second read
 //!    takes it. Twin: a refill that takes the line before it claims loses
 //!    the line when the walk won.
-//! 4. After a refused thread (D-817) the header is already published, so
-//!    the fiber's own claim, made before it runs the jobs inline, races
-//!    the walk. When the claim wins, no walk wakes the fiber and the job's
-//!    result is returned; when the walk won, the fiber parks until the
+//! 4. After a refused thread (D-2655) the header is already published, so
+//!    the fiber's own claim, made before it runs its job inline, races
+//!    the walk. When the claim wins, no walk wakes the fiber or clears its
+//!    mark, and the job's result is returned; when the walk won, the fiber parks until the
 //!    walk's wake, which comes once the walk has released its locks, and
 //!    the job never runs. The walk's wake finds the fiber parked or
 //!    parking, never running on or ended. Twin: a fiber that stops parking
@@ -92,11 +92,10 @@
 //!    a read that reads the file itself when the lock is held reads past
 //!    the line the refill left in the buffer.
 //!
-//! What the models leave out: the pool's queue and threads (the completion
-//! thread is the pool thread once it took the job), the inline paths
-//! without a runtime or after a stop gave up on the pool (no header is
-//! published there), other fibers' jobs that a refused thread hands to
-//! the fiber to run inline, a stop's and a halt's skip of the wake (`wakes_nothing`,
+//! What the models leave out: the job's way to a pool thread (`pool/models.rs`;
+//! the completion thread is the pool thread once it took the job), the inline
+//! paths without a runtime or after a stop gave up on the pool (no header is
+//! published there), a stop's and a halt's skip of the wake (`wakes_nothing`,
 //! `blocking.rs`'s other tests), the deadlock survey (a marked fiber never
 //! passes it, `deadlock_models`' model 2 covers the pool count's order),
 //! and the fast path of a read (D-823), which a counted waiter turns off.
@@ -818,7 +817,7 @@ fn blocking_model_3_twin_a_refill_that_takes_before_it_claims_loses_the_line() {
     refill_against_cancel(Refill::TakesFirst);
 }
 
-/// How the fiber goes on after a refused thread (D-817).
+/// How the fiber goes on after a refused thread (D-2655).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refused {
     /// The runtime's: claims its own wait while still `PARKING`; when the
@@ -831,7 +830,7 @@ enum Refused {
 
 /// The fiber's side after a refused thread (`on_pool_detached`'s
 /// `Submitted::Refused` branch): the start of [`wait`], then the fiber's
-/// own claim and the job run inline on its own thread.
+/// own claim and its job run inline on its own thread.
 fn wait_refused(shared: &Shared, kind: Refused) -> Outcome {
     // The entry check (D-816).
     if shared.lock.lock().unwrap().0 {
@@ -862,12 +861,28 @@ fn wait_refused(shared: &Shared, kind: Refused) -> Outcome {
             )
             .is_ok()
     };
+    // The job, inline, still under the mark. Its completion stores the result
+    // and clears the mark, and its wake finds the fiber `RUNNING` on this
+    // very thread and does nothing (`sched::wake` returns false), so the
+    // model leaves the wake out.
+    let run_inline = || {
+        assert!(
+            shared.fiber.marked.load(Ordering::SeqCst),
+            "{BROKEN}: a job ran inline without the mark"
+        );
+        assert!(shared.claim(), "{BROKEN}: an inline job lost its claim");
+        *shared.result.lock().unwrap() = Some(shared.result(false));
+        shared.fiber.marked.store(false, Ordering::SeqCst);
+        shared.release();
+        shared.leave();
+    };
     match kind {
         Refused::WaitsForTheWalk => {
             if own_claim() {
                 shared.fiber.cancel_park();
+                run_inline();
             } else {
-                // The walk won: wait for its wake.
+                // The walk won: wait for its wake. The job never runs.
                 shared.fiber.end_park();
                 shared.fiber.resume();
                 assert!(
@@ -878,21 +893,10 @@ fn wait_refused(shared: &Shared, kind: Refused) -> Outcome {
         }
         Refused::GoesOn => {
             shared.fiber.cancel_park();
-            let _ = own_claim();
+            if own_claim() {
+                run_inline();
+            }
         }
-    }
-    // The jobs, inline, under the mark. The fiber's own job does not run
-    // once the walk won; otherwise its completion stores the result and
-    // clears the mark, and its wake finds the fiber `RUNNING` on this very
-    // thread and does nothing (`sched::wake` returns false), so the model
-    // leaves it out.
-    shared.fiber.marked.store(true, Ordering::SeqCst);
-    if shared.header.load(Ordering::SeqCst) != header::CANCELLED {
-        assert!(shared.claim(), "{BROKEN}: an inline job lost its claim");
-        *shared.result.lock().unwrap() = Some(shared.result(false));
-        shared.fiber.marked.store(false, Ordering::SeqCst);
-        shared.release();
-        shared.leave();
     }
     shared.fiber.marked.store(false, Ordering::SeqCst);
     // `unpublish`, then the header, as in `wait`.

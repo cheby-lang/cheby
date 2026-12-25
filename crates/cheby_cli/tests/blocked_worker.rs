@@ -309,6 +309,7 @@ fn finishes_while_main_blocks(name: &str, call: &str) {
 
 /// D-1321, D-2618, D-2653, H3.2's done-when: `map::upsert` called
 /// directly.
+// @decisions: D-2653
 #[test]
 fn blocked_worker_a_fiber_in_a_direct_upsert_closure_finishes_elsewhere() {
     finishes_while_main_blocks("direct", DIRECT);
@@ -316,6 +317,7 @@ fn blocked_worker_a_fiber_in_a_direct_upsert_closure_finishes_elsewhere() {
 
 /// D-1321, D-2618, D-2652, D-2653, H3.2's done-when: `map::upsert` called
 /// as a value, through its kernel.
+// @decisions: D-2652, D-2653
 #[test]
 fn blocked_worker_a_fiber_in_an_upsert_closure_called_as_a_value_finishes_elsewhere() {
     finishes_while_main_blocks("as_a_value", AS_A_VALUE);

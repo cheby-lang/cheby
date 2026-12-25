@@ -442,29 +442,29 @@ fn ffi_pool_job_charges_beside_other_fibers_of_its_domain() {
     assert_eq!(domain.live_bytes(), 0, "the domain's byte count drifted");
 }
 
-// Another fiber's job, run inline (child processes) -------------------------
+// Refused pool threads: jobs inline on their own fibers (child processes) ---
 
 /// What one root of [`refused_pair`] ended with, and its probe and domain.
 type Ran = (EntryOutcome, Arc<Probe>, Arc<Domain>);
 
 /// Runs two roots of a two-worker runtime, each in a domain of its own,
-/// that both call `shim` while the process's pool refuses every thread.
-/// The first refusal waits until both jobs are queued, so one root gets
-/// both back and runs them inline, its own and the other's (D-817). Each
-/// root returns what `after` makes of its call's result word. Only in a
-/// child process: the refusal is the global pool's.
+/// that both call `shim` while the process's pool refuses every thread, so
+/// each runs its own job inline (D-2655). `during` runs on the host while
+/// they do, and opens the probes' gates; without it the second root starts
+/// once the first has ended. Each root returns what `after` makes of its
+/// call's result word. Only in a child process: the refusal is the global
+/// pool's.
 fn refused_pair(
     shim: unsafe extern "C" fn(*const u64, *mut u64),
     after: fn(&ExecCtx, u64) -> u64,
+    during: Option<fn(&Probe, &Probe)>,
 ) -> [Ran; 2] {
     let pool = crate::pool::Pool::global();
-    pool.refuse_until_queued(2);
     pool.refuse_threads(true);
     let runtime = runtime(2);
     let start = || {
         let domain = Domain::new();
         let probe = Probe::new();
-        probe.open.store(true, Ordering::SeqCst);
         let p = Arc::clone(&probe);
         let root = testing::start_root_with(&runtime, &config(&domain), move |me| {
             let args = [p.word()];
@@ -476,19 +476,24 @@ fn refused_pair(
         });
         (root, probe, domain)
     };
-    let (a, b) = (start(), start());
     let ended = |(root, probe, domain): (std::sync::mpsc::Receiver<EntryOutcome>, _, _)| {
         let outcome = root.recv_timeout(testing::hang()).expect("a root hung");
         (outcome, probe, domain)
     };
-    let pair = [ended(a), ended(b)];
+    let pair = if let Some(during) = during {
+        let (a, b) = (start(), start());
+        during(&a.1, &b.1);
+        [ended(a), ended(b)]
+    } else {
+        [ended(start()), ended(start())]
+    };
     runtime.shutdown();
     pool.refuse_threads(false);
     pair
 }
 
-/// Checks that one root ran both jobs inline and that each job charged
-/// its own fiber's domain, which ends empty.
+/// Checks that each root ran its own job inline, charged to its own
+/// domain, which ends empty.
 fn check_inline_pair(pair: &[Ran; 2]) {
     for (outcome, probe, domain) in pair {
         assert_eq!(*outcome, EntryOutcome::Returned(1), "{outcome:?}");
@@ -501,15 +506,10 @@ fn check_inline_pair(pair: &[Ran; 2]) {
             Arc::as_ptr(domain).addr(),
             "a job charged another fiber's domain"
         );
+        assert!(probe.thread.lock().is_some(), "a shim did not run");
         assert_eq!(domain.live_objects(), 0, "the domain's objects drifted");
         assert_eq!(domain.live_bytes(), 0, "the domain's bytes drifted");
     }
-    let threads: Vec<_> = pair
-        .iter()
-        .map(|(_, probe, _)| *probe.thread.lock())
-        .collect();
-    assert!(threads[0].is_some(), "a shim did not run");
-    assert_eq!(threads[0], threads[1], "no root ran the other's job");
     assert!(current_job().is_none(), "the host slot keeps a job");
     eprintln!("inline ok");
 }
@@ -538,36 +538,54 @@ fn raised_out_of_memory(me: &ExecCtx, word: u64) -> u64 {
     u64::from(word == 0 && flagged && raised)
 }
 
-/// D-950, D-817, D-1268: after a refused pool
-/// thread, a fiber that runs another fiber's queued job inline acts for
-/// that fiber as a pool thread would: the `String` the other fiber's C
-/// code builds is charged to the other fiber's domain, and both domains
-/// end empty.
-// @decisions: D-1268
+/// D-950, D-1268, D-2655: after refused pool threads each fiber runs its own
+/// job inline, both at once: each shim waits until the other runs, which it
+/// never would behind it on one worker (D-1321's second limit, its third
+/// shape). The `String` that the C code builds is charged to its own
+/// fiber's domain, and both domains end empty.
+// @decisions: D-1268, D-2655
 #[test]
-fn ffi_pool_job_inline_for_another_fiber_charges_its_domain() {
-    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_BUILD";
+fn ffi_pool_job_inline_runs_on_its_own_fiber_and_charges_its_domain() {
+    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_BUILD";
     if std::env::var_os(CHILD).is_some() {
-        check_inline_pair(&refused_pair(build_shim, kept_built));
+        let pair = refused_pair(
+            build_shim,
+            kept_built,
+            Some(|a: &Probe, b: &Probe| {
+                wait_until(|| {
+                    [a, b]
+                        .iter()
+                        .all(|probe| probe.running.load(Ordering::SeqCst))
+                });
+                a.open.store(true, Ordering::SeqCst);
+                b.open.store(true, Ordering::SeqCst);
+            }),
+        );
+        check_inline_pair(&pair);
+        assert_ne!(
+            *pair[0].1.thread.lock(),
+            *pair[1].1.thread.lock(),
+            "one worker ran both jobs"
+        );
         return;
     }
     let (status, stderr) = child(
-        "ffi_pool_job_inline_for_another_fiber_charges_its_domain",
+        "ffi_pool_job_inline_runs_on_its_own_fiber_and_charges_its_domain",
         CHILD,
     );
     assert!(status.success(), "{status}: {stderr}");
     assert!(stderr.contains("inline ok\n"), "{stderr}");
 }
 
-/// D-950, D-946, D-817, D-1268: a failed allocation
-/// of another fiber's job run inline is recorded in that job and raised
-/// on its own fiber when it resumes, never on the fiber that ran it.
+/// D-946, D-950, D-1268, D-2655: a failed allocation of a job that runs
+/// inline is raised on its own fiber.
 #[test]
-fn ffi_pool_job_inline_for_another_fiber_raises_on_it() {
-    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_FAIL";
+fn ffi_pool_job_inline_a_failed_allocation_raises_on_its_fiber() {
+    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_FAIL";
     if std::env::var_os(CHILD).is_some() {
         let _serial = alloc::tests::serial();
-        let pair = refused_pair(failing_shim, raised_out_of_memory);
+        // One after the other: the process has one refusal at a time.
+        let pair = refused_pair(failing_shim, raised_out_of_memory, None);
         for (_, probe, _) in &pair {
             assert_eq!(
                 probe.null_alloc.load(Ordering::SeqCst),
@@ -578,7 +596,10 @@ fn ffi_pool_job_inline_for_another_fiber_raises_on_it() {
         check_inline_pair(&pair);
         return;
     }
-    let (status, stderr) = child("ffi_pool_job_inline_for_another_fiber_raises_on_it", CHILD);
+    let (status, stderr) = child(
+        "ffi_pool_job_inline_a_failed_allocation_raises_on_its_fiber",
+        CHILD,
+    );
     assert!(status.success(), "{status}: {stderr}");
     assert!(stderr.contains("inline ok\n"), "{stderr}");
 }
@@ -959,7 +980,7 @@ fn ffi_pool_abandon_after_a_halt() {
 // Calls that register after a give-up or a halt (wave 9's FFI item, part (ii))
 
 /// A shim that waits at its gate, then returns 0: a call that blocks
-/// inline on its worker after a refused pool thread (D-786, D-817).
+/// inline on its worker after a refused pool thread (D-786, D-2655).
 unsafe extern "C" fn gated_shim(args: *const u64, out: *mut u64) {
     // SAFETY: the test's probe.
     let probe = unsafe { probe(args) };
@@ -996,7 +1017,7 @@ const CALLS_AFTER: usize = 3;
 /// The child's body of [`ffi_pool_abandon_calls_after_a_give_up_are_not_kept`]:
 /// on a runtime of two workers, while the process's pool refuses every
 /// thread and none runs, a root blocks inline in a call on its worker
-/// (D-786, D-817); then, with threads allowed again, a second root waits
+/// (D-786, D-2655); then, with threads allowed again, a second root waits
 /// on the pool as in [`abandoned_job`]. The stop detaches the first
 /// root's worker and gives up on the pool (D-815). The first root then
 /// goes on running and makes [`CALLS_AFTER`] calls, which run inline on
@@ -1412,14 +1433,12 @@ fn ffi_pool_job_drop_of_a_call_whose_allocation_failed_runs_on_the_fiber() {
 }
 
 /// As [`refused_pair`], each root keeps the last reference to a value of its
-/// own that `make` builds, and its call releases it. One root runs both
-/// jobs. Each root returns 1 when its call neither raised nor returned a
-/// value.
+/// own that `make` builds, and its call, inline, releases it. Each root
+/// returns 1 when its call neither raised nor returned a value.
 fn refused_releases(
     make: impl FnOnce(&ExecCtx, &Arc<Probe>) -> Word + Copy + Send + 'static,
 ) -> [Ran; 2] {
     let pool = crate::pool::Pool::global();
-    pool.refuse_until_queued(2);
     pool.refuse_threads(true);
     let runtime = runtime(2);
     let start = || {
@@ -1453,13 +1472,9 @@ fn refused_releases(
     pair
 }
 
-/// The child's body of
-/// [`ffi_pool_job_drop_inline_for_another_fiber_runs_on_that_fiber`]: one
-/// root runs both jobs of [`refused_releases`].
+/// The child's body of [`ffi_pool_job_drop_inline_runs_at_once`].
 fn inline_drops() {
     pool_node_key();
-    let mut threads = Vec::new();
-    let mut after_shim = 0_usize;
     for (outcome, probe, domain) in refused_releases(pool_node) {
         assert_eq!(outcome, EntryOutcome::Returned(1), "{outcome:?}");
         assert_eq!(
@@ -1478,35 +1493,26 @@ fn inline_drops() {
             probe.drop_owner_current.load(Ordering::SeqCst),
             "the drop function ran without its owner fiber current"
         );
-        after_shim =
-            after_shim.saturating_add(usize::from(probe.drop_after_shim.load(Ordering::SeqCst)));
-        threads.push(*probe.thread.lock());
+        assert!(
+            !probe.drop_after_shim.load(Ordering::SeqCst),
+            "a job inline on its own fiber left its drop function for later"
+        );
         assert_eq!(domain.live_objects(), 0, "objects leaked");
     }
-    assert!(threads[0].is_some(), "a shim did not run");
-    assert_eq!(threads[0], threads[1], "no root ran the other's job");
-    assert_eq!(
-        after_shim, 1,
-        "the fiber that ran both jobs runs its own drop function inline and leaves the other's"
-    );
     eprintln!("inline drops ok");
 }
 
-/// D-171, D-817, D-950, D-1268, D-1307: a fiber that runs
-/// another fiber's job inline acts for that fiber as a pool thread would:
-/// the drop function waits for the job's own fiber, while the job that ran
-/// inline on its own fiber runs its drop function there at once.
+/// D-171, D-950, D-1268, D-1307, D-2655: a job that runs inline runs on its
+/// own fiber, so the drop function of a value whose last reference it
+/// releases runs there at once, inside the release.
 #[test]
-fn ffi_pool_job_drop_inline_for_another_fiber_runs_on_that_fiber() {
-    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_DROP";
+fn ffi_pool_job_drop_inline_runs_at_once() {
+    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_DROP";
     if std::env::var_os(CHILD).is_some() {
         inline_drops();
         return;
     }
-    let (status, stderr) = child(
-        "ffi_pool_job_drop_inline_for_another_fiber_runs_on_that_fiber",
-        CHILD,
-    );
+    let (status, stderr) = child("ffi_pool_job_drop_inline_runs_at_once", CHILD);
     assert!(status.success(), "{status}: {stderr}");
     assert!(stderr.contains("inline drops ok\n"), "{stderr}");
 }
@@ -1904,18 +1910,12 @@ fn ffi_pool_job_std_handle_on_its_fiber_finalizer_thread() {
     }
 }
 
-/// The child's body of
-/// [`ffi_pool_job_std_handle_inline_for_another_fiber_finalizer_thread`]:
-/// per kind, one root runs both jobs of [`refused_releases`]. Each handle is
-/// finalized inside its release on that root's thread. The job of the fiber
-/// that ran both has its owner current. The other's finalizer, the second
-/// actor of D-1307, runs with no fiber current at all: the fiber that runs
-/// another's job stops being current for the shim (D-1268).
+/// The child's body of [`ffi_pool_job_std_handle_inline_finalizer_thread`]:
+/// per kind, the two roots of [`refused_releases`]. Each handle is finalized
+/// inside its release on its root's thread, with its owner current.
 fn inline_std_handles() {
     for kind in STD_KINDS {
-        let pair = refused_releases(move |me, p| std_handle(me, p, kind));
-        let mut for_another = 0_usize;
-        for (outcome, probe, domain) in &pair {
+        for (outcome, probe, domain) in &refused_releases(move |me, p| std_handle(me, p, kind)) {
             assert_eq!(*outcome, EntryOutcome::Returned(1), "{kind:?}: {outcome:?}");
             assert_eq!(
                 (
@@ -1929,10 +1929,6 @@ fn inline_std_handles() {
                 !probe.on_pool.load(Ordering::SeqCst),
                 "{kind:?}: a shim ran on a pool thread"
             );
-            assert!(
-                !probe.drop_on_pool.load(Ordering::SeqCst),
-                "{kind:?}: the finalizer ran on a pool thread"
-            );
             assert_eq!(
                 *probe.drop_thread.lock(),
                 *probe.thread.lock(),
@@ -1942,44 +1938,28 @@ fn inline_std_handles() {
                 !probe.drop_after_shim.load(Ordering::SeqCst),
                 "{kind:?}: the finalizer ran after the shim returned"
             );
+            assert!(
+                probe.drop_owner_current.load(Ordering::SeqCst),
+                "{kind:?}: the finalizer ran without its owner fiber current"
+            );
             assert_eq!(domain.live_objects(), 0, "{kind:?}: objects leaked");
-            if !probe.drop_owner_current.load(Ordering::SeqCst) {
-                for_another = for_another.saturating_add(1);
-                assert_eq!(
-                    probe.drop_fiber.load(Ordering::SeqCst),
-                    0,
-                    "{kind:?}: the fiber that ran the job was still current (D-1268)"
-                );
-                eprintln!("{}", read_line("inline for another fiber", kind, probe));
-            }
+            eprintln!("{}", read_line("inline", kind, probe));
         }
-        assert_eq!(
-            *pair[0].1.thread.lock(),
-            *pair[1].1.thread.lock(),
-            "{kind:?}: no root ran the other's job"
-        );
-        assert_eq!(
-            for_another, 1,
-            "{kind:?}: one job ran on its own fiber, the other for another fiber"
-        );
     }
     eprintln!("inline std handles ok");
 }
 
-/// D-171, D-703, D-817, D-1268, D-1307: the second actor. A fiber that runs
-/// another fiber's job inline after a refused thread acts for that fiber,
-/// and the release of a std handle's last reference finalizes it there.
+/// D-171, D-703, D-1268, D-1307, D-2655: a job that runs inline after a
+/// refused thread releases the last reference to a std handle on its own
+/// fiber, which finalizes it there.
 #[test]
-fn ffi_pool_job_std_handle_inline_for_another_fiber_finalizer_thread() {
-    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_STD_HANDLE";
+fn ffi_pool_job_std_handle_inline_finalizer_thread() {
+    const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_STD_HANDLE";
     if std::env::var_os(CHILD).is_some() {
         inline_std_handles();
         return;
     }
-    let (status, stderr) = child(
-        "ffi_pool_job_std_handle_inline_for_another_fiber_finalizer_thread",
-        CHILD,
-    );
+    let (status, stderr) = child("ffi_pool_job_std_handle_inline_finalizer_thread", CHILD);
     assert!(status.success(), "{status}: {stderr}");
     assert!(stderr.contains("inline std handles ok\n"), "{stderr}");
     for line in stderr
