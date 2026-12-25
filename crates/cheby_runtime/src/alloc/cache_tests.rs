@@ -477,25 +477,18 @@ fn the_slow_path_leaves_0_when_it_raises() {
 #[cfg(all(
     any(target_arch = "aarch64", target_arch = "x86_64"),
     not(miri),
-    not(windows)
+    not(all(target_arch = "aarch64", windows))
 ))]
 fn the_slow_path_stubs_preserve_every_register() {
-    use crate::abi::Word;
     use crate::unwind::entry_slow::tests::{Regs, call_saving};
 
     #[expect(clippy::as_conversions, reason = "functions' addresses")]
     fn stubs() -> [usize; 4] {
-        let alloc: unsafe extern "C" fn(*mut ExecCtx, u64, u64) = super::slow::cheby_rt_alloc_slow;
-        let miss: unsafe extern "C" fn(*mut ExecCtx, u64, u64) =
-            super::slow::cheby_rt_alloc_miss_slow;
-        let free: unsafe extern "C" fn(*mut ExecCtx, Word, u64) =
-            super::slow::cheby_rt_free_unique_slow;
-        let drop: unsafe extern "C" fn(*mut ExecCtx, Word) = super::slow::cheby_rt_drop_saving;
         [
-            (alloc as *const ()).addr(),
-            (miss as *const ()).addr(),
-            (free as *const ()).addr(),
-            (drop as *const ()).addr(),
+            (super::slow::cheby_rt_alloc_slow as *const ()).addr(),
+            (super::slow::cheby_rt_alloc_miss_slow as *const ()).addr(),
+            (super::slow::cheby_rt_free_unique_slow as *const ()).addr(),
+            (super::slow::cheby_rt_drop_saving as *const ()).addr(),
         ]
     }
 

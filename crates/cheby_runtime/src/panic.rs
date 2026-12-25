@@ -156,18 +156,49 @@ pub unsafe extern "C" fn cheby_rt_panic(
     )
 }
 
-/// The plain entry under Miri and on Windows until M6 (D-1040): its
+/// D-1040: as the AAPCS64 stub, on x86-64 Windows (D-3149): the arguments are
+/// in `rcx`, `edx`, `r8` and `r9`, and the body takes two more on the
+/// stack, above the 32 bytes that a Win64 caller leaves for its callee. The
+/// caller left no room for them, so the stub makes a frame of its own and
+/// calls the body: `rbp` goes to `[rsp + 32]` and the return address to
+/// `[rsp + 40]`.
+///
+/// # Safety
+///
+/// As for the AAPCS64 stub; the caller's frame record is at `rbp`.
+#[cfg(all(target_arch = "x86_64", not(miri), windows))]
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cheby_rt_panic(
+    ctx: *mut ExecCtx,
+    kind: u32,
+    message: Word,
+    location: Word,
+) {
+    core::arch::naked_asm!(
+        "mov rax, qword ptr [rsp]",
+        "sub rsp, 56",
+        "mov qword ptr [rsp + 32], rbp",
+        "mov qword ptr [rsp + 40], rax",
+        "call {body}",
+        "add rsp, 56",
+        "ret",
+        body = sym panic_from,
+    )
+}
+
+/// The plain entry under Miri and on Windows on aarch64 (D-1040): its
 /// backtrace has no start.
 ///
 /// # Safety
 ///
 /// `ctx` is the running entry's context (or null outside any entry, which
 /// ends the process), and `message` and `location` are 0 or live objects.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_panic(
     ctx: *mut ExecCtx,
@@ -313,7 +344,25 @@ macro_rules! restore_all_aarch64 {
 #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
 pub(crate) use restore_all_aarch64;
 
-/// `save_all_aarch64` for System V x86-64: the C convention lets the
+/// Defines the body of a stub that saves every register. The stub's caller
+/// and the stub pass their arguments as C does on aarch64 and as System V
+/// does on x86-64, on Windows too, since Cranelift's `preserve_all` does
+/// (D-3149). So on x86-64 the body is `extern "sysv64"`, and rustc turns
+/// its calls into Win64's.
+macro_rules! stub_body {
+    ($(#[$meta:meta])* unsafe fn $($rest:tt)*) => {
+        $(#[$meta])*
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
+        unsafe extern "sysv64" fn $($rest)*
+
+        $(#[$meta])*
+        #[cfg(not(all(target_arch = "x86_64", not(miri))))]
+        unsafe extern "C" fn $($rest)*
+    };
+}
+pub(crate) use stub_body;
+
+/// `save_all_aarch64` for x86-64: System V's convention lets the
 /// Rust body clobber `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`-`r11` and
 /// `xmm0`-`xmm15`, so the stub saves those: 336 bytes below its frame
 /// record (`rbp`), the nine words, a pad word and the sixteen vector
@@ -322,7 +371,7 @@ pub(crate) use restore_all_aarch64;
 ///
 /// The text runs with `rsp` right below the stub's frame record and
 /// leaves it 336 bytes lower. [`restore_all_x86_64`] undoes it.
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 macro_rules! save_all_x86_64 {
     () => {
         concat!(
@@ -355,12 +404,12 @@ macro_rules! save_all_x86_64 {
         )
     };
 }
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 pub(crate) use save_all_x86_64;
 
 /// The registers [`save_all_x86_64`] saved, loaded back, and `rsp` back
 /// right below the stub's frame record.
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 macro_rules! restore_all_x86_64 {
     () => {
         concat!(
@@ -393,7 +442,7 @@ macro_rules! restore_all_x86_64 {
         )
     };
 }
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 pub(crate) use restore_all_x86_64;
 
 /// What the body of the slow paths found ([`stack_slow`]); 0, the guard's
@@ -456,10 +505,10 @@ pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) 
 /// # Safety
 ///
 /// As for the AAPCS64 stub.
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
+pub unsafe extern "sysv64" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
     core::arch::naked_asm!(
         "push rbp",
         "mov rbp, rsp",
@@ -475,32 +524,34 @@ pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) 
 }
 
 /// The entry check's slow path (above), a plain function under Miri and on
-/// Windows until M6 (D-1040): a stack overflow's backtrace has no start.
+/// Windows on aarch64 (D-1040): a stack overflow's backtrace has no start.
 ///
 /// # Safety
 ///
 /// As above.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
     // SAFETY: forwarded from the caller; 0 and 0 name no frame.
     unsafe { stack_slow_from(ctx, location, 0, 0) }
 }
 
-/// The body of [`cheby_rt_stack_slow`]: `fp` and `ra` are the generated
-/// caller's frame pointer and return address, or 0 and 0 (D-1040).
-///
-/// # Safety
-///
-/// As for [`cheby_rt_stack_slow`]; `fp` and `ra` are 0 or name the
-/// caller's frame record and the address it returns to.
-unsafe extern "C" fn stack_slow_from(ctx: *mut ExecCtx, location: Word, fp: usize, ra: usize) {
-    // SAFETY: forwarded from the caller.
-    unsafe { stack_slow_at(ctx, location, crate::backtrace::start_at(fp, ra)) }
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_stack_slow`]: `fp` and `ra` are the generated
+    /// caller's frame pointer and return address, or 0 and 0 (D-1040).
+    ///
+    /// # Safety
+    ///
+    /// As for [`cheby_rt_stack_slow`]; `fp` and `ra` are 0 or name the
+    /// caller's frame record and the address it returns to.
+    unsafe fn stack_slow_from(ctx: *mut ExecCtx, location: Word, fp: usize, ra: usize) {
+        // SAFETY: forwarded from the caller.
+        unsafe { stack_slow_at(ctx, location, crate::backtrace::start_at(fp, ra)) }
+    }
 }
 
 /// [`cheby_rt_stack_slow`]'s work, with the backtrace's start: also the
@@ -595,10 +646,10 @@ pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
 /// # Safety
 ///
 /// As for [`cheby_rt_stack_slow`].
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
+pub unsafe extern "sysv64" fn cheby_rt_stack_slow_frame(
     ctx: *mut ExecCtx,
     location: Word,
     frame_size: u64,
@@ -618,16 +669,16 @@ pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
 }
 
 /// A large function's slow path (above), a plain function under Miri and
-/// on Windows until M6 (D-1040).
+/// on Windows on aarch64 (D-1040).
 ///
 /// # Safety
 ///
 /// As for [`cheby_rt_stack_slow`].
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(
+    miri,
+    not(any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_arch = "aarch64", windows)
+))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
     ctx: *mut ExecCtx,
@@ -638,22 +689,24 @@ pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
     unsafe { stack_slow_frame_from(ctx, location, frame_size, 0, 0) }
 }
 
-/// The body of [`cheby_rt_stack_slow_frame`]: `fp` and `ra` as for
-/// [`stack_slow_from`].
-///
-/// # Safety
-///
-/// As for [`stack_slow_from`].
-unsafe extern "C" fn stack_slow_frame_from(
-    ctx: *mut ExecCtx,
-    location: Word,
-    frame_size: u64,
-    fp: usize,
-    ra: usize,
-) {
-    let start = crate::backtrace::start_at(fp, ra);
-    // SAFETY: forwarded from the caller.
-    unsafe { stack_slow_frame_at(ctx, location, frame_size, start) }
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_stack_slow_frame`]: `fp` and `ra` as for
+    /// [`stack_slow_from`].
+    ///
+    /// # Safety
+    ///
+    /// As for [`stack_slow_from`].
+    unsafe fn stack_slow_frame_from(
+        ctx: *mut ExecCtx,
+        location: Word,
+        frame_size: u64,
+        fp: usize,
+        ra: usize,
+    ) {
+        let start = crate::backtrace::start_at(fp, ra);
+        // SAFETY: forwarded from the caller.
+        unsafe { stack_slow_frame_at(ctx, location, frame_size, start) }
+    }
 }
 
 /// [`cheby_rt_stack_slow_frame`]'s work, with the backtrace's start, as

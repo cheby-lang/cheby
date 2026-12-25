@@ -1602,9 +1602,9 @@ fn entry_unwind_through_the_releasing_slow_path() {
                 && lines[at + 2].ends_with(", block0"),
             "{n}: the flag goes to `resume` or the body:\n{text}"
         );
-        if cfg!(all(
-            any(target_arch = "aarch64", target_arch = "x86_64"),
-            not(windows)
+        if cfg!(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", not(windows))
         )) {
             assert!(text.contains(") preserve_all\n"), "{n}: {text}");
         }

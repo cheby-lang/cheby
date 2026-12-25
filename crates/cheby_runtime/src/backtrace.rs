@@ -198,7 +198,7 @@ pub(crate) enum Start {
 }
 
 /// The start a stub passes: [`Start::Frame`], or [`Start::Unknown`] when
-/// the entry was called as a plain function (Miri, Windows until M6,
+/// the entry was called as a plain function (Miri, Windows on aarch64,
 /// D-1040), which passes 0 for both words.
 pub(crate) const fn start_at(fp: usize, ra: usize) -> Start {
     if fp == 0 || ra == 0 {
