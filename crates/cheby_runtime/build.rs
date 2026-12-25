@@ -65,12 +65,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let id = runtime_id::compute(&crate_dir, &workspace_dir, &settings)?;
     // An archive for another platform differs in its target alone (D-3183).
     let mut platforms = String::new();
+    let mut ids = Vec::new();
     for target in runtime_id::PLATFORMS {
         let settings = runtime_id::Settings {
             target: target.to_owned(),
             ..settings.clone()
         };
         let id = runtime_id::compute(&crate_dir, &workspace_dir, &settings)?;
+        ids.push(format!("{target}={}", id.hex()));
         writeln!(
             platforms,
             "    (\"{target}\", \"cheby_rt_id${}\"),",
@@ -86,6 +88,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let hex = id.hex();
     println!("cargo::metadata=runtime_id={hex}");
+    // For the packs that a release of `cheby` holds (D-3191).
+    println!("cargo::metadata=platform_ids={}", ids.join(";"));
 
     let mut bytes = String::new();
     for byte in id.id {

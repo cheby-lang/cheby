@@ -1098,6 +1098,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3230 | TLC pinned at 1.7.4, whose files do not change                                            |
 | D-3188 | `cargo xtask lld` builds with Visual Studio's tools on Windows, each named by path        |
 | D-3189 | `release.yml` has a dry run from any branch that publishes nothing                        |
+| D-3190 | L6: a pack is a release asset with a platform's runtime archive and its notices           |
+| D-3191 | L6: a released `cheby` holds the sums of its own five packs                               |
+| D-3192 | L6: a build fetches a missing pack from its own release, once                             |
+| D-3193 | L6: tests fetch packs by a `file:` URL, and the release's smoke test fetches real ones    |
 
 ## Open questions
 

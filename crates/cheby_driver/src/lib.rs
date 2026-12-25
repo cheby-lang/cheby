@@ -83,6 +83,7 @@ mod js;
 mod linker;
 mod load_set;
 mod native;
+pub mod packs;
 pub mod phases;
 pub mod proofs;
 mod reuse_replay;
@@ -195,6 +196,14 @@ impl Cache {
     #[must_use]
     pub fn windows_dir(&self) -> PathBuf {
         self.store.layout_dir().join(cache::WINDOWS_DIR)
+    }
+
+    /// `v1/packs/` in the cache, where the runtime archives of other platforms
+    /// are kept, one directory per platform and sum (D-3192). Trimming never
+    /// enters it, as `runtime/`.
+    #[must_use]
+    pub fn packs_dir(&self) -> PathBuf {
+        self.store.layout_dir().join(cache::PACKS_DIR)
     }
 
     /// Adds a front end's parsed and checked package modules to the

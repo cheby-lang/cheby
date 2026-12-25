@@ -56,7 +56,7 @@
 //! than the host's, the units are compiled for that platform's fixed
 //! instruction set under keys of its own ([`cheby_mir::MirOptions::platform`]),
 //! while constants are evaluated here, on the host's code. The archive is the
-//! platform's ([`pack`], D-3184), and so are the C library's names that
+//! platform's ([`crate::packs`], D-2476, D-3184), and so are the C library's names that
 //! E0053 looks up ([`SystemNames`], D-3185) and the line of the link. A build
 //! with native code is refused by the front end (D-2477).
 //!
@@ -79,7 +79,7 @@ use cheby_mir::{MirModule, UnitKind};
 use cheby_package::{Manifest, ModulePath, Platform, Target};
 use rayon::prelude::*;
 
-use crate::{Cache, CheckOutput, Error, backend, frontend, linker, windows_libs};
+use crate::{Cache, CheckOutput, Error, backend, frontend, linker, packs, windows_libs};
 
 /// What `cheby build` builds (D-937).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -211,11 +211,15 @@ pub fn build_cached_with(
     // D-930).
     let other = options.other_platform();
     let archive = match other {
-        Some(platform) => pack(platform)?,
-        None => runtime_archive(cache)?,
+        Some(platform) => packs::find(platform, cache)?,
+        None => packs::Archive::Here(runtime_archive(cache)?),
     };
-    cheby_link::archive::check_runtime_id(&archive, runtime_id_symbol(other))
-        .map_err(link_error)?;
+    let check_id = |archive: &Path| {
+        cheby_link::archive::check_runtime_id(archive, runtime_id_symbol(other)).map_err(link_error)
+    };
+    if let packs::Archive::Here(archive) = &archive {
+        check_id(archive)?;
+    }
     // The linker too: writing the embedded one is part of the build's
     // setting (D-2601).
     let lld = linker::find(linker::Place::Cache(cache))?;
@@ -228,6 +232,16 @@ pub fn build_cached_with(
             .map_err(|e| Error::new(format!("cannot create `{}`: {e}", dir.display())))?;
     }
     before_link(&output);
+    // The first build for another platform fetches its pack, once the
+    // program has compiled (D-3192).
+    let archive = match archive {
+        packs::Archive::Here(archive) => archive,
+        packs::Archive::ToFetch(pack) => {
+            let archive = pack.fetch(cache)?;
+            check_id(&archive)?;
+            archive
+        }
+    };
     let system = system_libraries(cache, options.platform.or(Platform::host()))?;
     let _link = crate::phases::span(crate::phases::Phase::Link);
     let records: Vec<(&str, &CodeRecord)> = built
@@ -286,14 +300,6 @@ fn runtime_archive(cache: &Cache) -> Result<PathBuf, Error> {
     let exe = std::env::current_exe()
         .map_err(|e| Error::new(format!("cannot find the running `cheby`: {e}")))?;
     cheby_link::archive::find_archive(None, &exe).map_err(link_error)
-}
-
-/// The runtime archive of `platform`, which is not the host's: the one in the
-/// directory that `CHEBY_PACKS` names (D-3184).
-fn pack(platform: Platform) -> Result<PathBuf, Error> {
-    let packs = std::env::var_os(cheby_link::archive::PACKS_VAR);
-    cheby_link::archive::pack_archive(packs.as_deref(), platform.name(), platform.is_windows())
-        .map_err(link_error)
 }
 
 /// The symbol that the archive of a build for `other`, or for the host with
