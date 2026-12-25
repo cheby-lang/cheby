@@ -88,6 +88,8 @@
 //!   names changed since `--base` and the model's files did not, unless
 //!   `reviewed.toml` records the review; CI runs it (D-2668, D-2712 to
 //!   D-2715; [`model_guard`]).
+//! - `nights`: how many nights in a row the nightly jobs and Miri were green
+//!   on `main`, which M6's exit reads (D-2488, D-3233; [`nights`]).
 //! - `check-playground`: type-checks the playground's compiler against this
 //!   checkout for `wasm32-wasip1`; `nightly.yml` runs it (D-3013;
 //!   [`playground`]).
@@ -121,6 +123,7 @@ mod lld;
 mod model_guard;
 mod native_build;
 mod native_libs;
+mod nights;
 mod playground;
 mod same_bytes;
 mod sanitize;
@@ -312,6 +315,9 @@ enum Cmd {
     /// Fail when a Rust function a TLA+ model names changed since a commit and
     /// the model did not, unless the change was reviewed (D-2668, D-2712)
     ModelGuard(model_guard::Args),
+    /// Count the nights in a row in which the nightly jobs and Miri were green on `main`
+    /// (D-2488, D-3233)
+    Nights(nights::Args),
     /// Type-check the playground's compiler against this checkout, for `wasm32-wasip1`
     /// (D-3013)
     CheckPlayground(playground::Args),
@@ -375,6 +381,7 @@ fn main() -> ExitCode {
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
         Cmd::Tla(args) => tla::run(&root, &args),
         Cmd::ModelGuard(args) => model_guard::run(&root, &args),
+        Cmd::Nights(args) => nights::run(&root, &args),
         Cmd::CheckPlayground(args) => playground::run(&root, &args),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };

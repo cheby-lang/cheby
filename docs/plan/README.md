@@ -1118,11 +1118,14 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3220 | D6: an executable with full debug info brings its formatters                              |
 | D-3221 | D6: `cheby debugger-script` prints the formatters                                         |
 | D-3222 | One pass strips the runtime archive for Windows, in `cargo xtask dist` and at a link     |
+| D-3223 | D7: each debugger steps through example 012 and prints a string, a list and a record      |
+| D-3224 | D7: a missing debugger fails a test in CI, which installs GDB and LLDB on Linux           |
 | D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
 | D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
 | D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
 | D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
+| D-3233 | `cargo xtask nights` counts the green nights in a row on `main`, which the exit reads     |
 | D-3232 | CI on Linux and macOS and the release workflow accept Microsoft's terms                   |
 | D-3245 | L7: a NaN in a constant image has one bit pattern, whatever processor computed it         |
 | D-3246 | L7: `cargo xtask same-bytes` compares hashes of each executable's parts and counts pairs  |

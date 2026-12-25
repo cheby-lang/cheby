@@ -179,6 +179,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev
+      # The tests that debug executables fail in CI without a debugger
+      # (D-3224): GDB and LLDB here, and on the other images Xcode's `lldb`
+      # and the `cdb` of the Windows SDK. The formatters need LLDB's Python
+      # module, which some of Ubuntu's packages put where `lldb` does not
+      # look.
+      - name: GDB and LLDB (Linux, D-3224)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --install-recommends gdb lldb
+          gdb --version | head -n 1
+          lldb --version
+          python() { lldb --no-lldbinit --batch -o 'script print(6 * 7)' 2>&1; }
+          if ! python | grep -qx 42; then
+            module=$(find /usr/lib/llvm-*/ /usr/lib/python3* -path '*-packages/lldb' | head -n 1)
+            if [ -z "$module" ]; then
+              echo '::error::the lldb package has no Python module'
+              exit 1
+            fi
+            PYTHONPATH=$(dirname "$module")
+            export PYTHONPATH
+            python | grep -x 42
+            echo "PYTHONPATH=$PYTHONPATH" >> "$GITHUB_ENV"
+          fi
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -233,8 +256,8 @@ jobs:
               break
             fi
           done
-      # `build_dwarf_macos_*` steps through executables with `lldb` and
-      # their `.dSYM`s (D-2926). Without developer mode macOS asks for a
+      # `build_dwarf_macos_*` and `debuggers_lldb_*` step through executables
+      # with `lldb` and their `.dSYM`s (D-2926, D-3223). Without developer mode macOS asks for a
       # password at a dialog before a debugger may start a program.
       - name: Developer mode for lldb (macOS)
         if: runner.os == 'macOS'
