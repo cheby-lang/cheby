@@ -259,7 +259,8 @@ enum Command {
         #[arg(long)]
         release: bool,
         /// For `native`: write full debug info, the inlined calls and, without `--release`, the
-        /// parameters and locals with their types; line tables are always written (D-2644)
+        /// parameters and locals with their types; line tables are always written, on Windows into
+        /// a PDB beside the executable (D-2644)
         #[arg(long)]
         debug_info: bool,
     },
@@ -429,6 +430,20 @@ enum Command {
     Capabilities,
     /// Print the guide for coding agents, which `cheby new` writes as `AGENTS.md` (D-1952)
     Guide,
+    /// Print the script that shows Cheby's values in a debugger (D-3221)
+    ///
+    /// An executable built with `cheby build --debug-info` brings the script with it: for
+    /// Linux to gdb, for macOS to lldb, and for Windows to its debuggers. Print it where a
+    /// debugger does not take it from there, such as lldb on Linux:
+    ///
+    ///   cheby debugger-script lldb > ~/cheby.py
+    ///   echo 'command script import ~/cheby.py' >> ~/.lldbinit
+    #[command(verbatim_doc_comment)]
+    DebuggerScript {
+        /// The debugger to print the script for
+        #[arg(value_enum)]
+        debugger: Debugger,
+    },
     /// Explain a diagnostic code such as `E0012` (D-420)
     Explain {
         /// Diagnostic code, such as `E0012` or `W0003`
@@ -461,6 +476,17 @@ enum Command {
     // the server runs it from its own path (`cheby_lsp::child`).
     #[command(name = "__backend", hide = true)]
     Backend(BackendArgs),
+}
+
+/// The debuggers that `cheby debugger-script` prints a script for (D-3221).
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Debugger {
+    /// A Python script for `source` or `~/.gdbinit`
+    Gdb,
+    /// The same Python script, for `command script import` or `~/.lldbinit`
+    Lldb,
+    /// The natvis file for Visual Studio, `WinDbg` and cdb
+    Natvis,
 }
 
 /// The subcommands of `cheby self` (D-2122).
@@ -675,7 +701,11 @@ fn run_command() -> ExitCode {
             };
             new(out, &name, kind(library), extras)
         }
-        Command::Guide => guide(),
+        Command::Guide => print_text(guide::GUIDE),
+        Command::DebuggerScript { debugger } => print_text(match debugger {
+            Debugger::Gdb | Debugger::Lldb => cheby_driver::debuggers::PYTHON,
+            Debugger::Natvis => cheby_driver::debuggers::NATVIS,
+        }),
         Command::Check {
             file,
             target,
@@ -1636,14 +1666,11 @@ fn new(out: Out, name: &str, kind: cheby_driver::Kind, extras: new::Extras) -> E
     }
 }
 
-/// `cheby guide` (D-1952): prints the guide for coding agents, the text of
-/// `docs/guide/agents.md`, which `cheby new` writes as `AGENTS.md`.
-fn guide() -> ExitCode {
-    if std::io::stdout()
-        .lock()
-        .write_all(guide::GUIDE.as_bytes())
-        .is_ok()
-    {
+/// Prints a text that `cheby` carries, never colored: `cheby guide` (D-1952)
+/// the guide for coding agents, which `cheby new` writes as `AGENTS.md`, and
+/// `cheby debugger-script` (D-3221) the formatters for a debugger.
+fn print_text(text: &str) -> ExitCode {
+    if std::io::stdout().lock().write_all(text.as_bytes()).is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

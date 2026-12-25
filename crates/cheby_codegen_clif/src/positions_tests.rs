@@ -14,7 +14,8 @@ use cheby_iface::ModuleId;
 use cheby_mir::{DebugVar, Local, MirModule, Pos, PosRef, Positions, UnitKind};
 
 use crate::record::{
-    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordingModule,
+    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordUnwind,
+    RecordingModule,
 };
 use crate::record_tests::{code, code_model_unit, located_unit, named, record};
 use crate::{CodegenOptions, SourceRow, UnitCx, compile_unit, isa};
@@ -297,13 +298,13 @@ fn record_positions_same_unit_twice_same_bytes() {
 }
 
 /// A record of version 1, which had no positions, is refused like any
-/// other version, and the version is 6 (D-938; 3 since the module records
+/// other version, and the version is 7 (D-938; 3 since the module records
 /// name their functions, D-1041; 4 since records hold their profile; 5
 /// since they hold debug info, D-2645; 6 since they hold it in one
-/// piece, D-3103).
+/// piece, D-3103; 7 since they hold unwind data, D-3210).
 #[test]
 fn record_positions_old_version_refused() {
-    assert_eq!(RECORD_VERSION, 6);
+    assert_eq!(RECORD_VERSION, 7);
     let mut bytes = record(&with_positions(code_model_unit())).encode();
     bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
     assert_eq!(CodeRecord::decode(&bytes), Err(RecordError::Version(1)));
@@ -421,4 +422,36 @@ fn debug_info_is_read_where_it_is_asked_for() {
             .iter()
             .all(FunctionDebug::is_empty)
     );
+}
+
+/// D-3210: a record takes its unwind data as bytes too, which only
+/// [`CodeRecord::function_unwind`] reads and refuses.
+// @decisions: D-3210
+#[test]
+fn unwind_data_is_read_where_it_is_asked_for() {
+    let mut good = record(&with_positions(code_model_unit()));
+    let count = good.functions.len();
+    assert!(count > 1);
+    let mut unwind = vec![Vec::new(); count];
+    good.unwind = RecordUnwind::of(&unwind);
+    assert!(good.unwind.is_empty());
+    assert_eq!(good.function_unwind().unwrap(), unwind);
+    unwind[1] = vec![1, 2, 3, 4];
+    good.unwind = RecordUnwind::of(&unwind);
+    let back = CodeRecord::decode(&good.encode()).unwrap();
+    assert_eq!(back.function_unwind().unwrap(), unwind);
+    assert_eq!(back, good);
+    for bad in [
+        vec![vec![0; 4]; count - 1],
+        vec![vec![0; 4]; count + 1],
+        vec![vec![0; 3]; count],
+    ] {
+        let mut other = good.clone();
+        other.unwind = RecordUnwind::of(&bad);
+        assert_eq!(CodeRecord::decode(&other.encode()), Ok(other.clone()));
+        assert!(matches!(
+            other.function_unwind(),
+            Err(RecordError::Malformed(_))
+        ));
+    }
 }

@@ -43,7 +43,8 @@
 //!    of a runnable example, even one "not available yet" (D-924) or a
 //!    compile error, fails the check like any other failure of
 //!    `cheby build`. On macOS the `.dSYM`s beside them must be identical too
-//!    ([`compare_dsyms`], D-2926). The release builds write std's export record into the
+//!    ([`compare_dsyms`], D-2926), and on Windows the PDBs ([`compare_pdbs`],
+//!    D-3213). The release builds write std's export record into the
 //!    caches (design T15), and the record the first build's lookup log names
 //!    must be in both caches, the same byte for byte
 //!    ([`compare_export_records`]). There is no list: an example joins the
@@ -774,12 +775,42 @@ fn compare_executables(
         Ok(false) => "",
         Err(diff) => return Ok(Err(diff)),
     };
+    let pdb = match compare_pdbs(&exe_a, &exe_b)? {
+        Ok(true) => ", and their PDBs too",
+        Ok(false) => "",
+        Err(diff) => return Ok(Err(diff)),
+    };
     Ok(Ok(format!(
-        "executable `{}` identical to `{}` ({} bytes){dsym}",
+        "executable `{}` identical to `{}` ({} bytes){dsym}{pdb}",
         exe_a.display(),
         exe_b.display(),
         bytes_a.len()
     )))
+}
+
+/// D-3213: the PDBs beside two executables, byte for byte. `Ok` says whether
+/// there are any: every build on Windows writes one (D-3211), and no other
+/// does. `Err` gives the difference.
+fn compare_pdbs(exe_a: &Path, exe_b: &Path) -> Result<Result<bool, String>, String> {
+    let pdb = |exe: &Path| {
+        exe.with_file_name(cheby_link::pdb::file_name(
+            exe.file_name().unwrap_or_default(),
+        ))
+    };
+    let (a, b) = (pdb(exe_a), pdb(exe_b));
+    if !a.exists() && !b.exists() {
+        return Ok(if cfg!(windows) {
+            Err(format!("`cheby build` wrote no `{}`", a.display()))
+        } else {
+            Ok(false)
+        });
+    }
+    let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    Ok(if read(&a)? == read(&b)? {
+        Ok(true)
+    } else {
+        Err(format!("`{}` differs from `{}`", a.display(), b.display()))
+    })
 }
 
 /// D-2926: the `.dSYM` directories beside two executables, file by file
@@ -1021,9 +1052,14 @@ mod tests {
         exe.with_file_name(format!("{name}.dSYM")).join("Contents")
     }
 
+    /// The PDB beside the executable `exe`.
+    fn pdb(exe: &Path) -> PathBuf {
+        exe.with_file_name(cheby_link::pdb::file_name(exe.file_name().unwrap()))
+    }
+
     /// Writes the two builds of `name` under `base` as `build_executable`
     /// records them: each label's log and, if given, its executable with a
-    /// `.dSYM`, as on macOS.
+    /// `.dSYM`, as on macOS, and a PDB, as on Windows.
     fn builds(base: &Path, name: &str, logs: [&str; 2], exes: Option<[&[u8]; 2]>) {
         let [(a, _, _), (b, _, _)] = BUILDS;
         let [debug, _] = PROFILES;
@@ -1036,6 +1072,7 @@ mod tests {
                 let contents = dsym_contents(&exe);
                 std::fs::create_dir_all(&contents).unwrap();
                 std::fs::write(contents.join("Info.plist"), "plist").unwrap();
+                std::fs::write(pdb(&exe), "pdb").unwrap();
             }
         }
     }
@@ -1104,6 +1141,8 @@ mod tests {
         assert!(other.contains("differ at byte 2"), "{other}");
         // D-2926: the `.dSYM`s are compared as the executables are.
         assert!(same.contains("`.dSYM`s too"), "{same}");
+        // D-3213: and so are the PDBs.
+        assert!(same.contains("PDBs too"), "{same}");
         let [(a, _, _), _] = BUILDS;
         let exe = executable_path(&base, PROFILES[0], a, "100_same");
         std::fs::write(dsym_contents(&exe).join("Info.plist"), "other").unwrap();

@@ -7,6 +7,4 @@
 # sentence that starts as `F19 is done:` or `F19 and F20 are done:`. A new
 # decision gets a line only when its package brings the test.
 
-D-2480 = "D4"
-D-2481 = "D6"
 D-2491 = "L7"

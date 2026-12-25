@@ -114,6 +114,10 @@ fn build_sweeps_dead_link_dirs() {
         // D-2920.
         left.insert("hello_world.dSYM".to_owned());
     }
+    if cfg!(windows) {
+        // D-3211.
+        left.insert("hello_world.pdb".to_owned());
+    }
     assert_eq!(names(&out), left);
 
     let ran = process::run(Command::new(&exe), None, TIMEOUT).unwrap();

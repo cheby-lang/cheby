@@ -126,6 +126,7 @@ pub(crate) fn entries(arities: &[u32]) -> CodeRecord {
         source: None,
         profile: cheby_mir::Profile::Debug,
         debug: cheby_codegen_clif::record::RecordDebug::default(),
+        unwind: cheby_codegen_clif::record::RecordUnwind::default(),
     }
 }
 

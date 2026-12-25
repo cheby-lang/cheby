@@ -1,13 +1,20 @@
-//! What `cargo xtask dist` does to a runtime archive for Windows in place of
-//! `strip` (D-3241): it takes the debug sections out of every COFF object.
-//! `cl` and `rustc` write such a section into each object, `cl` also without
-//! debug info, and it holds the object's own absolute path.
+//! A runtime archive for Windows without its debug sections (D-3241). `cl`
+//! and `rustc` write `.debug$S` and the like into each object, `cl` also
+//! without debug info, and they hold the object's own absolute path. A linker
+//! would copy that path and the runtime's lines into a PDB (D-3213).
+//!
+//! `cargo xtask dist` strips the archive of a release and of a pack, in place
+//! of the system's `strip`. A link strips the archive of a development build
+//! and finds nothing to do in the others (D-3222).
 //!
 //! The archive keeps its members, their order and its index; only the offsets
 //! change. A member keeps its file name without the directory, since `lib`
-//! and `rustc` take over the path that a build script gave them. An object keeps its section headers, with no contents in those of
-//! the debug sections, so that its symbols still name the right sections. An
-//! import object of a system library has no sections and stays as it is.
+//! and `rustc` take over the path that a build script gave them, and a PDB
+//! names the members it links. An object keeps its section headers, with no
+//! contents in those of the debug sections, so that its symbols still name the
+//! right sections, and all of its other sections, the unwind data of its
+//! functions among them. An import object of a system library, and a member
+//! that is no object for x86-64 or arm64, stays as it is.
 
 /// What every archive starts with.
 const MAGIC: &[u8] = b"!<arch>\n";
@@ -28,12 +35,13 @@ const RELOCATION: usize = 10;
 /// A section with more than 65,534 relocations: the first one holds the count.
 const MANY_RELOCATIONS: u32 = 0x0100_0000;
 
-/// `archive`, a library of COFF objects, without the objects' debug sections.
+/// `archive`, a library of COFF objects, without the objects' debug sections,
+/// or `None` when it is as this function leaves an archive.
 ///
 /// # Errors
 ///
-/// An archive or an object that is malformed or of an unknown kind.
-pub(super) fn strip_archive(archive: &[u8]) -> Result<Vec<u8>, String> {
+/// What is wrong with an archive or an object that is malformed.
+pub fn strip_archive(archive: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let members = members(archive)?;
     let mut names = Names::of(&members)?;
     let mut out = MAGIC.to_vec();
@@ -101,7 +109,7 @@ pub(super) fn strip_archive(archive: &[u8]) -> Result<Vec<u8>, String> {
         }
         _ => return Err("the archive has more than two indexes".to_owned()),
     }
-    Ok(out)
+    Ok((out != archive).then_some(out))
 }
 
 /// Rewrites the offsets of the index at `at`: a count, and that many offsets.
@@ -240,18 +248,19 @@ struct Layout {
     symbol: usize,
 }
 
-/// The layout of `object`, or `None` for an import object.
+/// The layout of `object`, or `None` for an import object and for bytes that
+/// are no object.
 fn layout(object: &[u8]) -> Result<Option<Layout>, String> {
     let short = |at| array::<2>(object, at).map(u16::from_le_bytes);
     match (short(0), short(2), short(4)) {
-        // An import object has version 0, and `/bigobj` version 2.
-        (Some(0), Some(0xffff), Some(0)) => Ok(None),
+        // `/bigobj` has version 2, and an import object version 0.
         (Some(0), Some(0xffff), Some(2)) => Ok(Some(Layout {
             sections_at: 56,
             sections: size(object, 44)?,
             symbols_field: 48,
             symbol: 20,
         })),
+        (Some(0), Some(0xffff), _) => Ok(None),
         // x86-64, arm64, and an object that fits every machine.
         (Some(0x8664 | 0xaa64 | 0), Some(sections), _) => Ok(Some(Layout {
             sections_at: add(20, short(16).unwrap_or(0).into())?,
@@ -259,7 +268,7 @@ fn layout(object: &[u8]) -> Result<Option<Layout>, String> {
             symbols_field: 8,
             symbol: 18,
         })),
-        _ => Err("it is no COFF object for x86-64 or arm64".to_owned()),
+        _ => Ok(None),
     }
 }
 
@@ -404,6 +413,11 @@ mod tests {
         object.append_section_data(debug, PATH, 1);
         let text = object.add_section(vec![], b".text$mn".to_vec(), SectionKind::Text);
         object.append_section_data(text, &[0x90; 13], 16);
+        // Unwind data as a compiler writes it, with a symbol of its own.
+        let pdata = object.add_section(vec![], b".pdata".to_vec(), SectionKind::ReadOnlyData);
+        object.append_section_data(pdata, &[0; 12], 4);
+        let xdata = object.add_section(vec![], b".xdata".to_vec(), SectionKind::ReadOnlyData);
+        object.append_section_data(xdata, &[1, 0, 0, 0], 4);
         let mut symbol = |name: &str, section| {
             object.add_symbol(Symbol {
                 name: name.into(),
@@ -418,14 +432,19 @@ mod tests {
         };
         let function = symbol(name, SymbolSection::Section(text));
         let other = symbol(other, SymbolSection::Undefined);
+        let unwind = symbol(&format!("$unwind${name}"), SymbolSection::Section(xdata));
         let typ = if architecture == Architecture::X86_64 {
             pe::IMAGE_REL_AMD64_ADDR32NB
         } else {
             pe::IMAGE_REL_ARM64_ADDR32NB
         };
-        for (section, offset, symbol) in
-            [(debug, 0, function), (text, 4, other), (text, 8, function)]
-        {
+        for (section, offset, symbol) in [
+            (debug, 0, function),
+            (text, 4, other),
+            (text, 8, function),
+            (pdata, 0, function),
+            (pdata, 8, unwind),
+        ] {
             object
                 .add_relocation(
                     section,
@@ -482,7 +501,7 @@ mod tests {
         (sections, symbols)
     }
 
-    // @decisions: D-3241
+    // @decisions: D-3241, D-3222
     #[test]
     fn strip_keeps_all_but_the_debug_sections() {
         for architecture in [Architecture::X86_64, Architecture::Aarch64] {
@@ -497,13 +516,21 @@ mod tests {
                 .find(|s| s.starts_with(".debug$S"))
                 .unwrap();
             ".debug$S [] []".clone_into(debug);
-            assert_eq!((sections, symbols), after);
+            assert_eq!((&sections, &symbols), (&after.0, &after.1));
+            for kept in [".text$mn", ".pdata", ".xdata"] {
+                assert!(sections.iter().any(|s| s.starts_with(kept)), "{sections:?}");
+            }
+            assert!(
+                symbols.iter().any(|s| s.contains("$unwind$")),
+                "{symbols:?}"
+            );
             assert_eq!(strip_object(&stripped).unwrap(), stripped);
         }
     }
 
-    /// An object that is cut off is an error, and an import object is kept.
-    // @decisions: D-3241
+    /// An object that is cut off is an error. An import object and a member
+    /// that is no object are kept.
+    // @decisions: D-3241, D-3222
     #[test]
     fn strip_of_other_objects() {
         let object = made("one", "two", Architecture::X86_64);
@@ -511,7 +538,10 @@ mod tests {
         assert!(strip_object(half).unwrap_err().contains("cut off"));
         let import = [&[0, 0, 0xff, 0xff, 0, 0, 0x64, 0x86], [7; 30].as_slice()].concat();
         assert_eq!(strip_object(&import).unwrap(), import);
-        assert!(strip_object(b"\x7fELF and more").is_err());
+        assert_eq!(
+            strip_object(b"\x7fELF and more").unwrap(),
+            b"\x7fELF and more"
+        );
     }
 
     /// An archive as `rustc` writes it: GNU's index, Microsoft's, the long
@@ -574,7 +604,7 @@ mod tests {
             .collect()
     }
 
-    // @decisions: D-3241
+    // @decisions: D-3241, D-3222
     #[test]
     fn strip_moves_the_members_of_an_archive() {
         let members = [
@@ -583,7 +613,7 @@ mod tests {
             ("three", made("three", "one", Architecture::X86_64)),
         ];
         let before = archive(&members);
-        let after = strip_archive(&before).unwrap();
+        let after = strip_archive(&before).unwrap().unwrap();
         assert!(holds_path(&before) && !holds_path(&after));
         let expected: Vec<_> = members
             .iter()
@@ -609,7 +639,8 @@ mod tests {
                 bytes
             );
         }
-        assert_eq!(strip_archive(&after).unwrap(), after);
+        // Nothing is left to do, so a link takes the archive as it is.
+        assert_eq!(strip_archive(&after).unwrap(), None);
         assert!(strip_archive(b"no archive").is_err());
     }
 }

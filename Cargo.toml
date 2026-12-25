@@ -90,6 +90,8 @@ oxc_syntax = "=0.163.0"
 parking_lot = "0.13"
 # `cargo xtask model-guard` parses the Rust functions a TLA+ model names with
 # `syn`, and prints each as tokens with `quote` and `proc-macro2` (D-2712).
+# Reads a PDB in the tests alone (D-3211).
+pdb2 = "0.11"
 proc-macro2 = { version = "1.0.107", default-features = false }
 proptest = "1.12"
 # The Markdown of doc comments: the pages of `cheby doc` and the examples that

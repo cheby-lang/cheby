@@ -1180,13 +1180,17 @@ pub unsafe extern "C" fn cheby_rt_ffi_value(
     location: Word,
 ) {
     core::arch::naked_asm!(
+        crate::seh::seh!(".seh_proc cheby_rt_ffi_value"),
         "mov rax, qword ptr [rsp]",
         "sub rsp, 56",
+        crate::seh::seh!(".seh_stackalloc 56"),
+        crate::seh::seh!(".seh_endprologue"),
         "mov qword ptr [rsp + 32], rbp",
         "mov qword ptr [rsp + 40], rax",
         "call {body}",
         "add rsp, 56",
         "ret",
+        crate::seh::seh!(".seh_endproc"),
         body = sym ffi_value_from,
     )
 }

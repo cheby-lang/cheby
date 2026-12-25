@@ -56,6 +56,8 @@ gimli = { workspace = true, features = ["read"] }
 object.workspace = true
 # The `LC_UUID` that `ld64.lld` writes, recomputed (D-2795).
 twox-hash = { workspace = true, features = ["xxhash3_64"] }
+# The `pdb_*` tests read back the PDB that `lld-link` writes (D-3211).
+pdb2.workspace = true
 
 [lints]
 workspace = true

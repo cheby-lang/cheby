@@ -37,7 +37,7 @@ use cranelift_codegen::binemit::Reloc;
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
     CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol,
-    RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::LinkError;
@@ -284,6 +284,7 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
         source: Some(source.to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&debug),
+        unwind: RecordUnwind::default(),
     }
 }
 
@@ -628,10 +629,11 @@ fn units(bytes: &[u8]) -> BTreeMap<String, Unit> {
     out
 }
 
-/// The `.dSYM` is two files beside the executable (D-2920), holds no path
+/// The `.dSYM` is three files beside the executable (D-2920), the last the
+/// formatters for full debug info (D-3220), holds no path
 /// of the machine and no name of dropped code, and a link in another
 /// directory writes the same bytes (D-934, D-2925).
-// @decisions: D-934, D-2482, D-2920, D-2925
+// @decisions: D-934, D-2482, D-2920, D-2925, D-3220
 #[test]
 fn dsym_is_the_same_from_every_directory() {
     let dir = TestDir::new("dsym");
@@ -652,8 +654,11 @@ fn dsym_is_the_same_from_every_directory() {
             Path::new("prog"),
             Path::new("prog.dSYM/Contents/Info.plist"),
             Path::new("prog.dSYM/Contents/Resources/DWARF/prog"),
+            Path::new("prog.dSYM/Contents/Resources/Python/prog.py"),
         ]
     );
+    link_program(&dir.path().join("lines"), "prog", DebugInfo::Lines);
+    assert_eq!(tree(&dir.path().join("lines")).len(), 3, "no formatters");
     let text = String::from_utf8_lossy(&dsym);
     for path in [
         &*dir.path().to_string_lossy(),
