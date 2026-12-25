@@ -1,7 +1,7 @@
 //! The PDB of an executable for Windows (D-2480, D-3211): `cheby build` of a
 //! probe package writes it beside the executable, no path of the build is in
 //! either, two builds from two paths write the same bytes, and `cdb` stops at
-//! a line of the source and shows the stack with its lines.
+//! a line of the source, shows the stack with its lines, and prints variables.
 //!
 //! What a PDB holds record by record is tested on every host, by
 //! `pdb_tests.rs` of `cheby_link`. Every test links against the runtime
@@ -209,4 +209,37 @@ fn build_pdb_cdb_shows_the_stack() {
     assert_eq!(main, scaled.wrapping_add(1), "{text}");
     let below = text.lines().nth(main.wrapping_add(1)).unwrap();
     assert!(below.contains("probe!"), "{text}");
+}
+
+/// D5's done-when: with `--debug-info`, at line 14 of `scaled`, `cdb`
+/// evaluates its parameters and its locals.
+// @decisions: D-2480, D-3215
+#[test]
+fn build_pdb_cdb_prints_locals() {
+    let Some(cdb) = cdb() else {
+        return;
+    };
+    let tmp = FreshDir::create("cheby-build-pdb").unwrap();
+    let root = tmp.path().join("probe");
+    probe(&root);
+    let exe = tmp.path().join("out/probe.exe");
+    build(&root, &exe, &["--debug-info"]);
+    let commands = [
+        "bp `probe!main.cheby:14`",
+        "g",
+        "dv /t /v",
+        "?? count",
+        "?? doubled",
+        "?? factor",
+        "?? product",
+        "q",
+    ];
+    let text = run_cdb(&cdb, &exe, &commands);
+    // An integer is shown with the mark of a decimal number.
+    for want in ["int64 0n21", "int64 0n42", "double 1.5", "double 6"] {
+        assert!(
+            text.lines().any(|line| line.trim_end().ends_with(want)),
+            "no `{want}`:\n{text}"
+        );
+    }
 }

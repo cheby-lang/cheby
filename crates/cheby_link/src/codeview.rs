@@ -21,15 +21,24 @@
 //! lines then name the call where the inlined code lies, as a debugger that
 //! reads the sites expects.
 //!
+//! It has the variables of debug code too (D-2646, D-3215): each a local
+//! symbol with a type and, for every stretch of code in which it lives, the
+//! register or the place on the stack. An unboxed number has the built-in
+//! type of its representation, which every debugger prints. Any other value
+//! is a uniform word (D-273): a structure of 8 bytes that has the Cheby
+//! type's name, by which a visualizer finds it.
+//!
 //! `CodeView` measures a record in 16 bits, so a name is cut at
 //! [`MAX_NAME`] bytes. Everything is little-endian and aligned to 4 bytes.
 
+use std::collections::BTreeMap;
+
 use cheby_codegen_clif::SourceRow;
-use cheby_codegen_clif::record::{CodeRecord, FunctionDebug, RecordScope};
+use cheby_codegen_clif::record::{CodeRecord, FunctionDebug, RecordScope, RecordVar, Repr, VarLoc};
 use object::Architecture;
 
 use crate::LinkError;
-use crate::dwarf::{DebugInfo, scope_ranges};
+use crate::dwarf::{DebugInfo, FRAME_TO_CFA, scope_ranges};
 
 /// What starts a `.debug$S` and a `.debug$T`: `CV_SIGNATURE_C13`.
 const SIGNATURE: u32 = 4;
@@ -51,18 +60,30 @@ const S_OBJNAME: u16 = 0x1101;
 const S_LPROC32: u16 = 0x110f;
 const S_GPROC32: u16 = 0x1110;
 const S_COMPILE3: u16 = 0x113c;
+const S_LOCAL: u16 = 0x113e;
+const S_DEFRANGE_REGISTER: u16 = 0x1141;
+const S_DEFRANGE_REGISTER_REL: u16 = 0x1145;
 const S_INLINESITE: u16 = 0x114d;
 const S_INLINESITE_END: u16 = 0x114e;
 
 /// The kinds of types.
 const LF_PROCEDURE: u16 = 0x1008;
 const LF_ARGLIST: u16 = 0x1201;
+const LF_FIELDLIST: u16 = 0x1203;
+const LF_STRUCTURE: u16 = 0x1505;
+const LF_MEMBER: u16 = 0x150d;
 const LF_FUNC_ID: u16 = 0x1601;
 
 /// The number of the first type of a `.debug$T`: those below are built in.
 const FIRST_TYPE: u32 = 0x1000;
 /// The built-in type `void`.
 const T_VOID: u32 = 0x0003;
+/// The built-in type of an unsigned integer of 8 bytes.
+const T_UQUAD: u32 = 0x0023;
+
+/// The most bytes of code that one range of a variable covers: its length
+/// has 16 bits, and Microsoft's tools and LLVM stop here.
+const MAX_RANGE: u32 = 0xf000;
 
 /// The record's one file in [`DEBUG_S_FILECHKSMS`], by its offset.
 const FILE: u32 = 0;
@@ -142,6 +163,7 @@ pub(crate) fn module(
             rows: &function.positions,
             debug,
             source,
+            arch,
         };
         functions.push(Some(code.symbols(&mut types, &mut inlinees)?));
     }
@@ -247,6 +269,7 @@ struct Code<'a> {
     rows: &'a [SourceRow],
     debug: &'a FunctionDebug,
     source: &'a str,
+    arch: Architecture,
 }
 
 /// A stretch of a function's code in one scope and with one row.
@@ -282,6 +305,9 @@ impl Code<'_> {
                 out.0.push(1);
                 out.name(self.name);
             })?;
+            for var in &self.debug.vars {
+                self.variable(out, var, types, &mut places)?;
+            }
             self.sites(out, &pieces, types, inlinees)?;
             out.symbol(S_END, |_| {})
         })?;
@@ -307,6 +333,60 @@ impl Code<'_> {
             bytes: out.0,
             places,
         })
+    }
+
+    /// The variable `var` and where it lives. One that lives nowhere is
+    /// marked as optimized out.
+    fn variable(
+        &self,
+        out: &mut Buffer,
+        var: &RecordVar,
+        types: &mut Types,
+        places: &mut Vec<Place>,
+    ) -> Result<(), LinkError> {
+        const IS_PARAMETER: u16 = 1;
+        const IS_OPTIMIZED_OUT: u16 = 1 << 8;
+        let (number, size) = types.of(var)?;
+        let mut found = Vec::with_capacity(var.ranges.len());
+        for range in &var.ranges {
+            let place = match range.loc {
+                VarLoc::Reg(reg) => register(self.arch, reg, size).map(|reg| (reg, None)),
+                VarLoc::Frame(offset) => i32::try_from(offset.saturating_add(FRAME_TO_CFA))
+                    .ok()
+                    .map(|offset| (frame_pointer(self.arch), Some(offset))),
+            };
+            found.extend(place.map(|place| (range.start, range.end.min(self.len), place)));
+        }
+        let mut flags = if var.param { IS_PARAMETER } else { 0 };
+        if found.is_empty() {
+            flags |= IS_OPTIMIZED_OUT;
+        }
+        out.symbol(S_LOCAL, |out| {
+            out.u32(number);
+            out.u16(flags);
+            out.name(&var.name);
+        })?;
+        for (mut start, end, (register, offset)) in found {
+            while start < end {
+                let len = end.saturating_sub(start).min(MAX_RANGE);
+                let kind = match offset {
+                    Some(_) => S_DEFRANGE_REGISTER_REL,
+                    None => S_DEFRANGE_REGISTER,
+                };
+                out.symbol(kind, |out| {
+                    out.u16(register);
+                    // No attributes.
+                    out.u16(0);
+                    if let Some(offset) = offset {
+                        out.0.extend(offset.to_le_bytes());
+                    }
+                    places.extend(out.place(start));
+                    out.u16(u16::try_from(len).unwrap_or(u16::MAX));
+                })?;
+                start = start.saturating_add(len);
+            }
+        }
+        Ok(())
     }
 
     /// The code cut where its row or its scope changes. The code before the
@@ -494,6 +574,55 @@ impl Code<'_> {
     }
 }
 
+/// The frame pointer on `arch`, `rbp` or `x29`, by `CodeView`'s number.
+fn frame_pointer(arch: Architecture) -> u16 {
+    if arch == Architecture::Aarch64 {
+        79
+    } else {
+        334
+    }
+}
+
+/// `CodeView`'s number of the register with DWARF's number `reg` on `arch`,
+/// for a value of `size` bytes: each size of a register has its own.
+/// `None` for a register that holds no variable.
+pub(crate) fn register(arch: Architecture, reg: u16, size: u16) -> Option<u16> {
+    /// `rax`, `rdx`, `rcx`, `rbx`, `rsi`, `rdi`, `rbp` and `rsp`, DWARF's
+    /// order, each for 1, 2, 4 and 8 bytes.
+    const LEGACY: [[u16; 4]; 8] = [
+        [1, 9, 17, 328],
+        [3, 11, 19, 331],
+        [2, 10, 18, 330],
+        [4, 12, 20, 329],
+        [324, 15, 23, 332],
+        [325, 16, 24, 333],
+        [326, 14, 22, 334],
+        [327, 13, 21, 335],
+    ];
+    /// The first of `r8` to `r15` for the same sizes.
+    const NEW: [u16; 4] = [344, 352, 360, 336];
+    let class = usize::try_from(size.checked_ilog2()?).ok()?;
+    let from = |first: u16, reg: u16, base: u16| base.checked_add(reg.checked_sub(first)?);
+    if arch == Architecture::Aarch64 {
+        // `w0` and `x0`, then `s0` and `d0`.
+        return match (reg, size) {
+            (0..=30, ..=4) => from(0, reg, 10),
+            (0..=31, 8) => from(0, reg, 50),
+            (64..=95, 4) => from(64, reg, 100),
+            (64..=95, 8) => from(64, reg, 140),
+            _ => None,
+        };
+    }
+    match reg {
+        0..=7 => LEGACY.get(usize::from(reg))?.get(class).copied(),
+        8..=15 => from(8, reg, *NEW.get(class)?),
+        // `xmm0` to `xmm7`, then `xmm8` to `xmm15`.
+        17..=24 => from(17, reg, 154),
+        25..=32 => from(25, reg, 252),
+        _ => None,
+    }
+}
+
 /// The change from the line `from` to the line `to` as an annotation holds
 /// it: its amount, with the sign in the lowest bit.
 const fn signed(from: u32, to: u32) -> u32 {
@@ -525,6 +654,10 @@ struct Types {
     /// The type of every function: it takes nothing and returns nothing, as
     /// a DWARF subprogram of ours names no types either.
     procedure: u32,
+    /// The structures made so far, by name.
+    words: BTreeMap<String, u32>,
+    /// The members of each structure, once there is one.
+    members: Option<u32>,
 }
 
 impl Types {
@@ -535,6 +668,8 @@ impl Types {
             out,
             next: FIRST_TYPE,
             procedure: 0,
+            words: BTreeMap::new(),
+            members: None,
         };
         let arguments = types.add(LF_ARGLIST, |out| out.u32(0))?;
         types.procedure = types.add(LF_PROCEDURE, |out| {
@@ -554,6 +689,57 @@ impl Types {
             out.u32(procedure);
             out.name(name);
         })
+    }
+
+    /// The type of `var` and its size in bytes (module documentation).
+    fn of(&mut self, var: &RecordVar) -> Result<(u32, u16), LinkError> {
+        Ok(match var.repr {
+            Repr::Value => (self.word(&var.ty)?, 8),
+            Repr::Int | Repr::I64 => (0x13, 8),
+            Repr::U64 => (T_UQUAD, 8),
+            Repr::Float => (0x41, 8),
+            Repr::Bool => (0x30, 1),
+            Repr::I8 => (0x10, 1),
+            Repr::I16 => (0x11, 2),
+            Repr::I32 => (0x74, 4),
+            Repr::U8 => (0x20, 1),
+            Repr::U16 => (0x21, 2),
+            Repr::U32 => (0x75, 4),
+            Repr::F32 => (0x40, 4),
+        })
+    }
+
+    /// The structure `name` of one uniform word, its member `word`.
+    fn word(&mut self, name: &str) -> Result<u32, LinkError> {
+        const PUBLIC: u16 = 3;
+        if let Some(&known) = self.words.get(name) {
+            return Ok(known);
+        }
+        let members = match self.members {
+            Some(members) => members,
+            None => self.add(LF_FIELDLIST, |out| {
+                out.u16(LF_MEMBER);
+                out.u16(PUBLIC);
+                out.u32(T_UQUAD);
+                // Its place in the structure.
+                out.u16(0);
+                out.name("word");
+            })?,
+        };
+        self.members = Some(members);
+        let number = self.add(LF_STRUCTURE, |out| {
+            // One member, no properties, the members, no base, no table of
+            // methods, and the size.
+            out.u16(1);
+            out.u16(0);
+            out.u32(members);
+            out.u32(0);
+            out.u32(0);
+            out.u16(8);
+            out.name(name);
+        })?;
+        self.words.insert(name.to_owned(), number);
+        Ok(number)
     }
 
     /// Adds a type and gives its number.

@@ -24,7 +24,7 @@ use ::object::{
     SymbolKind, SymbolScope,
 };
 
-use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData};
+use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData, TypeData};
 
 use cheby_codegen_clif::record::{CodeRecord, SymbolLinkage};
 use cheby_codegen_clif::{SourceRow, mangle};
@@ -224,8 +224,9 @@ pub(crate) fn record() -> CodeRecord {
 }
 
 /// What the PDB `bytes` says of the module's object, a line each: the
-/// procedures with their code's length, their lines, and the inline sites
-/// nested in them with theirs, all as offsets in the procedure.
+/// procedures with their code's length, their lines, their variables with
+/// the type and the places, and the inline sites nested in them with their
+/// lines, all as offsets in the procedure.
 pub(crate) fn read(bytes: &[u8]) -> Vec<String> {
     let mut pdb = PDB::open(Cursor::new(bytes)).unwrap();
     let strings = pdb.string_table().unwrap();
@@ -234,6 +235,12 @@ pub(crate) fn read(bytes: &[u8]) -> Vec<String> {
     let mut each = ids.iter();
     while each.next().unwrap().is_some() {
         names.update(&each);
+    }
+    let types = pdb.type_information().unwrap();
+    let mut kinds = types.finder();
+    let mut each = types.iter();
+    while each.next().unwrap().is_some() {
+        kinds.update(&each);
     }
     let debug = pdb.debug_information().unwrap();
     let mut modules = debug.modules().unwrap();
@@ -266,6 +273,32 @@ pub(crate) fn read(bytes: &[u8]) -> Vec<String> {
                     .unwrap()
                     .unwrap();
                 lines = inlinee.lines(start.unwrap(), &site).collect().unwrap();
+            }
+            SymbolData::Local(local) => {
+                let ty = match kinds.find(local.type_index).unwrap().parse().unwrap() {
+                    TypeData::Primitive(p) => format!("{:?}", p.kind),
+                    TypeData::Class(class) => format!("{} of {}", class.name, class.size),
+                    other => panic!("{other:?}"),
+                };
+                let what = if local.flags.isparam {
+                    "param"
+                } else {
+                    "local"
+                };
+                out.push(format!("  {what} {}: {ty}", local.name));
+            }
+            SymbolData::DefRangeRegister(place) => {
+                let from = place.range.offset.offset - start.unwrap().offset;
+                let to = from + u32::from(place.range.cb_range);
+                out.push(format!("    {from}..{to} register"));
+            }
+            SymbolData::DefRangeRegisterRelative(place) => {
+                let from = place.range.offset.offset - start.unwrap().offset;
+                let to = from + u32::from(place.range.cb_range);
+                out.push(format!(
+                    "    {from}..{to} frame{:+}",
+                    place.offset_base_pointer
+                ));
             }
             SymbolData::InlineSiteEnd | SymbolData::ScopeEnd => depth -= 1,
             _ => {}
@@ -330,12 +363,13 @@ fn pdb_lines() {
     );
 }
 
-/// With full debug info the inlined calls too, as they were nested. The
+/// With full debug info the variables and the inlined calls too, as they were
+/// nested. The
 /// function's own lines name the outermost call where its code is inlined,
 /// when its place is in the record's file.
-// @decisions: D-3212
+// @decisions: D-3212, D-3215
 #[test]
-fn pdb_inlined_calls() {
+fn pdb_full() {
     let pdb = build_twice(&record(), DebugInfo::Full);
     assert_eq!(
         read(&pdb),
@@ -343,6 +377,14 @@ fn pdb_inlined_calls() {
             "proc cb$fn$app$f 64",
             "  0..8 src\\main.cheby:3",
             "  8..64 src\\main.cheby:4",
+            "  param count: Quad",
+            "    0..20 register",
+            "    20..40 frame-8",
+            "  param factor: F64",
+            "    4..10 register",
+            "  local items: List<Int> of 8",
+            "  local port: Quad",
+            "    40..48 register",
             "  inline app::check",
             "    8..32 src\\main.cheby:4",
             "    inline std::list::map",

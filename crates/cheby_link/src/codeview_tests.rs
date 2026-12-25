@@ -1,6 +1,6 @@
 //! Tests of the `CodeView` records (D-2480, D-3212): the exact bytes of a
-//! small module, a name past a record's size, and lines and places past the
-//! short forms. `pdb_tests.rs` reads whole PDBs.
+//! small module and of its variables, a name past a record's size, lines and
+//! places past the short forms, and the registers' numbers. `pdb_tests.rs` reads whole PDBs.
 
 #![expect(
     clippy::arithmetic_side_effects,
@@ -10,9 +10,10 @@
 use ::object::Architecture;
 
 use cheby_codegen_clif::SourceRow;
-use cheby_codegen_clif::record::{FunctionDebug, RecordDebug};
+use cheby_codegen_clif::record::{FunctionDebug, RecordDebug, VarLoc};
+use pdb2::register::{AMD64Register, ARM64Register};
 
-use crate::codeview::{MAX_NAME, Place, module};
+use crate::codeview::{MAX_NAME, Place, module, register};
 use crate::dwarf::DebugInfo;
 use crate::pdb_tests::record;
 
@@ -184,4 +185,155 @@ fn codeview_annotations() {
     let inlinees = subsections(&view.module)[3];
     assert_eq!(inlinees.0, 0xf6);
     assert_eq!(inlinees.1[4..], [2, 0x10, 0, 0, 0, 0, 0, 0, 90, 0, 0, 0]);
+}
+
+/// The symbols of a function's variables, with the built-in types and the
+/// structure that they name.
+// @decisions: D-2480, D-3215
+#[test]
+fn codeview_variables() {
+    let mut record = record();
+    let mut debug = record.function_debug().unwrap();
+    // A range past what one symbol covers.
+    record.functions[0].bytes = vec![0; 0x2_0000];
+    debug[0].vars[3].ranges[0].start = 0x40;
+    debug[0].vars[3].ranges[0].end = 0x1_0040;
+    record.debug = RecordDebug::of(&debug);
+    for (arch, frame, float, long) in [
+        (Architecture::X86_64, 334_u16, 154_u16, 329_u16),
+        (Architecture::Aarch64, 79, 67, 53),
+    ] {
+        let view = module(&record, "app", DebugInfo::Full, arch);
+        let view = view.unwrap().unwrap();
+        let f = view.functions[0].as_ref().unwrap();
+        let parts = subsections(&f.bytes);
+        let symbols = records(parts[0].1);
+        let kinds: Vec<u16> = symbols.iter().map(|(kind, _)| *kind).collect();
+        let locals = kinds.iter().filter(|kind| **kind == 0x113e).count();
+        assert_eq!(locals, debug[0].vars.len());
+        let last = kinds.iter().rposition(|kind| *kind == 0x1141).unwrap();
+        let first = kinds.iter().position(|kind| *kind == 0x114d).unwrap();
+        assert!(
+            last < first,
+            "the variables are the function's, not a site's"
+        );
+        let of = |name: &str| {
+            let at = symbols
+                .iter()
+                .position(|(kind, bytes)| {
+                    *kind == 0x113e && bytes[6..].starts_with(format!("{name}\0").as_bytes())
+                })
+                .unwrap();
+            let ranges: Vec<(u16, &[u8])> = symbols[at + 1..]
+                .iter()
+                .take_while(|(kind, _)| [0x1141, 0x1145].contains(kind))
+                .copied()
+                .collect();
+            let ty = u32::from_le_bytes(symbols[at].1[..4].try_into().unwrap());
+            let flags = u16::from_le_bytes([symbols[at].1[4], symbols[at].1[5]]);
+            (ty, flags, ranges)
+        };
+        let [one, two, three, four] = &*debug[0].vars else {
+            panic!("the record has four variables");
+        };
+        // A parameter in a register, then in the frame, 16 bytes above what
+        // the record says.
+        let (ty, flags, ranges) = of(&one.name);
+        assert_eq!((ty, flags), (0x13, 1));
+        let VarLoc::Frame(offset) = one.ranges[1].loc else {
+            panic!("not in the frame");
+        };
+        let offset = i32::try_from(offset).unwrap() + 16;
+        let bytes = [&frame.to_le_bytes()[..], &[0; 2], &offset.to_le_bytes()].concat();
+        let kinds: Vec<u16> = ranges.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, [0x1141, 0x1145]);
+        assert!(ranges[1].1.starts_with(&bytes));
+        // One in a register.
+        let (ty, flags, ranges) = of(&two.name);
+        assert_eq!((ty, flags), (0x41, 1));
+        let bytes = [&float.to_le_bytes()[..], &[0; 8], &[6, 0]].concat();
+        assert_eq!(ranges, [(0x1141, &*bytes)]);
+        // One of a structure, which lives nowhere.
+        assert_eq!(of(&three.name), (0x1003, 1 << 8, Vec::new()));
+        // One whose range is cut in two.
+        let (ty, flags, ranges) = of(&four.name);
+        assert_eq!((ty, flags), (0x13, 0));
+        let bytes = |len: u16| [&long.to_le_bytes()[..], &[0; 8], &len.to_le_bytes()].concat();
+        assert_eq!(
+            ranges,
+            [(0x1141, &*bytes(0xf000)), (0x1141, &*bytes(0x1000))]
+        );
+        let offsets: Vec<u32> = f.places.iter().map(|place| place.offset).collect();
+        assert!(offsets.ends_with(&[0x40, 0xf040, 0]), "{offsets:x?}");
+        // The structure, its one member before it.
+        let types = records(&view.types[4..]);
+        assert_eq!(
+            types[2..4],
+            [
+                (0x1203, &b"\x0d\x15\x03\0\x23\0\0\0\0\0word\0\xf1"[..]),
+                (
+                    0x1505,
+                    &b"\x01\0\0\0\x02\x10\0\0\0\0\0\0\0\0\0\0\x08\0List<Int>\0"[..]
+                ),
+            ]
+        );
+    }
+}
+
+/// The registers' numbers, against the names that `pdb2` gives them.
+// @decisions: D-3215
+#[test]
+fn codeview_registers() {
+    const LEGACY: [(&str, [&str; 4]); 8] = [
+        ("rax", ["AL", "AX", "EAX", "RAX"]),
+        ("rdx", ["DL", "DX", "EDX", "RDX"]),
+        ("rcx", ["CL", "CX", "ECX", "RCX"]),
+        ("rbx", ["BL", "BX", "EBX", "RBX"]),
+        ("rsi", ["SIL", "SI", "ESI", "RSI"]),
+        ("rdi", ["DIL", "DI", "EDI", "RDI"]),
+        ("rbp", ["BPL", "BP", "EBP", "RBP"]),
+        ("rsp", ["SPL", "SP", "ESP", "RSP"]),
+    ];
+    let name = |arch, reg, size| {
+        let number = register(arch, reg, size)?;
+        Some(if arch == Architecture::Aarch64 {
+            ARM64Register::try_from(number).unwrap().to_string()
+        } else {
+            AMD64Register::try_from(number).unwrap().to_string()
+        })
+    };
+    let x64 = |reg, size| name(Architecture::X86_64, reg, size);
+    for (class, size) in [1, 2, 4, 8].into_iter().enumerate() {
+        for (reg, (dwarf, names)) in (0..).zip(LEGACY) {
+            assert_eq!(x64(reg, size).as_deref(), Some(names[class]), "{dwarf}");
+        }
+        for reg in 8..16 {
+            let suffix = ["B", "W", "D", ""][class];
+            assert_eq!(x64(reg, size), Some(format!("R{reg}{suffix}")));
+        }
+    }
+    for reg in 0..16 {
+        assert_eq!(x64(reg + 17, 8), Some(format!("XMM{reg}")));
+    }
+    assert_eq!(x64(16, 8), None);
+    let arm64 = |reg, size| name(Architecture::Aarch64, reg, size);
+    for reg in 0..29 {
+        // Microsoft names `x16` and `x17` by their use between calls.
+        let whole = match reg {
+            16 => "IP0".to_owned(),
+            17 => "IP1".to_owned(),
+            _ => format!("X{reg}"),
+        };
+        assert_eq!(arm64(reg, 8), Some(whole));
+        assert_eq!(arm64(reg, 1), Some(format!("W{reg}")));
+        assert_eq!(arm64(reg, 4), Some(format!("W{reg}")));
+    }
+    for (reg, expected) in (29..).zip(["FP", "LR", "SP"]) {
+        assert_eq!(arm64(reg, 8).as_deref(), Some(expected));
+    }
+    for reg in 0..32 {
+        assert_eq!(arm64(reg + 64, 4), Some(format!("S{reg}")));
+        assert_eq!(arm64(reg + 64, 8), Some(format!("D{reg}")));
+    }
+    assert_eq!(arm64(32, 8), None);
 }

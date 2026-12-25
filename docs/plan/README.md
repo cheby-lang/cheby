@@ -1092,6 +1092,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3212 | D4: the CodeView of a function is in the function's group, and rows have no columns       |
 | D-3213 | D4: `lld-link` runs on relative names, and the runtime archive's own CodeView is left out |
 | D-3214 | D4: the runtime's assembly stubs describe their frames to Windows                         |
+| D-3215 | D5: numbers have built-in types in CodeView, and other values a structure with their name |
 
 ## Open questions
 

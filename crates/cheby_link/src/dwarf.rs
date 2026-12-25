@@ -482,7 +482,7 @@ fn frame_register(arch: object::Architecture) -> Option<Register> {
 
 /// The distance from the frame pointer up to the canonical frame address
 /// ([`frame_register`]).
-const FRAME_TO_CFA: i64 = 16;
+pub(crate) const FRAME_TO_CFA: i64 = 16;
 
 /// The full debug info of one unit as it is written (D-2645, D-2646).
 struct FullCx<'a> {
