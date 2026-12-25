@@ -10,22 +10,109 @@
 
 #include <cheby.h>
 
-#include <errno.h>
-#include <pthread.h>
-#include <sqlite3.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 /* How long a query waits for a lock, and a fiber for a connection. */
 #define WAIT_SECONDS 5
 
+/* A lock and a signal of its own, on Windows and elsewhere, and SQLite's
+   header, which Windows has under a name of its own. */
+#ifdef _WIN32
+
+#include <windows.h>
+#include <winsqlite/winsqlite3.h>
+
+typedef SRWLOCK Lock;
+typedef CONDITION_VARIABLE Signal;
+/* The tick count at which a wait ends. */
+typedef ULONGLONG Deadline;
+
+static void init(Lock *lock, Signal *signal) {
+    InitializeSRWLock(lock);
+    InitializeConditionVariable(signal);
+}
+
+static void destroy(Lock *lock, Signal *signal) {
+    (void)lock;
+    (void)signal;
+}
+
+static void acquire(Lock *lock) {
+    AcquireSRWLockExclusive(lock);
+}
+
+static void release(Lock *lock) {
+    ReleaseSRWLockExclusive(lock);
+}
+
+static void notify(Signal *signal) {
+    WakeConditionVariable(signal);
+}
+
+static Deadline deadline(void) {
+    return GetTickCount64() + WAIT_SECONDS * 1000;
+}
+
+/* Waits for the signal. False when the time is over. */
+static bool wait_until(Signal *signal, Lock *lock, const Deadline *until) {
+    ULONGLONG now = GetTickCount64();
+    return now < *until && SleepConditionVariableSRW(signal, lock, (DWORD)(*until - now), 0);
+}
+
+#else
+
+#include <errno.h>
+#include <pthread.h>
+#include <sqlite3.h>
+#include <time.h>
+
+typedef pthread_mutex_t Lock;
+typedef pthread_cond_t Signal;
+typedef struct timespec Deadline;
+
+static void init(Lock *lock, Signal *signal) {
+    pthread_mutex_init(lock, NULL);
+    pthread_cond_init(signal, NULL);
+}
+
+static void destroy(Lock *lock, Signal *signal) {
+    pthread_cond_destroy(signal);
+    pthread_mutex_destroy(lock);
+}
+
+static void acquire(Lock *lock) {
+    pthread_mutex_lock(lock);
+}
+
+static void release(Lock *lock) {
+    pthread_mutex_unlock(lock);
+}
+
+static void notify(Signal *signal) {
+    pthread_cond_signal(signal);
+}
+
+static Deadline deadline(void) {
+    Deadline until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += WAIT_SECONDS;
+    return until;
+}
+
+/* Waits for the signal. False when the time is over. */
+static bool wait_until(Signal *signal, Lock *lock, const Deadline *until) {
+    return pthread_cond_timedwait(signal, lock, until) != ETIMEDOUT;
+}
+
+#endif
+
 typedef struct Pool {
-    pthread_mutex_t lock;
-    pthread_cond_t freed;
+    Lock lock;
+    Signal freed;
     sqlite3 **idle;
     size_t idle_count;
     size_t size;
@@ -66,18 +153,17 @@ static char *c_string(cheby_value *text) {
 }
 
 static void release_pool(Pool *pool) {
-    pthread_mutex_lock(&pool->lock);
+    acquire(&pool->lock);
     pool->references -= 1;
     bool last = pool->references == 0;
-    pthread_mutex_unlock(&pool->lock);
+    release(&pool->lock);
     if (!last) {
         return;
     }
     for (size_t i = 0; i < pool->idle_count; i++) {
         sqlite3_close_v2(pool->idle[i]);
     }
-    pthread_cond_destroy(&pool->freed);
-    pthread_mutex_destroy(&pool->lock);
+    destroy(&pool->lock, &pool->freed);
     free(pool->idle);
     free(pool->problem);
     free(pool);
@@ -88,8 +174,7 @@ Pool *cheby_sql_pool_open(cheby_value *path, int64_t size) {
     if (pool == NULL) {
         return NULL;
     }
-    pthread_mutex_init(&pool->lock, NULL);
-    pthread_cond_init(&pool->freed, NULL);
+    init(&pool->lock, &pool->freed);
     pool->references = 1;
     char *name = c_string(path);
     if (size < 1 || size > 1000 || name == NULL) {
@@ -139,17 +224,15 @@ Lease *cheby_sql_lease(Pool *pool) {
     if (lease == NULL) {
         return NULL;
     }
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += WAIT_SECONDS;
-    pthread_mutex_lock(&pool->lock);
+    Deadline until = deadline();
+    acquire(&pool->lock);
     while (pool->idle_count == 0) {
-        if (pthread_cond_timedwait(&pool->freed, &pool->lock, &until) == ETIMEDOUT) {
+        if (!wait_until(&pool->freed, &pool->lock, &until)) {
             break;
         }
     }
     if (pool->idle_count == 0) {
-        pthread_mutex_unlock(&pool->lock);
+        release(&pool->lock);
         free(lease);
         return NULL;
     }
@@ -157,7 +240,7 @@ Lease *cheby_sql_lease(Pool *pool) {
     lease->pool = pool;
     lease->db = pool->idle[pool->idle_count];
     pool->references += 1;
-    pthread_mutex_unlock(&pool->lock);
+    release(&pool->lock);
     return lease;
 }
 
@@ -172,11 +255,11 @@ void cheby_sql_lease_close(Lease *lease) {
     if (sqlite3_get_autocommit(lease->db) == 0) {
         sqlite3_exec(lease->db, "ROLLBACK", NULL, NULL, NULL);
     }
-    pthread_mutex_lock(&pool->lock);
+    acquire(&pool->lock);
     pool->idle[pool->idle_count] = lease->db;
     pool->idle_count += 1;
-    pthread_cond_signal(&pool->freed);
-    pthread_mutex_unlock(&pool->lock);
+    notify(&pool->freed);
+    release(&pool->lock);
     free(lease);
     release_pool(pool);
 }

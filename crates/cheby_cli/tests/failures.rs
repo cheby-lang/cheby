@@ -333,11 +333,8 @@ fn with_choices(given: &str, change: impl FnOnce(&mut Vec<u64>)) -> String {
 /// A first failing run writes the file in its one form: the comment line,
 /// a blank line, the header, the `replay:` line with the report's token and a
 /// `draw:` line for each drawn value, with LF line ends (D-1828, D-1975).
+// @decisions: D-1828, D-1975
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_first_failing_run_writes_the_file() {
     let (package, token) = failed_once();
     assert_eq!(
@@ -348,11 +345,8 @@ fn a_first_failing_run_writes_the_file() {
 
 /// The next run replays the entry before any generated case and reports it
 /// with its own first line, and the file stays as it was (D-1829).
+// @decisions: D-1829
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_second_run_reports_the_entry() {
     let (package, token) = failed_once();
     let written = package.failures().unwrap();
@@ -374,10 +368,6 @@ fn a_second_run_reports_the_entry() {
 /// An entry written by hand from a token, without `draw:` lines, passes and
 /// gains its lines, with no note (D-1829, D-1974).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_hand_written_entry_gains_its_draw_lines() {
     let (package, token) = failed_once();
     let written = package.failures().unwrap();
@@ -431,10 +421,6 @@ fn stale_notes(token: &str) -> String {
 /// summary, in the file's order, and change neither the file, the output
 /// before the notes nor the exit status (D-1829, D-1974, D-2004).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn stale_entries_give_notes_after_the_summary() {
     let (package, token) = failed_once();
     package.main(STALE);
@@ -475,10 +461,6 @@ test \"plain\" {
 /// line, or the file's own leading comments in its place (D-1829, D-1975,
 /// D-2021).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn pruning_removes_exactly_the_stale_entries() {
     let (package, token) = failed_once();
     package.main(&format!("{STALE}{ALSO}"));
@@ -507,11 +489,8 @@ fn pruning_removes_exactly_the_stale_entries() {
 /// A filter or `--module` leaves the entries outside it untouched, also
 /// those that would be stale, and an orphan inside it is stale; the filter
 /// matches the full name of an entry's header (D-1974).
+// @decisions: D-1974
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_filter_and_a_module_judge_only_their_entries() {
     let (package, token) = failed_once();
     package.main(PASSES);
@@ -562,10 +541,6 @@ test \"util\" {
 /// no target word, and so is a `native` entry whose token does not decode
 /// (D-1829, D-1963, D-2047, D-2062).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_js_entry_is_left_alone() {
     let (package, token) = failed_once();
     assert_eq!(with_world(&token, &[]), token, "the codec round-trips");
@@ -608,10 +583,6 @@ fn a_js_entry_is_left_alone() {
 /// That an entry without a word whose token names `js` is stale, judged
 /// like a `native` one (D-1992), is not settled by a decision yet.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_native_entry_with_a_schedule_is_followed() {
     let (package, token) = failed_once();
     let (version, target, drawn, world) = parts(&token);
@@ -654,10 +625,6 @@ fn a_native_entry_with_a_schedule_is_followed() {
 /// a fiber, so each case records a world choice at the join, which the
 /// shrinker lowers to 0.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_failing_entry_with_a_world_gets_the_native_word() {
     let package = Package::new(FAILS_IN_A_FIBER);
     let out = package.test(&[]);
@@ -686,10 +653,6 @@ fn a_failing_entry_with_a_world_gets_the_native_word() {
 /// failing property writes nothing, neither into it nor into a new file
 /// (D-1828).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn no_failure_file_neither_reads_nor_writes() {
     let package = Package::new(FAILS);
     let out = package.test(&["--no-failure-file"]);
@@ -786,11 +749,8 @@ fn a_failed_write_is_a_note() {
 /// yet its entries get verdicts: one without `draw:` lines gains them, and
 /// a failing entry of a case that would shrink further is not replaced
 /// (D-1973, D-1974).
+// @decisions: D-1973
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_caught_failure_writes_no_entry() {
     let (package, token) = failed_once();
     package.remove_failures();
@@ -841,10 +801,6 @@ test \"caught\" {
 /// of property 2, which could not be followed, is kept with no note, beside
 /// the new entry of property 1 (D-1973, D-1974, D-1989).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_failing_first_property_keeps_the_entry_of_the_second() {
     let package = Package::new(
         "//! Two properties in one test.
@@ -882,10 +838,6 @@ test \"two\" {
 /// A comment run that starts the file stays at the start when the entry
 /// below it moves or is pruned (D-1975, D-2003).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_rewrite_keeps_the_leading_comments_and_those_above_an_entry() {
     let (package, token) = failed_once();
     package.main(PASSES);
@@ -953,10 +905,6 @@ test \"keys\" {
 /// processes, and its entry fails again in the next one (D-1807, D-1815,
 /// D-1961).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_case_s_hash_seed_follows_it_into_other_processes() {
     let package = Package::new(KEYS);
     let first = package.test(&["--no-failure-file"]);
@@ -988,10 +936,6 @@ fn a_case_s_hash_seed_follows_it_into_other_processes() {
 /// `--seed random` prints `note: seed N`, the report shows that seed, and
 /// `--seed N` repeats the run (D-1807, D-1980).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_random_seed_is_printed_and_repeats() {
     let package = Package::new(FAILS);
     let random = package.test(&["--no-failure-file", "--seed", "random"]);
@@ -1020,10 +964,6 @@ fn a_random_seed_is_printed_and_repeats() {
 /// generated cases add the shrunk entry beside them (D-1963, D-1974,
 /// D-1989).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn entries_that_cannot_be_followed() {
     let (package, token) = failed_once();
     assert_eq!(with_choices(&token, |_| {}), token, "the codec round-trips");
@@ -1103,11 +1043,8 @@ fn entries_that_cannot_be_followed() {
 /// A strict replay whose case is skipped is stale (D-1994), and an entry
 /// whose replay is not deterministic stays as it was, with no entry added
 /// (D-1995).
+// @decisions: D-1995
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_skipped_entry_is_stale_and_a_flaky_one_stays() {
     let (package, token) = failed_once();
     let header = "[app \"fails\" 1]";
@@ -1177,10 +1114,6 @@ test \"fails\" {{
 /// an entry after the first failing entry of a property, get no verdict:
 /// no note and no change, though each would be stale (D-1989).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn entries_without_a_verdict_are_left_alone() {
     let (package, token) = failed_once();
     let written = package.failures().unwrap();
@@ -1270,10 +1203,6 @@ const TENS: &str = "gen::map(gen::int_between(0, 9), fn(n) { n * 10 })";
 /// replay with other text, so the entry is stale by text, with a note after
 /// the summary (D-1963, D-1974, D-2196).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_machine_writes_its_commands_and_a_changed_model_is_stale() {
     let package = Package::new(&machine(DIGITS, 5));
     let out = package.test(&[]);
@@ -1348,10 +1277,6 @@ const NINES_FIXED: &str = "command - command / 9 * 10";
 /// a stop: the property passes and keeps the entry as a passing one, with no
 /// stale note, where before D-2206 such an entry was stale.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_machines_entry_passes_its_replay_once_the_system_is_fixed() {
     let package = Package::new(&nines(NINES_BROKEN));
     let out = package.test(&[]);
@@ -1452,10 +1377,6 @@ fn commands_of(report: &str) -> Vec<CommandLine> {
 /// as it was. Its spawns and joins are world choices, so the entry has the
 /// `native` word (D-1829, D-1973, D-1974, D-2196, D-2202).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_parallel_failure_writes_its_prefix_and_lists_and_replays() {
     let package = Package::new(PARALLEL);
     let out = package.test(&[]);

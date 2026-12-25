@@ -10,7 +10,9 @@
 //! check-native-libs` compares the list with the archive crate's print for
 //! the host and opens every recorded file, so a list that drifts from Rust
 //! or a file name that drifts from the system fails there, not as a false
-//! E0053 (D-943). Windows has no list: executables there are M6's (D-935).
+//! E0053 (D-943). On Windows the libraries are Microsoft's, which the
+//! driver fetches (D-3130), and the list has the system's file behind each
+//! that takes functions from one (D-3164).
 
 /// One system library of the archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +23,10 @@ pub struct NativeLib {
     pub file: &'static str,
 }
 
-/// macOS (aarch64; D-892): `-liconv -lSystem -lc -lm`.
-const MACOS: &[NativeLib] = &[
+/// macOS (aarch64; D-892): `-liconv -lSystem -lc -lm`. A link with `lld`
+/// alone links stubs of the first two, which `-lc` and `-lm` name too
+/// (`crate::macho`, D-2793).
+pub(crate) const MACOS: &[NativeLib] = &[
     NativeLib {
         name: "iconv",
         file: "/usr/lib/libiconv.2.dylib",
@@ -74,18 +78,53 @@ const LINUX_GNU: &[NativeLib] = &[
     },
 ];
 
-/// The macOS minimum version of the archive: Rust's default deployment
-/// target for `aarch64-apple-darwin`.
-const MACOS_MIN_VERSION: &str = "11.0";
+/// Windows: the libraries of Microsoft that stand for a DLL, each with it.
+/// The C runtime is linked statically, and `ucrtbase.dll` has the functions
+/// of its library. `libcmt.lib` and `libvcruntime.lib` add none that a
+/// program names. `cheby run` finds the same names (`cheby_jit::native`).
+const WINDOWS: &[NativeLib] = &[
+    NativeLib {
+        name: "libucrt.lib",
+        file: "ucrtbase.dll",
+    },
+    NativeLib {
+        name: "kernel32.lib",
+        file: "kernel32.dll",
+    },
+    NativeLib {
+        name: "ntdll.lib",
+        file: "ntdll.dll",
+    },
+    NativeLib {
+        name: "advapi32.lib",
+        file: "advapi32.dll",
+    },
+    NativeLib {
+        name: "userenv.lib",
+        file: "userenv.dll",
+    },
+    NativeLib {
+        name: "bcrypt.lib",
+        file: "bcrypt.dll",
+    },
+];
+
+/// The macOS minimum version of the archive, which `.cargo/config.toml`
+/// sets for every build of the workspace (D-1113, D-2766), and of the
+/// executables, whose line with `lld` alone names it on every host
+/// (`crate::macho`, D-2792).
+pub const MACOS_MIN_VERSION: &str = "13.3";
 
 /// The host target's list, in the order the linker takes it; empty on a
-/// target without executables in M3 (D-935).
+/// target without executables.
 #[must_use]
 pub const fn native_libs() -> &'static [NativeLib] {
     if cfg!(target_os = "macos") {
         MACOS
     } else if cfg!(all(target_os = "linux", target_env = "gnu")) {
         LINUX_GNU
+    } else if cfg!(windows) {
+        WINDOWS
     } else {
         &[]
     }
@@ -129,6 +168,23 @@ pub fn undefined<'a>(symbols: &[&'a str]) -> Vec<&'a str> {
         .copied()
         .filter(|symbol| !handles.iter().any(|lib| lib.defines(symbol)))
         .collect()
+}
+
+/// The names of `symbols` that the library at `file` does not define,
+/// in their order, as `dlsym` looks them up in it and the libraries it
+/// loads, without Mach-O's `_`. `cargo xtask check-native-libs` checks
+/// the stubs of a link with `lld` alone with it on macOS (D-2797).
+///
+/// # Errors
+///
+/// The loader's message when the file cannot be opened.
+pub fn undefined_in<'a>(file: &str, symbols: &[&'a str]) -> Result<Vec<&'a str>, String> {
+    let lib = loader::Library::open(file)?;
+    Ok(symbols
+        .iter()
+        .copied()
+        .filter(|symbol| !lib.defines(symbol))
+        .collect())
 }
 
 /// Opens `lib` by its recorded file name, as the build resolver does.
@@ -192,14 +248,66 @@ mod loader {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 mod loader {
-    /// No loader off Unix: executables there are M6's (D-935).
+    use std::ffi::CString;
+
+    use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExA,
+    };
+
+    /// A library of the system, freed when dropped.
+    pub(super) struct Library(HMODULE);
+
+    impl Library {
+        pub(super) fn open(file: &str) -> Result<Self, String> {
+            let name = CString::new(file).map_err(|e| e.to_string())?;
+            // SAFETY: `name` is NUL-terminated and outlives the call, and
+            // the reserved file handle is null. Only the system's directory
+            // is searched, whose libraries any program may load.
+            let module = unsafe {
+                LoadLibraryExA(
+                    name.as_ptr().cast(),
+                    std::ptr::null_mut(),
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+            };
+            if module.is_null() {
+                return Err(format!("{file}: {}", std::io::Error::last_os_error()));
+            }
+            Ok(Self(module))
+        }
+
+        pub(super) fn defines(&self, symbol: &str) -> bool {
+            let Ok(name) = CString::new(symbol) else {
+                return false;
+            };
+            // SAFETY: `self.0` is a live handle from `LoadLibraryExA`, and
+            // `name` is NUL-terminated; the name is only looked up.
+            unsafe { GetProcAddress(self.0, name.as_ptr().cast()) }.is_some()
+        }
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a live handle from `LoadLibraryExA`,
+            // freed once.
+            unsafe {
+                FreeLibrary(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+mod loader {
+    /// This platform opens no library.
     pub(super) struct Library;
 
     impl Library {
         pub(super) fn open(file: &str) -> Result<Self, String> {
-            Err(format!("{file}: executables on Windows are M6 (D-935)"))
+            Err(format!("{file}: this platform links no executables"))
         }
 
         #[expect(

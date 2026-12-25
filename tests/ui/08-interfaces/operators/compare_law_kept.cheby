@@ -1,0 +1,42 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2578, D-2579, D-3040, D-3042
+//! Every type of std keeps the law of `Compare` (§8.7), `Float` with NaN and
+//! `-0.0` included: a NaN is `Greater` than every number and `Equal` to a NaN.
+
+import std::bigint
+import std::duration
+import std::float
+import std::io
+import std::list
+import std::log
+import std::ops
+import std::order
+
+fn both<T: ops::Compare>(name: String, a: T, b: T) {
+  let there = ops::Compare::compare(a, b)
+  let back = ops::Compare::compare(b, a)
+  assert there == order::reverse(back)
+  io::println("{name}: {there} {back}")
+}
+
+fn main() {
+  both("NaN and 1.0", float::nan, 1.0)
+  both("NaN and NaN", float::nan, float::nan)
+  both("0.0 and -0.0", 0.0, -0.0)
+  both("infinities", float::infinity, float::neg_infinity)
+  both("Int", 1, 2)
+  both("String", "a", "ab")
+  both("Bool", False, True)
+  both("Order", Less, Greater)
+  both("BigInt", bigint::pow(bigint::from_int(2), 80), bigint::from_int(7))
+  both("Duration", duration::seconds(1), duration::milliseconds(999))
+  both("Level", log::Debug, log::Error)
+  both("List", [1.0, float::nan], [1.0, 2.0])
+  both("shorter List", [1], [1, 2])
+  both("tuple", (1, "b"), (1, "a"))
+  both("List of tuples", [(0.0, [1])], [(-0.0, [2])])
+  let sorted = list::sort([[2, 1], [], [2], [1, 9]])
+  io::println("{sorted:?}")
+}

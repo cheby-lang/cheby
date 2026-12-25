@@ -1,11 +1,11 @@
 // @mode: run-fail
 // @command: build
 // @milestone: M3
-// @flags: --release
-// @decisions: D-1041, D-1234, D-2019
-//! An executable built with `cheby build --release` names a closure that the inliner copied from a
-//! std function into the user's code as `release_inlined_closure` does under `cheby run --release`:
-//! after the function it was written in, from the names of its module records (§11.6).
+// @decisions: D-1041, D-1234, D-2019, D-2606, D-2608
+// @profiles: debug, release
+//! An executable built with `cheby build --release` prints the backtrace of
+//! `release_inlined_closure`, the debug build's, from the names, call sites and inline scopes of its
+//! module records (§11.6).
 
 import std::gen
 import std::io

@@ -5,37 +5,41 @@
 //! in a bound or in `dyn`, needs `import std::ops`. `Show` is in the
 //! prelude, not here (D-112).
 
+import std::order
+
 /// `a + b`.
 pub interface Add {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 /// `a - b`.
 pub interface Sub {
-  fn sub(Self, Self) -> Self
+  fn sub(a: Self, b: Self) -> Self
 }
 
 /// `a * b`.
 pub interface Mul {
-  fn mul(Self, Self) -> Self
+  fn mul(a: Self, b: Self) -> Self
 }
 
 /// `a / b`.
 pub interface Div {
-  fn div(Self, Self) -> Self
+  fn div(a: Self, b: Self) -> Self
 }
 
 /// `a % b` (D-2105).
 pub interface Rem {
-  fn rem(Self, Self) -> Self
+  fn rem(a: Self, b: Self) -> Self
 }
 
 /// `-a`.
 pub interface Neg {
-  fn neg(Self) -> Self
+  fn neg(a: Self) -> Self
 }
 
-/// `a < b`, `a <= b`, `a > b` and `a >= b`.
+/// `a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing
+/// `a` with `b` (D-2578).
 pub interface Compare {
-  fn compare(Self, Self) -> Order
+  fn compare(a: Self, b: Self) -> Order
+    ensures result => result == order::reverse(Compare::compare(b, a))
 }

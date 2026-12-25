@@ -27,7 +27,9 @@
 //! - `@clientInfo: name`: the `clientInfo.name` of `initialize`, such as
 //!   `Zed`, whose `filterText` after `xs.` differs (`features.md` §4.2);
 //! - `@newErrors: E0044, …`: the error codes an applied edit may add, one
-//!   occurrence per listing (D-1676).
+//!   occurrence per listing (D-1676);
+//! - `@capabilities: file-read, …`: the capabilities of a single-file
+//!   test's generated `cheby.toml` (§7.8, D-2637).
 //!
 //! A marker is a comment line that points at the nearest line above it
 //! that is not a marker: `//   ^ hover` puts the position at the caret's
@@ -35,7 +37,10 @@
 //! `//> L:C name args` names the position by the compiler's 1-based line
 //! and code-point column instead, for a column that a caret cannot reach,
 //! and `//> L:C-L:C name args` a range, which may span lines.
-//! Sources stay valid Cheby either way.
+//! Sources stay valid Cheby either way. A package test's `cheby.toml`
+//! takes the same markers as TOML comments, `# ^ action …` and `#> L:C …`,
+//! and is opened as a document when it has one ([`manifest_markers`],
+//! D-2808).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -92,6 +97,9 @@ pub struct Header {
     /// `@newErrors`: the codes of the errors an applied edit may add, each
     /// listing allowing one occurrence (D-1676).
     pub new_errors: Vec<String>,
+    /// `@capabilities`: what a single-file test's generated manifest
+    /// declares (D-2637).
+    pub capabilities: Vec<String>,
 }
 
 /// One step of `@steps`.
@@ -242,8 +250,7 @@ impl Checkout {
 
 impl Step {
     /// Whether the step waits for `cheby/idle` or a child run, which the
-    /// constants child, never run on Windows until M6 (D-1414), can hold
-    /// back.
+    /// constants child can hold back.
     #[must_use]
     pub const fn waits_for_child(&self) -> bool {
         matches!(self, Self::Idle | Self::Started | Self::Quiet)
@@ -314,6 +321,7 @@ impl Default for Header {
             bom: false,
             crlf: false,
             new_errors: Vec::new(),
+            capabilities: Vec::new(),
         }
     }
 }
@@ -399,21 +407,13 @@ impl Header {
                         }
                     }
                 }
-                "newErrors" => {
-                    for code in value.split(',').map(str::trim) {
-                        if !is_code(code) {
-                            return Err(format!(
-                                "@newErrors: `{code}` is not an error's code such as E0044"
-                            ));
-                        }
-                        header.new_errors.push(code.to_owned());
-                    }
-                }
+                "newErrors" => header.new_errors = parse_new_errors(value)?,
+                "capabilities" => header.capabilities = crate::ui::parse_capabilities(value)?,
                 other => {
                     return Err(format!(
                         "unknown directive `@{other}`; the keys are decisions, milestone, \
                          client, encoding, settings, requests, package, probes, open, \
-                         clientInfo, steps, rewrite and newErrors"
+                         clientInfo, steps, rewrite, newErrors and capabilities"
                     ));
                 }
             }
@@ -427,14 +427,11 @@ impl Header {
         Ok(header)
     }
 
-    /// Whether the trial is ignored on a platform where the harness skips
-    /// runs (`runs_skipped`, Windows until M6): a step waits for the
-    /// constants child, which the server never runs there (D-545, D-1414).
-    /// A std checkout's session never starts the child (D-1700), so its
-    /// `cheby/idle` comes on every platform and its test is never ignored.
+    /// The `cheby.toml` of a single-file test: the package
+    /// [`PACKAGE_NAME`], with the capabilities of `@capabilities` (D-2637).
     #[must_use]
-    pub fn ignored_on(&self, runs_skipped: bool) -> bool {
-        runs_skipped && self.checkout.is_none() && self.steps.iter().any(Step::waits_for_child)
+    pub fn manifest(&self) -> String {
+        crate::ui::manifest_text(PACKAGE_NAME, &self.capabilities)
     }
 }
 
@@ -470,6 +467,23 @@ pub const PROBE_PREFIX: &str = "probe_";
 /// The file of a checkout that holds std, which marks it as one (D-1699),
 /// as path components below the checkout.
 pub const CHECKOUT_MARKER: [&str; 4] = ["crates", "cheby_driver", "src", "std_lib.rs"];
+
+/// The codes of `@newErrors`, each an error's code such as E0044.
+fn parse_new_errors(value: &str) -> Result<Vec<String>, String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .map(|code| {
+            if is_code(code) {
+                Ok(code.to_owned())
+            } else {
+                Err(format!(
+                    "@newErrors: `{code}` is not an error's code such as E0044"
+                ))
+            }
+        })
+        .collect()
+}
 
 /// Whether `code` reads as an error's code: `E` and four digits. The
 /// applied-edit check compares errors only (D-1676), so a warning's code
@@ -842,13 +856,28 @@ impl Marker {
 /// Returns a message for a marker with no line above it, no request
 /// name, an unknown request, or a bad `//>` position.
 pub fn markers(text: &str) -> Result<Vec<Marker>, String> {
+    markers_after(text, "//")
+}
+
+/// The markers of `text`, a manifest, written as TOML comments: `# ^ name`
+/// and `#> L:C name` (D-2808).
+///
+/// # Errors
+///
+/// As [`markers`].
+pub fn manifest_markers(text: &str) -> Result<Vec<Marker>, String> {
+    markers_after(text, "#")
+}
+
+/// The markers of `text` whose comments start with `comment`.
+fn markers_after(text: &str, comment: &str) -> Result<Vec<Marker>, String> {
     let mut out = Vec::new();
     let mut target = None;
     for (index, line) in text.split('\n').enumerate() {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let number = index.saturating_add(1);
         let trimmed = line.trim_start();
-        let Some(comment) = trimmed.strip_prefix("//") else {
+        let Some(comment) = trimmed.strip_prefix(comment) else {
             target = Some(index);
             continue;
         };
@@ -1542,6 +1571,17 @@ mod tests {
         );
     }
 
+    /// A manifest's markers are TOML comments (D-2808).
+    #[test]
+    fn manifest_markers_are_toml_comments() {
+        let found = manifest_markers("[dependencies]\nsql = \"x\"\n# ^ codeAction\n#> 1:2 hover\n")
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].line, found[0].column), (1, 2));
+        assert_eq!((found[1].line, found[1].column), (0, 1));
+        assert_eq!(manifest_markers("// ^ hover\n").unwrap().len(), 0);
+    }
+
     #[test]
     fn explicit_markers() {
         let found = markers("fn main() {}\n//> 1:1 rename start\n").unwrap();
@@ -1963,30 +2003,6 @@ mod tests {
         assert!(!is_probe("std/list.cheby"));
         assert!(!is_probe("v2/std/probe_a.cheby"));
         assert!(!is_probe("std/probe_a.txt"));
-    }
-
-    /// Windows ignores a golden that waits for the child (D-1414), but
-    /// never a std checkout's, whose session starts no child (D-1700).
-    #[test]
-    fn checkout_goldens_are_not_ignored_for_idle() {
-        let checkout = Header::of(
-            "// @package: std-checkout\n// @probes: none\n// @open: std/list.cheby\n\
-             // @steps: idle, quiet\n",
-        )
-        .unwrap();
-        assert!(!checkout.ignored_on(true));
-        assert!(!checkout.ignored_on(false));
-        let package = Header::of("// @steps: idle\n").unwrap();
-        assert!(package.ignored_on(true));
-        assert!(!package.ignored_on(false));
-        for step in ["started", "quiet"] {
-            assert!(
-                Header::of(&format!("// @steps: {step}\n"))
-                    .unwrap()
-                    .ignored_on(true)
-            );
-        }
-        assert!(!Header::of("// @steps: status\n").unwrap().ignored_on(true));
     }
 
     /// A repository with a small `std/` and a `tests/lsp/` beside it.

@@ -95,11 +95,11 @@ pub type Pair { left: String, right: String }
 interface Internal
 
 pub interface Visible {
-  fn visible(Self) -> String
+  fn visible(value: Self) -> String
 }
 
 pub interface Wide: Visible {
-  fn wide(Self) -> String
+  fn wide(value: Self) -> String
 }
 ";
 
@@ -576,6 +576,8 @@ fn fake_interface(
                         exposed,
                         home: None,
                         hooks: None,
+                        invariant: None,
+                        check: None,
                     })
                 }
                 _ => ItemSig::Error,
@@ -822,7 +824,7 @@ fn targets_of_every_item_kind() {
     let b = build(&[
         (
             "",
-            "@target(js)\ntype T {\n  A,\n}\n\n@target(native)\ntype Alias = String\n\n@target(js)\nconst c: String = \"c\"\n\n@target(native)\ninterface I {\n  fn f(Self)\n}\n\n@target(js)\ntest \"t\" {\n  Nil\n}\n\n@target(js)\n@external(native, \"n\")\n@external(js, \"./m.mjs\", \"n\")\nfn n()\n\nfn main() {\n  Nil\n}\n",
+            "@target(js)\ntype T {\n  A,\n}\n\n@target(native)\ntype Alias = String\n\n@target(js)\nconst c: String = \"c\"\n\n@target(native)\ninterface I {\n  fn f(value: Self)\n}\n\n@target(js)\ntest \"t\" {\n  Nil\n}\n\n@target(js)\n@external(native, \"n\")\n@external(js, \"./m.mjs\", \"n\")\nfn n()\n\nfn main() {\n  Nil\n}\n",
         ),
         (
             "web",
@@ -1001,7 +1003,7 @@ fn missing_body() {
 fn def_index_order_puts_members_after_their_parent() {
     let b = build(&[(
         "",
-        "type Shape {\n  Circle(Float),\n  Square(Float),\n}\n\ntype Point { x: Int, y: Int }\n\ninterface Area {\n  fn area(Self) -> Float\n}\n\ntest \"t\" {\n  Nil\n}\n\nfn f() {\n  Nil\n}\n",
+        "type Shape {\n  Circle(Float),\n  Square(Float),\n}\n\ntype Point { x: Int, y: Int }\n\ninterface Area {\n  fn area(shape: Self) -> Float\n}\n\ntest \"t\" {\n  Nil\n}\n\nfn f() {\n  Nil\n}\n",
     )]);
     let app = b.resolved("app");
     let listed: Vec<(String, DefKind, Option<u32>)> = app
@@ -1181,7 +1183,7 @@ fn names_are_checked_once_where_bound() {
 fn every_construct_resolves_without_e0038() {
     let b = build(&[(
         "",
-        "import std::io\nimport std::io::{println}\n\ntype Unit {\n  Unit,\n}\n\ntype Pair = (String, String)\n\nconst greeting: String = \"hi\"\n\ninterface Named {\n  fn name(Self) -> String\n}\n\nfn main() {\n  let x = case 1 + 2 {\n    3 => [4]\n    _ => [5]\n  }\n  io::println(\"{x}\")\n  both(_, \"b\")\n  let f = main\n  let (a, b) = (1, 2)\n  let g = Named::name\n  println(greeting)\n}\n\nfn generic<T>(x: T) -> T {\n  x\n}\n\nfn both(a: String, b: String) {\n  Nil\n}\n\ntest \"unit\" {\n  assert Unit == Unit\n}\n",
+        "import std::io\nimport std::io::{println}\n\ntype Unit {\n  Unit,\n}\n\ntype Pair = (String, String)\n\nconst greeting: String = \"hi\"\n\ninterface Named {\n  fn name(value: Self) -> String\n}\n\nfn main() {\n  let x = case 1 + 2 {\n    3 => [4]\n    _ => [5]\n  }\n  io::println(\"{x}\")\n  both(_, \"b\")\n  let f = main\n  let (a, b) = (1, 2)\n  let g = Named::name\n  println(greeting)\n}\n\nfn generic<T>(x: T) -> T {\n  x\n}\n\nfn both(a: String, b: String) {\n  Nil\n}\n\ntest \"unit\" {\n  assert Unit == Unit\n}\n",
     )]);
     assert!(b.diags.is_empty(), "{:?}", b.messages());
     let main = DefId::new(b.module("app"), DefIndex::from_u32(6));
@@ -1529,7 +1531,7 @@ fn interfaces_in_bounds_and_dyn_follow_item_visibility() {
 fn duplicates_per_namespace() {
     let b = build(&[(
         "",
-        "type Point { x: Int, y: Int }\n\ninterface Point\n\ntype Pair<T, T> = (T, T)\n\nfn total() {\n  Nil\n}\n\nconst total: Int = 1\n\ntype A {\n  Same,\n}\n\ntype B {\n  Same,\n}\n\ntype Pair = Int\n\ninterface Area {\n  fn area(Self)\n  fn area(Self)\n}\n\ninterface Other {\n  fn area(Self)\n}\n\ntest \"t\" {\n  Nil\n}\n\ntest \"t\" {\n  Nil\n}\n",
+        "type Point { x: Int, y: Int }\n\ninterface Point\n\ntype Pair<T, T> = (T, T)\n\nfn total() {\n  Nil\n}\n\nconst total: Int = 1\n\ntype A {\n  Same,\n}\n\ntype B {\n  Same,\n}\n\ntype Pair = Int\n\ninterface Area {\n  fn area(shape: Self)\n  fn area(shape: Self)\n}\n\ninterface Other {\n  fn area(shape: Self)\n}\n\ntest \"t\" {\n  Nil\n}\n\ntest \"t\" {\n  Nil\n}\n",
     )]);
     assert_eq!(
         b.messages(),
@@ -1551,7 +1553,7 @@ fn duplicates_per_namespace() {
 fn interface_function_paths_follow_embedding() {
     let b = build(&[(
         "",
-        "import std::secret\n\ninterface Area {\n  fn area(Self) -> Float\n}\n\ninterface Both: Area + Show {\n  fn both(Self)\n}\n\ninterface Far: secret::Wide\n\ntype Point {\n  Point,\n}\n\nfn main() {\n  let a = Both::area\n  let s = Both::show\n  let b = Both::both\n  let v = Far::visible\n  let w = secret::Wide::visible\n  let x = Show::show\n  let n = Both::nope\n  let p = Point::area\n}\n",
+        "import std::secret\n\ninterface Area {\n  fn area(shape: Self) -> Float\n}\n\ninterface Both: Area + Show {\n  fn both(value: Self)\n}\n\ninterface Far: secret::Wide\n\ntype Point {\n  Point,\n}\n\nfn main() {\n  let a = Both::area\n  let s = Both::show\n  let b = Both::both\n  let v = Far::visible\n  let w = secret::Wide::visible\n  let x = Show::show\n  let n = Both::nope\n  let p = Point::area\n}\n",
     )]);
     assert_eq!(
         b.messages(),
@@ -2155,4 +2157,72 @@ fn module_scope_iter_lists_a_namespace() {
         .collect();
     assert!(types.contains(&"String"));
     assert!(!types.contains(&"main"));
+}
+
+/// D-3105: the table of items by node gives what a pass over the items
+/// gives: a function with its check, a type with an invariant and one with a
+/// refined field, an alias, and an interface function with its checks. A
+/// type and its invariant's check have different nodes.
+#[test]
+fn items_at_gives_every_item_of_a_node() {
+    let b = build(&[(
+        "",
+        "//! Checks.
+
+type Port = Int where n => n > 0
+
+type Range { low: Int, high: Int }
+  invariant r => r.low <= r.high
+
+type Host { port: Port }
+
+interface Bounded {
+  fn bound(value: Self, limit: Int) -> Int
+    requires limit > 0
+    ensures result => result <= limit
+}
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn open(port: Port) -> Port {
+  port
+}
+
+fn main() {
+  let _ = half(4)
+  Nil
+}
+",
+    )]);
+    assert_eq!(b.codes(), Vec::<&str>::new());
+    let app = b.resolved("app");
+    let mut checks = 0;
+    let mut shared = 0;
+    for (_, item) in app.items.iter_enumerated() {
+        let found: Vec<DefIndex> = app.items_at(item.node).map(|(index, _)| index).collect();
+        let scanned: Vec<DefIndex> = app
+            .items
+            .iter_enumerated()
+            .filter(|(_, other)| other.node == item.node)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(found, scanned);
+        assert_eq!(
+            app.item_at(item.node, item.kind).map(|(index, _)| index),
+            scanned
+                .iter()
+                .copied()
+                .find(|&index| app.item(index).unwrap().kind == item.kind)
+        );
+        checks += usize::from(item.kind == DefKind::Check);
+        shared += usize::from(scanned.len() > 1);
+    }
+    // The alias, the two types, the interface function twice, and the two
+    // functions, whose checks may come with a function that makes them.
+    assert!(checks >= 7, "{checks}");
+    assert!(shared >= 8, "{shared}");
 }

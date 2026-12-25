@@ -88,10 +88,6 @@ impl Dir {
 /// and its program are named `script`, and a diagnostic names the file as
 /// the command line did.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_lone_file_checks_runs_and_tests() {
     let dir = Dir::new(&[("probe.cheby", PROBE)]);
     let check = dir.cheby(&["check", "probe.cheby"]);
@@ -129,10 +125,6 @@ fn a_lone_file_checks_runs_and_tests() {
 /// Diagnostics name the file as it was given, `--fix` writes to it, and the
 /// warning about uses elsewhere in a package is left out (D-1371).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "a check that passes evaluates constants with the JIT (D-545)"
-)]
 fn diagnostics_and_fixes_of_a_lone_file() {
     let habits = "//! Habits.
 
@@ -173,6 +165,44 @@ fn main() {
     );
 }
 
+/// A lone file has every capability (D-2500, D-2689): it names gated
+/// functions and declares foreign code with no manifest, and no warning
+/// says that a capability is unused.
+#[test]
+fn a_lone_file_has_every_capability() {
+    let source = "//! Reads the environment and a file.
+
+import std::env
+import std::io
+
+@target(js)
+@external(js, \"./clock.mjs\", \"now\")
+pub fn now() -> Int
+
+fn main() {
+  case env::get(\"CHEBY_NO_SUCH_VARIABLE\") {
+    Some(_) => io::println(\"set\")
+    None => io::println(\"unset\")
+  }
+  case io::read_file(\"cheby-no-such-file.txt\") {
+    Ok(_) => io::println(\"read\")
+    Err(_) => io::println(\"no file\")
+  }
+}
+";
+    let dir = Dir::new(&[("probe.cheby", source)]);
+    let check = dir.cheby(&["check", "probe.cheby"]);
+    assert_eq!((check.status, check.stderr.as_str()), (Some(0), ""));
+    let run = dir.cheby(&["run", "probe.cheby"]);
+    assert_eq!(
+        (run.status, run.stdout.as_str(), run.stderr.as_str()),
+        (Some(0), "unset\nno file\n", "")
+    );
+    // From standard input too.
+    let piped = dir.cheby_in("", &["check", "-"], Some(source));
+    assert_eq!((piped.status, piped.stderr.as_str()), (Some(0), ""));
+}
+
 /// `-` reads the source from standard input, shown as `<stdin>`; `--fix`
 /// has nothing to write to there, and `cheby test` does not take it.
 #[test]
@@ -202,10 +232,6 @@ fn the_source_on_standard_input() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn standard_input_runs() {
     let dir = Dir::new(&[]);
     let source = "//! S.\n\nimport std::io\n\nfn main() {\n  io::println(\"from stdin\")\n}\n";
@@ -273,10 +299,6 @@ fn a_module_of_a_package_is_refused() {
 /// above it, never reads one there, `--no-failure-file` is accepted and changes
 /// nothing, and `--prune-failures` is a tool error (D-1949, D-1976).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_lone_file_s_properties_have_a_session_and_no_failure_file() {
     let probe = "//! Properties in a lone file.
 

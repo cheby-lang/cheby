@@ -44,8 +44,8 @@ pub const name: String = "cheby"
 
 pub interface Show {
   /// Renders.
-  fn show(Self) -> String
-  fn debug(Self, Int)
+  fn show(value: Self) -> String
+  fn debug(value: Self, n: Int)
 }
 
 interface Num: Add + ops::Mul

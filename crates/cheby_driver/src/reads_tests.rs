@@ -182,10 +182,6 @@ fn assert_never_imports_or_std(front: &Frontend, out: &CheckOutput) {
 /// `c` for `a`. `b` imports `c`, so `b` records nothing; std is never
 /// recorded.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn hidden_reads_front_end_records_a_type_of_an_unimported_module() {
     let dir = package(
         "front",
@@ -232,10 +228,6 @@ fn hidden_reads_front_end_records_a_type_of_an_unimported_module() {
 /// only lowering reads a module exists, so no debug assertion claims
 /// otherwise).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn hidden_reads_lowering_records_what_only_it_reads() {
     let dir = package(
         "lowering",
@@ -285,10 +277,6 @@ fn hidden_reads_lowering_records_what_only_it_reads() {
 /// A direct import and std modules are never recorded, in any phase, for
 /// any example that builds.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn hidden_reads_never_record_imports_or_std() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut examples: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -307,10 +295,6 @@ fn hidden_reads_never_record_imports_or_std() {
 
 /// Every set is the same with one worker thread and with the default.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn hidden_reads_are_the_same_with_one_job_and_the_default() {
     let dir = package(
         "jobs",

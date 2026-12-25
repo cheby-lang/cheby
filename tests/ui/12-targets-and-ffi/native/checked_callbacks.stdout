@@ -1,0 +1,30 @@
+test ui_test "a function that C took" ... FAILED
+test ui_test "one that C took through a function value" ... FAILED
+test ui_test "the functions in a list that C took" ... FAILED
+test ui_test "one that C read out of a list" ... FAILED
+
+---- ui_test "a function that C took" ----
+panicked at tests/ui/12-targets-and-ffi/native/checked_callbacks/src/main.cheby:21:15:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "one that C took through a function value" ----
+panicked at tests/ui/12-targets-and-ffi/native/checked_callbacks/src/main.cheby:21:15:
+precondition failed: Port: p > 0
+  left: -1
+ right: 0
+
+---- ui_test "the functions in a list that C took" ----
+panicked at tests/ui/12-targets-and-ffi/native/checked_callbacks/src/main.cheby:25:17:
+precondition failed: Port: p > 0
+  left: -4
+ right: 0
+
+---- ui_test "one that C read out of a list" ----
+panicked at tests/ui/12-targets-and-ffi/native/checked_callbacks/src/main.cheby:29:13:
+precondition failed: Port: p > 0
+  left: -5
+ right: 0
+
+test result: FAILED. 0 passed; 4 failed; 0 filtered out

@@ -1,5 +1,5 @@
 ---
-status: accepted; refined by D-1087
+status: accepted; refined by D-1087, D-2876 and D-2906
 date: 2026-10-04
 log: D-361
 ---

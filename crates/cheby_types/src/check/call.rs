@@ -284,7 +284,7 @@ impl BodyCx<'_> {
                     params: isig
                         .params
                         .iter()
-                        .map(|&param| instantiate(types, param, &args))
+                        .map(|param| instantiate(types, param.ty, &args))
                         .collect(),
                     ret: instantiate(types, isig.ret, &args),
                     target: Target::Iface {
@@ -467,6 +467,9 @@ impl BodyCx<'_> {
                 Ok(id)
             }
             Target::Ctor { def, args: ty_args } => {
+                // A field whose written type wraps a function value
+                // (D-2820).
+                let args = self.wrapped_fields(def, args, span)?;
                 let id = self.push(
                     ExprKind::Call {
                         callee: Callee::Ctor {
@@ -669,6 +672,7 @@ impl BodyCx<'_> {
                     pat,
                     span: hole_span,
                     origin: ParamOrigin::Capture,
+                    refine: None,
                 }]),
                 body: call,
             },

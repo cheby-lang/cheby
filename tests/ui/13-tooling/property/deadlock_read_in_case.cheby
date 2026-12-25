@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1838, D-2049, D-2223
+// @capabilities: net-connect, net-listen
 //! Two fibers hold the two ends of one connection, and each reads before it writes. Neither read
 //! finds data, the body waits to join them, and nothing in the case can go on: the case ends as a
 //! deadlock, with a line for each reader in `net::read_bytes` (§10.12).

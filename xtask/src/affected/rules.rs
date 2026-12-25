@@ -22,6 +22,7 @@ pub(crate) const TOOLCHAIN: &[&str] = &["cheby_driver", "cheby_runtime", "cheby_
 /// keeps the table equal to the targets cargo lists.
 pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("backend", &["cheby_lsp", "cheby_runtime", "cheby_rt_exe"]),
+    ("blocked_worker", TOOLCHAIN),
     ("blocking_io", TOOLCHAIN),
     ("build", TOOLCHAIN),
     ("build_dwarf", TOOLCHAIN),
@@ -40,7 +41,10 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("failures", TOOLCHAIN),
     ("fmt", &["cheby_fmt"]),
     ("format", TOOLCHAIN),
+    ("function_values", TOOLCHAIN),
     ("git_dependencies", TOOLCHAIN),
+    ("grants", TOOLCHAIN),
+    ("ground", &[]),
     ("guide", TOOLCHAIN),
     ("http_fixture", TOOLCHAIN),
     ("interrupt", TOOLCHAIN),
@@ -53,11 +57,13 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("lsp", &["cheby_lsp"]),
     ("native", TOOLCHAIN),
     ("new", &["cheby_driver"]),
+    ("pairs", TOOLCHAIN),
     ("path_dependencies", TOOLCHAIN),
     ("phases", TOOLCHAIN),
     ("process", TOOLCHAIN),
     ("process_exit", TOOLCHAIN),
     ("profile_differential", TOOLCHAIN),
+    ("proof_differential", TOOLCHAIN),
     ("property_build", TOOLCHAIN),
     ("property_deadlock", TOOLCHAIN),
     ("rc_differential", TOOLCHAIN),
@@ -68,11 +74,18 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("second_check", TOOLCHAIN),
     ("single", TOOLCHAIN),
     ("sql_fixture", TOOLCHAIN),
+    ("stale_proofs", TOOLCHAIN),
     ("std_cache", TOOLCHAIN),
+    ("std_models", TOOLCHAIN),
+    ("std_proofs", TOOLCHAIN),
     ("temp_root", TOOLCHAIN),
     ("test_parallel", TOOLCHAIN),
     ("tls", TOOLCHAIN),
     ("ui", TOOLCHAIN),
+    ("unsound", TOOLCHAIN),
+    ("verified_types", TOOLCHAIN),
+    ("verify", TOOLCHAIN),
+    ("weak_contracts", TOOLCHAIN),
 ];
 
 /// The harness directories under `tests/` and the binary each is the
@@ -163,12 +176,14 @@ pub(crate) enum Check {
     Clippy,
     Tests,
     TestStd,
+    VerifyStd,
     Examples,
     ChebyFmt,
     Parsers,
     Determinism,
     Coverage,
     DecisionsLint,
+    ModelGuard,
     Rustdoc,
     Typos,
     Taplo,
@@ -352,11 +367,13 @@ impl Plan {
                 Check::Rustdoc => step.env.push(("RUSTDOCFLAGS", "-D warnings")),
                 Check::RustFmt
                 | Check::TestStd
+                | Check::VerifyStd
                 | Check::Examples
                 | Check::Parsers
                 | Check::Determinism
                 | Check::Coverage
                 | Check::DecisionsLint
+                | Check::ModelGuard
                 | Check::Typos
                 | Check::Taplo
                 | Check::Actionlint
@@ -380,12 +397,14 @@ impl Check {
             | Self::Clippy
             | Self::Tests
             | Self::TestStd
+            | Self::VerifyStd
             | Self::Examples
             | Self::ChebyFmt
             | Self::Parsers
             | Self::Determinism
             | Self::Coverage
             | Self::DecisionsLint
+            | Self::ModelGuard
             | Self::Rustdoc
             | Self::Deny => "cargo",
         }
@@ -398,6 +417,7 @@ impl Check {
             Self::Clippy => &["clippy", "--locked", "--all-targets"],
             Self::Tests => &["xtask", "test"],
             Self::TestStd => &["xtask", "test-std"],
+            Self::VerifyStd => &["xtask", "verify-std", "--check"],
             Self::Examples => &["xtask", "check-examples"],
             Self::ChebyFmt => &[
                 "run",
@@ -413,6 +433,7 @@ impl Check {
             Self::Determinism => &["xtask", "check-determinism"],
             Self::Coverage => &["xtask", "coverage"],
             Self::DecisionsLint => &["xtask", "decisions", "lint"],
+            Self::ModelGuard => &["xtask", "model-guard"],
             Self::Rustdoc => &[
                 "doc",
                 "--workspace",
@@ -439,9 +460,22 @@ pub(crate) fn plan(paths: &[String], workspace: &Workspace, lookup: &dyn Lookup)
         if has_extension(path, "rs") {
             plan.ask(Check::RustFmt, path);
             plan.ask(Check::Rustdoc, path);
+            // A Rust test's `// @decisions:` line counts for coverage (D-2830).
+            plan.ask(Check::Coverage, path);
+        }
+        // So does a JavaScript test's (D-2980), and the plan's status says
+        // which packages' tests are due (D-2981).
+        if path == crate::coverage::PLAN
+            || (path.starts_with(crate::coverage::JS_TESTS) && has_extension(path, "mjs"))
+        {
+            plan.ask(Check::Coverage, path);
         }
         if has_extension(path, "toml") {
             plan.ask(Check::Taplo, path);
+        }
+        // The functions the TLA+ models name, and the models (D-2715).
+        if path.starts_with("crates/cheby_runtime/src/") || path.starts_with("docs/models/") {
+            plan.ask(Check::ModelGuard, path);
         }
         rules.apply(path, &mut plan);
     }
@@ -480,6 +514,13 @@ impl Rules<'_> {
             .and_then(|rest| rest.strip_suffix(".cheby"))
         {
             self.std_module(path, &module.replace('/', "::"), plan);
+        } else if path == "std/cheby.proofs" {
+            // Every build makes the packages of std's types by it (D-3042).
+            Self::std_proofs(path, plan);
+            plan.ask_whole(Check::TestStd, path);
+            for binary in ["pairs", "std_cache", "verify"] {
+                plan.all_of(path, format!("binary_id(cheby_cli::{binary})"));
+            }
         } else if let Some(rest) = path.strip_prefix("tests/ui/") {
             if let Some(name) = self.test_name("tests/ui/", rest) {
                 self.ui_test(path, &name, true, plan);
@@ -506,6 +547,10 @@ impl Rules<'_> {
             }
             plan.package(path, "cheby_test_support");
             plan.package(path, "xtask");
+        } else if matches!(path, crate::coverage::UNTESTABLE | crate::coverage::GAPS) {
+            // The decisions that no test can pin, and those whose package is
+            // not built, which coverage checks (D-2829, D-2981).
+            plan.ask(Check::Coverage, path);
         } else if path == "tests/tree-sitter-cheby.rev" {
             plan.ask(Check::Parsers, path);
         } else if path.starts_with("tests/fixtures/") {
@@ -540,6 +585,10 @@ impl Rules<'_> {
         } else if path.starts_with("dist/") {
             // `cargo-about`'s configuration, which only `cargo xtask dist`
             // reads (D-2118).
+        } else if path.starts_with("docs/models/") {
+            // The TLA+ models, which `cargo xtask tla` checks in the nightly
+            // workflow, outside CI's list (D-2616); `plan` asks for the
+            // guard of their code (D-2715).
         } else if WHOLE.contains(&path) {
             Self::everything(path, plan);
         } else if path == "deny.toml" {
@@ -561,7 +610,7 @@ impl Rules<'_> {
         ] {
             plan.ask_whole(check, path);
         }
-        for check in [Check::Examples, Check::Rustdoc] {
+        for check in [Check::VerifyStd, Check::Examples, Check::Rustdoc] {
             plan.ask(check, path);
         }
         if path.starts_with("Cargo.") {
@@ -609,6 +658,7 @@ impl Rules<'_> {
             plan.ask_whole(Check::Determinism, path);
         }
         if toolchain.contains(name) || name == "cheby_cli" {
+            plan.ask(Check::VerifyStd, path);
             plan.ask(Check::Examples, path);
         }
         if name == "cheby_syntax" {
@@ -719,6 +769,18 @@ impl Rules<'_> {
         }
     }
 
+    /// Std's proof file, or a source that its lines are of (D-3043): the prover
+    /// against the file, the lines' hashes, and the list of unproved pairs.
+    fn std_proofs(path: &str, plan: &mut Plan) {
+        plan.ask(Check::VerifyStd, path);
+        for (scope, pattern) in [
+            ("package(cheby_driver)", "every_line_of_std_holds"),
+            ("binary_id(cheby_cli::std_proofs)", "std_"),
+        ] {
+            plan.tests_of(path, scope.to_owned(), pattern.to_owned());
+        }
+    }
+
     /// The std module `module`, such as `list` or `json::decode`: its test
     /// blocks and those of the std modules that import it, the tests and
     /// examples that name it, the goldens of its
@@ -726,6 +788,7 @@ impl Rules<'_> {
     /// testing").
     fn std_module(&self, path: &str, module: &str, plan: &mut Plan) {
         plan.ask(Check::TestStd, path);
+        Self::std_proofs(path, plan);
         plan.std_modules.insert(module.to_owned());
         // The test blocks of the std modules that use this one run too, as
         // a package's dependents do.
@@ -748,6 +811,9 @@ impl Rules<'_> {
                 "mir_of|clif_of|aot_001|std_base|std_lib",
             ),
             ("package(cheby_resolve)", "std_"),
+            // The prover's models pin the sources they were read against
+            // (D-2940).
+            ("package(cheby_cli)", "std_models::tests"),
         ] {
             plan.tests_of(path, scope.to_owned(), pattern.to_owned());
         }
@@ -933,6 +999,7 @@ mod tests {
                 "cargo xtask test --no-tests=pass -E 'package(cheby_fmt) | package(cheby_lsp) | \
                  binary_id(cheby_cli::backend) | binary_id(cheby_cli::fmt) | \
                  binary_id(cheby_cli::lsp)'",
+                "cargo xtask coverage",
                 "cargo xtask decisions lint",
                 "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps \
                  --document-private-items --locked",
@@ -1022,7 +1089,9 @@ mod tests {
             "\\] parity\\/ui\\/05-expressions\\/pipes\\/hole$",
             "(binary_id(cheby_cli::repl) & test(/(\\] lists$)/))",
             "(binary_id(cheby_cli::conformance) & test(/(\\] 003_fizzbuzz(::test)?(@.*)?$)/))",
-            "(package(cheby_driver) & test(/(mir_of|clif_of|aot_001|std_base|std_lib)/))",
+            "(package(cheby_driver) & test(/(every_line_of_std_holds|mir_of|clif_of|aot_001|std_base|std_lib)/))",
+            "(binary_id(cheby_cli::std_proofs) & test(/(std_)/))",
+            "(package(cheby_cli) & test(/(std_models::tests)/))",
             "binary_id(cheby_cli::std_cache)",
             "binary_id(cheby_fmt::corpus)",
         ] {
@@ -1114,6 +1183,27 @@ mod tests {
         );
     }
 
+    /// The runtime's sources and the TLA+ models ask for the guard of the
+    /// models' code, and other files do not (D-2715).
+    #[test]
+    fn the_runtime_and_the_models_ask_for_the_model_guard() {
+        for path in [
+            "crates/cheby_runtime/src/sched/worker.rs",
+            "docs/models/scheduler/Scheduler.tla",
+            "docs/models/scheduler/code.toml",
+        ] {
+            let found = commands(&[path]);
+            assert!(
+                found.contains(&"cargo xtask model-guard".to_owned()),
+                "{path}: {found:?}"
+            );
+        }
+        assert!(
+            !commands(&["crates/cheby_fmt/src/lib.rs"])
+                .contains(&"cargo xtask model-guard".to_owned())
+        );
+    }
+
     /// Docs ask for the checks of text, the spec for coverage, a workflow
     /// for its linter, and a file every build reads for everything.
     #[test]
@@ -1134,6 +1224,21 @@ mod tests {
             commands(&[".github/workflows/ci.yml"]),
             ["cargo xtask decisions lint", "typos", "actionlint"]
         );
+        // What coverage reads besides the spec and the tests: the lists of
+        // decisions without a test (D-2829, D-2981), the plan's status, and
+        // the headers of the JavaScript runtime's tests (D-2980).
+        for path in [
+            "tests/untestable.toml",
+            "tests/coverage-gaps.toml",
+            "docs/plan/m6-v1.md",
+            "runtime-js/tests/sched.test.mjs",
+        ] {
+            let found = commands(&[path]);
+            assert!(
+                found.contains(&"cargo xtask coverage".to_owned()),
+                "{path}: {found:?}"
+            );
+        }
         let lock = commands(&["Cargo.lock"]);
         assert!(lock.contains(&"cargo clippy --locked --all-targets --workspace".to_owned()));
         assert!(lock.contains(&"cargo xtask test".to_owned()));
@@ -1158,7 +1263,11 @@ mod tests {
 
     #[test]
     fn a_path_without_a_rule_is_listed() {
-        let plan = planned(&["fuzz/fuzz_targets/parse.rs", "docs/notes.md"]);
+        let plan = planned(&[
+            "fuzz/fuzz_targets/parse.rs",
+            "docs/notes.md",
+            "docs/models/scheduler/Scheduler.tla",
+        ]);
         assert_eq!(plan.unmatched, ["fuzz/fuzz_targets/parse.rs"]);
         assert_eq!(plan.filter(), None);
         assert!(!plan.why.contains_key(&Check::Tests));

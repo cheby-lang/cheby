@@ -7,6 +7,14 @@
 //!   machine, and changes nothing (D-1950; [`doctor`]).
 //! - `dist`: builds the release archive of the host's target into
 //!   `target/dist/` (D-2118; [`dist`]).
+//! - `lld`: builds the pinned `lld` that `dist` embeds in `cheby` with
+//!   the feature `bundled-linker` (D-2598, D-2603; [`lld`]).
+//! - `windows-libs`: makes the pinned list of Microsoft's packages that a
+//!   link for Windows needs (D-3135; [`windows_libs`]).
+//! - `windows-link`: links the runtime archive against those libraries, twice,
+//!   for a person who has fetched them (D-3136; [`windows_link`]).
+//! - `z3`: builds the pinned Z3 and packs it as the asset of its mirror,
+//!   which `cheby verify` fetches (D-2704, D-2705; [`z3`]).
 //! - `affected`: prints the checks of CI that the changed files can fail,
 //!   as commands, and runs them with `--run` (D-1948; [`affected`]).
 //! - `bless`: rewrites the goldens of examples, UI tests and the language
@@ -22,16 +30,21 @@
 //!   (D-934).
 //! - `check-native-libs`: checks the runtime archive's system-library list
 //!   in `cheby_link` against `rustc --print native-static-libs` and opens
-//!   each recorded file (D-933, D-943).
+//!   each recorded file (D-933, D-943), and on Linux the stubs' table
+//!   against the archive's imports and the host's glibc (D-2758).
 //!
 //! The commands that build `cheby` ([`build_cheby`]) build the runtime
 //! archive `libcheby_rt_exe.a` in the same cargo invocation, since
 //! `cheby build` links it (D-929).
-//! - `coverage`: lists decisions cited in the spec that no UI test, REPL
-//!   transcript or LSP golden test names, reading `@decisions` from each
-//!   test's header (`src/main.cheby` of a package test), from each
-//!   transcript's header (D-638) and from each test under `tests/lsp/`
-//!   (D-1352).
+//! - `coverage`: fails on a decision cited in the spec that no UI test, REPL
+//!   transcript, LSP golden test, Rust test or test of the JavaScript
+//!   runtime names, reading `@decisions`
+//!   from each test's header (`src/main.cheby` of a package test), from
+//!   each transcript's header (D-638), from each test under `tests/lsp/`
+//!   (D-1352) and from the comments of each `#[test]` function (D-2830) and
+//!   `test(` (D-2980). It checks the lists of decisions that no test can pin
+//!   (D-2829) and of those whose package is not built (D-2981;
+//!   [`coverage`]).
 //! - `decisions`: `show`, `search`, `next-id` and `lint` for the decision
 //!   log, and `next-adr` for the ADRs; CI runs `lint` (D-1940, D-1941,
 //!   D-1942, D-1943; [`decisions`]).
@@ -43,11 +56,19 @@
 //!   warning in any std module (D-1955); `--release` builds them in the
 //!   release profile, and `--seed N`, a whole number from 0 to 2^53 - 1,
 //!   sets the seed of every std test's session, 0 by default (D-1983).
+//! - `verify-std`: proves the pairs of std's own types and interfaces and
+//!   writes `std/cheby.proofs`, which `cheby` embeds; `--check` writes nothing
+//!   and fails when the file would change, and `--mutate` lists the changes of
+//!   std's functions that the proofs do not find (D-3042, D-3043, D-3068).
 //! - `test-browsers`: runs some examples, built for `js`, in headless
 //!   Chromium, Firefox and `WebKit` (D-2286; [`browsers`]).
 //! - `bench-compile`: compile-speed numbers on generated projects (I1,
 //!   D-247, plan §8.5), with the size of the code and its RC operations
 //!   (D-718).
+//! - `bench-budgets`: the compile-speed budgets of D-1315, D-1316 and D-267,
+//!   each read as the median of five rounds, and a failure when one is
+//!   missed; `nightly.yml`'s `budgets` job runs it (D-2483, D-2662;
+//!   [`bench_budgets`]).
 //! - `bench-run`: run-time numbers of the programs under `bench/runtime`
 //!   against a baseline (D-718, D-702).
 //! - `check-examples`: runs `cheby check` in every example directory and
@@ -57,6 +78,16 @@
 //! - `sanitize`: the thread-sanitizer and address-sanitizer jobs of
 //!   `nightly.yml` and the jobs of `miri.yml`, step by step, for the workflows
 //!   and for local runs (D-721, D-862, D-1322, D-1663).
+//! - `tla`: checks the TLA+ models under `docs/models` with TLC at the
+//!   pinned version, each check against the outcome its `.cfg` file expects
+//!   (D-2367, D-2616, D-2617; [`tla`]).
+//! - `model-guard`: fails when a Rust function that a model's `code.toml`
+//!   names changed since `--base` and the model's files did not, unless
+//!   `reviewed.toml` records the review; CI runs it (D-2668, D-2712 to
+//!   D-2715; [`model_guard`]).
+//! - `check-playground`: type-checks the playground's compiler against this
+//!   checkout for `wasm32-wasip1`; `nightly.yml` runs it (D-3013;
+//!   [`playground`]).
 //! - `bench-build` (hidden): checks and compiles every function of a
 //!   package on `--jobs` threads and prints the times, the bytes of code
 //!   and the RC operations; `bench-compile` and `check-determinism` run it
@@ -69,10 +100,12 @@
 
 mod affected;
 mod bench;
+mod bench_budgets;
 mod bench_oqp11;
 mod bench_run;
 mod browsers;
 mod cache;
+mod coverage;
 mod cross_check;
 mod decisions;
 mod determinism;
@@ -80,9 +113,17 @@ mod dist;
 mod doctor;
 mod examples;
 mod junit;
+mod link_env;
+mod lld;
+mod model_guard;
 mod native_libs;
+mod playground;
 mod sanitize;
 mod test;
+mod tla;
+mod windows_libs;
+mod windows_link;
+mod z3;
 
 // The allocator of `cheby`, the same code (D-890): `bench-compile` checks and
 // compiles in this process, so it reads what ships (D-2371).
@@ -110,7 +151,7 @@ use std::process::{Command, ExitCode};
 use std::time::Instant;
 
 use cheby_bench_gen::{Config, Shape};
-use cheby_test_support::{decisions as numbers, repo_root, ui};
+use cheby_test_support::repo_root;
 use clap::{Parser, Subcommand};
 
 /// The largest seed of `test-std --seed`, 2^53 - 1, the top of the range
@@ -175,9 +216,17 @@ enum Cmd {
     CheckExamples,
     /// Check the runtime archive's system-library list against
     /// `rustc --print native-static-libs` and open each recorded file
-    /// (D-933, D-943)
-    CheckNativeLibs,
-    /// List decisions cited in the spec that no test names
+    /// (D-933, D-943); on Linux, check the stubs' table against the
+    /// archive's imports and the host's glibc (D-2758)
+    CheckNativeLibs {
+        /// The runtime archive whose imports are checked, such as a
+        /// release build's; the one `cargo rustc -p cheby_rt_exe` builds
+        /// if not given
+        #[arg(long)]
+        archive: Option<PathBuf>,
+    },
+    /// Fail on a decision cited in the spec that no test names, unless a checked
+    /// list gives the reason no test can pin it (D-2829) or its package (D-2981)
     Coverage,
     /// Read, number and check the decision log, and number ADRs (D-1940,
     /// D-1943)
@@ -187,6 +236,16 @@ enum Cmd {
     Doctor,
     /// Build the release archive of the host's target into `target/dist/` (D-2118)
     Dist(dist::Args),
+    /// Build the pinned `lld` for the host into `target/lld/<target>/` (D-2598, D-2603)
+    Lld(lld::Args),
+    /// Build the pinned Z3 for the host and pack it as its mirror's asset in `target/z3/`
+    /// (D-2704, D-2705)
+    Z3(z3::Args),
+    /// Make the pinned list of Microsoft's packages that a link for Windows needs (D-3135)
+    WindowsLibs(windows_libs::Args),
+    /// Link the runtime archive against Microsoft's libraries that were fetched before, and
+    /// list what the program imports (D-3136)
+    WindowsLink(windows_link::Args),
     /// Parse examples and UI tests with tree-sitter-cheby at the pinned
     /// commit and with the compiler parser, and compare
     CrossCheck(cross_check::Args),
@@ -214,10 +273,23 @@ enum Cmd {
         #[arg(long, value_parser = ["node", "bun"])]
         host: Option<String>,
     },
+    /// Prove the pairs of the standard library with Z3 and write `std/cheby.proofs` (D-3043)
+    VerifyStd {
+        /// Write nothing, and fail when the file would change
+        #[arg(long)]
+        check: bool,
+        /// Write nothing, change the functions of the pairs one at a time, and list the changes
+        /// that still prove, whose known ones `std_proofs/survivors.txt` explains (D-3068)
+        #[arg(long)]
+        mutate: bool,
+    },
     /// Run some examples, built for `js`, in headless browsers (D-2286)
     TestBrowsers(browsers::Args),
     /// Measure compile speed on generated projects (D-247)
     BenchCompile(bench::Args),
+    /// Read the compile-speed budgets as medians of five rounds, and fail on a miss (D-2483,
+    /// D-2662)
+    BenchBudgets(bench_budgets::Args),
     /// Measure the run time of the programs under `bench/runtime` (D-718)
     BenchRun(Box<bench_run::Args>),
     /// Render nextest's `JUnit` report as an HTML page and a Markdown summary
@@ -226,6 +298,15 @@ enum Cmd {
     /// Run a sanitizer job of nightly.yml or the jobs of miri.yml, or some of
     /// its steps, on the pinned nightly (D-721, D-862, D-1322)
     Sanitize(sanitize::Args),
+    /// Check the TLA+ models under `docs/models` with TLC, each against the
+    /// outcome its `.cfg` file expects (D-2367, D-2616, D-2617)
+    Tla(tla::Args),
+    /// Fail when a Rust function a TLA+ model names changed since a commit and
+    /// the model did not, unless the change was reviewed (D-2668, D-2712)
+    ModelGuard(model_guard::Args),
+    /// Type-check the playground's compiler against this checkout, for `wasm32-wasip1`
+    /// (D-3013)
+    CheckPlayground(playground::Args),
     /// Check and compile every function of a package and print the front
     /// end's and the back end's times in nanoseconds, the bytes of machine
     /// code and the RC operations of the MIR
@@ -258,11 +339,15 @@ fn main() -> ExitCode {
             determinism::run(&root, lines, filter.as_deref())
         }
         Cmd::CheckExamples => examples::run(&root),
-        Cmd::CheckNativeLibs => native_libs::run(&root),
-        Cmd::Coverage => coverage(&root),
+        Cmd::CheckNativeLibs { archive } => native_libs::run(&root, archive.as_deref()),
+        Cmd::Coverage => coverage::run(&root),
         Cmd::Decisions(args) => decisions::run(&root, &args),
         Cmd::Doctor => doctor::run(&root),
         Cmd::Dist(args) => dist::run(&root, &args),
+        Cmd::Lld(args) => lld::run(&root, &args),
+        Cmd::Z3(args) => z3::run(&root, &args),
+        Cmd::WindowsLibs(args) => windows_libs::run(&root, &args),
+        Cmd::WindowsLink(args) => windows_link::run(&root, &args),
         Cmd::CrossCheck(args) => cross_check::run(&root, &args),
         Cmd::TestStd {
             filter,
@@ -272,11 +357,16 @@ fn main() -> ExitCode {
             host,
         } => js_host(&target, host.as_deref())
             .and_then(|js| test_std(filter.as_deref(), release, seed, js)),
+        Cmd::VerifyStd { check, mutate } => verify_std(&root, check, mutate),
         Cmd::TestBrowsers(args) => browsers::run(&root, &args),
         Cmd::BenchCompile(args) => bench::run(&root, &args),
+        Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
+        Cmd::Tla(args) => tla::run(&root, &args),
+        Cmd::ModelGuard(args) => model_guard::run(&root, &args),
+        Cmd::CheckPlayground(args) => playground::run(&root, &args),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };
     cache::finish();
@@ -322,6 +412,21 @@ fn test_std(
     seed: i64,
     js: Option<cheby_driver::Host>,
 ) -> Result<(), String> {
+    // std's tests start `sh` and other tools of Unix, which this process
+    // looks for on its own `PATH`: it runs again with one that has them.
+    if let Some(path) = cheby_test_support::process::path_with_unix_tools() {
+        let own = std::env::current_exe().map_err(|e| format!("cannot find xtask: {e}"))?;
+        let status = Command::new(own)
+            .args(std::env::args_os().skip(1))
+            .env("PATH", path)
+            .status()
+            .map_err(|e| format!("cannot run xtask again: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("std's tests failed".to_owned())
+        };
+    }
     let profile = if release {
         cheby_driver::Profile::Release
     } else {
@@ -342,6 +447,32 @@ fn test_std(
             "{} std tests failed, {} did not build, and std has {warnings}",
             counts.failed, counts.not_built
         ))
+    }
+}
+
+/// Proves the pairs of std with a `cheby` built from this checkout, whose std
+/// is the one it embeds, and writes their lines or, with `check`, compares them
+/// (D-3043). The binary embeds the file too, so a new one counts from the next
+/// build.
+fn verify_std(root: &Path, check: bool, mutate: bool) -> Result<(), String> {
+    let cheby = build_cheby(root)?;
+    let mut command = Command::new(&cheby);
+    command.args(["verify", "--std"]).arg(root.join("std"));
+    if check {
+        command.arg("--check");
+    }
+    if mutate {
+        command.arg("--mutate");
+    }
+    let status = command
+        .status()
+        .map_err(|e| format!("cannot run {}: {e}", cheby.display()))?;
+    if status.success() {
+        Ok(())
+    } else if mutate {
+        Err("a changed function of std is still proved".to_owned())
+    } else {
+        Err("std's proof file does not hold what the prover proves".to_owned())
     }
 }
 
@@ -469,59 +600,6 @@ fn compare_trees(a: &Path, b: &Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-fn coverage(root: &Path) -> Result<(), String> {
-    let spec = cheby_test_support::files_with_extension(&root.join("docs/spec"), "md")
-        .map_err(|e| e.to_string())?;
-    let mut cited = std::collections::BTreeSet::new();
-    for file in spec {
-        let text =
-            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        cited.extend(numbers::mentioned_in(&text));
-    }
-    let mut covered = std::collections::BTreeSet::new();
-    for test in ui::all(root)? {
-        covered.extend(test.header.decisions);
-    }
-    // REPL transcripts pin decisions through their header too (D-638).
-    let transcripts = root.join("tests/repl");
-    for path in cheby_test_support::files_with_extension(&transcripts, "repl")
-        .map_err(|e| format!("{}: {e}", transcripts.display()))?
-    {
-        let text =
-            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let header = cheby_test_support::repl::Header::of(&text)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        covered.extend(header.decisions);
-    }
-    // So do the language server's golden tests (D-1352).
-    for test in cheby_test_support::lsp::case::all(root)? {
-        covered.extend(test.header?.decisions);
-    }
-    let uncovered: Vec<_> = cited.difference(&covered).copied().collect();
-    let unknown: Vec<_> = covered.difference(&cited).copied().collect();
-    println!(
-        "D-number coverage: {}/{} decisions cited in the spec have a test",
-        cited.len().saturating_sub(uncovered.len()),
-        cited.len()
-    );
-    print_wrapped("uncovered", &uncovered);
-    // Plan-level and tooling decisions may be tested without being cited
-    // in the spec, so this is informative only.
-    print_wrapped("named by tests but not cited in the spec", &unknown);
-    Ok(())
-}
-
-fn print_wrapped(label: &str, numbers: &[u32]) {
-    if numbers.is_empty() {
-        return;
-    }
-    println!("{label} ({}):", numbers.len());
-    for chunk in numbers.chunks(12) {
-        let line: Vec<_> = chunk.iter().map(|&n| numbers::format(n)).collect();
-        println!("  {}", line.join(" "));
-    }
-}
-
 fn append(path: &Path, text: &str) -> Result<(), String> {
     use std::io::Write as _;
     std::fs::OpenOptions::new()
@@ -560,6 +638,7 @@ mod tests {
 
     /// `--seed N` sets the seed of std's properties, 0 without it, and takes
     /// a whole number from 0 to 2^53 - 1 (D-1983).
+    // @decisions: D-1983
     #[test]
     fn std_tests_take_a_seed() {
         assert_eq!(test_std(&[]), Some((None, false, 0)));

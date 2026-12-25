@@ -140,9 +140,10 @@ pub use exprs::{
     Spread, StringLit, StringPart, TodoExpr, TupleExpr,
 };
 pub use items::{
-    AliasDecl, Attr, AttrArg, AttrArgList, BoundList, ConstDecl, FnDecl, ImportDecl, ImportItem,
-    ImportList, InnerAttr, InterfaceBody, InterfaceDecl, InterfaceFn, InterfaceRef, Item,
-    ModulePath, Param, ParamList, PosFieldList, RecordField, RecordFieldList, Rename, RetType,
+    AliasDecl, Attr, AttrArg, AttrArgList, BoundList, ConstDecl, ContractClause, DecreasesClause,
+    EnsuresClause, FnDecl, ImportDecl, ImportItem, ImportList, InnerAttr, InterfaceBody,
+    InterfaceDecl, InterfaceFn, InterfaceRef, InvariantClause, Item, ModulePath, Param, ParamList,
+    PosFieldList, RecordField, RecordFieldList, Refinement, Rename, RequiresClause, RetType,
     SourceFile, TestDecl, TypeBody, TypeDecl, TypeList, TypeParam, TypeParamList, Variant,
     VariantFields, VariantList, Visibility, VisibilityKind,
 };

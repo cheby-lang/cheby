@@ -987,7 +987,7 @@ impl Heads {
                 self.walk(snapshot, f.ret, Some(def), 0);
             }
             ItemSig::InterfaceFn(f) => {
-                for &param in &f.params {
+                for param in f.param_tys() {
                     self.walk(snapshot, param, None, 0);
                 }
                 self.walk(snapshot, f.ret, None, 0);

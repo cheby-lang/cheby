@@ -47,6 +47,9 @@ fn body(mut exprs: Vec<thir::Expr>, kind: ExprKind, ty: Ty, ret: Ty, span: Span)
         exprs,
         value,
         ret,
+        call_sites: Vec::new(),
+        iface_checks: Vec::new(),
+        proved: Vec::new(),
     }
 }
 
@@ -81,6 +84,9 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     };
     let here_ty = globals.types.func([Ty::STRING], Ty::NIL);
     let mut items = IndexVec::new();
@@ -145,6 +151,9 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         js_external: None,
         body: Some(body),
         entry: None,
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     };
     let call = body(
         vec![thir::Expr {
@@ -196,6 +205,7 @@ fn an_unreplaced_call_or_value_is_an_internal_error() {
         },
         sources: &sources,
         target: crate::Target::Native,
+        pairs: crate::ProvedPairs::NONE,
     };
     let lower = |n: u32| lower_items(&module, &|d| d == def(n), &cx);
     // The written function and its constructor lower as items.

@@ -5,7 +5,7 @@
 //! (§3.12.5).
 
 pub interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 pub type Circle {

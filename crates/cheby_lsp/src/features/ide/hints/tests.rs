@@ -325,7 +325,7 @@ fn main() {
 #[test]
 fn implicit_dyn_after_the_value() {
     let text = "interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle { radius: Float }
@@ -346,7 +346,7 @@ fn main() {
     check(
         text,
         "interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle { radius: Float }
@@ -572,7 +572,7 @@ const NAMES_ONLY: Switches = Switches {
 const CALLS: &str = r#"import std::list
 
 interface Shape {
-  fn scale(Self, Float) -> Self
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 type Figure {
@@ -655,7 +655,7 @@ fn names_and_their_skips() {
         )
         .replace("sum((1, 2), 3)", "sum((1, 2), «c: »3)")
         .replace("add(1, _)", "add(«a: »1, _)")
-        .replace("list::take(_, 1)", "list::take(_, «count: »1)")
+        .replace("list::take(_, 1)", "list::take(_, «amount: »1)")
         .replace("twice(4)", "twice(«start: »4)");
     assert_eq!(render(CALLS, NAMES_ONLY, None), expected);
 }
@@ -690,7 +690,7 @@ fn main() {
 ";
     assert_eq!(
         render(text, NAMES_ONLY, None),
-        text.replace("list::take([3], 1)", "list::take([3], «count: »1)")
+        text.replace("list::take([3], 1)", "list::take([3], «amount: »1)")
     );
 }
 

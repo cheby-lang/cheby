@@ -416,6 +416,7 @@ fn a_function_that_waits_has_one_variant() {
     assert_eq!(defined(&text_of(app)), ["app$f$s*", "app$main$s*"]);
 }
 
+// @decisions: D-2309
 #[test]
 fn only_the_variants_that_are_used_are_written() {
     let variants = |functions: &[P]| {
@@ -643,6 +644,7 @@ fn a_circle_through_a_parameter_bounces() {
 
 // Rendering
 
+// @decisions: D-2309
 #[test]
 fn a_call_asks_only_when_the_function_is_not_known() {
     let program = |known: Vec<K>| {
@@ -673,6 +675,7 @@ fn a_call_asks_only_when_the_function_is_not_known() {
     );
 }
 
+// @decisions: D-2309
 #[test]
 fn the_forms_of_a_call_that_waits() {
     let mut app = App::new();
@@ -800,6 +803,7 @@ fn generated(source: &str) -> String {
     files.into_iter().map(|f| f.text).collect()
 }
 
+// @decisions: D-2311
 #[test]
 fn a_program_without_handles_counts_nothing() {
     let hello = "import std::io\n\nfn main() { io::println(\"hello\") }\n";
@@ -845,6 +849,7 @@ fn main() {
     }
 }
 
+// @decisions: D-2311
 #[test]
 fn a_program_with_a_handle_of_any_kind_is_counted() {
     for (import, code) in [
@@ -888,6 +893,7 @@ fn two_modules() -> (Record, Record) {
     (shapes.record("app::shapes"), main.record("app"))
 }
 
+// @decisions: D-2253, D-2254
 #[test]
 fn a_file_exports_what_others_use_and_orders_its_values() {
     let (shapes, main) = two_modules();
@@ -1028,6 +1034,7 @@ fn a_source_map_counts_utf16_units() {
     assert!(tokens.contains(&((1, 8), (1, 5))), "{tokens:?}");
 }
 
+// @decisions: D-2315
 #[test]
 fn tests_are_a_table_by_id() {
     let mut app = App::new();

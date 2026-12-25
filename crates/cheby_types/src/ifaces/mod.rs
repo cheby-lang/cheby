@@ -52,7 +52,9 @@ mod solve;
 mod tests;
 pub(crate) mod tyutil;
 
-use cheby_iface::{DefId, Generics, Ice, ModuleId, Name, ParamIdx, Ty, TyInterner, Vis};
+use cheby_iface::{
+    Capability, DefId, Generics, Ice, ModuleId, Name, ParamIdx, Ty, TyInterner, Vis,
+};
 
 pub(crate) use decls::{check_interface_decls, check_object_safe};
 pub(crate) use diag::{reason_text, unsatisfied_diagnostic};
@@ -213,6 +215,18 @@ pub enum Reason {
         found: DefId,
         /// The interface function, if any.
         func: Option<DefId>,
+    },
+    /// `found` is a gated function of std, which carries
+    /// `@std_capability`, as `process::run` does, and never counts: a call
+    /// through an interface would reach it from a package that does not
+    /// name it, and so without its capability (D-2503, D-2504).
+    GatedFunction {
+        /// The gated function of that name.
+        found: DefId,
+        /// The interface function, if any.
+        func: Option<DefId>,
+        /// The capability it needs.
+        capability: Capability,
     },
     /// `found` has the wrong signature: `actual` instead of `required`.
     Signature {

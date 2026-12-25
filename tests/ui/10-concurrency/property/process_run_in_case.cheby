@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1971, D-2007, D-2043
+// @capabilities: file-read, file-write, process
 //! Inside a case a child of `std::process` starts and talks as it does outside one, and every run
 //! of the case's body, the shrinker's and the rerun's included, starts a child that the end of
 //! `with_child` kills: its finish when the body returns, and the release of the `Child` when the
@@ -41,7 +42,9 @@ fn main() {
     let outcome = fiber::scope(fn(_) {
       use n <- property::for_all(gen::int_between(0, 9))
       mark(runs)
-      let script = "echo x >> '{starts}'; echo up; sleep 1; echo {n} >> '{survivors}'"
+      // The `sleep` starts before `up`: on Windows a `sh` that is killed while it forks leaves a
+      // copy of itself that keeps the output open for minutes.
+      let script = "echo x >> '{starts}'; sleep 1 & echo up; wait; echo {n} >> '{survivors}'"
       let spec = process::command("sh", ["-c", script])
       let assert Ok(_) = process::with_child(spec, fn(child) {
         let assert Ok(Some("up")) = process::read_line(process::stdout(child))

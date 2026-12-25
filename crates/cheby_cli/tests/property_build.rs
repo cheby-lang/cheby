@@ -25,13 +25,14 @@ use cheby_test_support::process::{self, RunOutput};
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// A package `name` in `dir` with `src/main.cheby` holding `main`.
-fn package(dir: &Path, name: &str, main: &str) -> PathBuf {
+/// A package `name` in `dir` with `src/main.cheby` holding `main`, whose
+/// manifest declares `capabilities`, a TOML list (D-2637).
+fn package(dir: &Path, name: &str, capabilities: &str, main: &str) -> PathBuf {
     let root = dir.join(name);
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("cheby.toml"),
-        format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\ncapabilities = {capabilities}\n"),
     )
     .unwrap();
     std::fs::write(root.join("src/main.cheby"), main).unwrap();
@@ -56,8 +57,8 @@ fn cheby(dir: &Path, args: &[&str]) -> RunOutput {
 /// the package's directory and runs `cheby run` there, and asserts that
 /// both end alike: the status, standard output and standard error, after
 /// the build's standard error (D-1025). Gives back the run's output.
-fn same_as_run(tmp: &Path, name: &str, main: &str) -> RunOutput {
-    let root = package(tmp, name, main);
+fn same_as_run(tmp: &Path, name: &str, capabilities: &str, main: &str) -> RunOutput {
+    let root = package(tmp, name, capabilities, main);
     let exe = tmp.join("exe").join(name);
     let build = cheby(&root, &["build", "-o", exe.to_str().unwrap()]);
     assert_eq!(build.status, Some(0), "{}", build.stderr);
@@ -118,10 +119,9 @@ property::check(fn() { assert received() })\n}\n";
 /// The report of a case whose fibers lose an update has its one switch
 /// line and its token, in the executable as under `cheby run`.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_lost_update_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-race").unwrap();
-    let run = same_as_run(tmp.path(), "lost_update", LOST_UPDATE);
+    let run = same_as_run(tmp.path(), "lost_update", "[]", LOST_UPDATE);
     assert_eq!(run.status, Some(101), "{}", run.stderr);
     let switches: Vec<&str> = run
         .stderr
@@ -141,10 +141,9 @@ fn property_build_finds_a_lost_update_as_run_does() {
 /// and reported by its early firing, in the executable as under `cheby
 /// run`, and the same property without the wrapper passes in both.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_timer_race_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-timer").unwrap();
-    let run = same_as_run(tmp.path(), "timer_race", TIMER_RACE);
+    let run = same_as_run(tmp.path(), "timer_race", "[]", TIMER_RACE);
     assert_eq!(run.status, Some(101), "{}", run.stderr);
     assert_eq!(run.stdout, "without the wrapper the property passes\n");
     assert!(
@@ -181,10 +180,14 @@ use <- property::with_network_faults()\n  property::check(greeting)\n}\n";
 /// under `cheby run`: the delay's timer is a timer of the case in both, and
 /// the same property without `with_network_faults` passes in both.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn property_build_finds_a_network_delay_as_run_does() {
     let tmp = FreshDir::create("cheby-property-build-network").unwrap();
-    let run = same_as_run(tmp.path(), "network_delay", NETWORK_DELAY);
+    let run = same_as_run(
+        tmp.path(),
+        "network_delay",
+        r#"["net-connect", "net-listen"]"#,
+        NETWORK_DELAY,
+    );
     assert_eq!(run.status, Some(101), "{}", run.stderr);
     assert_eq!(run.stdout, "without the wrapper the property passes\n");
     assert!(

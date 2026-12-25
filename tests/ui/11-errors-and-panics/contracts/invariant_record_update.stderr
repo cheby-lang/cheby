@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/invariant_record_update.cheby:20:15:
+invariant failed: an empty range from 7
+  left: 7
+ right: 5

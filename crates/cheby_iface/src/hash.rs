@@ -16,8 +16,9 @@ use std::hash::Hasher as _;
 use siphasher::sip128::{Hasher128, SipHasher13};
 
 use crate::{
-    BuiltinType, CtorFields, DefId, DefIndex, DefKind, DepView, Generics, Globals, Ice, IfaceItem,
-    ItemSig, ModuleInterface, ModuleTable, Namespace, Ty, TyKind, TypeDef, TypeDefKind, Vis,
+    BuiltinType, ContractSig, CtorFields, DefId, DefIndex, DefKind, DepView, FnSig, ForeignTarget,
+    Generics, Globals, Ice, IfaceItem, ItemSig, ModuleInterface, ModuleTable, Namespace, Reach,
+    Refine, Ty, TyKind, TypeDef, TypeDefKind, Vis,
 };
 
 /// The format tag and version, first in every encoding. Version 1 can be
@@ -116,7 +117,7 @@ fn encoded_top_level(iface: &ModuleInterface, globals: &Globals) -> Vec<DefIndex
                 && iface.is_current(*index)
         })
         .filter_map(|(index, item)| {
-            let ns = item.kind.namespace()?;
+            let ns = item.kind.encoded_namespace()?;
             Some((ns, globals.names.get(item.name), index))
         })
         .collect();
@@ -220,7 +221,7 @@ impl Encoder<'_> {
     fn def_ref(&self, out: &mut Out, def: DefId) -> Result<(), Ice> {
         let (iface, item) = self.lookup(def)?;
         out.path(&self.modules.try_get(def.module)?.path);
-        match (item.kind, item.kind.namespace(), item.parent) {
+        match (item.kind, item.kind.encoded_namespace(), item.parent) {
             (DefKind::Ctor | DefKind::InterfaceFn, _, Some(parent)) => {
                 let parent = iface.items.try_get(parent, "parent item")?;
                 out.byte(if item.kind == DefKind::Ctor { 2 } else { 3 });
@@ -231,6 +232,68 @@ impl Encoder<'_> {
             (_, None, _) => return Err(Ice::new("reference to an item in no namespace")),
         }
         self.name(out, item.name)
+    }
+
+    /// A shape of refined aliases (D-2718), tagged 0 for none.
+    fn opt_refine(&self, out: &mut Out, shape: Option<&Refine>) -> Result<(), Ice> {
+        if let Some(shape) = shape {
+            out.byte(1);
+            self.refine(out, shape)
+        } else {
+            out.byte(0);
+            Ok(())
+        }
+    }
+
+    /// A shape of refined aliases, pre-order (D-2718).
+    fn refine(&self, out: &mut Out, shape: &Refine) -> Result<(), Ice> {
+        match shape {
+            Refine::Param(p) => {
+                out.byte(0);
+                out.u32(p.as_u32());
+            }
+            Refine::Check { alias, inner } => {
+                out.byte(1);
+                self.def_ref(out, *alias)?;
+                self.opt_refine(out, inner.as_deref())?;
+            }
+            Refine::List(inner) => {
+                out.byte(2);
+                self.refine(out, inner)?;
+            }
+            Refine::Set(inner) => {
+                out.byte(3);
+                self.refine(out, inner)?;
+            }
+            Refine::Map { key, value } => {
+                out.byte(4);
+                self.opt_refine(out, key.as_deref())?;
+                self.opt_refine(out, value.as_deref())?;
+            }
+            Refine::Tuple(elems) => {
+                out.byte(5);
+                out.len(elems.len())?;
+                for elem in elems {
+                    self.opt_refine(out, elem.as_ref())?;
+                }
+            }
+            Refine::Named { def, args } => {
+                out.byte(6);
+                self.def_ref(out, *def)?;
+                out.len(args.len())?;
+                for arg in args {
+                    self.opt_refine(out, arg.as_ref())?;
+                }
+            }
+            Refine::Fn(params) => {
+                out.byte(7);
+                out.len(params.len())?;
+                for param in params {
+                    self.opt_refine(out, param.as_ref())?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn ty(&self, out: &mut Out, ty: Ty) -> Result<(), Ice> {
@@ -296,6 +359,52 @@ impl Encoder<'_> {
         self.sig(out, &item.sig)
     }
 
+    /// A function's contract (D-2340, D-2622): the clauses' texts, then the
+    /// name of the check of its `requires` clauses, then that of an
+    /// interface function's `ensures` clauses (D-2861).
+    fn contract(&self, out: &mut Out, contract: Option<&ContractSig>) -> Result<(), Ice> {
+        let Some(contract) = contract else {
+            out.byte(0);
+            return Ok(());
+        };
+        out.byte(1);
+        for clauses in [&contract.requires, &contract.ensures] {
+            out.len(clauses.len())?;
+            for text in &**clauses {
+                out.str(text)?;
+            }
+        }
+        match &contract.decreases {
+            Some(text) => {
+                out.byte(1);
+                out.str(text)?;
+            }
+            None => out.byte(0),
+        }
+        for check in [contract.check, contract.ensures_check] {
+            match check {
+                Some(check) => {
+                    out.byte(1);
+                    self.name(out, check)?;
+                }
+                None => out.byte(0),
+            }
+        }
+        out.len(contract.wraps.len())?;
+        for &(param, name) in &contract.wraps {
+            out.u32(param);
+            self.name(out, name)?;
+        }
+        match contract.result_wrap {
+            Some(name) => {
+                out.byte(1);
+                self.name(out, name)?;
+            }
+            None => out.byte(0),
+        }
+        Ok(())
+    }
+
     fn type_def(&self, out: &mut Out, t: &TypeDef) -> Result<(), Ice> {
         self.generics(out, &t.generics)?;
         out.byte(u8::from(t.exposed));
@@ -312,6 +421,22 @@ impl Encoder<'_> {
                 self.name(out, hooks.equal)?;
                 self.name(out, hooks.hash)?;
                 self.name(out, hooks.debug)?;
+            }
+            None => out.byte(0),
+        }
+        match &t.invariant {
+            Some(invariant) => {
+                out.byte(1);
+                out.str(&invariant.text)?;
+                self.name(out, invariant.check)?;
+            }
+            None => out.byte(0),
+        }
+        // The check of every construction (D-2719).
+        match t.check {
+            Some(check) => {
+                out.byte(1);
+                self.name(out, check)?;
             }
             None => out.byte(0),
         }
@@ -334,48 +459,60 @@ impl Encoder<'_> {
         Ok(())
     }
 
+    /// A function's signature in [`Self::sig`], from its tag 0.
+    fn fn_sig(&self, out: &mut Out, f: &FnSig) -> Result<(), Ice> {
+        out.byte(0);
+        self.generics(out, &f.generics)?;
+        out.len(f.params.len())?;
+        for param in &f.params {
+            self.name(out, param.name)?;
+            self.ty(out, param.ty)?;
+        }
+        self.ty(out, f.ret)?;
+        out.len(f.clamped.len())?;
+        for &index in &f.clamped {
+            out.u32(index);
+        }
+        for constructor in [f.initializer, f.call_site] {
+            match constructor {
+                Some(constructor) => {
+                    out.byte(1);
+                    self.name(out, constructor)?;
+                }
+                None => out.byte(0),
+            }
+        }
+        out.byte(u8::from(f.call_site_counts));
+        match &f.kernel {
+            Some(symbol) => {
+                out.byte(1);
+                out.str(symbol)?;
+            }
+            None => out.byte(0),
+        }
+        match &f.js_kernel {
+            Some(js) => {
+                out.byte(1);
+                out.str(&js.file)?;
+                out.str(&js.name)?;
+                out.byte(u8::from(js.is_async));
+            }
+            None => out.byte(0),
+        }
+        match f.capability {
+            Some(capability) => {
+                out.byte(1);
+                out.str(capability.as_str())?;
+            }
+            None => out.byte(0),
+        }
+        self.contract(out, f.contract.as_deref())?;
+        reach(out, f.reach.as_deref())
+    }
+
     fn sig(&self, out: &mut Out, sig: &ItemSig) -> Result<(), Ice> {
         match sig {
-            ItemSig::Fn(f) => {
-                out.byte(0);
-                self.generics(out, &f.generics)?;
-                out.len(f.params.len())?;
-                for param in &f.params {
-                    self.name(out, param.name)?;
-                    self.ty(out, param.ty)?;
-                }
-                self.ty(out, f.ret)?;
-                out.len(f.clamped.len())?;
-                for &index in &f.clamped {
-                    out.u32(index);
-                }
-                for constructor in [f.initializer, f.call_site] {
-                    match constructor {
-                        Some(constructor) => {
-                            out.byte(1);
-                            self.name(out, constructor)?;
-                        }
-                        None => out.byte(0),
-                    }
-                }
-                out.byte(u8::from(f.call_site_counts));
-                match &f.kernel {
-                    Some(symbol) => {
-                        out.byte(1);
-                        out.str(symbol)?;
-                    }
-                    None => out.byte(0),
-                }
-                match &f.js_kernel {
-                    Some(js) => {
-                        out.byte(1);
-                        out.str(&js.file)?;
-                        out.str(&js.name)?;
-                        out.byte(u8::from(js.is_async));
-                    }
-                    None => out.byte(0),
-                }
-            }
+            ItemSig::Fn(f) => self.fn_sig(out, f)?,
             ItemSig::Type(t) => {
                 out.byte(1);
                 self.type_def(out, t)?;
@@ -398,11 +535,33 @@ impl Encoder<'_> {
                         }
                     }
                 }
+                // The fields that a construction wraps (D-2820).
+                out.len(c.wraps.len())?;
+                for (field, shape) in &c.wraps {
+                    out.u32(*field);
+                    self.refine(out, shape)?;
+                }
             }
             ItemSig::Alias(a) => {
                 out.byte(3);
                 self.generics(out, &a.generics)?;
                 self.ty(out, a.target)?;
+                // A refined alias's condition and the refined aliases its
+                // definition names (D-2528, D-2675).
+                match &a.refinement {
+                    Some(refinement) => {
+                        out.byte(1);
+                        out.str(&refinement.text)?;
+                        self.name(out, refinement.check)?;
+                    }
+                    None => out.byte(0),
+                }
+                out.len(a.refined.len())?;
+                for &refined in &a.refined {
+                    self.def_ref(out, refined)?;
+                }
+                // Where they stand in the definition (D-2718).
+                self.opt_refine(out, a.shape.as_ref())?;
             }
             ItemSig::Const(c) => {
                 out.byte(4);
@@ -423,8 +582,14 @@ impl Encoder<'_> {
             }
             ItemSig::InterfaceFn(f) => {
                 out.byte(6);
-                self.tys(out, &f.params)?;
+                out.len(f.params.len())?;
+                for param in &f.params {
+                    self.name(out, param.name)?;
+                    self.ty(out, param.ty)?;
+                }
                 self.ty(out, f.ret)?;
+                // Its contract (D-2573, D-2861).
+                self.contract(out, f.contract.as_deref())?;
             }
             ItemSig::Test => out.byte(7),
             // Tag 8 was `Unsupported` (E0038 at a declaration) until the
@@ -433,6 +598,45 @@ impl Encoder<'_> {
         }
         Ok(())
     }
+}
+
+/// What a function can reach of foreign code (D-2780): its foreign
+/// target and the function on the way, then the positions of its bounds,
+/// its parameters and its checks' bounds.
+fn reach(out: &mut Out, reach: Option<&Reach>) -> Result<(), Ice> {
+    let Some(reach) = reach else {
+        out.byte(0);
+        return Ok(());
+    };
+    out.byte(1);
+    match &reach.foreign {
+        Some(foreign) => {
+            out.byte(1);
+            match &foreign.target {
+                ForeignTarget::Function(path) => {
+                    out.byte(0);
+                    out.str(path)?;
+                }
+                ForeignTarget::Value => out.byte(1),
+                ForeignTarget::Dyn => out.byte(2),
+            }
+            match &foreign.via {
+                Some(via) => {
+                    out.byte(1);
+                    out.str(via)?;
+                }
+                None => out.byte(0),
+            }
+        }
+        None => out.byte(0),
+    }
+    for list in [&reach.bounds, &reach.calls, &reach.checks] {
+        out.len(list.len())?;
+        for &index in &**list {
+            out.u32(index);
+        }
+    }
+    Ok(())
 }
 
 const fn kind_tag(kind: DefKind) -> u8 {
@@ -445,6 +649,7 @@ const fn kind_tag(kind: DefKind) -> u8 {
         DefKind::InterfaceFn => 5,
         DefKind::Ctor => 6,
         DefKind::Test => 7,
+        DefKind::Check => 8,
     }
 }
 
@@ -494,8 +699,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        FnSig, IndexVec, InterfaceSet, ModuleId, ModuleInfo, PackageId, ParamSig, TypeHooks,
-        builtin,
+        IndexVec, InterfaceSet, ModuleId, ModuleInfo, PackageId, ParamSig, TypeHooks, builtin,
     };
 
     struct Setup {
@@ -550,6 +754,9 @@ mod tests {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
+                contract: None,
+                reach: None,
             }),
         }
     }
@@ -569,6 +776,8 @@ mod tests {
                 exposed: false,
                 home: None,
                 hooks,
+                invariant: None,
+                check: None,
             }),
         }
     }

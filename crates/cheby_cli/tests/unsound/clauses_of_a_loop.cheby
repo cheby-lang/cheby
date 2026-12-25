@@ -1,0 +1,128 @@
+//! A build checks the clauses of a function that calls itself in tail position
+//! once, against the arguments of the outermost call (D-2333). The proof of one
+//! clause may assume another of the inner call, so the function's lines need all
+//! its clauses proved (D-3070). The lines of `down`, `outer` and `kept` are
+//! written, and no build counts them.
+// unproved: app::down ensures #1
+// proved: app::down ensures #2
+// unproved: app::outer ensures #1
+// proved: app::outer ensures #2
+// proved: app::outer ensures #3
+// unproved: app::kept ensures #1
+// proved: app::kept ensures #2
+// proved: app::uses_down ensures #1
+// proved: app::sum ensures #1
+// proved: app::sum ensures #2
+// proved: app::local_sum ensures #1
+// proved: app::local_sum ensures #2
+// proved: app::by_hand ensures #2
+// unproved: app::by_hand ensures #1
+// run: down(0)
+// run: down(1)
+// run: uses_down()
+// run: outer(5)
+// run: kept(1)
+// run: by_hand(0)
+// run: by_hand(1)
+// run: sum(3, 0) + local_sum(4)
+
+import std::io
+import std::string
+
+type Shown = Int where n => n != 0
+
+fn unknown(n: Int) -> Int {
+  let text = "{n:?}"
+  string::length(text) - 1
+}
+
+fn down(n: Int) -> Int
+  ensures r => n == 1 || r != 0
+  ensures r => n != 1 || r != 0
+{
+  case n > 0 {
+    True => down(n - 1)
+    False => 0 + unknown(n)
+  }
+}
+
+/// The outermost call is checked for its own arguments, so a caller needs no
+/// line of `down`.
+fn uses_down() -> Int
+  ensures r => r != 0
+{
+  let z = down(1)
+  z
+}
+
+fn outer(n: Int) -> Int
+  ensures r => r != 0
+{
+  fn step(m: Int) -> Int
+    ensures r => m == 1 || r != 0
+    ensures r => m != 1 || r != 0
+  {
+    case m > 0 {
+      True => step(m - 1)
+      False => 0 + unknown(n)
+    }
+  }
+  let z = step(1)
+  z
+}
+
+/// The refined alias of the return type is a clause too (D-2523).
+fn kept(n: Int) -> Shown
+  ensures r => n <= 0 || r != 0
+{
+  case n > 0 {
+    True => kept(n - 1)
+    False => 0 + unknown(n)
+  }
+}
+
+/// The inner call is no tail call, so a build checks it.
+fn by_hand(n: Int) -> Int
+  ensures r => n == 1 || r != 0
+  ensures r => n != 1 || r != 0
+{
+  let r = case n > 0 {
+    True => by_hand(n - 1)
+    False => unknown(n)
+  }
+  r
+}
+
+fn sum(n: Int, most: Int) -> Int
+  ensures r => r >= most
+  ensures r => r >= n || n < 0
+{
+  case n <= 0 || n < most {
+    True => case most < 0 {
+      True => 0
+      False => most
+    }
+    False => sum(n - 1, n)
+  }
+}
+
+fn local_sum(n: Int) -> Int
+  ensures r => r >= 1
+{
+  fn step(m: Int, most: Int) -> Int
+    requires most >= 1
+    ensures r => r >= 1
+  {
+    case m <= 0 {
+      True => most
+      False => step(m - 1, most + 1)
+    }
+  }
+  let z = step(n, 1)
+  z
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

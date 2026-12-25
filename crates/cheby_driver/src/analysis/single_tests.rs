@@ -121,10 +121,6 @@ fn pairs(report: &FileReport) -> Vec<(String, String)> {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_clean_file_reports_an_empty_list() {
     let dir = Temp::new("clean", &[]);
     let file = dir.at("script.cheby");
@@ -147,10 +143,6 @@ fn loose_clean_file_reports_an_empty_list() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_type_error_is_reported() {
     let dir = Temp::new("typed", &[("script.cheby", TYPED)]);
     let file = dir.at("script.cheby");
@@ -165,10 +157,6 @@ fn loose_type_error_is_reported() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_file_drops_w0005() {
     // The same text as a package's root module gets W0005.
     let pkg = Temp::new(
@@ -197,10 +185,6 @@ fn loose_file_drops_w0005() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_broken_file_shows_phase_a_and_plans_nothing() {
     let dir = Temp::new("broken", &[]);
     let file = dir.at("script.cheby");
@@ -223,10 +207,6 @@ fn loose_broken_file_shows_phase_a_and_plans_nothing() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn not_a_module_reports_phase_a_only() {
     let pkg = Temp::new(
         "not_module",
@@ -262,10 +242,6 @@ fn not_a_module_reports_phase_a_only() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn contained_ice_plans_a_d_run_on_the_live_text() {
     let text =
         "//! A script.\n\nfn ice_by_test() -> Int {\n  1\n}\n\nfn main() {\n  let _ = 1\n}\n";
@@ -286,10 +262,6 @@ fn contained_ice_plans_a_d_run_on_the_live_text() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_d_run_names_no_manifest() {
     // The Q run cuts the self-import, so the D run is the check. `helper`
     // is used by nothing, but E0040 stops W0005 there as in a package.
@@ -315,10 +287,6 @@ fn loose_d_run_names_no_manifest() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_constants_are_not_evaluated() {
     // `cheby check` gives E0075 for this constant in a package (D-1371).
     let text = "//! A script.\n\npub const boom: Int = 1 / 0\n\nfn main() {\n  let _ = boom\n}\n";

@@ -266,14 +266,13 @@ mod tests {
             let map = unsafe { hamt::cheby_map_insert(hamt::cheby_map_new(), one, value) };
             // SAFETY: a live map and key, borrowed.
             let again = unsafe { hamt::cheby_map_insert(map, f, value) };
-            let items = list::from_iter([values::int_word(2), f]);
-            // SAFETY: rc-owned test words given to the list.
-            unsafe { rc::dup(f) };
-            // SAFETY: a live list, borrowed.
-            let set = unsafe { hamt::cheby_set_from_list(items) };
+            // SAFETY: live words, borrowed; the empty set is static.
+            let two = unsafe { hamt::cheby_set_insert(hamt::cheby_set_new(), values::int_word(2)) };
+            // SAFETY: a live set and key, borrowed.
+            let set = unsafe { hamt::cheby_set_insert(two, f) };
             // SAFETY: the test's references.
             unsafe {
-                rc::drop(items);
+                rc::drop(two);
                 rc::drop(map);
                 rc::drop(value);
                 rc::drop(f);
@@ -423,16 +422,6 @@ mod tests {
         0
     }
 
-    /// [`panics_with_two`] with one argument.
-    unsafe extern "C" fn panics_with_one(ctx: *mut ExecCtx, _: u64, a: u64) -> u64 {
-        // SAFETY: the trampoline owns its argument.
-        unsafe {
-            rc::drop(a);
-            cheby_rt_panic(ctx, PanicKind::Assert.code(), 0, 0);
-        }
-        0
-    }
-
     #[test]
     fn an_equality_hook_raises_through_callback_call() {
         let callbacks = Callbacks {
@@ -468,79 +457,21 @@ mod tests {
             let same = unsafe { crate::helpers::cheby_rt_equal(ptr, inside, other, 0) };
             let flag = flag_of(ctx);
             // `callback::call` left the callback depth as it found it.
-            let pinned = ctx.sched.pinned();
+            let in_callback = ctx.sched.in_callback();
             // SAFETY: the test's references.
             unsafe {
                 rc::drop(inside);
                 rc::drop(other);
             }
-            (same, flag, pinned)
+            (same, flag, in_callback)
         });
         assert_eq!(ran.value, (false, unwind_flag::PANIC, false));
         assert_eq!(report(&ran.outcome).kind, PanicKind::Assert);
         assert_eq!(ran.domain.live_objects(), 0);
     }
 
-    #[test]
-    fn upsert_removes_the_moved_entry_when_its_callback_raises() {
-        let callbacks = Callbacks {
-            t1: Some(panics_with_one),
-            ..Callbacks::default()
-        };
-        let ran = on_flag_entry(EntryMode::Test, None, callbacks, |ctx| {
-            let update = crate::generic::tests::closure(&[]);
-            let key = values::string("key");
-            let value = values::string("stored");
-            let other = values::int_word(2);
-            // A map of two entries, unique: the second insert updates the
-            // first map in place and adds the result's reference.
-            let build = || {
-                // SAFETY: live words, borrowed; the empty map is static.
-                unsafe {
-                    let map = hamt::cheby_map_insert(hamt::cheby_map_new(), key, value);
-                    let both = hamt::cheby_map_insert(map, other, other);
-                    rc::drop(map);
-                    both
-                }
-            };
-            let (unique, shared) = (build(), build());
-            // SAFETY: a live map; the test now holds two references.
-            unsafe { rc::dup(shared) };
-            // A unique map: its stored value moves into the callback.
-            // SAFETY: a live map, key and closure, borrowed.
-            let first = unsafe { hamt::cheby_map_upsert(unique, key, update) };
-            let first_flag = flag_of(ctx);
-            record::take_unwound(ctx);
-            // A shared map (count 2): the path is copied, the map unchanged.
-            // SAFETY: as above.
-            let second = unsafe { hamt::cheby_map_upsert(shared, key, update) };
-            // SAFETY: a live map and key, borrowed.
-            let still = unsafe { hamt::cheby_map_get(shared, key) };
-            // SAFETY: a live `Some(String)`.
-            let kept = unsafe { values::read_option(still) }
-                .and_then(|word| unsafe { string::as_str(word) }.map(str::to_owned));
-            // SAFETY: the test's references (`unique` was released whole by
-            // its upsert's guard and the caller's own reference below).
-            unsafe {
-                rc::drop(still);
-                rc::drop(unique);
-                rc::drop(shared);
-                rc::drop(shared);
-                rc::drop(value);
-                rc::drop(key);
-                rc::drop(update);
-            }
-            (first, first_flag, second, kept)
-        });
-        let (first, first_flag, second, kept) = ran.value;
-        assert_eq!((first, first_flag, second), (0, unwind_flag::PANIC, 0));
-        assert_eq!(kept.as_deref(), Some("stored"));
-        assert_eq!(report(&ran.outcome).kind, PanicKind::Assert);
-        assert_eq!(ran.domain.live_objects(), 0);
-    }
-
-    /// A key that holds a function raises in `cheby_rt_map_upsert` as in
-    /// the kernel, `EqualityOnFunction`, and the map it was given is
+    /// A key that holds a function raises `EqualityOnFunction` in
+    /// `cheby_rt_map_upsert`, and the map it was given is
     /// released: a unique one whole, a shared one by one reference.
     #[test]
     fn map_upsert_releases_its_map_when_the_key_cannot_be_hashed() {
@@ -561,7 +492,11 @@ mod tests {
             // SAFETY: as above; the test keeps its other reference.
             let second = unsafe { hamt::cheby_rt_map_upsert(ctx_ptr, shared, key, &raw mut at) };
             // SAFETY: a live map and key, borrowed.
-            let still = unsafe { hamt::cheby_map_has_key(shared, one) };
+            let found = unsafe { hamt::cheby_map_get(shared, one) };
+            // SAFETY: a live `Option` of a tagged word.
+            let still = unsafe { values::read_option(found) }.is_some();
+            // SAFETY: the test's reference.
+            unsafe { rc::drop(found) };
             // SAFETY: the test's references.
             unsafe {
                 rc::drop(shared);
@@ -1152,6 +1087,7 @@ mod tests {
         ("ffi.rs", "ffi_value_from", RAISES_ITSELF),
         ("option.rs", "cheby_option_panic_at", STUB),
         ("bigint/kernels.rs", "$name", ARITHMETIC),
+        ("c_library.rs", "cheby_rt_arc4random_uniform", ARITHMETIC),
         ("option.rs", "panic_at_from", RAISES_ITSELF),
         ("fiber_ops/raise.rs", "cheby_fiber_sys_raise", STUB),
         ("fiber_ops/raise.rs", "raise_from", RAISES_ITSELF),
@@ -1174,6 +1110,12 @@ mod tests {
         ("helpers.rs", "cheby_rt_str_eq", READS),
         ("helpers.rs", "cheby_rt_fmod_f64", ARITHMETIC),
         ("helpers.rs", "cheby_rt_fmod_f32", ARITHMETIC),
+        (
+            "helpers.rs",
+            "cheby_rt_fn_wrap",
+            "writes the layout id of a closure it owns, and allocates nothing (D-2822)",
+        ),
+        ("helpers.rs", "cheby_rt_fn_wrapped", READS),
         ("list/kernels.rs", "cheby_rt_list_length", READS),
         ("list/kernels.rs", "cheby_rt_list_get", LIST_GET),
         ("list/steps.rs", "cheby_rt_buffer_step", STEP),
@@ -1200,6 +1142,7 @@ mod tests {
         ("bytes/kernels.rs", "cheby_bytes_length", READS),
         ("bytes/kernels.rs", "cheby_bytes_get", READS_STATIC),
         ("bytes/kernels.rs", "cheby_bytes_read_i8", READS_STATIC),
+        ("bytes/kernels.rs", "cheby_bytes_equals_range", READS),
         ("bytes/kernels.rs", "cheby_bytes_json_plain_end", READS),
         ("num/int.rs", "$wfn", ARITHMETIC),
         ("num/int.rs", "wrapping_add", ARITHMETIC),
@@ -1223,9 +1166,13 @@ mod tests {
         ("sched/fiber.rs", "fiber_start", FIBER_BASE),
         ("sched/signal.rs", "on_signal", SIGNAL_HANDLER),
         ("fiber/switch/aarch64.rs", "switch", SWITCH),
+        ("fiber/switch/aarch64_win.rs", "switch", SWITCH),
         ("fiber/switch/aarch64.rs", "fiber_entry", FIRST_FRAME),
+        ("fiber/switch/aarch64_win.rs", "fiber_entry", FIRST_FRAME),
         ("fiber/switch/x86_64_sysv.rs", "switch", SWITCH),
         ("fiber/switch/x86_64_sysv.rs", "fiber_entry", FIRST_FRAME),
+        ("fiber/switch/x86_64_win64.rs", "switch", SWITCH),
+        ("fiber/switch/x86_64_win64.rs", "fiber_entry", FIRST_FRAME),
         ("fiber/switch/unsupported.rs", "switch", NO_FIBERS),
         ("rt_main.rs", "cheby_rt_main", EXE_ENTRY),
     ];
@@ -1416,15 +1363,27 @@ mod tests {
                 }
             }
             let text = String::from_utf8_lossy(&code).into_owned();
-            for (at, keyword) in text.match_indices("extern \"C\" fn") {
+            // A `stub_body!` is one too, whose convention the macro adds.
+            let functions = ["extern \"C\" fn", "extern \"sysv64\" fn", "stub_body! {"]
+                .into_iter()
+                .flat_map(|start| text.match_indices(start));
+            for (at, keyword) in functions {
+                let keyword = if keyword.ends_with('{') {
+                    let to = text.get(at..).and_then(|t| t.find("unsafe fn")).unwrap();
+                    text.get(at..at.saturating_add(to).saturating_add(9))
+                        .unwrap()
+                } else {
+                    keyword
+                };
                 let after = at.saturating_add(keyword.len());
                 let rest = text.get(after..).unwrap_or_default().trim_start();
                 let ident: String = rest
                     .chars()
                     .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '$')
                     .collect();
-                // A function type, not a function.
-                if ident.is_empty() {
+                // A function type, or `stub_body!`'s own definition, whose
+                // uses are looked at instead.
+                if ident.is_empty() || ident == "$" {
                     continue;
                 }
                 found = found.saturating_add(1);
@@ -1476,7 +1435,7 @@ mod tests {
         ),
         (
             "callback.rs",
-            "call_in",
+            "call",
             "rethrows at once, through the kernel to its guard",
         ),
         ("consteval.rs", "cheby_rt_const_missing", "rethrows at once"),

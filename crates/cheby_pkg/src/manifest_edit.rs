@@ -1,10 +1,54 @@
-//! Adding a dependency to the text of `cheby.toml`, which keeps everything
-//! else as it is written (D-1882).
+//! Adding a dependency or a grant to the text of `cheby.toml`, which
+//! keeps everything else as it is written (D-1882, D-2802).
 
-use cheby_package::{GitReference, GitUrl};
+use std::path::Path;
+
+use cheby_diag::SourceMap;
+use cheby_package::{Capabilities, GitReference, GitUrl, MANIFEST_FILE, Manifest};
 use toml::de::DeTable;
 
 use crate::{PkgError, toml_string};
+
+/// `text`, the manifest of the package at `root`, with a grant of `set` to
+/// `url` where the help of a missing grant puts one (D-2736): after the
+/// last entry of `[grants]`, after its header, or in a new table at the
+/// end. `None` when the manifest grants the URL already, a grant that is
+/// the user's to change (D-2802).
+pub(crate) fn grant(
+    text: &str,
+    root: &Path,
+    url: &GitUrl,
+    set: Capabilities,
+) -> Result<Option<String>, PkgError> {
+    let mut sources = SourceMap::new();
+    let file = sources
+        .add_file(MANIFEST_FILE, text)
+        .map_err(|_| PkgError::new("`cheby.toml` is too large"))?;
+    let manifest = Manifest::parse_at(file, text, root, &mut Vec::new())
+        .ok_or_else(|| PkgError::new("`cheby.toml` cannot be read"))?;
+    if manifest
+        .grants
+        .iter()
+        .any(|grant| grant.git.canonical() == url.canonical())
+    {
+        return Ok(None);
+    }
+    let by_hand = || {
+        PkgError::new("cannot add to the `grants` of this `cheby.toml`").with_help(format!(
+            "write `[grants]` as a table of its own, or add the line `\"{}\" = {set}` yourself",
+            url.source()
+        ))
+    };
+    let place = manifest.new_grant.ok_or_else(by_hand)?;
+    let at = usize::try_from(place.at.range.start()).map_err(|_| by_hand())?;
+    let (Some(before), Some(after)) = (text.get(..at), text.get(at..)) else {
+        return Err(by_hand());
+    };
+    Ok(Some(format!(
+        "{before}{}{after}",
+        place.text(url.source(), set)
+    )))
+}
 
 /// The entry of a git dependency.
 fn entry(url: &GitUrl, reference: &GitReference) -> String {
@@ -151,6 +195,39 @@ mod tests {
                 format!("{HEAD}\n{table}{ENTRY}{commented}")
             );
         }
+    }
+
+    /// A grant goes after the last entry of `[grants]`, or in a new table at
+    /// the end, and a URL that is granted already keeps its grant (D-2802).
+    // @decisions: D-2802
+    #[test]
+    fn a_grant_is_added_once() {
+        use cheby_package::{Capabilities, Capability};
+
+        let url = GitUrl::parse("https://h/net").unwrap();
+        let set = Capabilities::only(Capability::NetConnect).with(Capability::Env);
+        let granted = |text: &str| {
+            super::grant(text, std::path::Path::new("."), &url, set)
+                .map_err(|e| e.message().to_owned())
+        };
+        assert_eq!(
+            granted(HEAD).unwrap().unwrap(),
+            format!("{HEAD}\n[grants]\n\"https://h/net\" = [\"net-connect\", \"env\"]\n")
+        );
+        let table =
+            "\n[grants]\n\"https://h/a\" = [] # none\n\n[runtime]\nmain-stack = \"64MiB\"\n";
+        assert_eq!(
+            granted(&format!("{HEAD}{table}")).unwrap().unwrap(),
+            format!(
+                "{HEAD}\n[grants]\n\"https://h/a\" = [] # none\n\"https://h/net\" = [\"net-connect\", \"env\"]\n\n[runtime]\nmain-stack = \"64MiB\"\n"
+            )
+        );
+        let narrow = format!("{HEAD}\n[grants]\n\"git@h:net.git\" = [\"env\"]\n");
+        assert_eq!(granted(&narrow).unwrap(), None);
+        assert_eq!(
+            granted(&format!("{HEAD}grants = {{}}\n")).unwrap_err(),
+            "cannot add to the `grants` of this `cheby.toml`"
+        );
     }
 
     #[test]

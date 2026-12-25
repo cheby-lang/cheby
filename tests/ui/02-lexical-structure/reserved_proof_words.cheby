@@ -1,0 +1,13 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2338
+//! `pure`, `ghost`, `lemma` and `forall` are reserved for contracts and
+//! proofs, so none of them can be a name (§2.4).
+
+fn main() {
+  let pure = 1
+  let ghost = 2
+  let lemma = 3
+  let forall = 4
+  assert pure + ghost + lemma + forall == 10
+}

@@ -1,0 +1,154 @@
+//! What follows from a value that no program can make, such as one whose
+//! invariant is false, holds only where that value is (D-2960).
+// unproved: app::in_a_closure ensures #1
+// unproved: app::given_to_std ensures #1
+// unproved: app::in_a_field ensures #1
+// unproved: app::in_a_variant ensures #1
+// unproved: app::in_a_local_function ensures #1
+// unproved: app::in_an_option ensures #1
+// unproved: app::never_returned ensures #1
+// unproved: app::in_a_list ensures #1
+// unproved: app::given_a_function ensures #1
+// unproved: app::holds ensures #1
+// reported: no value can meet the condition of `Empty`
+// reported: no value of `Bad` can meet its invariant
+// not reported: `holds` cannot all hold
+// proved: app::lengths ensures #1
+// proved: app::every ensures #1
+// run: in_a_closure() + in_a_field()
+
+import std::io
+import std::list
+
+type Empty = Int where _ => False
+
+type Bad {
+  n: Int,
+}
+  invariant b => b.n > 0 && b.n < 1
+
+type Shape {
+  Dot,
+  Wrong(Bad),
+}
+
+type Holder<A> {
+  item: A,
+}
+
+type Limit {
+  n: Int,
+}
+  invariant l => l.n >= 0
+
+fn in_a_closure() -> Int
+  ensures r => r == 1
+{
+  let _ = fn(b: Bad) { b.n }
+  2
+}
+
+fn given_to_std() -> Int
+  ensures r => r == 1
+{
+  let empty: List<Bad> = []
+  let _ = list::map(empty, fn(_) { 0 })
+  2
+}
+
+fn in_a_field() -> Int
+  ensures r => r == 1
+{
+  let _ = fn(h: Holder<Bad>) { h.item.n }
+  2
+}
+
+fn in_a_variant() -> Int
+  ensures r => r == 1
+{
+  let _ = fn(s: Shape) {
+    case s {
+      Dot => 0
+      Wrong(b) => b.n
+    }
+  }
+  2
+}
+
+fn in_a_local_function() -> Int
+  ensures r => r == 1
+{
+  fn inner(e: Empty) -> Int {
+    e + 1
+  }
+  2
+}
+
+fn in_an_option(o: Option<Bad>) -> Int
+  ensures r => r == 1
+{
+  case o {
+    Some(b) => b.n
+    None => 2
+  }
+}
+
+fn never(n: Int) -> Bad {
+  never(n)
+}
+
+fn never_returned(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = fn() { never(n) }
+  let _ = n == 0 || never(n).n == 1
+  2
+}
+
+fn in_a_list(xs: List<Bad>) -> Int
+  ensures r => r == 1
+{
+  case xs {
+    [] => 2
+    [b, ..] => b.n
+  }
+}
+
+fn only(b: Bad) -> Int
+  requires b.n == 1
+{
+  b.n
+}
+
+/// The clause of `only` is proved for every argument of its value (D-2956).
+fn given_a_function() -> Int
+  ensures r => r == 1
+{
+  let _ = only
+  2
+}
+
+/// A parameter is a value that the caller has, so everything would hold here,
+/// and the invariant is the error (D-3062).
+fn holds(b: Bad) -> Int
+  ensures r => r == 7
+{
+  b.n
+}
+
+fn lengths(xs: List<Bad>) -> List<Int>
+  ensures r => list::length(r) == list::length(xs)
+{
+  list::map(xs, fn(_) { 0 })
+}
+
+fn every(ls: List<Limit>) -> Bool
+  ensures r => r
+{
+  list::all(ls, fn(l) { l.n >= 0 })
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

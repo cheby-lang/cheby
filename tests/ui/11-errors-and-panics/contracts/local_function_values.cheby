@@ -1,0 +1,104 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2951, D-2897
+//! A local function with `requires` clauses that is named as a value checks
+//! them at each call, its own name inside its body included. The value holds
+//! what the clauses use: locals, those of a message, and the function package
+//! of a bound (§11.9).
+
+import std::fiber
+import std::io
+import std::list
+import std::string
+
+/// What `f` returned, or where and why it panicked.
+fn attempt(what: String, f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::show(failure), "\n", ";")
+  }
+  io::println("{what}: {line}")
+}
+
+fn call(f: fn(Int) -> Int, n: Int) -> Int {
+  f(n)
+}
+
+interface Limit {
+  fn limit(value: Self) -> Int
+}
+
+type Small {
+  Small(Int),
+}
+
+fn limit(value: Small) -> Int {
+  let Small(n) = value
+  n
+}
+
+/// The clause of `f` is the only use of the bound.
+fn through_bound<T: Limit>(value: T, n: Int) -> Int {
+  fn f(m: Int) -> Int
+    requires m < Limit::limit(value)
+  {
+    m
+  }
+  call(f, n)
+}
+
+/// The value outlives the block of its function.
+fn below(most: Int) -> fn(Int) -> Int {
+  fn under(n: Int) -> Int
+    requires n < most
+  {
+    n
+  }
+  under
+}
+
+type Port = Int where p => p > 0
+
+fn main() {
+  let low = 10
+  let word = "ten"
+  fn above(n: Int) -> Int
+    requires n >= low as "under {word}"
+  {
+    n - low
+  }
+  attempt("argument", fn() { call(above, 3) })
+  attempt("holds", fn() { call(above, 13) })
+  attempt("let", fn() {
+    let g = above
+    g(3)
+  })
+  let make = fn() { above }
+  attempt("nested", fn() { make()(3) })
+  attempt("map", fn() { list::sum(list::map([20, 4], above), 0) })
+  fn twice(n: Int) -> Int
+    requires n >= low
+  {
+    case n > 15 {
+      True => call(twice, 2)
+      False => n
+    }
+  }
+  attempt("itself", fn() { twice(20) })
+  fn open(port: Port) -> Int {
+    port
+  }
+  attempt("refined", fn() { call(open, 0) })
+  // The clause names a local function with a clause of its own as a value.
+  fn through(n: Int) -> Int
+    requires list::all([n], fn(x) { call(above, x) >= 0 })
+  {
+    n
+  }
+  attempt("clause", fn() { call(through, 4) })
+  attempt("clause holds", fn() { call(through, 14) })
+  attempt("bound", fn() { through_bound(Small(3), 5) })
+  attempt("bound holds", fn() { through_bound(Small(3), 2) })
+  attempt("escaped", fn() { below(4)(9) })
+}

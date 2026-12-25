@@ -1,0 +1,46 @@
+fn same_line(x: Int) -> Int requires x > 0
+{
+  x
+}
+
+fn body_on_clause(x: Int) -> Int
+  requires x > 0 {
+  x
+}
+
+fn invariant_on_fn(x: Int) -> Int
+  invariant y => y > 0 requires x > 0
+{
+  x
+}
+
+fn in_body(x: Int) -> Int {
+  requires x > 0
+  x
+}
+
+type T {
+  A,
+}
+  requires True
+  invariant t => True
+  invariant t => False
+
+type External
+  invariant e => True
+
+type Alias = Int
+  ensures a => True
+
+interface I {
+  fn f(value: Self) -> Int
+    decreases 1
+    invariant i => True
+}
+
+fn measure(n: Int) -> Int
+  decreases n as "message"
+{
+  n
+}
+  requires True

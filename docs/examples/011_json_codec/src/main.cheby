@@ -17,19 +17,17 @@
 //! rest. The `format`, `author` and `book` modules show the result.
 //!
 //! The JSON helpers come from `std::json` in the standard library
-//! (D-210), so the package has no dependencies. The standard-library spec
-//! is still being written, so this example assumes the following API:
+//! (D-210), so the package has no dependencies. The example uses these
+//! parts of it:
 //!
-//! - `json::Value` is an exposed type with the variants `Null`, `Bool`,
-//!   `Int`, `Float`, `String`, `Array` and `Object`, so values are built
-//!   with its constructors, such as `json::Int(1965)` (D-321). An
-//!   `Object` holds its key and value pairs in the order given (D-218).
-//!   `json::array(items, encode)` and `json::nullable(option, encode)`
-//!   encode lists and options with a given function, and
-//!   `json::to_string` prints a value as compact JSON, with no spaces.
-//!   Integers and floats stay apart, so `1965` reads back as an `Int`
-//!   (D-217).
-//! - `json::ToJson` is the interface `{ fn to_json(Self) -> Value }`, and
+//! - `json::Json` is JSON that is already written, and functions build it
+//!   (D-2560): `json::int(1965)`, `json::string("Dune")`, and
+//!   `json::object(members)` with the key and value pairs in the order
+//!   given (D-218). `json::array(items, encode)` and
+//!   `json::nullable(option, encode)` encode lists and options with a given
+//!   function, and `json::to_string` gives the text, compact, with no
+//!   spaces.
+//! - `json::ToJson` is the interface `{ fn to_json(value: Self) -> Json }`, and
 //!   `json::list(items)` encodes a list of any type that satisfies it.
 //! - `json::parse(text, decoder)` parses `text` and decodes it, returning
 //!   a `json::Error`: `Syntax(Position)` with the line and column of
@@ -37,8 +35,9 @@
 //!   value that did not fit (D-322).
 //! - `json::decode::Decoder<T>` decodes a `T`. The module has decoders
 //!   for `string`, `int`, `float`, `bool`, `list` and `optional` (`null`
-//!   becomes `None`), and combines them with `field`, `optional_field`,
-//!   `then`, `success` and `failure`. A `decode::Error` records what was
+//!   becomes `None`). `object1` to `object8` decode an object from its
+//!   fields, each a `field` or an `optional_field`, and `then`, `success`
+//!   and `failure` choose or refuse a value (D-2874). A `decode::Error` records what was
 //!   `expected`, the kind of JSON value `found` (such as `"String"`,
 //!   `"Array"` or `"Null"`, D-323) and the `path` to it, with keys and list
 //!   indexes as strings, such as `["books", "1", "format"]`.
@@ -81,8 +80,8 @@ fn parse_args(args: List<String>) -> Result<String, AppError> {
 /// of books. It is written by hand, since the document has no type of
 /// its own.
 fn library_decoder() -> decode::Decoder<List<book::Book>> {
-  use books <- decode::field("books", decode::list(book::decoder()))
-  decode::success(books)
+  let books_decoder = decode::list(book::decoder())
+  decode::object1(fn(books) { books }, decode::field("books", books_decoder))
 }
 
 /// Describes `entry` on one line, as in

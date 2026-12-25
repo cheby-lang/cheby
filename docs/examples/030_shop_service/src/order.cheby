@@ -50,17 +50,23 @@ type FieldError {
 
 /// Decodes the body of `POST /orders`. `discount` may be left out.
 fn decoder() -> decode::Decoder<NewOrder> {
-  use email <- decode::field("email", decode::string())
-  use items <- decode::field("items", decode::list(line_decoder()))
-  use discount <- decode::optional_field("discount", None, decode::optional(decode::string()))
-  decode::success(NewOrder { email, items, discount })
+  let items_decoder = decode::list(line_decoder())
+  let discount_decoder = decode::optional(decode::string())
+  decode::object3(
+    fn(email, items, discount) { NewOrder { email, items, discount } },
+    decode::field("email", decode::string()),
+    decode::field("items", items_decoder),
+    decode::optional_field("discount", None, discount_decoder),
+  )
 }
 
 /// Decodes one line, `{"product_id": 3, "quantity": 2}`.
 priv fn line_decoder() -> decode::Decoder<Line> {
-  use product_id <- decode::field("product_id", decode::int())
-  use quantity <- decode::field("quantity", decode::int())
-  decode::success(Line { product_id, quantity })
+  decode::object2(
+    fn(product_id, quantity) { Line { product_id, quantity } },
+    decode::field("product_id", decode::int()),
+    decode::field("quantity", decode::int()),
+  )
 }
 
 /// Returns `order` with its email and code tidied up, or every problem

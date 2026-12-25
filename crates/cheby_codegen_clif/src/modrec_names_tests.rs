@@ -51,6 +51,7 @@ fn defined(unit: &MirModule, opts: &CodegenOptions) -> Vec<crate::DefinedCode> {
 /// continuation under its owner, built-in tuple code as `<builtin>`, and
 /// no name for value shims, `dyn` forwarders, trampolines and entry
 /// thunks.
+// @decisions: D-583
 #[test]
 fn modrec_names_code_unit_kinds() {
     let unit = renamed(located_unit(code()), "demo", &["check", "double_all"]);
@@ -111,6 +112,7 @@ fn modrec_names_code_unit_kinds() {
         FnKey::DynForward {
             iface_fn: def(0),
             dyn_iface: def(1),
+            tail: false,
         },
         FnKey::Trampoline(1),
         FnKey::Entry(EntryKind::Main(def(0))),

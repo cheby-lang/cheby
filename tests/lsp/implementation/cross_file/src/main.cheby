@@ -8,7 +8,7 @@ import app::squares
 /// What has an area.
 pub interface Area {
 //              ^ implementation
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
   //   ^ implementation
 }
 

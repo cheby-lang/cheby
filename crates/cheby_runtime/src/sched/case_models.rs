@@ -18,8 +18,6 @@
 //! cargo nextest run -p cheby_runtime sched::case_models
 //! ```
 //!
-//! Every model is ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                      | Mirrors (path under `crates/cheby_runtime/src/`, function)            |
 //! | ------------------------------- | --------------------------------------------------------------------- |
 //! | the intercept                   | `sched/case.rs` `held_by_case`, from `sched/mod.rs` `Shared::schedule` |
@@ -292,28 +290,16 @@ fn park_against_a_waker(other: Phase, last: Last) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_1_a_park_against_a_waker_leaves_one_member_acting() {
     park_against_a_waker(Phase::Held, Last::Epoch);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_1_a_park_in_an_idle_case_lets_the_woken_member_act() {
     park_against_a_waker(Phase::Waiting, Last::Epoch);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "two members act")]
 fn case_model_1_twin_picking_after_the_turn_moved_lets_two_act() {
     park_against_a_waker(Phase::Held, Last::Unchecked);
@@ -368,19 +354,11 @@ fn hand_over_against_a_wake(how: HandOver) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_2_a_hand_over_holds_a_member_woken_from_outside() {
     hand_over_against_a_wake(HandOver::Once);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "two members act")]
 fn case_model_2_twin_handing_over_in_two_steps_lets_two_act() {
     hand_over_against_a_wake(HandOver::Twice);
@@ -415,19 +393,11 @@ fn blocking_job_against_the_hook(mark: Mark) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_3_a_blocking_member_keeps_its_turn_when_its_job_ends_first() {
     blocking_job_against_the_hook(Mark::Phase);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the held member acted during the blocking job")]
 fn case_model_3_twin_reading_the_pool_flag_loses_the_turn() {
     blocking_job_against_the_hook(Mark::PoolFlag);
@@ -483,19 +453,11 @@ fn retire_against_the_finish(how: Retire) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_4_a_retired_member_leaves_before_the_finish_reads_the_list() {
     retire_against_the_finish(Retire::LeaveFirst);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the finish wrote the word of a retired member")]
 fn case_model_4_twin_dropping_before_leaving_writes_a_retired_word() {
     retire_against_the_finish(Retire::DropFirst);
@@ -715,29 +677,17 @@ fn deadlock_against_an_outside_cancellation(flag: Flag) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_5_an_outside_cancellation_takes_a_deadlock_back() {
     deadlock_against_an_outside_cancellation(Flag::Chain);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was judged for a case being cancelled")]
 fn case_model_5_twin_a_pick_that_ignores_the_scope_judges_a_cancelled_case() {
     deadlock_against_an_outside_cancellation(Flag::Ignored);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a deadlock was judged for a case being cancelled")]
 fn case_model_5_twin_a_pick_that_reads_only_the_cases_scope_judges_a_cancelled_case() {
     deadlock_against_an_outside_cancellation(Flag::CaseOnly);
@@ -897,28 +847,16 @@ fn finish_against_the_last_leave(publish: Publish, fallback: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_6_the_last_leave_wakes_the_finish() {
     finish_against_the_last_leave(Publish::Once, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_6_the_last_leave_and_the_fallback_wake_the_finish_once() {
     finish_against_the_last_leave(Publish::Once, true);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the finish lost the last leave's wake")]
 fn case_model_6_twin_a_finish_that_publishes_late_loses_the_wake() {
     finish_against_the_last_leave(Publish::Twice, false);
@@ -1050,19 +988,11 @@ fn finish_rounds_after_a_fallback(republish: Republish) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_6_after_a_fallback_the_last_leave_wakes_the_next_round() {
     finish_rounds_after_a_fallback(Republish::Fresh);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the finish lost the last leave's wake after a fallback")]
 fn case_model_6_twin_a_finish_that_keeps_its_first_header_loses_the_wake() {
     finish_rounds_after_a_fallback(Republish::Stale);
@@ -1153,19 +1083,11 @@ fn real_timer_against_an_external_wake(check: RealCheck) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_7_a_real_timer_fires_only_in_its_idle() {
     real_timer_against_an_external_wake(RealCheck::Epoch);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "the clock moved while a member acted")]
 fn case_model_7_twin_a_real_timer_that_ignores_the_turn_moves_the_clock() {
     real_timer_against_an_external_wake(RealCheck::Unchecked);
@@ -1286,19 +1208,11 @@ fn close_against_a_parked_accept(steps: CloseSteps) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_8_a_close_wakes_a_parked_accept_once() {
     close_against_a_parked_accept(CloseSteps::One);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a parked accept was never woken")]
 fn case_model_8_twin_a_close_in_two_steps_leaves_an_accept_parked() {
     close_against_a_parked_accept(CloseSteps::Two);
@@ -1427,19 +1341,11 @@ fn close_against_a_write_waiting_for_room(steps: CloseRoom) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_9_a_close_wakes_a_write_waiting_for_room_once() {
     close_against_a_write_waiting_for_room(CloseRoom::One);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a write that waits for room was never woken")]
 fn case_model_9_twin_a_close_in_two_steps_leaves_a_write_parked() {
     close_against_a_write_waiting_for_room(CloseRoom::Two);
@@ -1591,19 +1497,11 @@ fn cancellation_against_a_wake(serve: Serve) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_10_a_cancellation_or_the_peer_takes_a_waiter_once() {
     cancellation_against_a_wake(Serve::Checked);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a parked waiter was woken twice")]
 fn case_model_10_twin_a_blind_serve_wakes_a_cancelled_waiter_again() {
     cancellation_against_a_wake(Serve::Blind);
@@ -1667,19 +1565,11 @@ fn a_read_against_a_close(take: Take) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_11_a_read_of_a_dissolved_case_takes_what_a_close_left() {
     a_read_against_a_close(Take::Clamped);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a read took more than was there")]
 fn case_model_11_twin_a_read_that_takes_what_it_chose_takes_dropped_bytes() {
     a_read_against_a_close(Take::Chosen);
@@ -1797,19 +1687,11 @@ fn delay_against_a_close(land: Land) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn case_model_12_a_delay_and_a_close_drop_or_land_a_piece_once() {
     delay_against_a_close(Land::ByNumber);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a delayed piece landed after the close dropped it")]
 fn case_model_12_twin_a_target_that_carries_its_bytes_lands_a_dropped_piece() {
     delay_against_a_close(Land::Carried);

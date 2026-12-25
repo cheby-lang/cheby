@@ -1,0 +1,67 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2895, D-2531, D-2575
+//! A scope and a timeout catch failures inside checks and go on with the same
+//! fiber, whose next checks run as if nothing had failed (§11.9).
+
+import std::duration
+import std::fiber
+import std::io
+import std::time
+
+fn positive(n: Int) -> Int
+  requires n > 0
+{
+  n
+}
+
+fn slow(text: String) -> String {
+  time::sleep(duration::milliseconds(2_000))
+  text
+}
+
+fn waits(n: Int) -> Int
+  requires n > 0 as slow("late")
+{
+  n
+}
+
+fn attempt(n: Int) -> String {
+  case fiber::scope(fn(_) { positive(n) }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => fiber::message(failure)
+  }
+}
+
+/// Fails twice inside, then says whether a check made here still runs.
+fn after_two(n: Int) -> String {
+  let _ = attempt(-n)
+  let _ = attempt(-n)
+  attempt(-n)
+}
+
+fn outer(n: Int) -> Int
+  requires n > 0 as after_two(7)
+{
+  n
+}
+
+fn main() {
+  io::println(attempt(-1))
+  io::println(attempt(-2))
+  io::println(attempt(-3))
+  io::println(attempt(-4))
+  // Two failures caught inside an outer check leave its level as it was.
+  case fiber::scope(fn(_) { outer(-1) }) {
+    Ok(value) => io::println("returned {value}")
+    Err(failure) => io::println(fiber::message(failure))
+  }
+  // Three limits that end inside a check.
+  let limit = duration::milliseconds(20)
+  let first = fiber::timeout(limit, fn() { waits(-1) })
+  let second = fiber::timeout(limit, fn() { waits(-1) })
+  let third = fiber::timeout(limit, fn() { waits(-1) })
+  io::println("{first:?} {second:?} {third:?}")
+  io::println(attempt(-5))
+}

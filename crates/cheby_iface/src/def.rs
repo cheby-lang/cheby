@@ -13,6 +13,15 @@ pub enum DefKind {
     /// A constructor of a type (§4.3.2).
     Ctor,
     Test,
+    /// A function the compiler makes for a contract (D-2622): the check of
+    /// a function's `requires` clauses, named `<function>$requires`, with
+    /// the function `<function>$checked` that checks them and calls it
+    /// (D-2952), or of a type's invariant, named `<Type>$invariant`. It is a
+    /// function in
+    /// every phase after checking, with an [`crate::ItemSig::Fn`]
+    /// signature, but no source names it, so name resolution, the
+    /// documentation and the language server leave it out.
+    Check,
 }
 
 /// One of a module's two namespaces (§7.7).
@@ -37,15 +46,35 @@ pub enum Vis {
 }
 
 impl DefKind {
-    /// The namespace the item's name lives in. Tests and interface
-    /// functions are in neither: interface functions are named through
-    /// their interface (D-173).
+    /// The namespace the item's name lives in. Tests, interface functions
+    /// and contracts' checks are in neither: interface functions are named
+    /// through their interface (D-173), and no source names a check
+    /// (D-2622).
     #[must_use]
     pub const fn namespace(self) -> Option<Namespace> {
         match self {
             Self::Type | Self::Alias | Self::Interface => Some(Namespace::Type),
             Self::Fn | Self::Const | Self::Ctor => Some(Namespace::Value),
-            Self::InterfaceFn | Self::Test => None,
+            Self::InterfaceFn | Self::Test | Self::Check => None,
+        }
+    }
+
+    /// The namespace an interface's encoding files the item under: its
+    /// [`Self::namespace`], and the values' for a contract's check, whose
+    /// name, with a `$`, no value has (D-2622). Callers in other modules
+    /// find the check through the encoding.
+    #[must_use]
+    pub const fn encoded_namespace(self) -> Option<Namespace> {
+        match self {
+            Self::Check => Some(Namespace::Value),
+            Self::Type
+            | Self::Alias
+            | Self::Interface
+            | Self::Fn
+            | Self::Const
+            | Self::Ctor
+            | Self::InterfaceFn
+            | Self::Test => self.namespace(),
         }
     }
 
@@ -61,6 +90,7 @@ impl DefKind {
             Self::InterfaceFn => "interface function",
             Self::Ctor => "constructor",
             Self::Test => "test",
+            Self::Check => "contract check",
         }
     }
 }

@@ -1,0 +1,9 @@
+name = "app"
+version = "0.1.0"
+
+[grants]
+"https://user:secret@github.com/example/a" = ["env"]
+"github.com/example/b" = ["env"]
+"https://github.com/example/http" = "net-connect"
+"https://github.com/example/db" = ["file", "foreign", "foreign"]
+"git@github.com:example/db.git" = ["env"]

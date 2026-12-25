@@ -22,6 +22,8 @@ cheby_runtime.workspace = true
 cheby_link.workspace = true
 cheby_js.workspace = true
 cheby_consteval.workspace = true
+# Microsoft's packages are zip files (D-3131).
+miniz_oxide.workspace = true
 pulldown-cmark.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
@@ -36,7 +38,10 @@ siphasher.workspace = true
 # linkage test reads the program object's symbols (D-1036).
 [dev-dependencies]
 cheby_bench_gen.workspace = true
-object.workspace = true
+# `windows_libs`' tests write COFF objects, too.
+object = { workspace = true, features = ["write"] }
+# `linker_tests` compresses a stand-in for the embedded `lld` (D-2599).
+ruzstd.workspace = true
 
 # The cache root's owner check (D-959).
 [target.'cfg(unix)'.dependencies]

@@ -368,10 +368,6 @@ fn compile(split: bool) -> Recording {
 /// the unit's text reaches the runtime, the foreign symbols and every
 /// generated object it uses that way.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_model_text_is_pc_relative_to_generated_symbols() {
     let m = compile(false);
     let mut kinds = std::collections::BTreeSet::new();
@@ -435,10 +431,6 @@ fn code_model_text_is_pc_relative_to_generated_symbols() {
 /// of a large frame `return_call`s its `cb$big$` body (D-679), a
 /// colocated `bl` on aarch64 and a `call`/`jmp` rel32 on x86-64.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_model_direct_calls_reach_only_large_frame_bodies() {
     let m = compile(true);
     let mut calls = Vec::new();
@@ -467,10 +459,6 @@ fn code_model_direct_calls_reach_only_large_frame_bodies() {
 /// `Abs8` relocations are only in data: one in each import word, to its
 /// runtime or foreign symbol, and one in each slot, to its function.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_model_absolute_relocations_are_in_import_words_and_slots() {
     let m = compile(false);
     let mut words = Vec::new();
@@ -543,6 +531,7 @@ fn code_model_check_rejects_absolute_libcall_and_imported_targets() {
         call_sites: Vec::new(),
         cheby_abi: true,
         srclocs: Vec::new(),
+        value_labels: None,
     };
     let pc = text_kinds()[0];
     let data = ModuleRelocTarget::user(1, generated.as_u32());
@@ -647,6 +636,7 @@ fn isa_fixed_flags_are_a_constant_of_the_target() {
 
 /// The shared flags of D-913: no PIC, no colocated libcalls, frame
 /// pointers, no unwind info, no optimization (D-259).
+// @decisions: D-259
 #[test]
 fn isa_fixed_shared_flags_follow_the_code_model() {
     let isa = isa::host_isa().unwrap();
@@ -655,16 +645,49 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
     assert!(!flags.use_colocated_libcalls());
     assert!(flags.preserve_frame_pointers());
     assert!(!flags.unwind_info());
-    assert!(!flags.enable_probestack());
+    assert_eq!(flags.enable_probestack(), cfg!(windows));
     assert_eq!(
         flags.opt_level(),
         cranelift_codegen::settings::OptLevel::None
     );
 }
 
+/// Only the Windows targets probe a large frame, a page at a time (D-3143),
+/// whatever host compiles for them. Triples of an architecture that this
+/// build's Cranelift leaves out are skipped (D-936).
+// @decisions: D-3143
+#[test]
+fn isa_fixed_windows_targets_probe_large_frames() {
+    let mut probed = 0;
+    for (triple, probes) in [
+        ("x86_64-unknown-linux-gnu", false),
+        ("aarch64-unknown-linux-gnu", false),
+        ("aarch64-apple-darwin", false),
+        ("x86_64-pc-windows-msvc", true),
+        ("aarch64-pc-windows-msvc", true),
+    ] {
+        let Ok(isa) = isa::isa_for(triple) else {
+            continue;
+        };
+        let flags = isa.flags();
+        assert_eq!(flags.enable_probestack(), probes, "{triple}");
+        if probes {
+            assert_eq!(1_u32 << flags.probestack_size_log2(), 4096, "{triple}");
+            assert_eq!(
+                flags.probestack_strategy(),
+                cranelift_codegen::settings::ProbestackStrategy::Inline,
+                "{triple}"
+            );
+            probed += 1;
+        }
+    }
+    assert_ne!(probed, 0);
+}
+
 /// macOS is aarch64 only (D-892): `x86_64-apple-darwin` is not one of
 /// the fixed targets (D-921), so asking for it is the unsupported-host
 /// error, never a panic, and the error names the five targets.
+// @decisions: D-892
 #[test]
 fn isa_x86_64_apple_darwin_is_unsupported() {
     match isa::isa_for("x86_64-apple-darwin") {
@@ -848,7 +871,9 @@ fn float_loop_unit(allocates: bool) -> MirModule {
 /// `float_loop_unit`'s `spin` compiled for `isa` at `opt`, with the slow
 /// paths called with `preserve_all` when `saving` (and the target has
 /// the stubs): its CLIF text and the size of its frame below the frame
-/// record, its spill slots and saved callee-saved registers.
+/// record, its spill slots and saved callee-saved registers. The 32 bytes
+/// that every function with a call keeps for its callees under the Win64
+/// convention are left out.
 fn float_loop(
     isa: OwnedTargetIsa,
     opt: OptLevel,
@@ -878,8 +903,14 @@ fn float_loop(
     ctx.compile(m.isa(), &mut ControlPlane::default()).unwrap();
     let code = ctx.compiled_code().unwrap();
     let frame = code.buffer.frame_layout().unwrap().frame_to_fp_offset;
+    let win64 = m.isa().triple().to_string() == WIN64;
+    let frame = frame.checked_sub(if win64 { 32 } else { 0 }).unwrap();
     (text, frame, code.vcode.clone().unwrap_or_default())
 }
+
+/// The target whose C convention keeps `xmm6` to `xmm15` across a call, so
+/// a loop with a few Floats spills none of them with either convention.
+const WIN64: &str = "x86_64-pc-windows-msvc";
 
 /// The targets whose Cranelift backend this build has (D-936): the
 /// host's architecture.
@@ -897,33 +928,29 @@ fn built_targets() -> Vec<&'static str> {
 }
 
 /// The entry check's slow paths save every register (`cheby_runtime::panic`)
-/// and are called with `preserve_all` on aarch64 and x86-64 outside
-/// Windows, so the Floats a self tail call's loop carries stay in
-/// registers: the loop's function has no frame below its frame record,
-/// no spill slot and no saved register, in both profiles. Called with the
-/// C convention, as on Windows, the same loop keeps them in spill slots,
-/// since the call clobbers every vector register.
+/// and are called with `preserve_all` on every target, so the Floats a
+/// self tail call's loop carries stay in registers: the loop's function has
+/// no frame below its frame record, no spill slot and no saved register, in
+/// both profiles. Called with the
+/// C convention, as under Miri, the same loop keeps them in spill slots,
+/// since the call clobbers every vector register, but on x86-64 Windows,
+/// whose convention keeps ten of them ([`WIN64`]).
 #[test]
 fn a_float_loop_keeps_its_floats_in_registers() {
     let targets = built_targets();
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
-        let windows = triple.contains("windows");
         for opt in [OptLevel::None, OptLevel::Speed] {
             let isa = || isa::isa_with(triple, opt).unwrap();
             let (text, frame, _) = float_loop(isa(), opt, true, false);
             let context = format!("{triple} at {opt:?}");
-            assert_eq!(
-                text.contains("preserve_all"),
-                !windows,
-                "{context}:\n{text}"
-            );
-            if !windows {
-                assert_eq!(frame, 0, "{context}: a frame of {frame} bytes\n{text}");
-            }
+            assert!(text.contains("preserve_all"), "{context}:\n{text}");
+            assert_eq!(frame, 0, "{context}: a frame of {frame} bytes\n{text}");
             let (text, frame, _) = float_loop(isa(), opt, false, false);
             assert!(!text.contains("preserve_all"), "{context}:\n{text}");
-            assert!(frame > 0, "{context}: with the C convention, no frame");
+            if triple != WIN64 {
+                assert!(frame > 0, "{context}: with the C convention, no frame");
+            }
         }
     }
 }
@@ -944,19 +971,18 @@ fn float_spill(line: &str) -> bool {
 }
 
 /// An allocation of a cached size is inline (`crate::alloc_inline`), and
-/// its slow path is a stub called with `preserve_all` on aarch64 and
-/// x86-64 outside Windows, so a loop that boxes a `Float` and allocates a
-/// tuple at every step makes no call on the hit path and keeps its Floats
+/// its slow path is a stub called with `preserve_all` on every target
+/// (D-3170), so a loop that boxes a `Float` and allocates a tuple at every step makes no call on the hit path and keeps its Floats
 /// in registers: no frame below its frame record, in both profiles. Every
 /// call it has is to a stub. Where the stubs are called with the C
-/// convention, as on Windows, the loop calls the allocation helpers and
+/// convention, as under Miri, the loop calls the allocation helpers and
 /// keeps its Floats in spill slots.
+// @decisions: D-3170
 #[test]
 fn an_allocating_float_loop_keeps_its_floats_in_registers() {
     let targets = built_targets();
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
-        let windows = triple.contains("windows");
         for opt in [OptLevel::None, OptLevel::Speed] {
             let isa = || isa::isa_with(triple, opt).unwrap();
             let (text, frame, code) = float_loop(isa(), opt, true, true);
@@ -968,11 +994,6 @@ fn an_allocating_float_loop_keeps_its_floats_in_registers() {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("sig") && line.contains("->"))
                 .collect();
-            if windows {
-                assert!(!text.contains("preserve_all"), "{context}:\n{text}");
-                assert!(!helpers.is_empty(), "{context}:\n{text}");
-                continue;
-            }
             assert!(
                 helpers.is_empty() && text.contains("preserve_all"),
                 "{context}: an allocation helper's call\n{text}"
@@ -987,9 +1008,10 @@ fn an_allocating_float_loop_keeps_its_floats_in_registers() {
             let (text, frame, code) = float_loop(isa(), opt, false, true);
             assert!(!text.contains("preserve_all"), "{context}:\n{text}");
             assert!(frame > 0, "{context}: with the C convention, no frame");
-            assert!(
+            assert_eq!(
                 code.lines().any(float_spill),
-                "{context}: with the C convention, no spill\n{code}"
+                triple != WIN64,
+                "{context}: with the C convention\n{code}"
             );
         }
     }

@@ -220,6 +220,7 @@ pub fn read_file(path: String) -> Result<String, Error>
 
 Reads the whole file at `path` as UTF-8 text. The text is returned exactly as stored: line endings are not changed, and a byte-order mark at the start is kept as U+FEFF.
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `is_not_found` holds when there is no file at `path`, and `is_permission_denied` when the program may not read it. `Err` for which `is_invalid_data` holds when the contents are not valid UTF-8 (D-311). `Err` for every other failure of the operating system, such as `path` naming a directory.
 - **Cost:** O(n) in the size of the file, plus the read. Informative.
 
@@ -253,6 +254,7 @@ pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error>
 
 Reads the whole file at `path` as raw bytes, without decoding them (D-311).
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `is_not_found` holds when there is no file at `path`, and `is_permission_denied` when the program may not read it. `Err` for every other failure of the operating system.
 - **Cost:** O(n) in the size of the file, plus the read. Informative.
 
@@ -271,6 +273,7 @@ pub fn write_file(path: String, text: String) -> Result<Nil, Error>
 
 Writes `text` as UTF-8 to the file at `path`, creating the file if it does not exist and replacing its contents if it does (D-328). No byte-order mark is written, and line endings are written as they are in `text`. The directory that holds the file must already exist. If the write fails part way, what the file then holds is not specified.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `is_not_found` holds when a directory on `path` does not exist, and `is_permission_denied` when the program may not write the file. `Err` for every other failure of the operating system, such as a full disk.
 - **Cost:** O(n) in the length of `text`, plus the write. Informative.
 
@@ -289,6 +292,7 @@ pub fn write_file_bytes(path: String, data: bytes::Bytes) -> Result<Nil, Error>
 
 Writes `data` to the file at `path` unchanged, creating the file if it does not exist and replacing its contents if it does (D-328). The directory that holds the file must already exist.
 
+- **Capability:** `file-write`.
 - **Fails:** the same cases as `write_file`.
 - **Cost:** O(n) in the length of `data`, plus the write. Informative.
 
@@ -316,13 +320,19 @@ Two interfaces stand for streams of bytes, so that one function can take a file,
 
 ```cheby
 pub interface Source {
-  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, Error>
+  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
+    requires limit > 0
+    ensures read => case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
 }
 ```
 
-A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the stream, at most `limit` of them, or `Ok(None)` at its end, as `file::read_bytes` and `net::read_bytes` do (D-1072).
+A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the stream, from 1 to `limit` of them, or `Ok(None)` at its end, as `file::read_bytes` and `net::read_bytes` do (D-1072, D-2578).
 
-_Note:_ D-2572 and D-2578 make this `fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>`, with `requires limit > 0` and an `ensures` clause that a block holds from 1 to `limit` bytes. The declaration above changes with std in F17 and F20, since a test compares it with std (D-2445).
+- **Requires:** `limit > 0`. A call through the interface checks it for every type. `file::read_bytes`, `net::read_bytes` and `process::read_bytes` go on counting a `limit` below 1 as 1 when they are called by name (D-3040).
+- **Ensures:** a block is never empty and never longer than `limit`, so a reader needs no case for either. A call through the interface checks it of a program's own type and is a panic with `postcondition failed` where it is broken. The types of std keep it, and their blocks are not checked (D-2579, D-3042).
 
 A generic function names the interface with its module ([§8.5](../spec/08-interfaces.md#85-calling-interface-functions)):
 
@@ -336,7 +346,7 @@ fn first_block<S: io::Source>(source: S) -> Result<Option<bytes::Bytes>, io::Err
 
 ```cheby
 pub interface Sink {
-  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, Error>
+  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, Error>
 }
 ```
 

@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2521, D-2674
+//! A refined alias has one condition, on its line or at the start of the
+//! next (§4.4.1).
+
+type Twice = Int where n => n > 0 where n => n < 10
+
+type Lines = Int
+  where n => n > 0
+  where n => n < 10
+
+fn main() {}

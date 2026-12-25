@@ -1,0 +1,13 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2572, D-2809
+//! An interface function names each parameter, as a function does. A
+//! type alone is an error, one for each such parameter, and the rest of
+//! the interface still parses (§8.1).
+
+interface Shape {
+  fn area(Self) -> Float
+  fn scale(shape: Self, Float) -> Self
+}
+
+fn main() {}

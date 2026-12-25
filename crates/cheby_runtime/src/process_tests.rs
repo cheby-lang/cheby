@@ -147,7 +147,6 @@ fn process_exit_on_an_isolated_test_entry_records_the_status() {
 /// the status, halts the runtime and sends `Exited` to the host; the
 /// calling fiber stops where it is.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn process_exit_on_a_runtime_root_halts_with_its_status() {
     for threads in [1, 4] {
         let runtime = runtime(threads);
@@ -182,7 +181,6 @@ fn exit_in_case(me: &ExecCtx, status: i64) {
 /// goes on and returns. The same from a detached fiber of the case, whose
 /// exit cancels the body's wait. At one and at four workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn process_exit_in_a_case_ends_the_case_not_the_program() {
     for threads in [1, 4] {
         let runtime = testing::runtime(threads);

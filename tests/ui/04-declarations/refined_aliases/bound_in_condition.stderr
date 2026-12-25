@@ -1,0 +1,9 @@
+error[E0063]: `T` does not satisfy `ops::Compare`
+ --> tests/ui/04-declarations/refined_aliases/bound_in_condition.cheby:9:41
+  |
+9 | type Sorted<T> = List<T> where items => list::sort(items) == items
+  |                                         ^^^^^^^^^^^^^^^^^ required by a bound of `sort`
+  |
+  = note: a type parameter satisfies only the interfaces of its bounds and the ones they embed (§8.4)
+  = help: the type parameters of a refined alias have no bounds (D-2679); refine an alias of a type that satisfies the interface, such as `List<Int>`
+

@@ -1,0 +1,129 @@
+//! A function value that checks its argument goes through a channel, a context
+//! key or a fiber, where nothing but the report can say that it may get one
+//! that breaks its type (D-3093).
+// unproved: app::plain_adds ensures #1
+// reported: a function value in `sends` may get an argument that breaks its own type
+// reported: a function value in `in_a_list` may get an argument that breaks its own type
+// reported: a function value in `posts` may get an argument that breaks its own type
+// reported: a function value in `provides` may get an argument that breaks its own type
+// reported: `joins` may
+// not reported: `plain` may
+// reported: a function value in `checked` may get an argument that breaks its own type
+// run: sends(-5)
+// run: posts(-5)
+// run: provides(-5)
+// run: joins(-5)
+// run: in_a_list(-5)
+// run: plain(-5) + checked(5)
+
+import std::channel
+import std::context
+import std::fiber
+import std::io
+
+type Natural = Int where n => n >= 0
+
+type Post<T> {
+  tx: channel::Sender<T>,
+  rx: channel::Receiver<T>,
+}
+
+const handler: context::Key<Option<fn(Int) -> Int>> = context::key_without_default()
+
+fn sends(n: Int) -> Int {
+  let f: fn(Natural) -> Int = fn(p) { p }
+  let (tx, rx) = channel::new::<fn(Int) -> Int>(1)
+  let _ = channel::send(tx, f)
+  case channel::receive(rx) {
+    Ok(g) => g(n)
+    Err(_) => 0
+  }
+}
+
+fn in_a_list(n: Int) -> Int {
+  let f: fn(Natural) -> Int = fn(p) { p }
+  let (tx, rx) = channel::new::<List<fn(Int) -> Int>>(1)
+  let _ = channel::send(tx, [f])
+  case channel::receive(rx) {
+    Ok([g, ..]) => g(n)
+    Ok([]) | Err(_) => 0
+  }
+}
+
+fn post<T>() -> Post<T> {
+  let (tx, rx) = channel::new::<T>(1)
+  Post { tx: tx, rx: rx }
+}
+
+fn put<T>(p: Post<T>, x: T) -> Nil {
+  let _ = channel::send(p.tx, x)
+  Nil
+}
+
+fn posts(n: Int) -> Int {
+  let mail: Post<fn(Int) -> Int> = post()
+  let f: fn(Natural) -> Int = fn(p) { p }
+  put(mail, f)
+  case channel::receive(mail.rx) {
+    Ok(g) => g(n)
+    Err(_) => 0
+  }
+}
+
+fn provides(n: Int) -> Int {
+  let f: fn(Natural) -> Int = fn(p) { p }
+  context::provide(handler, Some(f), fn() {
+    case context::get(handler) {
+      Some(g) => g(n)
+      None => 0
+    }
+  })
+}
+
+/// The result of a fiber reaches the call by `join`.
+fn joins(n: Int) -> Int {
+  let f: fn(Natural) -> Int = fn(p) { p }
+  let done = fiber::scope(fn(s) {
+    let task: fiber::Fiber<fn(Int) -> Int> = fiber::spawn(s, fn() { f })
+    let g = fiber::join(task)
+    g(n)
+  })
+  case done {
+    Ok(r) => r
+    Err(_) => -1
+  }
+}
+
+fn plain(n: Int) -> Int {
+  let f = fn(p: Int) { p + 1 }
+  let (tx, rx) = channel::new::<fn(Int) -> Int>(1)
+  let _ = channel::send(tx, f)
+  case channel::receive(rx) {
+    Ok(g) => g(n)
+    Err(_) => 0
+  }
+}
+
+/// The type of the channel does not keep what the alias asks, so the call is
+/// right and not proved.
+fn checked(n: Natural) -> Int {
+  let f: fn(Natural) -> Int = fn(p) { p + 1 }
+  let (tx, rx) = channel::new::<fn(Natural) -> Int>(1)
+  let _ = channel::send(tx, f)
+  case channel::receive(rx) {
+    Ok(g) => g(n)
+    Err(_) => 0
+  }
+}
+
+fn plain_adds(n: Int) -> Int
+  ensures r => r > n
+{
+  let r = plain(n)
+  r
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

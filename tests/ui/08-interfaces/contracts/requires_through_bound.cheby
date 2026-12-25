@@ -1,0 +1,36 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2526, D-2573, D-2580, D-2861, D-2862
+//! A call through a bound checks the refined aliases of the interface
+//! function's parameters and its `requires` clauses before the call. The
+//! refined alias fails at the type the interface wrote, and the clause at
+//! the start of its condition (§8.5, §11.9).
+
+import std::io
+
+type Port = Int where p => p > 0
+
+interface Dial {
+  fn dial(value: Self, port: Port, attempts: Int) -> String
+    requires attempts <= 3 as "too many attempts: {attempts}"
+}
+
+type Phone {
+  Phone(String)
+}
+
+fn dial(value: Phone, port: Int, attempts: Int) -> String {
+  let Phone(name) = value
+  "{name}:{port} after {attempts}"
+}
+
+fn connect<T: Dial>(value: T, port: Int, attempts: Int) -> String {
+  let line = Dial::dial(value, port, attempts)
+  "connected to {line}"
+}
+
+fn main() {
+  io::println(connect(Phone("home"), 80, 1))
+  io::println(connect(Phone("work"), 8080, 4))
+}

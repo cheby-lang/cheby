@@ -50,8 +50,7 @@
 //!   65535 or a host that is empty or holds U+0000; 2 `EACCES` and `EPERM`
 //!   from `bind`; every other failure 0 with the system's message.
 //! - **Without a scheduler** (D-983, D-714): every kernel ends the program
-//!   with a fatal runtime error that names its operation, so on Windows
-//!   `std::net` is fatal until M6. Inside a case of a property, `listen`,
+//!   with a fatal runtime error that names its operation. Inside a case of a property, `listen`,
 //!   `connect` and the TLS connect panic first, which ends the case
 //!   (`socket_uncontrolled`, D-1969, D-2215).
 //! - **Inside a case** (D-1842, D-2215, D-2222): on a runtime `listen` and
@@ -133,7 +132,6 @@ pub(crate) const KIND_INVALID_INPUT: i64 = 13;
 /// `open` maps to the error for which `is_tls` holds; a failed system call
 /// keeps D-981's kinds and is an IO failure. Outside `std::io`'s codes, as
 /// `std::http`'s parse kernels' 400 and 431 are.
-#[cfg(not(windows))]
 const KIND_TLS: i64 = 100;
 
 /// The listen backlog (D-1183): Rust's `std` and `mio`'s
@@ -216,14 +214,19 @@ impl NetError {
 
 /// D-1184: a platform's variant of a named case maps with
 /// that case. macOS answers a write that races the peer's reset with
-/// `EPROTOTYPE` (41) where other systems give `EPIPE` or `ECONNRESET`, so
-/// it is kind 9 there.
+/// `EPROTOTYPE` (41) where other systems give `EPIPE` or `ECONNRESET`, and
+/// Windows answers a write after `shutdown_write` with `WSAESHUTDOWN`, so
+/// they are kind 9 there.
 fn is_platform_reset(error: &io::Error) -> bool {
     #[cfg(target_vendor = "apple")]
     {
         error.raw_os_error() == Some(libc::EPROTOTYPE)
     }
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(windows)]
+    {
+        error.raw_os_error() == Some(windows_sys::Win32::Networking::WinSock::WSAESHUTDOWN)
+    }
+    #[cfg(not(any(target_vendor = "apple", windows)))]
     {
         let _ = error;
         false
@@ -402,7 +405,6 @@ pub(crate) struct OsConnection {
     pub(crate) socket: NetSocket<mio::net::TcpStream>,
     /// The TLS session, through which every read, write and
     /// `shutdown_write` goes; `None` for a plain connection.
-    #[cfg(not(windows))]
     pub(crate) tls: Option<crate::net_tls::TlsClient>,
 }
 
@@ -472,14 +474,10 @@ impl HandlePayload for ListenerState {
 /// A `Connection`'s payload: the operating system's connection, or one of a
 /// case's network.
 #[derive(Debug)]
-#[cfg_attr(
-    not(windows),
-    expect(
-        clippy::large_enum_variant,
-        reason = "only the inline TLS session, which Windows lacks, makes `Os` large; the handle \
-                  boxes its payload already, so a second box would cost every connection outside \
-                  a case an allocation and a load"
-    )
+#[expect(
+    clippy::large_enum_variant,
+    reason = "only the inline TLS session makes `Os` large; the handle boxes its payload already, \
+              so a second box would cost every connection outside a case an allocation and a load"
 )]
 pub(crate) enum ConnectionState {
     /// The operating system's.
@@ -639,12 +637,69 @@ pub(crate) fn accept_on(
 /// A connection's state over `stream`, registered on the poller.
 fn connection(runtime: &Shared, stream: mio::net::TcpStream) -> Result<OsConnection, NetError> {
     NetSocket::new(runtime, stream)
-        .map(|socket| OsConnection {
-            socket,
-            #[cfg(not(windows))]
-            tls: None,
-        })
+        .map(|socket| OsConnection { socket, tls: None })
         .map_err(|error| NetError::of(&error, Op::Other))
+}
+
+/// A socket whose connection to `address` has begun, as
+/// `mio::net::TcpStream::connect` makes one, but for a loopback address one
+/// that asks once (D-3150).
+#[cfg(windows)]
+fn start_connect(address: SocketAddr) -> io::Result<mio::net::TcpStream> {
+    let socket = Socket::new(
+        Domain::for_address(address),
+        Type::STREAM,
+        Some(Protocol::TCP),
+    )?;
+    socket.set_nonblocking(true)?;
+    if address.ip().to_canonical().is_loopback() {
+        ask_once(&socket);
+    }
+    match socket.connect(&address.into()) {
+        Err(error) if error.kind() != io::ErrorKind::WouldBlock => Err(error),
+        Ok(()) | Err(_) => Ok(mio::net::TcpStream::from_std(socket.into())),
+    }
+}
+
+/// D-3150: makes `socket` send its connection request once. Windows sends it
+/// again after a refusal, for two seconds, before it reports the refusal.
+/// On a loopback address nothing is lost on the way, so the first answer
+/// counts. A system that does not know the option keeps its own way.
+#[cfg(windows)]
+fn ask_once(socket: &Socket) {
+    use std::os::windows::io::AsRawSocket;
+
+    use windows_sys::Win32::Networking::WinSock::{
+        SIO_TCP_INITIAL_RTO, SOCKET, TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS,
+        TCP_INITIAL_RTO_PARAMETERS, WSAIoctl,
+    };
+    let [once, _] = TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS.to_le_bytes();
+    let parameters = TCP_INITIAL_RTO_PARAMETERS {
+        Rtt: TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS,
+        MaxSynRetransmissions: once,
+    };
+    let (Ok(raw), Ok(size)) = (
+        SOCKET::try_from(socket.as_raw_socket()),
+        u32::try_from(size_of::<TCP_INITIAL_RTO_PARAMETERS>()),
+    ) else {
+        return;
+    };
+    let mut returned = 0_u32;
+    // SAFETY: a live socket; the call reads `parameters`, writes `returned`
+    // and is not overlapped.
+    let _ = unsafe {
+        WSAIoctl(
+            raw,
+            SIO_TCP_INITIAL_RTO,
+            (&raw const parameters).cast(),
+            size,
+            std::ptr::null_mut(),
+            0,
+            &raw mut returned,
+            std::ptr::null_mut(),
+            None,
+        )
+    };
 }
 
 /// One connection attempt to `address`, waiting on the poller until it is
@@ -663,8 +718,10 @@ fn connect_one(
         let _ = address;
         Err(io::ErrorKind::Unsupported.into())
     };
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(windows, target_family = "wasm")))]
     let stream = mio::net::TcpStream::connect(address);
+    #[cfg(windows)]
+    let stream = start_connect(address);
     let stream = match stream {
         Ok(stream) => stream,
         Err(error) => return Ok(Err(NetError::of(&error, Op::Other))),
@@ -727,7 +784,6 @@ pub(crate) fn read_on(
 ) -> Result<Result<Option<Vec<u8>>, NetError>, Cancelled> {
     let size = usize::try_from(limit.max(1)).map_or(BLOCK, |limit| limit.min(BLOCK));
     let mut buffer = vec![0_u8; size];
-    #[cfg(not(windows))]
     let read = match &connection.tls {
         Some(tls) => tls_serialized(me, &connection.socket, Direction::Read, &mut |socket| {
             let mut socket = socket;
@@ -740,13 +796,6 @@ pub(crate) fn read_on(
                 socket.read(&mut buffer)
             })?,
     };
-    #[cfg(windows)]
-    let read = connection
-        .socket
-        .serialized(me, Direction::Read, &mut |socket| {
-            let mut socket = socket;
-            socket.read(&mut buffer)
-        })?;
     Ok(read.map(|count| {
         (count > 0).then(|| {
             buffer.truncate(count);
@@ -769,15 +818,21 @@ pub(crate) fn write_on(
         Err(TurnError::Cancelled) => return Err(Cancelled),
         Err(TurnError::Closed) => return Ok(Err(closed())),
     };
-    #[cfg(not(windows))]
     if let Some(tls) = &connection.tls {
         return tls_write(me, socket, tls, data);
     }
     let mut rest = data;
     while !rest.is_empty() {
+        // D-3151: Windows takes a piece of any size at once while its buffer
+        // has room, so there a whole write would never wait for the peer.
+        let piece = if cfg!(windows) {
+            rest.get(..BLOCK).unwrap_or(rest)
+        } else {
+            rest
+        };
         let written = socket.wait_on(me, Direction::Write, &mut |stream| {
             let mut stream = stream;
-            stream.write(rest)
+            stream.write(piece)
         })?;
         match written {
             Ok(0) => {
@@ -808,7 +863,6 @@ pub(crate) fn shutdown_on(
     };
     // A TLS session sends `close_notify` first, after every record a write
     // queued (D-1290).
-    #[cfg(not(windows))]
     if let Some(tls) = &connection.tls {
         tls.close_notify();
         let sent = tls_wait(me, socket, Direction::Write, &mut |stream| {
@@ -829,7 +883,6 @@ pub(crate) fn shutdown_on(
 }
 
 /// Why a run of TLS steps failed: as a failed system call, or as TLS.
-#[cfg(not(windows))]
 #[derive(Debug)]
 enum TlsError {
     /// A system call failed, or the handle was closed.
@@ -839,7 +892,6 @@ enum TlsError {
 }
 
 /// A connection that cannot be secured (D-1291).
-#[cfg(not(windows))]
 fn not_secured(text: String) -> NetError {
     NetError {
         kind: KIND_TLS,
@@ -852,7 +904,6 @@ fn not_secured(text: String) -> NetError {
 /// `first` (`net_tls.rs`). A cancellation interrupts every wait at once
 /// (D-984). The caller holds the turn of each direction the step uses for
 /// its own ends, or is the only user of the socket.
-#[cfg(not(windows))]
 fn tls_steps<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -896,7 +947,6 @@ fn tls_steps<T>(
 
 /// [`tls_steps`] on a secured connection: records that are not valid TLS
 /// are kind 0 with `rustls`'s text (D-1291).
-#[cfg(not(windows))]
 fn tls_wait<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -915,7 +965,6 @@ fn tls_wait<T>(
 
 /// [`tls_wait`] under the turn of `dir`, as [`NetSocket::serialized`] runs
 /// a plain socket's call.
-#[cfg(not(windows))]
 fn tls_serialized<T>(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -937,7 +986,6 @@ fn tls_serialized<T>(
 /// sent. A cancellation between two waits leaves a prefix sent and may
 /// leave records queued, which the next write or `shutdown_write` sends
 /// first (D-1000).
-#[cfg(not(windows))]
 fn tls_write(
     me: &ExecCtx,
     socket: &NetSocket<mio::net::TcpStream>,
@@ -967,7 +1015,6 @@ fn tls_write(
 /// server name. Nobody else has the socket during the handshake, so it
 /// takes no turn. A failed handshake or a cancellation drops the
 /// connection, which closes it; no plain connection is ever handed out.
-#[cfg(not(windows))]
 pub(crate) fn connect_tls_to(
     me: &ExecCtx,
     runtime: &Shared,
@@ -1016,8 +1063,8 @@ unsafe fn scheduled<'a>(ctx: *mut ExecCtx, operation: &str) -> (&'a ExecCtx, &'a
 }
 
 /// The socket panic of a kernel that opens a socket in a case of a
-/// property on the thread backend, which has no runtime and so no
-/// simulated network until M6 (D-1969, D-2215, D-2036): the case's ending
+/// property in an isolated entry, which has no runtime and so no
+/// simulated network (D-1969, D-2215, D-2036): the case's ending
 /// (D-1997, D-2049), checked first, before the scheduler rule and before
 /// any socket is made: `net::listen`, `net::connect` and the TLS connect.
 /// On a runtime nothing: a case's socket kernels take its network there.
@@ -1394,9 +1441,7 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_close_listener(
 /// socket kernel makes (D-1182). Kind 100 for a connection that cannot be
 /// secured (D-1291). Inside a case on a runtime it takes the decision of a
 /// connect and then fails with kind 100, with no listener needed and
-/// nothing sent, since nothing in a case speaks TLS (D-2226). On Windows
-/// it ends the program with a fatal runtime error, as every socket kernel
-/// there does (D-983).
+/// nothing sent, since nothing in a case speaks TLS (D-2226).
 ///
 /// # Safety
 ///
@@ -1415,31 +1460,21 @@ pub(crate) unsafe extern "C" fn cheby_net_sys_connect_tls(
         let (me, runtime) = unsafe { scheduled(ctx, "net::connect_tls") };
         // SAFETY: forwarded from the caller.
         let host = unsafe { str_arg(host) };
-        #[cfg(windows)]
-        {
-            let _ = (me, runtime, host, port);
-            needs_scheduler("net::connect_tls")
+        // SAFETY: forwarded from the caller; no handle is read.
+        unsafe { decision_point(ctx, me, None, "net::connect") };
+        if case_hooks::of(me).is_some() {
+            let refused = not_secured(String::from("nothing in a case speaks TLS"));
+            return refused.word();
         }
-        #[cfg(not(windows))]
-        {
-            // SAFETY: forwarded from the caller; no handle is read.
-            unsafe { decision_point(ctx, me, None, "net::connect") };
-            if case_hooks::of(me).is_some() {
-                let refused = not_secured(String::from("nothing in a case speaks TLS"));
-                return refused.word();
-            }
-            let result = match crate::net_tls::config() {
-                Ok(config) => connect_tls_to(me, runtime, host, port, config),
-                Err(crate::net_tls::Failure::Tls(text)) => Ok(Err(not_secured(text))),
-                Err(crate::net_tls::Failure::Io(error)) => Ok(Err(NetError::of(&error, Op::Other))),
-            };
-            outcome(ctx, result, |state| {
-                // SAFETY: the running fiber's context.
-                unsafe {
-                    handles::new_handle(ctx, HandleKind::Connection, ConnectionState::Os(state))
-                }
-            })
-        }
+        let result = match crate::net_tls::config() {
+            Ok(config) => connect_tls_to(me, runtime, host, port, config),
+            Err(crate::net_tls::Failure::Tls(text)) => Ok(Err(not_secured(text))),
+            Err(crate::net_tls::Failure::Io(error)) => Ok(Err(NetError::of(&error, Op::Other))),
+        };
+        outcome(ctx, result, |state| {
+            // SAFETY: the running fiber's context.
+            unsafe { handles::new_handle(ctx, HandleKind::Connection, ConnectionState::Os(state)) }
+        })
     })
 }
 

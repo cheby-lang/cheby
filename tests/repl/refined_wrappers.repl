@@ -1,0 +1,15 @@
+// @decisions: D-2525, D-2820, D-2821
+// @milestone: M6
+> type Port = Int where p => p > 0
+> fn serve(handle: fn(Port) -> Int, port: Int) -> Int {
+.   handle(port)
+. }
+> serve(fn(p) { p * 2 }, 21)
+42 : Int
+> serve(fn(p) { p * 2 }, 0)
+panicked at <repl:2>:1:18:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+> serve(fn(p) { p + 1 }, 1)
+2 : Int

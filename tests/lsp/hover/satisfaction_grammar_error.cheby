@@ -8,21 +8,21 @@ import std::string
 /// What doubles.
 pub interface Twice: Show {
 //             ^ hover
-  fn twice(Self) -> Self
+  fn twice(value: Self) -> Self
 }
 
 /// What shows and has an area.
 pub interface Shape {
 //             ^ hover
-  fn show(Self) -> String
-  fn area(Self) -> Float
+  fn show(shape: Self) -> String
+  fn area(shape: Self) -> Float
 }
 
 /// What has a size and a label.
 pub interface Sized {
 //             ^ hover
-  fn size(Self) -> Int
-  fn label(Self) -> String
+  fn size(value: Self) -> Int
+  fn label(value: Self) -> String
 }
 
 /// What every type satisfies.

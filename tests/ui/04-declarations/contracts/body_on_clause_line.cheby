@@ -1,0 +1,14 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-2549, D-2582
+//! After contract clauses, the body's `{` starts a line of its own, so a
+//! condition never shares its line with the `{` after it (§4.2.2).
+
+fn half(n: Int) -> Int
+  requires n % 2 == 0 {
+  n / 2
+}
+
+fn main() {
+  assert half(4) == 2
+}

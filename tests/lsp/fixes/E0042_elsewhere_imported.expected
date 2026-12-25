@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 22,
-          "line": 8
+          "line": 9
         },
         "start": {
           "character": 13,
-          "line": 8
+          "line": 9
         }
       },
       "relatedInformation": [
@@ -23,11 +23,11 @@
             "range": {
               "end": {
                 "character": 11,
-                "line": 8
+                "line": 9
               },
               "start": {
                 "character": 7,
-                "line": 8
+                "line": 9
               }
             },
             "uri": "src/main.cheby"
@@ -41,7 +41,7 @@
   ]
 }
 
-== src/main.cheby:9:14 action Use `std_io::read_file`
+== src/main.cheby:10:14 action Use `std_io::read_file`
 {
   "actions": [
     "Use `std_io::read_file`",
@@ -52,8 +52,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        263,
-        263
+        291,
+        291
       ],
       "uri": "src/main.cheby"
     },
@@ -67,11 +67,11 @@
         "range": {
           "end": {
             "character": 22,
-            "line": 8
+            "line": 9
           },
           "start": {
             "character": 13,
-            "line": 8
+            "line": 9
           }
         },
         "relatedInformation": [
@@ -80,11 +80,11 @@
               "range": {
                 "end": {
                   "character": 11,
-                  "line": 8
+                  "line": 9
                 },
                 "start": {
                   "character": 7,
-                  "line": 8
+                  "line": 9
                 }
               },
               "uri": "src/main.cheby"
@@ -105,11 +105,11 @@
               "range": {
                 "end": {
                   "character": 22,
-                  "line": 8
+                  "line": 9
                 },
                 "start": {
                   "character": 7,
-                  "line": 8
+                  "line": 9
                 }
               }
             }

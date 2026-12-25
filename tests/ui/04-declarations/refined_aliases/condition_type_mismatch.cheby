@@ -1,0 +1,15 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2521, D-2528
+//! The condition of a refined alias is a `Bool` and its message a
+//! `String`, checked in every build (§4.4.1).
+
+type Port = Int where p => p + 1
+
+type Small = Int where n => n < 10 as 10
+
+fn main() {
+  let port: Port = 80
+  let small: Small = 1
+  assert port + small == 81
+}

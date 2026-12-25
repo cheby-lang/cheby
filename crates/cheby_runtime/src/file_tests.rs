@@ -127,11 +127,8 @@ fn kind<T: std::fmt::Debug>(result: Work<T>) -> Option<i64> {
 /// `\r\n` and `\n` are removed, the last line may have no ending, and the
 /// end keeps answering `None`; `append` writes after what the file holds;
 /// `create` truncates.
+// @decisions: D-992
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_round_trip_through_one_buffer() {
     for threads in THREADS {
         let dir = scratch(&format!("round-trip-{threads}"));
@@ -181,6 +178,10 @@ fn file_kernel_round_trip_through_one_buffer() {
     }
 }
 
+/// The kind of an open below a plain file: Windows says that the path is not
+/// there.
+const THROUGH_A_FILE: i64 = if cfg!(windows) { 1 } else { 6 };
+
 /// D-981, `file.md`: the failures map to their kinds on every platform:
 /// a missing path 1, something that exists 4, a directory where a file was
 /// expected 5 (opened for reading, created, removed as a file), a file
@@ -188,10 +189,6 @@ fn file_kernel_round_trip_through_one_buffer() {
 /// path through it), a directory with entries 7, a closed handle 12, a
 /// handle in the wrong mode and a path with U+0000 13.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_errors_map_to_their_kinds() {
     let dir = scratch("errors");
     let kinds: Arc<Mutex<Kinds>> = Arc::default();
@@ -264,7 +261,7 @@ fn file_kernel_errors_map_to_their_kinds() {
         ("open a directory", Some(5)),
         ("create a directory", Some(5)),
         ("create_new existing", Some(4)),
-        ("open through a file", Some(6)),
+        ("open through a file", Some(THROUGH_A_FILE)),
         ("open with nul", Some(13)),
         ("list missing", Some(1)),
         ("list a file", Some(6)),
@@ -317,6 +314,7 @@ fn file_kernel_other_failures_keep_the_system_message() {
 /// D-1066: `create_new` refuses a symbolic link, dangling or not, and
 /// `remove_dir_all` never follows one: a link inside the tree is removed,
 /// not its target, and a link at `path` is removed itself.
+// @decisions: D-1066
 #[test]
 #[cfg(unix)]
 fn file_kernel_links_are_never_followed() {
@@ -361,10 +359,6 @@ fn file_kernel_links_are_never_followed() {
 /// size in bytes, whether the path is a file or a directory, and a
 /// modification time after 2020; a name that is not UTF-8 is kind 3.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_lists_sorted_names_and_reads_info() {
     let dir = scratch("listing");
     fs::write(dir.join("b.txt"), "héllo").unwrap();
@@ -405,10 +399,9 @@ fn file_kernel_lists_sorted_names_and_reads_info() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// D-983, D-714, D-692: `std::file` works in an entry without a scheduler,
-/// as every entry on Windows is until M6: its jobs run inline, and a file
-/// is created, written, closed, read back, listed and removed. No runtime
-/// starts, so this test runs on Windows too.
+/// D-983, D-714, D-692: `std::file` works in an entry without a scheduler:
+/// its jobs run inline, and a file is created, written, closed, read back,
+/// listed and removed.
 #[test]
 fn file_kernel_works_without_a_scheduler() {
     let dir = scratch("no-scheduler");
@@ -470,11 +463,8 @@ fn file_kernel_times_before_1970_count_down() {
 /// D-995: a run of reads costs one refill per buffer, not one per line:
 /// 2000 short lines, about 12 KiB, take one refill and the one that meets
 /// the end.
+// @decisions: D-995
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_reads_refill_once_per_buffer() {
     let dir = scratch("buffered");
     let path = at(&dir, "lines.txt");
@@ -552,10 +542,6 @@ fn cancel_while_held(me: &ExecCtx, scope: Word, fiber: Word, hook: &JobHook, slo
 /// resumes only after the job returned, then raises, and the whole of
 /// the data is in the file. At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_its_job() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-write-{threads}"));
@@ -599,11 +585,8 @@ fn file_kernel_cancelled_write_waits_for_its_job() {
 
 /// D-670, D-983: a fiber cancelled during an open resumes only after the
 /// job returned; the file was created, and the handle released.
+// @decisions: D-983
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_an_open() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-open-{threads}"));
@@ -636,10 +619,6 @@ fn file_kernel_cancelled_write_waits_for_an_open() {
 /// D-670, D-983, D-993: a fiber cancelled during a close resumes only
 /// after the job returned, and the handle is closed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_a_close() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-close-{threads}"));
@@ -689,10 +668,6 @@ fn file_kernel_cancelled_write_waits_for_a_close() {
 /// and gets its line, and the read after it the next one: no line is lost
 /// or read twice. At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_refill_leaves_its_line_for_the_next_read() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-refill-{threads}"));
@@ -764,15 +739,83 @@ fn file_kernel_cancelled_refill_leaves_its_line_for_the_next_read() {
     }
 }
 
+/// Waits until the refill of `state`'s buffer that has passed its hook has
+/// ended: it holds the buffer's lock from before the hook on.
+fn refilled(state: &FileState) {
+    let Target::Disk(disk) = &state.target else {
+        panic!("a standard stream has no refill of its own");
+    };
+    drop(disk.inner.lock());
+}
+
+/// D-1209: an abandoned refill that meets the end of the file keeps it for
+/// the next read on the handle, which gets it without a read of its own. The
+/// file grows by a line after the refill, so a next read that asked the file
+/// again would get that line. The read after it does.
+// @decisions: D-1209
+#[test]
+fn file_kernel_cancelled_refill_leaves_the_end_for_the_next_read() {
+    for threads in THREADS {
+        let dir = scratch(&format!("cancelled-refill-end-{threads}"));
+        let path = at(&dir, "lines.txt");
+        fs::write(&path, "").unwrap();
+        let hook = JobHook::new(&path, "refill");
+        hooks::install(&hook);
+        let first: Slot = Arc::default();
+        let after: Arc<Mutex<Vec<Got>>> = Arc::default();
+        {
+            let (path, hook, first, after) = (
+                path,
+                Arc::clone(&hook),
+                Arc::clone(&first),
+                Arc::clone(&after),
+            );
+            run_root(threads, move |me| {
+                let source = opened(me, &path, 0);
+                let scope = open_scope(me);
+                let fiber = {
+                    let source = Arc::clone(&source);
+                    spawn_work(me, scope, &hook, &first, move |me| {
+                        got(&read_line_on(me, &source), Clone::clone)
+                    })
+                };
+                yield_until(me, || hook.started.load(Ordering::SeqCst));
+                cancel::cancel(&state_of(scope));
+                close_scope(me, scope);
+                release(fiber);
+                // The abandoned refill meets the end of the empty file.
+                hook.open();
+                yield_until(me, || hook.passed.load(Ordering::SeqCst));
+                refilled(&source);
+                fs::write(&path, "late\n").unwrap();
+                let mut reads = Vec::new();
+                for _ in 0..2 {
+                    reads.push(got(&read_line_on(me, &source), Clone::clone));
+                }
+                *after.lock() = reads;
+                0
+            });
+        }
+        hooks::remove(&hook);
+        assert_eq!(
+            first.lock().clone(),
+            Some((Got::Cancelled, false)),
+            "{threads} workers"
+        );
+        assert_eq!(
+            *after.lock(),
+            [Got::Done(None), Got::Done(Some(b"late".to_vec()))],
+            "{threads} workers"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// D-1066, D-1067: a scratch directory is `cheby-<16 hex digits>`, mode
 /// 0700, under the run's root when one is set and the host's temporary
 /// directory otherwise; [`TestRoot`] is `cheby-test-<16 hex digits>`, and
 /// it is removed with what it holds when the last guard goes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_temp_dirs_live_under_the_run_root() {
     let root = TestRoot::create().unwrap();
     let shared = TestRoot::create().unwrap();
@@ -829,10 +872,6 @@ fn file_kernel_temp_dirs_live_under_the_run_root() {
 /// and the wrong direction is kind 13. Releasing the stream handles closes
 /// no descriptor: standard error still takes a write.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_handles_print_refuse_equality_and_close_alone() {
     let dir = scratch("handles");
     let path = at(&dir, "handle.txt");
@@ -959,10 +998,6 @@ fn pair_of(word: Word) -> (i64, String) {
 /// D-311: through the kernel, a line that is not UTF-8 is kind 3 and is
 /// consumed, so the next read gets the line after it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_read_line_consumes_a_line_that_is_not_utf8() {
     let dir = scratch("utf8");
     let path = at(&dir, "mixed.txt");
@@ -1015,10 +1050,6 @@ fn file_kernel_read_line_consumes_a_line_that_is_not_utf8() {
 /// turn, then as bytes, and writes what it read through a `stdout()`
 /// handle and `io::print` in turn.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_child() {
     if std::env::var_os("CHEBY_RT_TEST_FILE_STDIN").is_none() {
         return;
@@ -1083,12 +1114,9 @@ fn std_stream_child() {
 /// handle reads the rest as bytes, and output through a `stdout()` handle
 /// and `io::print` keeps its order, in a child process (this test
 /// binary's `std_stream_child`).
+// @decisions: D-1071
 #[test]
 #[cfg_attr(miri, ignore = "starts a process")]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_stdin_mixes_with_io_read_line() {
     use std::process::{Command, Stdio};
     let mut child = Command::new(std::env::current_exe().unwrap())
@@ -1148,7 +1176,6 @@ fn temp_dir_in(me: &ExecCtx) -> PathBuf {
 /// skips, and a case that makes no directory makes no parent. Outside a
 /// case the directory is made under the root, as before.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes() {
     let root = TestRoot::create().unwrap();
     let run_root_path = root.path().unwrap();
@@ -1218,7 +1245,6 @@ fn file_a_cases_temp_dirs_live_under_its_parent_which_its_finish_removes() {
 /// run's root, as outside a case, and no parent is made again. The record
 /// of finished cases merges their ids into ranges, so it stays small.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_finished_cases_parent_is_never_made_again() {
     const CASE: u64 = u64::MAX - 3;
     let mut temps = CaseTemps::new();
@@ -1268,7 +1294,6 @@ fn file_a_finished_cases_parent_is_never_made_again() {
 /// file kernel is one decision of the case, and nothing is checked or
 /// decided outside a case. On a runtime and on the thread backend.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn file_a_file_from_outside_a_case_panics_inside_it_and_a_stream_crosses() {
     let dir = scratch("outside-case");
     let check = move |me: &ExecCtx| {

@@ -111,7 +111,7 @@ pub(crate) fn update(
         (Channel::Stable, None) => format!("{releases}/latest/download"),
         (Channel::Nightly, _) => format!("{releases}/download/nightly"),
     };
-    let exe = fs::canonicalize(exe)
+    let exe = cheby_pkg::canonicalize(exe)
         .map_err(|e| format!("cannot find the running `cheby` `{}`: {e}", exe.display()))?;
     let parent = exe
         .parent()
@@ -144,7 +144,7 @@ pub(crate) fn update(
         .ok_or_else(|| format!("the release's `SHA256SUMS` has no line for `{asset}`"))?;
     let bytes =
         fs::read(&archive).map_err(|e| format!("cannot read `{}`: {e}", archive.display()))?;
-    let actual = cheby_pkg::sha256_hex(&bytes).map_err(|e| e.to_string())?;
+    let actual = cheby_pkg::sha256_hex(&bytes);
     if actual != expected {
         return Err(format!(
             "the downloaded `{asset}` does not match its sum in the release's `SHA256SUMS`"
@@ -341,7 +341,7 @@ mod tests {
             .unwrap();
         assert!(status.success());
         let bytes = fs::read(out.join(&asset)).unwrap();
-        let sum = cheby_pkg::sha256_hex(&bytes).unwrap();
+        let sum = cheby_pkg::sha256_hex(&bytes);
         fs::write(out.join("SHA256SUMS"), format!("{sum}  {asset}\n")).unwrap();
         fs::write(out.join("version.txt"), format!("{line}\n")).unwrap();
     }
@@ -370,6 +370,7 @@ mod tests {
         format!("file://{}", root.display())
     }
 
+    // @decisions: D-2122
     #[test]
     fn replaces_the_binary_with_the_newest_stable_release() {
         let root = TestDir::new("stable");
@@ -457,6 +458,7 @@ mod tests {
         ));
     }
 
+    // @decisions: D-2122
     #[test]
     fn a_wrong_sum_leaves_the_binary() {
         let root = TestDir::new("sum");
@@ -516,6 +518,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
     }
 
+    // @decisions: D-2122
     #[test]
     fn a_build_from_source_does_not_update_itself() {
         let root = TestDir::new("source");

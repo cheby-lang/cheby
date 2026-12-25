@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2208, D-2009, D-1844
+// @decisions: D-1844, D-2009, D-2208, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic inside `perform` of `run_sequential`
 //! keeps `perform`'s frames and the frame of the body that called the machine,
 //! and leaves out the frames of `std::property` between them (§11.6).

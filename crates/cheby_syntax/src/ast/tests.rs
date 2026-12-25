@@ -141,6 +141,23 @@ fn touch_everything(parse: &Parse) {
         }
         if let Some(n) = TypeDecl::cast(node) {
             let _ = (n.name(), n.is_exposed(), n.type_params(), n.body());
+            let _ = (n.invariant(), n.contract().count());
+        }
+        if let Some(n) = ContractClause::cast(node) {
+            match n {
+                ContractClause::Requires(c) => {
+                    let _ = (c.condition(), c.message().and_then(Message::value));
+                }
+                ContractClause::Ensures(c) => {
+                    let _ = (c.pattern(), c.condition(), c.message());
+                }
+                ContractClause::Invariant(c) => {
+                    let _ = (c.pattern(), c.condition(), c.message());
+                }
+                ContractClause::Decreases(c) => {
+                    let _ = c.measure();
+                }
+            }
         }
         if let Some(n) = AliasDecl::cast(node) {
             let _ = (n.name(), n.type_params(), n.ty());
@@ -154,7 +171,7 @@ fn touch_everything(parse: &Parse) {
         if let Some(n) = InterfaceFn::cast(node) {
             let _ = (
                 n.name(),
-                n.param_types().map(|l| l.types().count()),
+                n.params().filter_map(|p| p.name().zip(p.ty())).count(),
                 n.ret_type(),
             );
         }
@@ -410,7 +427,14 @@ fn examples_resolve_through_views() {
                 docs.extend(n.doc_comments());
             }
             if let Some(n) = InterfaceFn::cast(node) {
-                check!(r, path, n, n.name().is_some() && n.param_types().is_some());
+                check!(
+                    r,
+                    path,
+                    n,
+                    n.name().is_some()
+                        && n.param_list().is_some()
+                        && n.params().all(|p| p.name().is_some() && p.ty().is_some())
+                );
                 docs.extend(n.doc_comments());
             }
             if let Some(n) = TestDecl::cast(node) {
@@ -739,6 +763,44 @@ fn type_declarations() {
 }
 
 #[test]
+fn contracts() {
+    let parsed = parse(
+        "fn f(x: Int) -> Int\n  requires x > 0 as \"positive\"\n  ensures r => r > x\n  decreases x\n{\n  \
+         fn g(y: Int) -> Int\n    requires y > 0\n  {\n    y\n  }\n  g(x)\n}\n\
+         type T {\n  T(Int),\n}\n  invariant T(n) => n > 0 as \"negative\"\n\
+         interface I {\n  fn size(value: Self) -> Int\n    ensures n => n >= 0\n}\n",
+    );
+    let f: FnDecl<'_> = find(&parsed);
+    let clauses: Vec<_> = f.contract().collect();
+    assert_eq!(clauses.len(), 3);
+    let ContractClause::Requires(requires) = clauses[0] else {
+        panic!("requires")
+    };
+    assert!(matches!(requires.condition(), Some(Expr::Binary(_))));
+    assert!(requires.message().and_then(Message::value).is_some());
+    let ContractClause::Ensures(ensures) = clauses[1] else {
+        panic!("ensures")
+    };
+    assert!(matches!(ensures.pattern(), Some(Pat::Ident(_))));
+    assert!(matches!(ensures.condition(), Some(Expr::Binary(_))));
+    assert!(ensures.message().is_none());
+    assert!(matches!(clauses[2], ContractClause::Decreases(d) if d.measure().is_some()));
+    assert!(f.body().is_some());
+    let local: LocalFn<'_> = find(&parsed);
+    assert_eq!(local.contract().count(), 1);
+    assert!(local.body().is_some());
+    let ty: TypeDecl<'_> = find(&parsed);
+    let invariant = ty.invariant().unwrap();
+    assert!(matches!(invariant.pattern(), Some(Pat::Ctor(_))));
+    assert!(invariant.condition().is_some() && invariant.message().is_some());
+    let iface: InterfaceFn<'_> = find(&parsed);
+    assert!(matches!(
+        iface.contract().next(),
+        Some(ContractClause::Ensures(_))
+    ));
+}
+
+#[test]
 fn paths() {
     let parsed =
         parse("fn f() {\n  a\n  m::B\n  Show::show\n  shape::Shape::area\n  list::new::<Int>\n}\n");
@@ -766,7 +828,7 @@ fn paths() {
     );
     let turbofish = all::<PathExpr<'_>>(&parsed)[4];
     assert_eq!(turbofish.type_args().unwrap().types().count(), 1);
-    let self_type = parse("interface I {\n  fn f(Self) -> Self\n}\n");
+    let self_type = parse("interface I {\n  fn f(value: Self) -> Self\n}\n");
     assert!(find::<PathType<'_>>(&self_type).is_self());
 }
 
@@ -987,6 +1049,11 @@ fn accessors_never_panic_on_fragments() {
         "panic",
         "todo",
         "r\"x\"",
+        "requires",
+        "ensures",
+        "decreases",
+        "invariant",
+        "where",
     ];
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
     for _ in 0..1500 {

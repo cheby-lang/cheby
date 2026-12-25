@@ -1,0 +1,109 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @milestone: M6
+// @decisions: D-2341, D-2786, D-2787, D-2788
+//! Std states its argument conditions as `requires` clauses, so a call by
+//! name that breaks one fails as a precondition at the call: a zero divisor
+//! in `std::int`, the sized integer modules and `std::bigint`, a size
+//! below 1 in `list::windows` and `list::chunks`, a negative count in
+//! `list::combinations` and `function::iterate`, and `expect` on `None` or
+//! `Err`, with the caller's message. A call of a function that the compiler
+//! swaps for its call-site constructor still checks the clause, at the path
+//! that names it, and so does each call of such a function's value. An
+//! operator on `Int` or `BigInt` checks no clause, and panics as before
+//! (§11.9).
+
+import std::bigint
+import std::function
+import std::i8
+import std::int
+import std::list
+import std::option
+import std::result
+import std::u64
+
+test "int div" {
+  let _ = int::div(7, 0)
+}
+
+test "int rem" {
+  let _ = int::rem(7, 0)
+}
+
+test "int floor_div" {
+  let _ = int::floor_div(7, 0)
+}
+
+test "int modulo" {
+  let _ = int::modulo(7, 0)
+}
+
+test "i8 div" {
+  let zero: I8 = 0
+  let _ = i8::div(7, zero)
+}
+
+test "u64 rem" {
+  let _ = u64::rem(7, 0)
+}
+
+test "bigint div" {
+  let _ = bigint::div(bigint::from_int(7), bigint::from_int(0))
+}
+
+test "bigint rem" {
+  let _ = bigint::rem(bigint::from_int(7), bigint::from_int(0))
+}
+
+test "bigint floor_div" {
+  let _ = bigint::floor_div(bigint::from_int(7), bigint::from_int(0))
+}
+
+test "bigint modulo" {
+  let _ = bigint::modulo(bigint::from_int(7), bigint::from_int(0))
+}
+
+test "bigint operator" {
+  let _ = bigint::from_int(7) / bigint::from_int(0)
+}
+
+test "windows" {
+  let _ = list::windows([1, 2], 0)
+}
+
+test "chunks" {
+  let _ = list::chunks([1, 2], -1)
+}
+
+test "combinations" {
+  let _ = list::combinations([1, 2], -1)
+}
+
+test "iterate" {
+  let _ = function::iterate(1, -1, fn(n) { n + 1 })
+}
+
+test "option expect" {
+  let _ = option::expect(list::get([1], 3), "no fourth element")
+}
+
+test "option expect in a pipe" {
+  let _ = [1, 2]
+    |> list::get(_, 5)
+    |> option::expect(_, "no sixth element")
+}
+
+test "result expect" {
+  let _ = result::expect(int::parse("x"), "not a number")
+}
+
+test "result expect as a value" {
+  let unwrap = result::expect
+  let _ = unwrap(int::parse("x"), "not a number")
+}
+
+test "windows as a value" {
+  let windows = list::windows
+  let _ = windows([1, 2], 0)
+}

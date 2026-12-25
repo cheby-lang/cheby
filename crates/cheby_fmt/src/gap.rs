@@ -102,6 +102,34 @@ impl<'t> Gap<'t> {
         !self.has_comment() && self.newlines < 2
     }
 
+    /// The gap's comments without the line break after the last one: a
+    /// comment on the line of the part before it stays there, and each
+    /// other one starts a line of its own, after a blank line where the
+    /// source had one and `blanks` allows it. `Doc::Nil` without a
+    /// comment. For a layout that places the line break after the gap
+    /// itself, as a contract's does (D-2585).
+    pub(crate) fn comments(&self, blanks: bool) -> Doc {
+        let mut docs = Vec::new();
+        if let Some(text) = self.trailing {
+            docs.push(Doc::text(" "));
+            docs.push(Doc::comment(text));
+        }
+        for line in &self.own {
+            docs.push(Doc::hardline());
+            if blanks && line.blank_before {
+                docs.push(Doc::hardline());
+            }
+            docs.push(Doc::comment(line.text));
+        }
+        Doc::concat(docs)
+    }
+
+    /// Whether a blank line follows the gap's last comment, or stands
+    /// alone in a gap without one.
+    pub(crate) const fn blank_after(&self) -> bool {
+        self.newlines >= 2
+    }
+
     /// The gap's document, which ends with a line break, so the next part
     /// starts a line; `None` when the gap holds no comment and no blank
     /// line, and the layout decides. With `at_start`, nothing comes before

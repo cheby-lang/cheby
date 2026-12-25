@@ -1,0 +1,43 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! An `ensures` clause names the result before its condition (§4.2.2). Each
+//! form that leaves the name out is one error, and the functions after it
+//! still parse.
+
+fn larger(a: Int, b: Int) -> Int
+  ensures result >= a && result >= b
+{
+  case a > b {
+    True => a
+    False => b
+  }
+}
+
+fn half(n: Int) -> Int
+  ensures n >= 0
+{
+  n / 2
+}
+
+fn next(n: Int) -> Int
+  ensures(result => result > n)
+{
+  n + 1
+}
+
+fn previous(n: Int) -> Int
+  ensures |result| result < n
+{
+  n - 1
+}
+
+fn same(n: Int) -> Int
+  ensures result -> result == n
+{
+  n
+}
+
+fn main() {
+  assert larger(half(4), next(1)) + previous(1) == same(2)
+}

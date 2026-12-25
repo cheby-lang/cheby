@@ -349,7 +349,7 @@ fn e0048_fits_the_arguments() {
 /// after `dyn`.
 #[test]
 fn e0052_writes_dyn() {
-    let iface = "//! P.\n\npub interface Describe {\n  fn describe(Self) -> String\n}\n\n";
+    let iface = "//! P.\n\npub interface Describe {\n  fn describe(value: Self) -> String\n}\n\n";
     let text = format!(
         "{iface}pub fn label(item: Describe) -> String {{\n  Describe::describe(item)\n}}\n"
     );

@@ -154,7 +154,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn imports_link_to_their_files() {
         check(
             "links_clean",
@@ -164,7 +163,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn a_type_error_keeps_the_links() {
         check(
             "links_type_error",
@@ -174,7 +172,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "builds a JIT until M6 (D-545, D-641)")]
     fn a_grammar_error_keeps_the_links() {
         check(
             "links_grammar_error",

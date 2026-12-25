@@ -309,6 +309,7 @@ fn path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime-js/unicode.mjs")
 }
 
+// @decisions: D-2301
 #[test]
 #[cfg_attr(miri, ignore = "reads every code point")]
 fn js_tables_are_up_to_date() {

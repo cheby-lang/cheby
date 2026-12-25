@@ -1,0 +1,291 @@
+SOURCE_FILE@0..589
+  MODULE_DOC@0..72 "//! Refined aliases (D-2521, D-2527): a `where` condition on the alias's"
+  NEWLINE@72..73 "\n"
+  MODULE_DOC@73..119 "//! line or at the start of the next (D-2549)."
+  NEWLINE@119..120 "\n"
+  NEWLINE@120..121 "\n"
+  IMPORT_DECL@121..137
+    IMPORT_KW@121..127 "import"
+    WHITESPACE@127..128 " "
+    MODULE_PATH@128..137
+      LOWER_IDENT@128..131 "std"
+      COLON2@131..133 "::"
+      LOWER_IDENT@133..137 "list"
+  NEWLINE@137..138 "\n"
+  NEWLINE@138..139 "\n"
+  ALIAS_DECL@139..189
+    VISIBILITY@139..142
+      PUB_KW@139..142 "pub"
+    WHITESPACE@142..143 " "
+    TYPE_KW@143..147 "type"
+    WHITESPACE@147..148 " "
+    UPPER_IDENT@148..152 "Port"
+    WHITESPACE@152..153 " "
+    EQ@153..154 "="
+    WHITESPACE@154..155 " "
+    PATH_TYPE@155..158
+      PATH@155..158
+        UPPER_IDENT@155..158 "Int"
+    WHITESPACE@158..159 " "
+    REFINEMENT@159..189
+      WHERE_KW@159..164 "where"
+      WHITESPACE@164..165 " "
+      IDENT_PAT@165..166
+        LOWER_IDENT@165..166 "p"
+      WHITESPACE@166..167 " "
+      FAT_ARROW@167..169 "=>"
+      WHITESPACE@169..170 " "
+      BIN_EXPR@170..189
+        BIN_EXPR@170..175
+          PATH_EXPR@170..171
+            PATH@170..171
+              LOWER_IDENT@170..171 "p"
+          WHITESPACE@171..172 " "
+          GT@172..173 ">"
+          WHITESPACE@173..174 " "
+          LITERAL@174..175
+            INT_NUMBER@174..175 "0"
+        WHITESPACE@175..176 " "
+        AMP2@176..178 "&&"
+        WHITESPACE@178..179 " "
+        BIN_EXPR@179..189
+          PATH_EXPR@179..180
+            PATH@179..180
+              LOWER_IDENT@179..180 "p"
+          WHITESPACE@180..181 " "
+          LT@181..182 "<"
+          WHITESPACE@182..183 " "
+          LITERAL@183..189
+            INT_NUMBER@183..189 "65_536"
+  NEWLINE@189..190 "\n"
+  NEWLINE@190..191 "\n"
+  ALIAS_DECL@191..259
+    VISIBILITY@191..194
+      PUB_KW@191..194 "pub"
+    WHITESPACE@194..195 " "
+    TYPE_KW@195..199 "type"
+    WHITESPACE@199..200 " "
+    UPPER_IDENT@200..208 "NonEmpty"
+    TYPE_PARAM_LIST@208..211
+      LT@208..209 "<"
+      TYPE_PARAM@209..210
+        UPPER_IDENT@209..210 "T"
+      GT@210..211 ">"
+    WHITESPACE@211..212 " "
+    EQ@212..213 "="
+    WHITESPACE@213..214 " "
+    PATH_TYPE@214..221
+      PATH@214..218
+        UPPER_IDENT@214..218 "List"
+      TYPE_ARG_LIST@218..221
+        LT@218..219 "<"
+        PATH_TYPE@219..220
+          PATH@219..220
+            UPPER_IDENT@219..220 "T"
+        GT@220..221 ">"
+    WHITESPACE@221..222 " "
+    REFINEMENT@222..259
+      WHERE_KW@222..227 "where"
+      WHITESPACE@227..228 " "
+      IDENT_PAT@228..233
+        LOWER_IDENT@228..233 "items"
+      WHITESPACE@233..234 " "
+      FAT_ARROW@234..236 "=>"
+      WHITESPACE@236..237 " "
+      PREFIX_EXPR@237..259
+        BANG@237..238 "!"
+        CALL_EXPR@238..259
+          PATH_EXPR@238..252
+            PATH@238..252
+              LOWER_IDENT@238..242 "list"
+              COLON2@242..244 "::"
+              LOWER_IDENT@244..252 "is_empty"
+          ARG_LIST@252..259
+            L_PAREN@252..253 "("
+            PATH_EXPR@253..258
+              PATH@253..258
+                LOWER_IDENT@253..258 "items"
+            R_PAREN@258..259 ")"
+  NEWLINE@259..260 "\n"
+  NEWLINE@260..261 "\n"
+  ALIAS_DECL@261..346
+    VISIBILITY@261..264
+      PUB_KW@261..264 "pub"
+    WHITESPACE@264..265 " "
+    TYPE_KW@265..269 "type"
+    WHITESPACE@269..270 " "
+    UPPER_IDENT@270..278 "UserPort"
+    WHITESPACE@278..279 " "
+    EQ@279..280 "="
+    WHITESPACE@280..281 " "
+    PATH_TYPE@281..285
+      PATH@281..285
+        UPPER_IDENT@281..285 "Port"
+    WHITESPACE@285..286 " "
+    REFINEMENT@286..346
+      WHERE_KW@286..291 "where"
+      WHITESPACE@291..292 " "
+      IDENT_PAT@292..293
+        LOWER_IDENT@292..293 "p"
+      WHITESPACE@293..294 " "
+      FAT_ARROW@294..296 "=>"
+      WHITESPACE@296..297 " "
+      BIN_EXPR@297..306
+        PATH_EXPR@297..298
+          PATH@297..298
+            LOWER_IDENT@297..298 "p"
+        WHITESPACE@298..299 " "
+        GE@299..301 ">="
+        WHITESPACE@301..302 " "
+        LITERAL@302..306
+          INT_NUMBER@302..306 "1024"
+      WHITESPACE@306..307 " "
+      MESSAGE@307..346
+        AS_KW@307..309 "as"
+        WHITESPACE@309..310 " "
+        STRING_LIT@310..346
+          STRING_START@310..311 "\""
+          STRING_TEXT@311..345 "a port below 1024 needs privileges"
+          STRING_END@345..346 "\""
+  NEWLINE@346..347 "\n"
+  NEWLINE@347..348 "\n"
+  ALIAS_DECL@348..485
+    VISIBILITY@348..351
+      PUB_KW@348..351 "pub"
+    WHITESPACE@351..352 " "
+    TYPE_KW@352..356 "type"
+    WHITESPACE@356..357 " "
+    UPPER_IDENT@357..365 "Fraction"
+    WHITESPACE@365..366 " "
+    EQ@366..367 "="
+    WHITESPACE@367..368 " "
+    PATH_TYPE@368..373
+      PATH@368..373
+        UPPER_IDENT@368..373 "Float"
+    NEWLINE@373..374 "\n"
+    WHITESPACE@374..376 "  "
+    COMMENT@376..399 "// before the condition"
+    NEWLINE@399..400 "\n"
+    WHITESPACE@400..402 "  "
+    REFINEMENT@402..485
+      WHERE_KW@402..407 "where"
+      WHITESPACE@407..408 " "
+      IDENT_PAT@408..409
+        LOWER_IDENT@408..409 "f"
+      WHITESPACE@409..410 " "
+      FAT_ARROW@410..412 "=>"
+      WHITESPACE@412..413 " "
+      BIN_EXPR@413..433
+        BIN_EXPR@413..421
+          PATH_EXPR@413..414
+            PATH@413..414
+              LOWER_IDENT@413..414 "f"
+          WHITESPACE@414..415 " "
+          GE@415..417 ">="
+          WHITESPACE@417..418 " "
+          LITERAL@418..421
+            FLOAT_NUMBER@418..421 "0.0"
+        WHITESPACE@421..422 " "
+        AMP2@422..424 "&&"
+        WHITESPACE@424..425 " "
+        BIN_EXPR@425..433
+          PATH_EXPR@425..426
+            PATH@425..426
+              LOWER_IDENT@425..426 "f"
+          WHITESPACE@426..427 " "
+          LE@427..429 "<="
+          WHITESPACE@429..430 " "
+          LITERAL@430..433
+            FLOAT_NUMBER@430..433 "1.0"
+      WHITESPACE@433..434 " "
+      MESSAGE@434..485
+        AS_KW@434..436 "as"
+        WHITESPACE@436..437 " "
+        STRING_LIT@437..485
+          STRING_START@437..438 "\""
+          STRING_TEXT@438..484 "a fraction lies between 0 and 1, both included"
+          STRING_END@484..485 "\""
+  NEWLINE@485..486 "\n"
+  NEWLINE@486..487 "\n"
+  ALIAS_DECL@487..544
+    TYPE_KW@487..491 "type"
+    WHITESPACE@491..492 " "
+    UPPER_IDENT@492..496 "Pair"
+    WHITESPACE@496..497 " "
+    EQ@497..498 "="
+    WHITESPACE@498..499 " "
+    TUPLE_TYPE@499..509
+      L_PAREN@499..500 "("
+      PATH_TYPE@500..503
+        PATH@500..503
+          UPPER_IDENT@500..503 "Int"
+      COMMA@503..504 ","
+      WHITESPACE@504..505 " "
+      PATH_TYPE@505..508
+        PATH@505..508
+          UPPER_IDENT@505..508 "Int"
+      R_PAREN@508..509 ")"
+    WHITESPACE@509..510 " "
+    REFINEMENT@510..544
+      WHERE_KW@510..515 "where"
+      WHITESPACE@515..516 " "
+      TUPLE_PAT@516..527
+        L_PAREN@516..517 "("
+        IDENT_PAT@517..520
+          LOWER_IDENT@517..520 "low"
+        COMMA@520..521 ","
+        WHITESPACE@521..522 " "
+        IDENT_PAT@522..526
+          LOWER_IDENT@522..526 "high"
+        R_PAREN@526..527 ")"
+      WHITESPACE@527..528 " "
+      FAT_ARROW@528..530 "=>"
+      NEWLINE@530..531 "\n"
+      WHITESPACE@531..533 "  "
+      BIN_EXPR@533..544
+        PATH_EXPR@533..536
+          PATH@533..536
+            LOWER_IDENT@533..536 "low"
+        WHITESPACE@536..537 " "
+        LE@537..539 "<="
+        WHITESPACE@539..540 " "
+        PATH_EXPR@540..544
+          PATH@540..544
+            LOWER_IDENT@540..544 "high"
+  NEWLINE@544..545 "\n"
+  NEWLINE@545..546 "\n"
+  ALIAS_DECL@546..588
+    TYPE_KW@546..550 "type"
+    WHITESPACE@550..551 " "
+    UPPER_IDENT@551..555 "Call"
+    WHITESPACE@555..556 " "
+    EQ@556..557 "="
+    WHITESPACE@557..558 " "
+    FN_TYPE@558..572
+      FN_KW@558..560 "fn"
+      TYPE_LIST@560..565
+        L_PAREN@560..561 "("
+        PATH_TYPE@561..564
+          PATH@561..564
+            UPPER_IDENT@561..564 "Int"
+        R_PAREN@564..565 ")"
+      WHITESPACE@565..566 " "
+      RET_TYPE@566..572
+        THIN_ARROW@566..568 "->"
+        WHITESPACE@568..569 " "
+        PATH_TYPE@569..572
+          PATH@569..572
+            UPPER_IDENT@569..572 "Int"
+    WHITESPACE@572..573 " "
+    REFINEMENT@573..588
+      WHERE_KW@573..578 "where"
+      WHITESPACE@578..579 " "
+      WILDCARD_PAT@579..580
+        UNDERSCORE@579..580 "_"
+      WHITESPACE@580..581 " "
+      FAT_ARROW@581..583 "=>"
+      WHITESPACE@583..584 " "
+      PATH_EXPR@584..588
+        PATH@584..588
+          UPPER_IDENT@584..588 "True"
+  NEWLINE@588..589 "\n"

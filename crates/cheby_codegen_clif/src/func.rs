@@ -17,7 +17,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use cheby_mir::{
     Abi, AbiSig, BlockId, Callee, Const, FnKey, ForeignSig, Function, Local, MirModule, Operand,
-    PanicKind, PosRef, Repr, Rvalue, Stmt, StrId, Terminator, uniform_sig,
+    PanicKind, PosRef, Repr, Rvalue, ScopeRef, Stmt, StrId, Terminator, uniform_sig,
 };
 use cheby_runtime::abi;
 
@@ -52,7 +52,9 @@ pub fn translate(
     opts: &CodegenOptions,
 ) -> Result<ir::Function, CodegenError> {
     let id = decls.func(func.key)?.id;
-    build(unit, func, decls, opts, id, |t| t.run(EntryCheck::Frame))
+    build(unit, func, decls, opts, id, true, |t| {
+        t.run(EntryCheck::Frame)
+    })
 }
 
 /// Translates `func` as the unchecked inner body `inner` of a function
@@ -70,7 +72,9 @@ pub(crate) fn translate_large_frame_body(
     opts: &CodegenOptions,
     inner: FuncId,
 ) -> Result<ir::Function, CodegenError> {
-    build(unit, func, decls, opts, inner, |t| t.run(EntryCheck::None))
+    build(unit, func, decls, opts, inner, true, |t| {
+        t.run(EntryCheck::None)
+    })
 }
 
 /// Translates the small outer function of `func`, whose body `inner` has a
@@ -90,24 +94,84 @@ pub(crate) fn translate_large_frame_outer(
     frame_size: u32,
 ) -> Result<ir::Function, CodegenError> {
     let id = decls.func(func.key)?.id;
-    build(unit, func, decls, opts, id, |t| {
+    build(unit, func, decls, opts, id, false, |t| {
         t.outer_entry(frame_size, inner)
     })
 }
 
+/// D-2607: gives each call of `clif` made in an inline scope of `func` the
+/// scope as a second debug tag, after its location's or, for a call
+/// without one, [`crate::NO_CALL_LOC`], so the call-site map lists it and
+/// a backtrace shows the frames of the inlined calls around it (D-2606).
+/// A call's scope is its source location's, the position of the statement
+/// that made it (D-938). A call in the function's own code keeps the tag
+/// it has, so code without inlining is tagged as before; a tail call
+/// leaves no frame to locate and gets none (D-015).
+fn tag_scopes(clif: &mut ir::Function, func: &Function) {
+    if func.positions.scopes.is_empty() {
+        return;
+    }
+    let mut tagged = Vec::new();
+    for block in clif.layout.blocks() {
+        for inst in clif.layout.block_insts(block) {
+            let opcode = clif.dfg.insts[inst].opcode();
+            if !opcode.is_call() || opcode.is_terminator() {
+                continue;
+            }
+            let srcloc = clif.srcloc(inst);
+            if srcloc.is_default() {
+                continue;
+            }
+            let scope = func.positions.scope(PosRef::from_bits(srcloc.bits()));
+            if scope.is_own() {
+                continue;
+            }
+            let loc = match clif.debug_tags.get(inst) {
+                [ir::DebugTag::User(loc)] => *loc,
+                _ => crate::NO_CALL_LOC,
+            };
+            tagged.push((inst, loc, scope));
+        }
+    }
+    for (inst, loc, scope) in tagged {
+        clif.debug_tags.set(
+            inst,
+            [ir::DebugTag::User(loc), ir::DebugTag::User(scope.bits())],
+        );
+    }
+}
+
 /// A CLIF function named `id` with `func`'s signature, its body made by
-/// `body`.
+/// `body`. With `vars`, the values of `func`'s source bindings carry value
+/// labels in debug code (D-2646), so compiling records where each lives.
 fn build(
     unit: &MirModule,
     func: &Function,
     decls: &Decls,
     opts: &CodegenOptions,
     id: FuncId,
+    vars: bool,
     body: impl FnOnce(&mut Translator<'_, '_>) -> Result<(), CodegenError>,
 ) -> Result<ir::Function, CodegenError> {
     let decl = decls.func(func.key)?;
     let mut clif =
         ir::Function::with_name_signature(ir::UserFuncName::user(0, id.as_u32()), decl.sig.clone());
+    let labeled = if vars && labels_vars(func, opts) {
+        // D-2646: value labels change no code, only what compiling records.
+        clif.collect_debug_info();
+        let mut labeled = vec![false; func.locals.len()];
+        for var in &func.positions.vars {
+            if let Some(slot) = usize::try_from(var.local.as_u32())
+                .ok()
+                .and_then(|n| labeled.get_mut(n))
+            {
+                *slot = true;
+            }
+        }
+        labeled
+    } else {
+        Vec::new()
+    };
     let mut fctx = FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut clif, &mut fctx);
     let mut t = Translator {
@@ -129,15 +193,18 @@ fn build(
         in_pad: false,
         tokens: FxHashSet::default(),
         call_tag: None,
+        scope: ScopeRef::OWN,
         uncons_slot: None,
         upsert_slot: None,
         next_scalar_head: None,
         uncons_scalar: None,
         self_loop: None,
+        labeled,
     };
     body(&mut t)?;
     t.b.seal_all_blocks();
     t.b.finalize(decls.frontend_config());
+    tag_scopes(&mut clif, func);
     Ok(clif)
 }
 
@@ -177,20 +244,22 @@ pub(crate) struct Translator<'a, 'f> {
     pub(crate) import_sigs: FxHashMap<DataId, SigRef>,
     /// The cold blocks that panic with a kind at a location, created by
     /// checked operations and filled after the function's blocks, one per
-    /// kind, location and unwind pad (`None` for a check without an edge),
-    /// each with the source location of the statement that made it
-    /// (D-938).
+    /// kind, location, unwind pad (`None` for a check without an edge) and
+    /// inline scope (D-2607), each with the source location of the
+    /// statement that made it (D-938).
     panics: Vec<(
         PanicKind,
         StrId,
         Option<ir::Block>,
         ir::Block,
         ir::SourceLoc,
+        ScopeRef,
     )>,
-    /// The block of each entry of `panics`, by kind, location and pad, so
-    /// a function with many checked operations finds them in constant
-    /// time.
-    panic_blocks: FxHashMap<(PanicKind, StrId, Option<ir::Block>), ir::Block>,
+    /// The block of each entry of `panics`, by kind, location, pad and
+    /// scope, so a function with many checked operations finds them in
+    /// constant time. Two inlined copies of one check panic in blocks of
+    /// their own, so the call-site map tells their frames apart (D-2606).
+    panic_blocks: FxHashMap<(PanicKind, StrId, Option<ir::Block>, ScopeRef), ir::Block>,
     /// The CLIF block of the unwind pad of the statement or terminator
     /// being translated (D-698); `None` when it has no edge.
     pub(crate) pad: Option<ir::Block>,
@@ -205,6 +274,10 @@ pub(crate) struct Translator<'a, 'f> {
     /// [`Function::call_locs`]: the first Cheby call it emits takes it as
     /// its debug tag ([`Translator::tag_call`]).
     call_tag: Option<StrId>,
+    /// The inline scope of the statement being translated (D-2607), from
+    /// its position ([`Translator::set_pos`]), which keeps the panics of
+    /// two inlined copies of one check apart.
+    scope: ScopeRef,
     /// The stack slot where a `list_uncons` writes the element that the
     /// `list_uncons_head` right after it reads, made at the first one.
     pub(crate) uncons_slot: Option<StackSlot>,
@@ -223,6 +296,16 @@ pub(crate) struct Translator<'a, 'f> {
     /// ([`Translator::self_call`]): the block after the entry block that
     /// takes the parameters after `ctx` and makes the entry check.
     self_loop: Option<ir::Block>,
+    /// Whether each MIR local, by index, holds a source binding whose value
+    /// takes a value label (D-2646); empty when none does.
+    labeled: Vec<bool>,
+}
+
+/// Whether the values of `func`'s source bindings take value labels
+/// (D-2646): in debug code only, where nothing is optimized, and only
+/// when the function has any.
+fn labels_vars(func: &Function, opts: &CodegenOptions) -> bool {
+    opts.profile == cheby_mir::Profile::Debug && !func.positions.vars.is_empty()
 }
 
 /// Where a Cheby-ABI call goes: a known function, or an address with a
@@ -643,13 +726,15 @@ impl Translator<'_, '_> {
             self.pad = None;
             self.in_pad = false;
         }
-        for (kind, loc, pad, block, srcloc) in std::mem::take(&mut self.panics) {
+        for (kind, loc, pad, block, srcloc, scope) in std::mem::take(&mut self.panics) {
             self.b.switch_to_block(block);
             if !self.func.positions.is_empty() {
                 self.b.set_srcloc(srcloc);
             }
+            self.scope = scope;
             self.panic(kind, None, loc, pad)?;
         }
+        self.scope = ScopeRef::OWN;
         Ok(())
     }
 
@@ -956,6 +1041,16 @@ impl Translator<'_, '_> {
                 "MIR local {local:?} is defined more than once"
             )));
         }
+        // D-2646: a source binding's value is labeled by its local.
+        if usize::try_from(local.as_u32())
+            .ok()
+            .and_then(|n| self.labeled.get(n))
+            .copied()
+            .unwrap_or(false)
+        {
+            self.b
+                .set_val_label(value, ir::ValueLabel::from_u32(local.as_u32()));
+        }
         Ok(())
     }
 
@@ -970,14 +1065,15 @@ impl Translator<'_, '_> {
     /// The cold block that panics with `kind` at `loc` and unwinds to the
     /// pad of the statement being translated, if it has one.
     pub(crate) fn panic_block(&mut self, kind: PanicKind, loc: StrId) -> ir::Block {
-        let key = (kind, loc, self.pad);
+        let key = (kind, loc, self.pad, self.scope);
         if let Some(&block) = self.panic_blocks.get(&key) {
             return block;
         }
         let block = self.b.create_block();
         self.b.set_cold_block(block);
         let srcloc = self.b.srcloc();
-        self.panics.push((kind, loc, self.pad, block, srcloc));
+        self.panics
+            .push((kind, loc, self.pad, block, srcloc, self.scope));
         self.panic_blocks.insert(key, block);
         block
     }
@@ -988,10 +1084,14 @@ impl Translator<'_, '_> {
     /// function without positions (generated code) never
     /// gets a source location, so its CLIF is what it is without them;
     /// [`Decls::describe`] prints none anyway (D-1171).
+    ///
+    /// It also makes the position's inline scope (D-2607) the scope of the
+    /// checks that follow ([`Translator::panic_block`]).
     fn set_pos(&mut self, pos: PosRef) {
         if self.func.positions.is_empty() {
             return;
         }
+        self.scope = self.func.positions.scope(pos);
         let loc = if pos.is_none() {
             ir::SourceLoc::default()
         } else {

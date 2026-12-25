@@ -28,6 +28,16 @@
 //!   whitespace, such as `--module app::util` (D-543).
 //! - `@native-only`: the reason why a run test has no trial on JS, a
 //!   documented difference between the targets (D-2286, [`crate::js`]).
+//! - `@profiles`: `debug, release` gives a run test a second trial,
+//!   `<name>@release`, that adds `--release` to its flags and compares the
+//!   same goldens, so the release profile cannot drift from the debug one
+//!   where the test says they agree, such as in a backtrace (D-2608).
+//!   `debug` alone is the default.
+//! - `@capabilities`: the capabilities that a single-file test's code
+//!   names (§7.8), written into its generated `cheby.toml` as
+//!   `capabilities`, such as `file-read, env`. None by default. A package
+//!   test declares them in its own manifest, so the directive is an error
+//!   there (D-2500, D-2637).
 //!
 //! A directory `tests/ui/<chapter>/<name>/` that holds a `cheby.toml` is
 //! one package test ([`Layout::Package`]). Its `cheby.toml` and `src/**`
@@ -150,6 +160,12 @@ pub struct Header {
     pub flags: Vec<String>,
     /// Why a run test runs only on native (D-2286).
     pub native_only: Option<String>,
+    /// Whether a run test also has a trial under the release profile
+    /// against the same goldens (`@profiles: debug, release`, D-2608).
+    pub release: bool,
+    /// The capabilities of a single-file test's generated manifest
+    /// (`@capabilities`, D-2637), in the order written.
+    pub capabilities: Vec<String>,
 }
 
 impl Header {
@@ -159,7 +175,9 @@ impl Header {
     ///
     /// Returns a message for a malformed or unknown directive, a missing
     /// `@mode`, `@exit` without `@mode: run-fail`, `@command` or
-    /// `@native-only` without a run mode, or `@native-only` without a reason.
+    /// `@native-only` without a run mode, or `@native-only` without a reason,
+    /// and `@profiles` other than `debug` or `debug, release`, without a
+    /// run mode, or beside the flag `--release`.
     pub fn parse(source: &str) -> Result<Self, String> {
         let mut mode = None;
         let mut decisions = BTreeSet::new();
@@ -168,6 +186,8 @@ impl Header {
         let mut command = None;
         let mut flags = Vec::new();
         let mut native_only = None;
+        let mut release = false;
+        let mut capabilities: Vec<String> = Vec::new();
         for line in source.lines() {
             let Some(directive) = line.strip_prefix("// @") else {
                 break;
@@ -191,6 +211,19 @@ impl Header {
                     return Err("`@native-only` needs a reason".to_owned());
                 }
                 "native-only" => native_only = Some(value.to_owned()),
+                "profiles" => {
+                    let profiles: Vec<&str> = value.split(',').map(str::trim).collect();
+                    release = match profiles.as_slice() {
+                        ["debug"] => false,
+                        ["debug", "release"] => true,
+                        _ => {
+                            return Err(format!(
+                                "`@profiles: {value}`: expected `debug` or `debug, release`"
+                            ));
+                        }
+                    };
+                }
+                "capabilities" => capabilities = parse_capabilities(value)?,
                 other => return Err(format!("unknown directive `@{other}`")),
             }
         }
@@ -208,6 +241,14 @@ impl Header {
                 "`@native-only` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
             );
         }
+        if release && !mode.runs() {
+            return Err(
+                "`@profiles` is only allowed with `@mode: run-pass` or `run-fail`".to_owned(),
+            );
+        }
+        if release && flags.iter().any(|flag| flag == RELEASE_FLAG) {
+            return Err("`@profiles: debug, release` with the flag `--release`".to_owned());
+        }
         Ok(Self {
             mode,
             decisions,
@@ -216,9 +257,69 @@ impl Header {
             command: command.unwrap_or_default(),
             flags,
             native_only,
+            release,
+            capabilities,
         })
     }
+
+    /// The `cheby.toml` of a single-file test: the package `ui_test`, with
+    /// the capabilities of `@capabilities` (D-2637).
+    #[must_use]
+    pub fn manifest(&self) -> String {
+        manifest_text("ui_test", &self.capabilities)
+    }
 }
+
+/// The value of an `@capabilities` directive (D-2637): capabilities of
+/// §7.8, separated by commas, each once.
+///
+/// # Errors
+///
+/// Returns a message for a name that is no capability or one named twice.
+pub fn parse_capabilities(value: &str) -> Result<Vec<String>, String> {
+    let mut capabilities: Vec<String> = Vec::new();
+    for name in value.split(',').map(str::trim) {
+        if !CAPABILITIES.contains(&name) {
+            return Err(format!(
+                "`@capabilities`: `{name}` is no capability; the capabilities are {}",
+                CAPABILITIES.join(", ")
+            ));
+        }
+        if capabilities.iter().any(|c| c == name) {
+            return Err(format!("`@capabilities` names `{name}` twice"));
+        }
+        capabilities.push(name.to_owned());
+    }
+    Ok(capabilities)
+}
+
+/// The `cheby.toml` that a harness writes for a test of one file: the
+/// package `name` at version `0.0.0`, declaring `capabilities` (D-2637).
+#[must_use]
+pub fn manifest_text(name: &str, capabilities: &[String]) -> String {
+    let mut text = format!("name = \"{name}\"\nversion = \"0.0.0\"\n");
+    if !capabilities.is_empty() {
+        let names: Vec<String> = capabilities
+            .iter()
+            .map(|name| format!("\"{name}\""))
+            .collect();
+        text.push_str("capabilities = [");
+        text.push_str(&names.join(", "));
+        text.push_str("]\n");
+    }
+    text
+}
+
+/// The capabilities of §7.8 (D-2497), which `@capabilities` takes.
+const CAPABILITIES: [&str; 7] = [
+    "net-connect",
+    "net-listen",
+    "file-read",
+    "file-write",
+    "process",
+    "env",
+    "foreign",
+];
 
 /// How a UI test is laid out on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,34 +437,8 @@ impl UiTest {
             .collect()
     }
 
-    /// Whether the test runs JIT-compiled code (D-545), so that it is
-    /// ignored where programs do not run ([`crate::platform`]). A run test
-    /// does. A check test does unless its `.stderr` golden holds an error
-    /// with a front-end code, a denied warning included, because `cheby
-    /// check` evaluates the package's constants only after a front end
-    /// without errors (D-459). An unreadable golden counts as no error.
-    #[must_use]
-    pub fn builds_a_jit(&self) -> bool {
-        if self.header.mode.runs() {
-            return true;
-        }
-        let golden = crate::golden::read(&self.golden("stderr"))
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        !golden.lines().any(|line| {
-            line.strip_prefix("error[")
-                .and_then(|rest| rest.split_once(']'))
-                .is_some_and(|(code, _)| !BACK_END_CODES.contains(&code))
-        })
-    }
-}
-
-impl UiTest {
     /// Whether the test builds an executable with `cheby build`
-    /// (`// @command: build`, D-1026), so that it is ignored where
-    /// executables are not built ([`crate::platform::executables_skipped`],
-    /// D-935) and never blessed.
+    /// (`// @command: build`, D-1026), so that it is never blessed.
     #[must_use]
     pub fn builds_an_executable(&self) -> bool {
         self.header.command == RunCommand::Build
@@ -395,6 +470,20 @@ impl UiTest {
     }
 }
 
+/// The flag of the release profile (D-1771), which a test's `@release`
+/// trial adds (`@profiles`, D-2608).
+pub const RELEASE_FLAG: &str = "--release";
+
+/// The first milestone of the `@release` trials (D-2608): a release
+/// backtrace shows the inlined frames since M6 (D-2606).
+pub const RELEASE_MILESTONE: Milestone = Milestone::M6;
+
+/// The name of the release trial of the test `name` (D-2608).
+#[must_use]
+pub fn release_trial_name(name: &str) -> String {
+    format!("{name}@release")
+}
+
 /// The flag whose tests always run on native under Perceus counting (D-717).
 pub const REUSE_REPORT_FLAG: &str = "--reuse-report";
 
@@ -403,12 +492,10 @@ pub const REUSE_REPORT_FLAG: &str = "--reuse-report";
 /// function, a `dyn` value or a handle among them (E0081, D-1578, D-1600).
 /// `cheby check` reports
 /// them after it has built a JIT for the package's constants. E0069 is
-/// also a front-end code; counting it here only ignores a few more tests
-/// on Windows. `cheby check` never reports E0053 (D-532). The language
+/// also a front-end code. `cheby check` never reports E0053 (D-532). The language
 /// server reports E0069 from evaluation and E0075 to E0078 and E0081 from
 /// its constants child, so its parity trials compare them after
-/// `cheby/idle`, and ignore them on Windows, where the server evaluates no
-/// constant until M6 (D-1348, D-1349, D-1414).
+/// `cheby/idle` (D-1348, D-1349).
 pub const BACK_END_CODES: [&str; 7] = [
     "E0053", "E0069", "E0075", "E0076", "E0077", "E0078", "E0081",
 ];
@@ -521,6 +608,13 @@ fn read_test(root: &Path, dir: &Path, path: PathBuf, layout: Layout) -> Result<U
         }
     }
     if layout == Layout::Package {
+        if !test.header.capabilities.is_empty() {
+            return Err(format!(
+                "{}: a package test declares its capabilities in its own `cheby.toml`, not \
+                 with `@capabilities`",
+                shown(&header_file)
+            ));
+        }
         if test.header.mode == Mode::ParseFail {
             return Err(format!(
                 "{}: a package test cannot be `parse-fail`, since every file of it must \
@@ -568,6 +662,37 @@ mod tests {
         assert!(Header::parse("// @mode: check-pass\n// @exit: 1\n").is_err());
         assert!(Header::parse("// @mode: check-pass\n// @command: test\n").is_err());
         assert!(Header::parse("// @mode: run-pass\n// @command: bench\n").is_err());
+    }
+
+    #[test]
+    fn parses_profiles() {
+        let h = Header::parse("// @mode: run-fail\n// @profiles: debug, release\n").unwrap();
+        assert!(h.release);
+        let h = Header::parse("// @mode: run-fail\n// @profiles: debug\n").unwrap();
+        assert!(!h.release);
+        assert!(!Header::parse("// @mode: run-fail\n").unwrap().release);
+        assert!(Header::parse("// @mode: run-fail\n// @profiles: release\n").is_err());
+        assert!(Header::parse("// @mode: check-pass\n// @profiles: debug, release\n").is_err());
+        let both = "// @mode: run-fail\n// @flags: --release\n// @profiles: debug, release\n";
+        assert!(Header::parse(both).is_err());
+    }
+
+    /// `@capabilities` lists capabilities, each once, and writes them into
+    /// the generated manifest (D-2637).
+    #[test]
+    fn parses_capabilities() {
+        let h = Header::parse("// @mode: check-pass\n").unwrap();
+        assert_eq!(h.capabilities, Vec::<String>::new());
+        assert_eq!(h.manifest(), "name = \"ui_test\"\nversion = \"0.0.0\"\n");
+        let h = Header::parse("// @mode: run-pass\n// @capabilities: file-read, env\n").unwrap();
+        assert_eq!(h.capabilities, ["file-read", "env"]);
+        assert_eq!(
+            h.manifest(),
+            "name = \"ui_test\"\nversion = \"0.0.0\"\ncapabilities = [\"file-read\", \"env\"]\n"
+        );
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities: net\n").is_err());
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities: env, env\n").is_err());
+        assert!(Header::parse("// @mode: run-pass\n// @capabilities:\n").is_err());
     }
 
     #[test]

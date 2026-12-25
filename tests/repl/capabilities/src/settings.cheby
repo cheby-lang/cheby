@@ -1,0 +1,11 @@
+//! Settings from the environment, named without the capability `env`.
+
+import std::env
+
+/// The value of the variable `name`, or `default` when it is not set.
+pub fn variable_or(name: String, default: String) -> String {
+  case env::get(name) {
+    Some(value) => value
+    None => default
+  }
+}

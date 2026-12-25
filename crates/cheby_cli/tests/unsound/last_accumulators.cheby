@@ -1,0 +1,136 @@
+//! No call gets the last accumulator of a fold, so nothing checks it. Where it
+//! is not proved, no proof that may rest on it leaves a check out (D-3004).
+// unproved: app::named ensures #1
+// unproved: app::unnamed ensures #1
+// unproved: app::optional ensures #1
+// unproved: app::in_a_pair ensures #1
+// unproved: app::scanned ensures #1
+// unproved: app::tried ensures #1
+// unproved: app::of_a_map ensures #1
+// unproved: app::by_name ensures #1
+// unproved: app::initial ensures #1
+// proved: app::counted ensures #1
+// proved: app::scanned_well ensures #1
+// run: named(-3)
+// run: unnamed(-3)
+// run: optional(-3)
+// run: in_a_pair(-3)
+// run: scanned(-3)
+// run: tried(-3)
+// run: of_a_map(-3)
+// run: by_name(-3)
+// run: initial(-3)
+// run: counted([1, 2])
+
+import std::io
+import std::list
+import std::map
+
+type Positive = Int where n => n > 0
+
+fn named(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = list::fold([k], 1, fn(acc: Positive, x) {
+    let _ = acc
+    x
+  })
+  last
+}
+
+fn unnamed(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = list::fold([k], 1, fn(_: Positive, x) { x })
+  last
+}
+
+fn optional(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = list::fold([k], Some(1), fn(_: Option<Positive>, x) { Some(x) })
+  case last {
+    Some(n) => n
+    None => 1
+  }
+}
+
+fn in_a_pair(k: Int) -> Int
+  ensures r => r > 0
+{
+  let (last, _) = list::fold([k], (1, 0), fn(_: (Positive, Int), x) { (x, 0) })
+  last
+}
+
+fn scanned(k: Int) -> Int
+  ensures r => r > 0
+{
+  let all = list::scan([k], 1, fn(_: Positive, x) { x })
+  case all {
+    [n] => n
+    [_, n] => n
+    _ => 1
+  }
+}
+
+fn tried(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = list::try_fold([k], 1, fn(_: Positive, x) {
+    case x == 0 {
+      True => Err(Nil)
+      False => Ok(x)
+    }
+  })
+  case last {
+    Ok(n) => n
+    Err(_) => 1
+  }
+}
+
+fn of_a_map(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = map::fold(map::from_list([(1, k)]), 1, fn(_: Positive, _, x) { x })
+  last
+}
+
+fn second(acc: Positive, x: Int) -> Int {
+  let _ = acc
+  x
+}
+
+fn by_name(k: Int) -> Int
+  ensures r => r > 0
+{
+  let last = list::fold([k], 1, second)
+  last
+}
+
+/// The result for no element is the first accumulator.
+fn initial(k: Int) -> Int
+  ensures r => r > 0
+{
+  let none: List<Int> = []
+  let last = list::fold(none, k, fn(acc: Positive, _) { acc })
+  last
+}
+
+fn counted(xs: List<Int>) -> Int
+  ensures r => r > 0
+{
+  let last = list::fold(xs, 1, fn(acc: Positive, _) { acc + 1 })
+  last
+}
+
+fn scanned_well(xs: List<Int>) -> List<Int>
+  ensures r => list::all(r, fn(n) { n > 0 })
+{
+  let all = list::scan(xs, 1, fn(acc: Positive, _) { acc + 1 })
+  all
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

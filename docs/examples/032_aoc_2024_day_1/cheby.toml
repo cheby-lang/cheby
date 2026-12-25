@@ -1,2 +1,3 @@
 name = "aoc_2024_day_1"
 version = "0.1.0"
+capabilities = ["file-read"]

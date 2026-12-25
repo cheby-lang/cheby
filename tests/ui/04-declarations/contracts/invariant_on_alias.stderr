@@ -1,0 +1,9 @@
+error[E0013]: a type alias has no contract
+ --> tests/ui/04-declarations/contracts/invariant_on_alias.cheby:8:3
+  |
+8 |   invariant port => port > 0
+  |   ^^^^^^^^^
+  |
+  = note: a refined alias states its condition with `where` (D-2521)
+  = help: write `where <pattern> => <condition>` after the aliased type
+

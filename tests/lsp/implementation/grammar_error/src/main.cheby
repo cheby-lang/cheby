@@ -10,15 +10,15 @@ import app::point
 /// What shows and measures.
 pub interface Display {
 //               ^ implementation
-  fn show(Self) -> String
-  fn width(Self) -> Int
+  fn show(value: Self) -> String
+  fn width(value: Self) -> Int
   //    ^ implementation
 }
 
 /// What shows in a frame.
 pub interface Boxed: Display {
 //               ^ implementation
-  fn border(Self) -> String
+  fn border(value: Self) -> String
   //    ^ implementation
 }
 

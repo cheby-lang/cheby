@@ -126,7 +126,10 @@ fn param_ranges_split_at_top_level_commas() {
             "fn fold<K: Compare + Show, V>(m: Map<K, V>, f: fn((K, V)) -> Nil)",
             Some(&["m: Map<K, V>", "f: fn((K, V)) -> Nil"]),
         ),
-        ("fn scale(Self, Float) -> Self", Some(&["Self", "Float"])),
+        (
+            "fn scale(shape: Self, factor: Float) -> Self",
+            Some(&["shape: Self", "factor: Float"]),
+        ),
         ("Circle(Float)", Some(&["Float"])),
         ("fn main()", Some(&[])),
         ("fn broken(a: Int", None),
@@ -166,7 +169,7 @@ const CLEAN: &str = "import std::list
 /// Something with an area.
 interface Shape {
   /// Grows by `factor`.
-  fn scale(Self, Float) -> Self
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 type Figure {
@@ -279,13 +282,13 @@ fn clean_text_shows_each_kind_of_callee() {
         Some("fn(List<Int>, fn(Int) -> Int) -> List<Int>")
     );
 
-    // An interface function: types as labels.
+    // An interface function: its names as labels (D-2572).
     let iface = get("Shape::scale(s, |2.0)");
     assert_eq!(
         shape(&iface),
         (
-            "fn scale(Self, Float) -> Self".to_owned(),
-            strings(&["Self", "Float"]),
+            "fn scale(shape: Self, factor: Float) -> Self".to_owned(),
+            strings(&["shape: Self", "factor: Float"]),
             Some(1),
         )
     );

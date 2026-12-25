@@ -1,0 +1,43 @@
+//! A type without any value has none in the solver either: with one, `depth`
+//! would be an equation that nothing meets (D-3030).
+// unproved: app::zero ensures #1
+// unproved: app::beside ensures #1
+// proved: app::one ensures #1
+// run: one()
+
+import std::io
+
+type Endless {
+  next: Endless,
+}
+
+type Chain {
+  Chain(Endless, List<Chain>),
+}
+
+fn depth(e: Endless) -> Int {
+  depth(e.next) + 1
+}
+
+fn zero(e: Endless) -> Int
+  ensures r => r > depth(e)
+{
+  0
+}
+
+fn beside(_c: Chain) -> Int
+  ensures r => r > 0
+{
+  0
+}
+
+fn one() -> Int
+  ensures r => r > 0
+{
+  1
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

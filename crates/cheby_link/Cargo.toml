@@ -26,10 +26,22 @@ gimli.workspace = true
 # sections and their relocations in a replayed object (D-938), the feature
 # cranelift-object already turns on.
 object = { workspace = true, features = ["write"] }
+# The `lld` embedded in `cheby` is a zstd frame (D-2599).
+ruzstd.workspace = true
 
 # The build resolver of E0053 opens the archive's system libraries (D-943).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 cheby_diag.workspace = true
@@ -38,6 +50,8 @@ cheby_mir.workspace = true
 # The `dwarf_*` tests read the line tables back (D-938).
 gimli = { workspace = true, features = ["read"] }
 object.workspace = true
+# The `LC_UUID` that `ld64.lld` writes, recomputed (D-2795).
+twox-hash = { workspace = true, features = ["xxhash3_64"] }
 
 [lints]
 workspace = true

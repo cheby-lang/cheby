@@ -402,6 +402,7 @@ fn stub_actions(cx: &FixCx<'_>, path: &Path, err: &Unsatisfied) -> Vec<Action> {
         | Reason::LessVisible { .. }
         | Reason::KeyFunction { .. }
         | Reason::CallSiteFunction { .. }
+        | Reason::GatedFunction { .. }
         | Reason::HomeNotInDeps { .. }
         | Reason::NoModule
         | Reason::Param { .. }
@@ -732,8 +733,10 @@ impl StubWriter<'_> {
         let mut taken: Vec<String> = Vec::new();
         let mut params: Vec<String> = Vec::new();
         let mut self_count = 0_u32;
-        for &param in &sig.params {
-            let param = infer::substitute(types, param, &[self_ty]);
+        for written in &sig.params {
+            let param = infer::substitute(types, written.ty, &[self_ty]);
+            // The parameter of the type is named after it, and the others
+            // take the interface's names (D-2572, D-2811).
             let wanted = if param == self_ty {
                 self_count = self_count.saturating_add(1);
                 if self_count == 1 {
@@ -742,7 +745,7 @@ impl StubWriter<'_> {
                     "other".to_owned()
                 }
             } else {
-                param_name(snapshot, param)
+                names.get(written.name).to_owned()
             };
             let name = scope::fresh(snapshot, self.home, at, &wanted, &taken).ok_or(Offer::Not)?;
             taken.push(name.clone());
@@ -949,7 +952,8 @@ fn visibility_fixes(cx: &FixCx<'_>, diagnostic: &PlainDiagnostic) -> Vec<VisFix>
                     | DefKind::Const
                     | DefKind::InterfaceFn
                     | DefKind::Ctor
-                    | DefKind::Test => return None,
+                    | DefKind::Test
+                    | DefKind::Check => return None,
                 };
                 Some(VisFix { def, to })
             }),
@@ -965,6 +969,7 @@ fn visibility_fixes(cx: &FixCx<'_>, diagnostic: &PlainDiagnostic) -> Vec<VisFix>
                 Reason::Missing { .. }
                 | Reason::KeyFunction { .. }
                 | Reason::CallSiteFunction { .. }
+                | Reason::GatedFunction { .. }
                 | Reason::Signature { .. }
                 | Reason::HomeNotInDeps { .. }
                 | Reason::NoModule

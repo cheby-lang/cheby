@@ -1,0 +1,70 @@
+//! Calls the functions of `List`, `Map`, `Set`, `String` and `Bytes` whose
+//! kernels D-274's review measured, each on a small, a middle and a large
+//! input (D-3113).
+//!
+//! The first argument is the number of steps of each case. With a second
+//! argument, a part of a function's name or `all`, it prints the time of
+//! one call for each case and size instead: `<name>|<size>|<picoseconds>`.
+
+import std::env
+import std::int
+import std::io
+import std::list
+import std::string
+
+import calls::byte_cases
+import calls::list_cases
+import calls::map_cases
+import calls::string_cases
+import calls::timer
+
+fn cases() -> List<timer::Case> {
+  list::flatten([
+    list_cases::cases(),
+    map_cases::cases(),
+    byte_cases::cases(),
+    string_cases::cases(),
+  ])
+}
+
+/// The sizes: within one leaf of a list, a tree of two levels, and one
+/// that no cache of a core's first level holds.
+const sizes: List<Int> = [8, 1000, 50_000]
+
+fn times(work: Int, part: String) {
+  let nothing = timer::constant("nothing", fn(_) { fn(i) { i % 7 } })
+  list::each([nothing, ..cases()], fn(c) {
+    case part == "all" || c.name == "nothing" || string::contains(c.name, part) {
+      True => list::each(sizes, fn(n) {
+        let took = timer::best(c, work, n, 7)
+        io::println("{c.name}|{n}|{took}")
+      })
+      False => Nil
+    }
+  })
+}
+
+fn checksum(work: Int) -> Int {
+  list::fold(cases(), 0, fn(sum, c) {
+    list::fold(sizes, sum, fn(sum_2, n) { (sum_2 * 7 + timer::checksum(c, work, n)) % 1_000_003 })
+  })
+}
+
+fn main() {
+  let args = env::args()
+  let size = case args {
+    [first, ..] => case int::parse(first) {
+      Ok(n) => n
+      Err(_) => 50_000
+    }
+    [] => 50_000
+  }
+  case args {
+    [_, part, ..] => times(size, part)
+    _ => {
+      io::println("size: {size}")
+      let sum = checksum(size)
+      io::println("checksum: {sum}")
+    }
+  }
+}

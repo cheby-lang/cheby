@@ -8,7 +8,7 @@
 
 /// Sized things.
 interface Measured {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 type Crate {

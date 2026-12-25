@@ -1,0 +1,94 @@
+//! A refined alias is of its own parameter, also after one that binds no name
+//! or more than one (D-3003).
+// unproved: app::wild ensures #1
+// unproved: app::between ensures #1
+// unproved: app::pair ensures #1
+// unproved: app::again ensures #1
+// proved: app::wild_well ensures #1
+// proved: app::pair_well ensures #1
+// run: wild(-3)
+// run: between(-3)
+// run: pair(-3)
+// run: again(-3)
+// run: wild_well(3)
+
+import std::io
+
+type Positive = Int where n => n > 0
+
+fn wild(k: Int) -> Int
+  ensures r => r > 0
+{
+  fn step(_: Positive, n: Int) -> Int
+    ensures r => r > 0
+  {
+    n
+  }
+  step(5, k)
+}
+
+fn between(k: Int) -> Int
+  ensures r => r > 0
+{
+  fn step(_: Int, p: Positive, n: Int) -> Int
+    ensures r => r > 0
+  {
+    let _ = p
+    n
+  }
+  step(5, 5, k)
+}
+
+fn pair(k: Int) -> Int
+  ensures r => r > 0
+{
+  fn step((_, _): (Int, Int), p: Positive, n: Int) -> Int
+    ensures r => r > 0
+  {
+    let _ = p
+    n
+  }
+  step((1, 2), 5, k)
+}
+
+fn again(k: Int) -> Int
+  ensures r => r > 0
+{
+  fn step(_: Positive, n: Int, m: Int) -> Int
+    ensures r => r > 0
+    decreases m
+  {
+    case m > 0 {
+      True => step(1, n, m - 1)
+      False => n
+    }
+  }
+  step(5, k, 3)
+}
+
+fn wild_well(k: Positive) -> Int
+  ensures r => r > 0
+{
+  fn step(_: Int, n: Positive) -> Int
+    ensures r => r > 0
+  {
+    n
+  }
+  step(5, k)
+}
+
+fn pair_well(k: Positive) -> Int
+  ensures r => r > 1
+{
+  fn step((a, _): (Positive, Int), n: Positive) -> Int
+    ensures r => r > 1
+  {
+    a + n
+  }
+  step((1, 2), k)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

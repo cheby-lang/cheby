@@ -109,6 +109,9 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     };
     let kernel_sig = FnSig {
         generics: Generics::empty(),
@@ -120,6 +123,9 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     };
     let nullary_sig = FnSig {
         generics: Generics::empty(),
@@ -131,6 +137,9 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     };
     let spawn_sig = FnSig {
         generics: Generics::empty(),
@@ -145,6 +154,9 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     };
     let mut items = IndexVec::new();
     for (n, name, sig) in [
@@ -181,6 +193,9 @@ fn fixture(package: PackageId, scope_run_params: Option<&[Ty]>) -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     };
     let fns = vec![
         external(SCOPE_RUN, "cheby_rt_scope_run", false),
@@ -216,6 +231,7 @@ impl Fixture {
             },
             sources: &self.sources,
             target: crate::Target::Native,
+            pairs: crate::ProvedPairs::NONE,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)
@@ -320,7 +336,7 @@ fn intrinsic_scope_run_passes_validation() {
 
 /// The table holds `scope_run` under its runtime name (D-693), then
 /// `std::list`'s `push`, `prepend` and `sort_with`, then the updates of
-/// `std::heap`.
+/// `std::heap` and `std::map`'s `upsert`.
 #[test]
 fn intrinsic_table() {
     assert_eq!(
@@ -333,7 +349,8 @@ fn intrinsic_table() {
             "cheby_rt_std_heap_push",
             "cheby_rt_std_heap_pop",
             "cheby_rt_std_heap_from_list",
-            "cheby_rt_std_heap_to_list"
+            "cheby_rt_std_heap_to_list",
+            "cheby_rt_std_map_upsert"
         ]
     );
     assert_eq!(
@@ -341,7 +358,7 @@ fn intrinsic_table() {
         Some(Intrinsic::ListSortWith)
     );
     // The kernel a direct call no longer reaches is no intrinsic.
-    assert_eq!(Intrinsic::from_symbol("cheby_list_sort_with"), None);
+    assert_eq!(Intrinsic::from_symbol("cheby_list_append"), None);
     assert_eq!(
         Intrinsic::from_symbol("cheby_rt_std_list_push"),
         Some(Intrinsic::ListPush)

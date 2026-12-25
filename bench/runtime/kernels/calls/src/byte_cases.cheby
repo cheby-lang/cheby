@@ -1,0 +1,213 @@
+//! The functions of `std::bytes`.
+
+import std::bytes
+import std::i16
+import std::i32
+import std::i64
+import std::i8
+import std::int
+import std::list
+import std::u16
+import std::u32
+import std::u64
+import std::u8
+
+import calls::timer::{Case, constant, linear}
+
+/// `n` bytes of letters.
+pub fn letters(n: Int) -> bytes::Bytes {
+  list::fold(list::range(0, n), bytes::new(), fn(data, i) {
+    bytes::push(data, u8::wrapping_from_int(97 + i % 23))
+  })
+}
+
+/// `n` integers added to empty bytes, and the last byte.
+fn filled(n: Int, push: fn(bytes::Bytes, Int) -> bytes::Bytes) -> Int {
+  let data = list::fold(list::range(0, n), bytes::new(), push)
+  bytes::length(data) + int::from_u8(bytes::get_or(data, n, 0))
+}
+
+pub fn cases() -> List<Case> {
+  [
+    linear("bytes::to_list", fn(n) {
+      let data = letters(n)
+      fn(_) { list::length(bytes::to_list(data)) }
+    }),
+    constant("bytes::read_i8", fn(n) {
+      let data = letters(n)
+      fn(i) {
+        case bytes::read_i8(data, i % n) {
+          Some(x) => int::from_i8(x)
+          None => -1
+        }
+      }
+    }),
+    linear("bytes::push_i8", fn(n) {
+      fn(_) { filled(n, fn(data, i) { bytes::push_i8(data, i8::wrapping_from_int(i)) }) }
+    }),
+    constant("bytes::read_u16_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u16_be(data, i % n) {
+          Some(x) => int::from_u16(x)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_u16_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u16_le(data, i % n) {
+          Some(x) => int::from_u16(x)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i16_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i16_be(data, i % n) {
+          Some(x) => int::from_i16(x)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i16_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i16_le(data, i % n) {
+          Some(x) => int::from_i16(x)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_u32_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u32_be(data, i % n) {
+          Some(x) => int::from_u32(x) % 9973
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_u32_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u32_le(data, i % n) {
+          Some(x) => int::from_u32(x) % 9973
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i32_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i32_be(data, i % n) {
+          Some(x) => int::from_i32(x) % 9973
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i32_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i32_le(data, i % n) {
+          Some(x) => int::from_i32(x) % 9973
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_u64_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u64_be(data, i % n) {
+          Some(x) => int::wrapping_from_u64(x % 9973)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_u64_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_u64_le(data, i % n) {
+          Some(x) => int::wrapping_from_u64(x % 9973)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i64_be", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i64_be(data, i % n) {
+          Some(x) => int::wrapping_from_i64(x % 9973)
+          None => -1
+        }
+      }
+    }),
+    constant("bytes::read_i64_le", fn(n) {
+      let data = letters(n + 8)
+      fn(i) {
+        case bytes::read_i64_le(data, i % n) {
+          Some(x) => int::wrapping_from_i64(x % 9973)
+          None => -1
+        }
+      }
+    }),
+    linear("bytes::push_u16_be", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u16_be(data, u16::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_u16_le", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u16_le(data, u16::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_i16_be", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_i16_be(data, i16::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_i16_le", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_i16_le(data, i16::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_u32_be", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u32_be(data, u32::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_u32_le", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u32_le(data, u32::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_i32_be", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_i32_be(data, i32::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_i32_le", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_i32_le(data, i32::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_u64_be", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u64_be(data, u64::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_u64_le", fn(n) {
+      fn(_) {
+        filled(n, fn(data, i) { bytes::push_u64_le(data, u64::wrapping_from_int(i * 7919)) })
+      }
+    }),
+    linear("bytes::push_i64_be", fn(n) {
+      fn(_) { filled(n, fn(data, i) { bytes::push_i64_be(data, i64::from_int(i * 7919)) }) }
+    }),
+    linear("bytes::push_i64_le", fn(n) {
+      fn(_) { filled(n, fn(data, i) { bytes::push_i64_le(data, i64::from_int(i * 7919)) }) }
+    }),
+  ]
+}

@@ -32,10 +32,14 @@
 //! - the record keeps everything else, shifted down over the removed
 //!   entries and sites, with an empty function table; it stays read-only
 //!   (D-919);
+//!   On COFF each entry gets a section `.cbfns$m` ([`COFF_SECTION`]) that is
+//!   associative to its function's COMDAT section and holds its record's
+//!   tag, as on Mach-O, and so do its call sites (`crate::coff`, D-3160);
 //! - the program object (`crate::program`) passes each record's table to
 //!   the runtime through `ProgramImage`'s `functions` bounds, which the
 //!   linker fills (the shared section's `section$start$…`/`section$end$…`
-//!   with the record's tag on Mach-O, the record's own weak
+//!   with the record's tag on Mach-O, two marks of the program object
+//!   itself with that tag on COFF, the record's own weak
 //!   `__start_…`/`__stop_…` with tag 0 on ELF), and the runtime takes the
 //!   entries in the bounds whose `pad` equals the tag, so it registers only
 //!   the kept functions and no entry can dangle.
@@ -63,27 +67,32 @@ use crate::LinkError;
 /// The offset of `ModuleRecord`'s `functions` table (`image.rs`'s
 /// documentation): its count, then its pointer at 8.
 const FUNCTIONS: usize = 80;
-/// The record's header: its seven tables.
+/// The record's header: its eight tables.
 const HEADER: usize = size_of::<ModuleRecord>();
 /// A `FunctionEntry`.
-const ENTRY: usize = size_of::<FunctionEntry>();
+pub(crate) const ENTRY: usize = size_of::<FunctionEntry>();
 /// A `CallSiteEntry`.
 const SITE: usize = size_of::<CallSiteEntry>();
 /// The entry's fields that the split moves.
 const ENTRY_LEN: usize = offset_of!(FunctionEntry, len);
 const ENTRY_NAME: usize = offset_of!(FunctionEntry, name);
 const ENTRY_SITES: usize = offset_of!(FunctionEntry, sites);
+/// The entry's pointer to its call sites, after their count.
+pub(crate) const SITES_PTR: u64 = 32;
+/// The entry's `pad` word.
+const ENTRY_PAD: usize = 20;
 
 #[cfg(not(target_family = "wasm"))]
 const _: () = {
-    assert!(HEADER == 112);
+    assert!(HEADER == 128);
     assert!(ENTRY == 40);
-    assert!(SITE == 16);
+    assert!(SITE == 24);
     assert!(offset_of!(FunctionEntry, code) == 0);
     assert!(ENTRY_LEN == 8);
     assert!(offset_of!(FunctionEntry, flags) == 12);
     assert!(ENTRY_NAME == 16);
     assert!(ENTRY_SITES == 24);
+    assert!(offset_of!(FunctionEntry, pad) == ENTRY_PAD);
 };
 
 /// The prefix of the ELF entries' sections.
@@ -94,6 +103,20 @@ pub const SECTION_PREFIX: &str = "cbf_";
 /// stops with "custom section index overflow" past it), so a section per
 /// module cannot hold a program of hundreds of modules.
 pub const MACHO_SECTION: &str = "cb_fns";
+
+/// The section of each entry in a COFF object. The linker joins it with
+/// [`COFF_SECTION_START`] and [`COFF_SECTION_END`] into one `.cbfns`, sorted
+/// by what follows the `$`.
+pub const COFF_SECTION: &str = ".cbfns$m";
+/// The section of the mark before every entry, in the program object.
+pub const COFF_SECTION_START: &str = ".cbfns$a";
+/// The section of the mark after every entry.
+pub const COFF_SECTION_END: &str = ".cbfns$z";
+/// The mark before every entry of a COFF executable: an entry of zeros,
+/// which has no record's tag.
+pub const COFF_START: &str = "cb$fns$start";
+/// The mark after every entry.
+pub const COFF_END: &str = "cb$fns$end";
 
 /// The FNV-1a hash of the record `record_name` (`cb$mod$<path>`).
 fn fnv(record_name: &str) -> u64 {
@@ -113,9 +136,9 @@ pub fn key(record_name: &str) -> String {
     format!("{:012x}", fnv(record_name) >> 16)
 }
 
-/// The record's tag on Mach-O: the low 32 bits of its FNV-1a hash, never
-/// 0, which every entry moved into [`MACHO_SECTION`] carries in its `pad`
-/// word, so the runtime finds a record's entries in the shared section.
+/// The record's tag on Mach-O and COFF: the low 32 bits of its FNV-1a hash, never
+/// 0, which every entry moved into [`MACHO_SECTION`] or [`COFF_SECTION`]
+/// carries in its `pad` word, so the runtime finds a record's entries in the shared section.
 #[must_use]
 pub fn tag(record_name: &str) -> u32 {
     let low = u32::try_from(fnv(record_name) & u64::from(u32::MAX)).unwrap_or(u32::MAX);
@@ -128,10 +151,10 @@ pub fn section(key: &str) -> String {
     format!("{SECTION_PREFIX}{key}")
 }
 
-/// The symbols the linker defines at the start and the end of the
-/// entries' section of the record whose key is `key` (on Mach-O the one
-/// shared section's, whatever the key), as the object must spell them (no
-/// Mach-O `_` prefix).
+/// The symbols at the start and the end of the entries' section of the
+/// record whose key is `key` (on Mach-O and COFF the one shared section's,
+/// whatever the key), as the object must spell them (no Mach-O `_` prefix).
+/// The linker defines them, except on COFF, where the program object does.
 #[must_use]
 pub fn bounds(format: BinaryFormat, key: &str) -> (String, String) {
     if format == BinaryFormat::MachO {
@@ -139,6 +162,8 @@ pub fn bounds(format: BinaryFormat, key: &str) -> (String, String) {
             format!("section$start$__DATA${MACHO_SECTION}"),
             format!("section$end$__DATA${MACHO_SECTION}"),
         )
+    } else if format == BinaryFormat::Coff {
+        (COFF_START.to_owned(), COFF_END.to_owned())
     } else {
         let section = section(key);
         (format!("__start_{section}"), format!("__stop_{section}"))
@@ -146,11 +171,11 @@ pub fn bounds(format: BinaryFormat, key: &str) -> (String, String) {
 }
 
 /// The tag the program image gives the record `record_name` in `format`
-/// (`FunctionBounds::tag`): [`tag`] on Mach-O, 0 on ELF, whose entries'
+/// (`FunctionBounds::tag`): [`tag`] on Mach-O and COFF, 0 on ELF, whose entries'
 /// section is the record's own and whose entries keep `pad` 0.
 #[must_use]
 pub fn image_tag(format: BinaryFormat, record_name: &str) -> u32 {
-    if format == BinaryFormat::MachO {
+    if matches!(format, BinaryFormat::MachO | BinaryFormat::Coff) {
         tag(record_name)
     } else {
         0
@@ -167,12 +192,25 @@ pub(crate) struct Chunk {
     pub sites: Vec<u8>,
 }
 
+impl Chunk {
+    /// The entry with its record's `tag` in `pad`, which the runtime matches
+    /// against the image's in a section that all records share.
+    pub(crate) fn tagged(&self, tag: u32) -> Result<[u8; ENTRY], LinkError> {
+        let mut bytes = self.entry;
+        bytes
+            .get_mut(ENTRY_PAD..add(ENTRY_PAD, 4)?)
+            .ok_or_else(|| malformed("an entry"))?
+            .copy_from_slice(&tag.to_le_bytes());
+        Ok(bytes)
+    }
+}
+
 /// What [`split`] gives: the record without its function table, and the
 /// entries to add once its object is finished.
 pub(crate) struct Split {
     pub record: CodeRecord,
     pub key: String,
-    /// The record's Mach-O [`tag`].
+    /// The record's [`tag`].
     pub tag: u32,
     pub chunks: Vec<Chunk>,
 }
@@ -405,10 +443,6 @@ pub(crate) fn add_chunks(
 ) -> Result<(), LinkError> {
     let section_name = section(&split.key).into_bytes();
     let err = |e: object::write::Error| LinkError::Object(e.to_string());
-    let sites_ptr = u64::try_from(ENTRY_SITES)
-        .ok()
-        .and_then(|at| at.checked_add(8))
-        .ok_or_else(|| malformed("an entry"))?;
     if object.format() == BinaryFormat::MachO {
         let entries = object.add_section(
             b"__DATA".to_vec(),
@@ -420,20 +454,11 @@ pub(crate) fn add_chunks(
             reserved2: 0,
         };
         let sites = object.add_section(b"__DATA".to_vec(), b"cb_sites".to_vec(), SectionKind::Data);
-        let tag = split.tag.to_le_bytes();
-        let pad = add(ENTRY_NAME, 4)?;
         for (index, chunk) in split.chunks.iter().enumerate() {
             let func = function(&chunk.function)
                 .ok_or_else(|| malformed("an entry's function is not in the object"))?;
             let entry = atom_symbol(object, &format!("lcb$fe${}${index}", split.key), entries);
-            // The shared section's entries carry their record's tag in
-            // `pad`, which the runtime matches against the image's.
-            let mut bytes = chunk.entry;
-            bytes
-                .get_mut(pad..add(pad, 4)?)
-                .ok_or_else(|| malformed("an entry"))?
-                .copy_from_slice(&tag);
-            let at = object.add_symbol_data(entry, entries, &bytes, 8);
+            let at = object.add_symbol_data(entry, entries, &chunk.tagged(split.tag)?, 8);
             object
                 .add_relocation(entries, abs64(at, func))
                 .map_err(err)?;
@@ -441,7 +466,7 @@ pub(crate) fn add_chunks(
                 let site = atom_symbol(object, &format!("lcb$fs${}${index}", split.key), sites);
                 object.add_symbol_data(site, sites, &chunk.sites, 4);
                 let ptr = at
-                    .checked_add(sites_ptr)
+                    .checked_add(SITES_PTR)
                     .ok_or_else(|| malformed("an entry"))?;
                 object
                     .add_relocation(entries, abs64(ptr, site))
@@ -472,7 +497,7 @@ pub(crate) fn add_chunks(
                 object.append_section_data(sites, &chunk.sites, 4);
                 let symbol = object.section_symbol(sites);
                 let ptr = at
-                    .checked_add(sites_ptr)
+                    .checked_add(SITES_PTR)
                     .ok_or_else(|| malformed("an entry"))?;
                 object
                     .add_relocation(entries, abs64(ptr, symbol))

@@ -171,6 +171,7 @@ test("a byte order mark stays", () => {
   assert.equal(string.from_byte_range(data, 0, 4), "\ufeffa");
 });
 
+// @decisions: D-2302
 test("a hasher is a value", () => {
   const read = (hasher, text) => digest.sys_update(hasher, bytes.from_string(text));
   const hashOf = (text) => hex(digest.sys_hash(256, bytes.from_string(text)));
@@ -197,6 +198,7 @@ test("an HMAC in pieces is that of the whole", () => {
 });
 
 // A hash outside a run panics there (D-2459).
+// @decisions: D-2302, D-2459
 test("a browser gives the same digests", () => {
   const script = fileURLToPath(new URL("digest_browser.mjs", import.meta.url));
   const { stdout, stderr } = spawnSync(process.execPath, [script], { encoding: "utf8" });
@@ -207,6 +209,9 @@ test("a browser gives the same digests", () => {
     return [hash, hash, keyed("key"), keyed("key"), keyed("")];
   });
   expected.push("digest::hash waits for the host, and a constant cannot wait on this host");
+  expected.push(
+    "std::digest needs crypto.subtle, which a browser gives only to a page over HTTPS or from localhost",
+  );
   assert.deepEqual(stdout.trim().split("\n"), expected, stderr);
 });
 

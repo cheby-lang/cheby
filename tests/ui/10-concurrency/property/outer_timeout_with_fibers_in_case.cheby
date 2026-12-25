@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2058, D-1985, D-2050, D-1971
+// @capabilities: process
 //! A `fiber::timeout` around a property cancels a case whose two spawned
 //! fibers have passed decision points and wait on children that outlive the
 //! limit: a wait on a child is a wait on the system, so the case is not

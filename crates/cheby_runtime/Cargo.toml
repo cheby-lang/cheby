@@ -20,26 +20,50 @@ crossbeam-deque.workspace = true
 crossbeam-utils.workspace = true
 getrandom.workspace = true
 httparse.workspace = true
-libc.workspace = true
 memchr.workspace = true
 mio = { workspace = true, features = ["net", "os-ext"] }
 parking_lot.workspace = true
+ring.workspace = true
+rustls.workspace = true
 ryu.workspace = true
 siphasher.workspace = true
 unicode-segmentation.workspace = true
-
-# TLS for `std::http`'s client (D-1011): not on Windows until M6, where
-# `ring` needs `clang` for arm64 and sockets are fatal anyway (D-983).
-[target.'cfg(not(windows))'.dependencies]
-ring.workspace = true
-rustls.workspace = true
 webpki-roots.workspace = true
+
+[target.'cfg(not(windows))'.dependencies.libc]
+workspace = true
+
+# The regions of fiber stacks (`fiber/stack.rs`), a loopback connection's
+# one request (`net.rs`), children (`process/`) and the console's events
+# (`sched/signal.rs`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_IO",
+  "Win32_System_Memory",
+  "Win32_System_Pipes",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
 
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 socket2.workspace = true
 
 [build-dependencies]
 siphasher.workspace = true
+
+# The tests end child processes with `libc::_exit`, and `resident` in
+# src/fiber/stack/tests.rs asks Windows for its working set.
+[target.'cfg(windows)'.dev-dependencies]
+libc.workspace = true
+windows-sys = { workspace = true, features = [
+  "Win32_System_ProcessStatus",
+  "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 astro-float.workspace = true

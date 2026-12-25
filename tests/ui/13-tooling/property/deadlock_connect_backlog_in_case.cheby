@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1838, D-2049, D-2218, D-2219, D-2223
+// @capabilities: net-connect, net-listen
 //! A client connects 129 times to a listener that never accepts. The first 128 connections wait
 //! in the listener's backlog, and the 129th connect waits for an accept that never comes, so the
 //! case ends as a deadlock with a line in `net::connect` (§10.12). That connect is a tail call of

@@ -11,7 +11,7 @@ import std::list
 
 /// Something with a name.
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 /// A cat, which has a name.

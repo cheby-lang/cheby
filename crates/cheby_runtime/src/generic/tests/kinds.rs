@@ -623,22 +623,24 @@ fn debug_text_is_written_into_a_string_object() {
 // Maps and sets (W3-C's kinds): equality across seeds, hashing with the
 // caller's key, and sorted debug text (plan §4.3.5, D-344, D-382, D-538).
 
-/// `map::from_list` of owned `(key, value)` pairs, under the current seed.
+/// The map of owned `(key, value)` pairs, under the current seed.
 fn map_of(pairs: Vec<(Word, Word)>) -> Word {
-    let pairs = list(pairs.into_iter().map(|(k, v)| tuple(&[k, v])).collect());
-    // SAFETY: the kernel borrows its list.
-    let map = unsafe { crate::hamt::cheby_map_from_list(pairs) };
-    release([pairs]);
-    map
+    let entries = pairs.into_iter().map(|(k, v)| (k, Some(v)));
+    crate::hamt::from_entries(
+        crate::hamt::Collection::Map,
+        crate::entry::current_seed(),
+        entries,
+    )
 }
 
-/// `set::from_list` of owned items, under the current seed.
+/// The set of owned items, under the current seed.
 fn set_of(items: Vec<Word>) -> Word {
-    let items = list(items);
-    // SAFETY: the kernel borrows its list.
-    let set = unsafe { crate::hamt::cheby_set_from_list(items) };
-    release([items]);
-    set
+    let entries = items.into_iter().map(|item| (item, None));
+    crate::hamt::from_entries(
+        crate::hamt::Collection::Set,
+        crate::entry::current_seed(),
+        entries,
+    )
 }
 
 unsafe extern "C" fn hashed_collections(_: *mut ExecCtx) -> u64 {

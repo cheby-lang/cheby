@@ -64,6 +64,7 @@ pub fn get(name: String) -> Option<String>
 
 Returns the value of the environment variable `name`. A variable that is set but empty gives `Some("")`, and a variable that is not set gives `None` (D-347). Names are matched as the operating system matches them, so on Windows `get("Path")` finds `PATH`.
 
+- **Capability:** `env`.
 - **Fails:** `None` when no variable named `name` is set, including when `name` cannot be a variable's name: when it is empty or contains `=` or U+0000.
 - **Cost:** O(n) in the length of the value, plus the lookup. Informative.
 

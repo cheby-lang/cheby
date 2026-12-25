@@ -8,10 +8,10 @@
 //! as a direct call of the kernel, is a foreign call of the symbol at the
 //! call site, or the helper a direct call becomes: `list_set` for
 //! `list::set` and `map_upsert` for `map::upsert`. Every entry is a `pub` function of `std` with an
-//! `@external(native, …)` wrapper (D-455), whose native kernel writes into
-//! a unique first argument: the list root updates (F3), the map and set
-//! updates (§9.3), and the `String` and `Bytes` appends (D-316, D-577).
-//! None has a bound, so the first argument of a call is the first operand
+//! `@external(native, …)` attribute (D-455), whose native kernel or
+//! intrinsic writes into a unique first argument: the list root updates
+//! (F3), the map and set updates (§9.3), and the `String` and `Bytes`
+//! appends (D-316, D-577). None has a bound, so the first argument of a call is the first operand
 //! (D-453 puts dictionaries first). A test reads each module's source and
 //! checks the wrapper and its symbol.
 
@@ -39,7 +39,7 @@ pub const IN_PLACE_KERNELS: &[(&str, &str, &str)] = &[
     ("std::map", "insert", "cheby_map_insert"),
     ("std::map", "pop", "cheby_map_pop"),
     ("std::map", "remove", "cheby_map_remove"),
-    ("std::map", "upsert", "cheby_map_upsert"),
+    ("std::map", "upsert", "cheby_rt_std_map_upsert"),
     ("std::set", "insert", "cheby_set_insert"),
     ("std::set", "remove", "cheby_set_remove"),
     ("std::string", "add", "cheby_string_add"),

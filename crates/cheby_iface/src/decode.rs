@@ -34,14 +34,15 @@
 use std::fmt;
 
 use cheby_diag::{FileId, Span, TextRange, TextSize};
-use cheby_package::{ModulePath, Target, Targets};
+use cheby_package::{Capability, ModulePath, Target, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
-    AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, CtorFields, CtorSig, DefId, DefIndex,
-    DefKind, DepView, FnSig, GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef,
-    InterfaceFnSig, ItemSig, JsKernel, ModuleId, ModuleInterface, ModuleTable, Name, Namespace,
-    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
+    AliasDef, BUILTIN_MODULE_NAME, BuiltinType, ConstSig, ContractSig, CtorFields, CtorSig, DefId,
+    DefIndex, DefKind, DepView, FnSig, Foreign, ForeignTarget, GenericParam, Generics, Globals,
+    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleId,
+    ModuleInterface, ModuleTable, Name, Namespace, PackageId, ParamIdx, ParamSig, Reach, Refine,
+    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, Vis, hash::MAGIC,
 };
 
 /// Why an encoding or an artifact could not be decoded. Every case is a
@@ -429,21 +430,36 @@ enum RawSig<'a> {
         kernel: Option<&'a str>,
         /// The file, the name and whether it is `@async`.
         js_kernel: Option<(&'a str, &'a str, bool)>,
+        capability: Option<Capability>,
+        contract: Option<Box<RawContract<'a>>>,
+        reach: Option<Reach>,
     },
     Type {
         generics: RawGenerics<'a>,
         exposed: bool,
         home: Option<Vec<&'a str>>,
         hooks: Option<[&'a str; 3]>,
+        /// The invariant's text and the name of its check.
+        invariant: Option<(&'a str, &'a str)>,
+        /// The name of the check of every construction (D-2719).
+        check: Option<&'a str>,
         kind: RawTypeKind<'a>,
     },
     Ctor {
         tag: u32,
         fields: RawFields<'a>,
+        /// The fields a construction wraps (D-2820).
+        wraps: Vec<(u32, RawRefine<'a>)>,
     },
     Alias {
         generics: RawGenerics<'a>,
         target: RawTy,
+        /// The condition's text and the name of its check (D-2675).
+        refinement: Option<(&'a str, &'a str)>,
+        /// The refined aliases the definition names (D-2675).
+        refined: Vec<RawRef<'a>>,
+        /// Where they stand in it (D-2718).
+        shape: Option<RawRefine<'a>>,
     },
     Const(RawTy),
     Interface {
@@ -451,12 +467,41 @@ enum RawSig<'a> {
         fns: Vec<(&'a str, RawSig<'a>)>,
     },
     InterfaceFn {
-        params: Vec<RawTy>,
+        params: Vec<(&'a str, RawTy)>,
         ret: RawTy,
+        contract: Option<Box<RawContract<'a>>>,
     },
     Test,
     Error,
 }
+
+/// A function's contract (D-2340, D-2622).
+struct RawContract<'a> {
+    requires: Vec<&'a str>,
+    ensures: Vec<&'a str>,
+    decreases: Option<&'a str>,
+    check: Option<&'a str>,
+    ensures_check: Option<&'a str>,
+    wraps: Vec<(u32, &'a str)>,
+    result_wrap: Option<&'a str>,
+}
+
+/// A shape of refined aliases (D-2718), as encoded.
+enum RawRefine<'a> {
+    Param(u32),
+    Check(RawRef<'a>, Option<Box<RawRefine<'a>>>),
+    List(Box<RawRefine<'a>>),
+    Set(Box<RawRefine<'a>>),
+    Map(Option<Box<RawRefine<'a>>>, Option<Box<RawRefine<'a>>>),
+    Tuple(Vec<Option<RawRefine<'a>>>),
+    Named(RawRef<'a>, Vec<Option<RawRefine<'a>>>),
+    Fn(Vec<Option<RawRefine<'a>>>),
+}
+
+/// How deep a shape of refined aliases may nest: as deep as a written type
+/// does in any real program, and shallow enough that decoding it
+/// recursively cannot exhaust the stack on a malformed encoding.
+const MAX_REFINE_DEPTH: u32 = 256;
 
 enum RawTypeKind<'a> {
     Builtin(BuiltinType),
@@ -577,6 +622,7 @@ impl<'a> Reader<'a> {
             2 => DefKind::Alias,
             3 => DefKind::Const,
             4 => DefKind::Interface,
+            8 => DefKind::Check,
             _ => {
                 return Err(DecodeError::Malformed(
                     "an item kind not allowed at the top level",
@@ -613,6 +659,89 @@ impl<'a> Reader<'a> {
             targets,
             deprecated,
             sig,
+        })
+    }
+
+    /// An alias's signature, after its tag.
+    fn alias_sig(&mut self) -> Result<RawSig<'a>, DecodeError> {
+        let generics = self.generics()?;
+        let target = self.ty()?;
+        let refinement = if self.bool()? {
+            Some((self.str()?, self.str()?))
+        } else {
+            None
+        };
+        let count = self.u32()?;
+        let mut refined = Vec::new();
+        for _ in 0..count {
+            refined.push(self.reference()?);
+        }
+        let shape = self.opt_refine(0)?;
+        Ok(RawSig::Alias {
+            generics,
+            target,
+            refinement,
+            refined,
+            shape,
+        })
+    }
+
+    /// A shape of refined aliases tagged 0 for none, `depth` levels deep
+    /// (D-2718).
+    fn opt_refine(&mut self, depth: u32) -> Result<Option<RawRefine<'a>>, DecodeError> {
+        if self.bool()? {
+            self.refine(depth).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A shape of refined aliases, `depth` levels deep (D-2718).
+    fn refine(&mut self, depth: u32) -> Result<RawRefine<'a>, DecodeError> {
+        if depth >= MAX_REFINE_DEPTH {
+            return Err(DecodeError::Malformed(
+                "a shape of refined aliases nested too deep",
+            ));
+        }
+        let next = depth.saturating_add(1);
+        Ok(match self.byte()? {
+            0 => RawRefine::Param(self.u32()?),
+            1 => {
+                let alias = self.reference()?;
+                RawRefine::Check(alias, self.opt_refine(next)?.map(Box::new))
+            }
+            2 => RawRefine::List(Box::new(self.refine(next)?)),
+            3 => RawRefine::Set(Box::new(self.refine(next)?)),
+            4 => {
+                let key = self.opt_refine(next)?.map(Box::new);
+                RawRefine::Map(key, self.opt_refine(next)?.map(Box::new))
+            }
+            5 => {
+                let count = self.u32()?;
+                let mut elems = Vec::new();
+                for _ in 0..count {
+                    elems.push(self.opt_refine(next)?);
+                }
+                RawRefine::Tuple(elems)
+            }
+            6 => {
+                let def = self.reference()?;
+                let count = self.u32()?;
+                let mut args = Vec::new();
+                for _ in 0..count {
+                    args.push(self.opt_refine(next)?);
+                }
+                RawRefine::Named(def, args)
+            }
+            7 => {
+                let count = self.u32()?;
+                let mut params = Vec::new();
+                for _ in 0..count {
+                    params.push(self.opt_refine(next)?);
+                }
+                RawRefine::Fn(params)
+            }
+            _ => return Err(DecodeError::Malformed("an unknown refinement-shape tag")),
         })
     }
 
@@ -769,6 +898,24 @@ impl<'a> Reader<'a> {
         } else {
             None
         };
+        let capability = if self.bool()? {
+            Some(
+                Capability::parse(self.str()?)
+                    .ok_or(DecodeError::Malformed("an unknown capability"))?,
+            )
+        } else {
+            None
+        };
+        let contract = if self.bool()? {
+            Some(Box::new(self.contract()?))
+        } else {
+            None
+        };
+        let reach = if self.bool()? {
+            Some(self.reach()?)
+        } else {
+            None
+        };
         Ok(RawSig::Fn {
             generics,
             params,
@@ -779,6 +926,114 @@ impl<'a> Reader<'a> {
             call_site_counts,
             kernel,
             js_kernel,
+            capability,
+            contract,
+            reach,
+        })
+    }
+
+    /// What a function can reach of foreign code, whose presence was just
+    /// read (D-2780).
+    fn reach(&mut self) -> Result<Reach, DecodeError> {
+        let foreign = if self.bool()? {
+            let target = match self.byte()? {
+                0 => ForeignTarget::Function(self.str()?.into()),
+                1 => ForeignTarget::Value,
+                2 => ForeignTarget::Dyn,
+                _ => return Err(DecodeError::Malformed("an unknown foreign target")),
+            };
+            let via = if self.bool()? {
+                Some(self.str()?.into())
+            } else {
+                None
+            };
+            Some(Foreign { target, via })
+        } else {
+            None
+        };
+        let mut lists: [Box<[u32]>; 3] = Default::default();
+        for list in &mut lists {
+            let count = self.u32()?;
+            let mut items = Vec::new();
+            for _ in 0..count {
+                items.push(self.u32()?);
+            }
+            *list = items.into();
+        }
+        let [bounds, calls, checks] = lists;
+        Ok(Reach {
+            foreign,
+            bounds,
+            calls,
+            checks,
+        })
+    }
+
+    /// A function's contract, whose presence was just read.
+    fn contract(&mut self) -> Result<RawContract<'a>, DecodeError> {
+        let mut lists = [Vec::new(), Vec::new()];
+        for list in &mut lists {
+            let count = self.u32()?;
+            for _ in 0..count {
+                list.push(self.str()?);
+            }
+        }
+        let [requires, ensures] = lists;
+        let decreases = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        let check = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        let ensures_check = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        let count = self.u32()?;
+        let mut wraps = Vec::new();
+        for _ in 0..count {
+            wraps.push((self.u32()?, self.str()?));
+        }
+        let result_wrap = if self.bool()? {
+            Some(self.str()?)
+        } else {
+            None
+        };
+        Ok(RawContract {
+            requires,
+            ensures,
+            decreases,
+            check,
+            ensures_check,
+            wraps,
+            result_wrap,
+        })
+    }
+
+    /// An interface function's signature: its parameters, its return type
+    /// and its contract (D-2861).
+    fn interface_fn_sig(&mut self) -> Result<RawSig<'a>, DecodeError> {
+        let count = self.u32()?;
+        let mut params = Vec::new();
+        for _ in 0..count {
+            let name = self.str()?;
+            params.push((name, self.ty()?));
+        }
+        let ret = self.ty()?;
+        let contract = if self.bool()? {
+            Some(Box::new(self.contract()?))
+        } else {
+            None
+        };
+        Ok(RawSig::InterfaceFn {
+            params,
+            ret,
+            contract,
         })
     }
 
@@ -799,6 +1054,16 @@ impl<'a> Reader<'a> {
                 } else {
                     None
                 };
+                let invariant = if self.bool()? {
+                    Some((self.str()?, self.str()?))
+                } else {
+                    None
+                };
+                let check = if self.bool()? {
+                    Some(self.str()?)
+                } else {
+                    None
+                };
                 let kind = match self.byte()? {
                     0 => RawTypeKind::Builtin(builtin_type(self.byte()?)?),
                     1 => {
@@ -813,6 +1078,8 @@ impl<'a> Reader<'a> {
                     exposed,
                     home,
                     hooks,
+                    invariant,
+                    check,
                     kind,
                 }
             }
@@ -832,15 +1099,15 @@ impl<'a> Reader<'a> {
                     }
                     _ => return Err(DecodeError::Malformed("an unknown constructor-fields tag")),
                 };
-                RawSig::Ctor { tag, fields }
-            }
-            3 => {
-                let generics = self.generics()?;
-                RawSig::Alias {
-                    generics,
-                    target: self.ty()?,
+                let count = self.u32()?;
+                let mut wraps = Vec::new();
+                for _ in 0..count {
+                    let field = self.u32()?;
+                    wraps.push((field, self.refine(0)?));
                 }
+                RawSig::Ctor { tag, fields, wraps }
             }
+            3 => self.alias_sig()?,
             4 => RawSig::Const(self.ty()?),
             5 => {
                 let count = self.u32()?;
@@ -851,13 +1118,7 @@ impl<'a> Reader<'a> {
                 let fns = self.named_sigs(SIG_INTERFACE_FN)?;
                 RawSig::Interface { embeds, fns }
             }
-            SIG_INTERFACE_FN => {
-                let params = self.tys()?;
-                RawSig::InterfaceFn {
-                    params,
-                    ret: self.ty()?,
-                }
-            }
+            SIG_INTERFACE_FN => self.interface_fn_sig()?,
             7 => RawSig::Test,
             SIG_ERROR => RawSig::Error,
             _ => return Err(DecodeError::Malformed("an unknown signature tag")),
@@ -926,7 +1187,7 @@ impl<'a> Numbering<'a> {
         };
         for item in items {
             let index = bump(&mut next)?;
-            let map = match item.kind.namespace() {
+            let map = match item.kind.encoded_namespace() {
                 Some(Namespace::Type) => &mut out.types,
                 Some(Namespace::Value) => &mut out.values,
                 None => return Err(DecodeError::Malformed("a top-level item in no namespace")),
@@ -1095,6 +1356,19 @@ impl Resolver<'_, '_> {
         self.globals.names.intern(text)
     }
 
+    /// A function's or an interface function's parameters, with their names.
+    fn params(&self, params: &[(&str, RawTy)]) -> Result<Box<[ParamSig]>, DecodeError> {
+        params
+            .iter()
+            .map(|&(name, ty)| {
+                Ok(ParamSig {
+                    name: self.name(name),
+                    ty: self.ty(ty)?,
+                })
+            })
+            .collect()
+    }
+
     fn generics(&self, generics: &RawGenerics<'_>) -> Result<Generics, DecodeError> {
         let mut params = IndexVec::new();
         for (name, bounds) in generics {
@@ -1114,6 +1388,121 @@ impl Resolver<'_, '_> {
 
     /// The signature of the item numbered `index`, whose parent is
     /// `parent` for a constructor or an interface function.
+    /// A function's decoded contract (D-2340, D-2622).
+    fn contract(&self, c: &RawContract<'_>) -> ContractSig {
+        ContractSig {
+            requires: c.requires.iter().map(|&t| t.into()).collect(),
+            ensures: c.ensures.iter().map(|&t| t.into()).collect(),
+            decreases: c.decreases.map(Into::into),
+            check: c.check.map(|check| self.name(check)),
+            ensures_check: c.ensures_check.map(|check| self.name(check)),
+            wraps: c.wraps.iter().map(|&(i, w)| (i, self.name(w))).collect(),
+            result_wrap: c.result_wrap.map(|wrap| self.name(wrap)),
+        }
+    }
+
+    /// An alias's decoded definition, with its condition and the refined
+    /// aliases it names (D-2675).
+    fn alias(&self, sig: &RawSig<'_>) -> Result<AliasDef, DecodeError> {
+        let RawSig::Alias {
+            generics,
+            target,
+            refinement,
+            refined,
+            shape,
+        } = sig
+        else {
+            return Err(DecodeError::Malformed(
+                "an alias without an alias signature",
+            ));
+        };
+        let (target, refinement) = (*target, *refinement);
+        Ok(AliasDef {
+            generics: self.generics(generics)?,
+            target: self.ty(target)?,
+            refinement: refinement.map(|(text, check)| {
+                Box::new(RefinementSig {
+                    text: text.into(),
+                    check: self.name(check),
+                })
+            }),
+            refined: refined
+                .iter()
+                .map(|r| self.def(r))
+                .collect::<Result<_, _>>()?,
+            shape: shape.as_ref().map(|s| self.refine(s)).transpose()?,
+        })
+    }
+
+    /// A decoded shape of refined aliases (D-2718).
+    fn refine(&self, raw: &RawRefine<'_>) -> Result<Refine, DecodeError> {
+        let opt = |r: &Option<Box<RawRefine<'_>>>| {
+            r.as_deref()
+                .map(|r| self.refine(r).map(Box::new))
+                .transpose()
+        };
+        let all = |rs: &[Option<RawRefine<'_>>]| {
+            rs.iter()
+                .map(|r| r.as_ref().map(|r| self.refine(r)).transpose())
+                .collect::<Result<Box<[_]>, _>>()
+        };
+        Ok(match raw {
+            RawRefine::Param(p) => Refine::Param(ParamIdx::from_u32(*p)),
+            RawRefine::Check(alias, inner) => Refine::Check {
+                alias: self.def(alias)?,
+                inner: opt(inner)?,
+            },
+            RawRefine::List(inner) => Refine::List(Box::new(self.refine(inner)?)),
+            RawRefine::Set(inner) => Refine::Set(Box::new(self.refine(inner)?)),
+            RawRefine::Map(key, value) => Refine::Map {
+                key: opt(key)?,
+                value: opt(value)?,
+            },
+            RawRefine::Tuple(elems) => Refine::Tuple(all(elems)?),
+            RawRefine::Named(def, args) => Refine::Named {
+                def: self.def(def)?,
+                args: all(args)?,
+            },
+            RawRefine::Fn(params) => Refine::Fn(all(params)?),
+        })
+    }
+
+    /// A type's decoded invariant: its text and the name of its check.
+    fn invariant(&self, (text, check): (&str, &str)) -> InvariantSig {
+        InvariantSig {
+            text: text.into(),
+            check: self.name(check),
+        }
+    }
+
+    /// The signature of a constructor of the type `ty`.
+    fn ctor(
+        &self,
+        ty: DefIndex,
+        tag: u32,
+        fields: &RawFields<'_>,
+        wraps: &[(u32, RawRefine<'_>)],
+    ) -> Result<CtorSig, DecodeError> {
+        Ok(CtorSig {
+            ty,
+            tag,
+            fields: match fields {
+                RawFields::Unit => CtorFields::Unit,
+                RawFields::Positional(tys) => CtorFields::Positional(self.tys(tys)?),
+                RawFields::Named(fields) => CtorFields::Named(
+                    fields
+                        .iter()
+                        .map(|(name, ty)| Ok((self.name(name), self.ty(*ty)?)))
+                        .collect::<Result<_, DecodeError>>()?,
+                ),
+            },
+            wraps: wraps
+                .iter()
+                .map(|(field, shape)| Ok((*field, self.refine(shape)?)))
+                .collect::<Result<_, DecodeError>>()?,
+        })
+    }
+
     fn sig(
         &self,
         sig: &RawSig<'_>,
@@ -1131,17 +1520,12 @@ impl Resolver<'_, '_> {
                 call_site_counts,
                 kernel,
                 js_kernel,
+                capability,
+                contract,
+                reach,
             } => ItemSig::Fn(FnSig {
                 generics: self.generics(generics)?,
-                params: params
-                    .iter()
-                    .map(|(name, ty)| {
-                        Ok(ParamSig {
-                            name: self.name(name),
-                            ty: self.ty(*ty)?,
-                        })
-                    })
-                    .collect::<Result<_, DecodeError>>()?,
+                params: self.params(params)?,
                 ret: self.ty(*ret)?,
                 clamped: clamped.as_slice().into(),
                 initializer: initializer.map(|constructor| self.name(constructor)),
@@ -1155,12 +1539,17 @@ impl Resolver<'_, '_> {
                         is_async,
                     })
                 }),
+                capability: *capability,
+                contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
+                reach: reach.clone().map(Box::new),
             }),
             RawSig::Type {
                 generics,
                 exposed,
                 home,
                 hooks,
+                invariant,
+                check,
                 kind,
             } => ItemSig::Type(TypeDef {
                 generics: self.generics(generics)?,
@@ -1178,28 +1567,16 @@ impl Resolver<'_, '_> {
                     hash: self.name(hash),
                     debug: self.name(debug),
                 }),
+                invariant: invariant.map(|i| Box::new(self.invariant(i))),
+                check: check.map(|c| self.name(c)),
             }),
-            RawSig::Ctor { tag, fields } => ItemSig::Ctor(CtorSig {
-                // A constructor's type is its parent, the item it is
-                // encoded in; a constructor signature anywhere else
-                // points at itself and is never read.
-                ty: parent.unwrap_or(index),
-                tag: *tag,
-                fields: match fields {
-                    RawFields::Unit => CtorFields::Unit,
-                    RawFields::Positional(tys) => CtorFields::Positional(self.tys(tys)?),
-                    RawFields::Named(fields) => CtorFields::Named(
-                        fields
-                            .iter()
-                            .map(|(name, ty)| Ok((self.name(name), self.ty(*ty)?)))
-                            .collect::<Result<_, DecodeError>>()?,
-                    ),
-                },
-            }),
-            RawSig::Alias { generics, target } => ItemSig::Alias(AliasDef {
-                generics: self.generics(generics)?,
-                target: self.ty(*target)?,
-            }),
+            // A constructor's type is its parent, the item it is encoded
+            // in; a constructor signature anywhere else points at itself
+            // and is never read.
+            RawSig::Ctor { tag, fields, wraps } => {
+                ItemSig::Ctor(self.ctor(parent.unwrap_or(index), *tag, fields, wraps)?)
+            }
+            RawSig::Alias { .. } => ItemSig::Alias(self.alias(sig)?),
             RawSig::Const(ty) => ItemSig::Const(ConstSig { ty: self.ty(*ty)? }),
             RawSig::Interface { embeds, .. } => ItemSig::Interface(InterfaceDef {
                 embeds: embeds
@@ -1208,9 +1585,14 @@ impl Resolver<'_, '_> {
                     .collect::<Result<_, _>>()?,
                 fns: self.numbering.children_of(index),
             }),
-            RawSig::InterfaceFn { params, ret } => ItemSig::InterfaceFn(InterfaceFnSig {
-                params: self.tys(params)?,
+            RawSig::InterfaceFn {
+                params,
+                ret,
+                contract,
+            } => ItemSig::InterfaceFn(InterfaceFnSig {
+                params: self.params(params)?,
                 ret: self.ty(*ret)?,
+                contract: contract.as_ref().map(|c| Box::new(self.contract(c))),
             }),
             RawSig::Test => ItemSig::Test,
             RawSig::Error => ItemSig::Error,

@@ -23,15 +23,32 @@ fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(dir.join("src")).unwrap();
+    // Some modules are UI tests of foreign code (D-2507).
     std::fs::write(
         dir.join("cheby.toml"),
-        "name = \"app\"\nversion = \"0.1.0\"\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
     )
     .unwrap();
     for (path, text) in files {
         std::fs::write(dir.join("src").join(path), text).unwrap();
     }
     dir
+}
+
+/// The toolchain's `rust-lld`, beside its `libLLVM`.
+pub(crate) fn rust_lld() -> PathBuf {
+    let out = std::process::Command::new("rustc")
+        .args(["--print", "target-libdir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let libdir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let lld = libdir
+        .parent()
+        .unwrap()
+        .join(format!("bin/rust-lld{}", std::env::consts::EXE_SUFFIX));
+    assert!(lld.is_file(), "{}", lld.display());
+    lld
 }
 
 /// The front end of the package at `dir`, which has no error.
@@ -98,11 +115,8 @@ fn main() {
 /// D-966: a module that holds a reached item is lowered and compiled
 /// whole, so its unreached function's code exists; D-510's view lowers
 /// only the reached one.
+// @decisions: D-966
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn whole_module_compiles_its_unreached_function() {
     let dir = package("unreached", &[("main.cheby", MAIN), ("util.cheby", UTIL)]);
     let (front, out) = front(&dir);
@@ -158,10 +172,6 @@ fn whole_module_compiles_its_unreached_function() {
 /// D-554) and evaluates the same constants as D-510's build, with the same
 /// outcome.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn whole_every_example_builds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -273,6 +283,7 @@ fn whole_dumps_of_001_keep_the_reached_view() {
 
 /// D-1176: a module that only lends a
 /// constructor to reached code is in the load set and compiled whole.
+// @decisions: D-1176
 #[test]
 fn whole_module_that_lends_a_constructor_is_compiled_whole() {
     let shapes = "//! Shapes.
@@ -357,10 +368,6 @@ test \"third\" {
 /// tests in source order, whatever the filter selects; only the selected
 /// test gets an entry thunk. D-510's view numbered the selected ones.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn tests_unit_numbering_ignores_the_filter() {
     let dir = package("numbering", &[("main.cheby", THREE_TESTS)]);
     let (front, out) = front(&dir);
@@ -416,10 +423,6 @@ fn tests_unit_numbering_ignores_the_filter() {
 /// D-970: `cheby test` with a filter runs only the selected test and
 /// reports the others as filtered out, over a whole tests unit.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn tests_unit_filter_selects_only_entries() {
     let dir = package("filter", &[("main.cheby", THREE_TESTS)]);
     let options = crate::TestOptions {
@@ -444,10 +447,6 @@ fn tests_unit_filter_selects_only_entries() {
 /// whole-module build infers no masks; `cheby run`'s build borrows where
 /// it may (D-787).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn kinds_check_evaluates_constants_on_plain_code() {
     let main = "//! A constant and a function a build may borrow in.
 
@@ -534,10 +533,6 @@ fn e0053(dir: &Path, scope: Scope) -> Option<BTreeSet<String>> {
 /// (b7160e4's rule: the externals of reached functions), and
 /// `unreached_native_symbol` reports only its reached one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn unreached_e0053_set_is_d510s_on_the_ffi_packages() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui/12-targets-and-ffi");
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&root)
@@ -589,7 +584,6 @@ fn unreached_e0053_set_is_d510s_on_the_ffi_packages() {
 /// test's target directory (`cargo build -p cheby_rt_exe` first, D-929),
 /// prints what `cheby run` prints, and exports no stub.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn unreached_build_links_and_hides_the_stub() {
     use ::object::read::{Object as _, ObjectSymbol as _};
 
@@ -648,12 +642,25 @@ fn unreached_build_links_and_hides_the_stub() {
         .join("cheby");
     let archive = cheby_link::archive::find_archive(None, &target).unwrap();
     cheby_link::archive::check_runtime_id(&archive).unwrap();
+    // On Windows a link takes an `lld` and Microsoft's libraries (D-3163,
+    // D-3165).
+    let lld = cfg!(windows).then(rust_lld);
+    let system = crate::windows_libs::Arch::host().map_or_else(Vec::new, |arch| {
+        use crate::windows_libs::{LIBS_VAR, List, PINNED, named};
+        let libs = std::env::var_os(LIBS_VAR).expect("`cargo xtask test` names the libraries");
+        named(&List::parse(PINNED).unwrap(), arch, Path::new(&libs))
+            .unwrap()
+            .files()
+    });
     cheby_link::link::link(&cheby_link::link::LinkJob {
         objects: &built.objects,
         c_objects: &[],
         libraries: &[],
         archive: &archive,
+        system: &system,
         output: &exe,
+        lld: lld.as_deref(),
+        debug: None,
     })
     .unwrap();
     let run = std::process::Command::new(&exe).output().unwrap();

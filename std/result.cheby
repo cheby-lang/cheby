@@ -161,11 +161,14 @@ pub fn lazy_unwrap_or<T, E>(r: Result<T, E>, default: fn() -> T) -> T {
   }
 }
 
-/// Returns the value of an `Ok`, and panics on an `Err` with `message`,
-/// then `: ` and the error's `show` (D-1646). Through `@std_call_site`,
-/// the compiler calls `expect_at` in its place with the place where it is
-/// named, so the panic reports the caller's location and no program
-/// reaches this body (D-1647, D-1630).
+/// Returns the value of an `Ok`, and panics on an `Err` (D-1646). Through
+/// `@std_call_site`, the compiler calls `expect_at` in its place with the
+/// place where it is named, so the panic reports the caller's location and
+/// no program reaches this body (D-1647, D-1630). A call checks the
+/// `requires` clause first, so on an `Err` it fails as a precondition with
+/// `message`, then `: ` and the error's `show`, also for a call through a
+/// function value, at the place where `expect` is named (D-2341, D-2787,
+/// D-2839, D-2954).
 ///
 /// ```cheby
 /// import std::int
@@ -175,7 +178,12 @@ pub fn lazy_unwrap_or<T, E>(r: Result<T, E>, default: fn() -> T) -> T {
 /// assert result::expect(good, "no text") == "text"
 /// ```
 @std_call_site(expect_at)
-pub fn expect<T, E: Show>(r: Result<T, E>, message: String) -> T {
+pub fn expect<T, E: Show>(r: Result<T, E>, message: String) -> T
+  requires is_ok(r) as case r {
+    Ok(_) => message
+    Err(error) => "{message}: {error}"
+  }
+{
   let _ = (r, message)
   panic as "the compiler did not replace this call of `result::expect` (D-1630)"
 }

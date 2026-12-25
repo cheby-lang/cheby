@@ -449,6 +449,13 @@ fn as_wrapper(xs: Root, call: impl FnOnce(Word) -> Word) -> Root {
     root(result)
 }
 
+/// [`as_wrapper`] for a caller that uses `xs` again, so the kernel sees
+/// it shared.
+fn as_shared(xs: Root, call: impl FnOnce(Word) -> Word) -> Root {
+    dup_word(xs.word());
+    as_wrapper(xs, call)
+}
+
 #[test]
 fn helpers_follow_the_ownership_of_plan_4_1() {
     balanced(|| {
@@ -619,31 +626,32 @@ fn slicing_kernels_release_what_they_cut_at_count_one() {
         let first = ops::get(xs, 0).unwrap();
         dup_word(first);
         // SAFETY: as above.
-        let tail = root(unsafe { cheby_list_drop(xs.word(), 1) });
+        let tail = root(unsafe { cheby_list_slice(xs.word(), 1, 4) });
         // SAFETY: as above.
-        let head = root(unsafe { cheby_list_take(tail.word(), 2) });
+        let head = root(unsafe { cheby_list_slice(tail.word(), 0, 2) });
         release(xs);
-        assert_eq!(count(first), 1, "`drop` released it");
+        assert_eq!(count(first), 1, "the cut released it");
         check(tail, &[1, 2, 3]);
         check(head, &[1, 2]);
         release(tail);
         release(head);
         drop_word(first);
-        // `split_at` at count one: the back half reuses the root, and both
-        // halves keep their elements.
+        // `list::split_at` at count one, two slices with the front first: the
+        // back half reuses the root, and both halves keep their elements.
         let xs = list(&[0, 1, 2, 3, 4, 5, 6]);
         let first = ops::get(xs, 0).unwrap();
         dup_word(first);
         // SAFETY: as above.
-        let pair = unsafe { cheby_list_split_at(xs.word(), 2) };
+        let front = as_shared(xs, |w| unsafe { cheby_list_slice(w, 0, 2) });
+        // SAFETY: as above.
+        let back = root(unsafe { cheby_list_slice(xs.word(), 2, 7) });
         release(xs);
-        // SAFETY: a live tuple.
-        let parts = unsafe { crate::values::read_tuple(pair) };
-        assert_eq!(parts[1], xs.word(), "the back half reuses the root");
-        check(root(parts[0]), &[0, 1]);
-        check(root(parts[1]), &[2, 3, 4, 5, 6]);
+        assert_eq!(back, xs, "the back half reuses the root");
+        check(front, &[0, 1]);
+        check(back, &[2, 3, 4, 5, 6]);
         assert_eq!(count(first), 2, "the front half keeps it");
-        drop_word(pair);
+        release(front);
+        release(back);
         drop_word(first);
         // A shared list stays whole: the slice is a new view.
         let xs = list(&[0, 1, 2, 3]);
@@ -651,7 +659,7 @@ fn slicing_kernels_release_what_they_cut_at_count_one() {
         dup_word(first);
         dup_word(xs.word());
         // SAFETY: as above.
-        let tail = root(unsafe { cheby_list_drop(xs.word(), 1) });
+        let tail = root(unsafe { cheby_list_slice(xs.word(), 1, 4) });
         assert_ne!(tail, xs);
         release(xs);
         check(xs, &[0, 1, 2, 3]);
@@ -758,24 +766,6 @@ fn kernels_read_and_cut_with_clamping() {
                 check(sliced, expected);
                 release(sliced);
             }
-            for (count, front, back) in [
-                (-1, &[][..], &[10, 20, 30, 40][..]),
-                (1, &[10], &[20, 30, 40]),
-                (9, &[10, 20, 30, 40], &[]),
-            ] {
-                let taken = root(cheby_list_take(word, count));
-                check(taken, front);
-                release(taken);
-                let dropped = root(cheby_list_drop(word, count));
-                check(dropped, back);
-                release(dropped);
-                let pair = cheby_list_split_at(word, count);
-                let parts = crate::values::read_tuple(pair);
-                assert_eq!(parts.len(), 2);
-                check(root(parts[0]), front);
-                check(root(parts[1]), back);
-                drop_word(pair);
-            }
             // `set` outside the list returns it unchanged (D-318).
             for index in [4, -1] {
                 let unchanged = cheby_list_set(word, index, abi::tag_int(0).unwrap());
@@ -815,15 +805,7 @@ fn kernels_are_registered_with_their_std_symbols() {
             "cheby_list_append",
             "cheby_list_set",
             "cheby_list_slice",
-            "cheby_list_take",
-            "cheby_list_drop",
-            "cheby_list_split_at",
             "cheby_list_unique",
-            "cheby_list_sort_with",
-            "cheby_heap_sys_push",
-            "cheby_heap_sys_pop",
-            "cheby_heap_sys_from_list",
-            "cheby_heap_sys_to_list",
         ]
     );
     assert!(table.iter().all(|(_, address)| !address.is_null()));
@@ -1064,13 +1046,13 @@ fn apply(xs: Root, model: &mut Vec<i64>, op: &Op, shared: bool) -> Root {
             let k = n.clamp(0, len as i64) as usize;
             model.truncate(k);
             // SAFETY: a live borrowed list.
-            as_wrapper(xs, |w| unsafe { cheby_list_take(w, n) })
+            as_wrapper(xs, |w| unsafe { cheby_list_slice(w, 0, n) })
         }
         Op::Drop(n) => {
             let k = n.clamp(0, len as i64) as usize;
             model.drain(..k);
             // SAFETY: a live borrowed list.
-            as_wrapper(xs, |w| unsafe { cheby_list_drop(w, n) })
+            as_wrapper(xs, |w| unsafe { cheby_list_slice(w, n, i64::MAX) })
         }
         Op::SplitAt(n, front) => {
             let k = n.clamp(0, len as i64) as usize;
@@ -1079,15 +1061,14 @@ fn apply(xs: Root, model: &mut Vec<i64>, op: &Op, shared: bool) -> Root {
             } else {
                 model.drain(..k);
             }
-            // SAFETY: a live borrowed list; the pair is owned.
-            let pair = unsafe { cheby_list_split_at(xs.word(), n) };
-            // SAFETY: a live tuple of two lists.
-            let parts = unsafe { crate::values::read_tuple(pair) };
-            let part = parts[usize::from(!front)];
-            dup_word(part);
-            drop_word(pair);
-            release(xs);
-            root(part)
+            // The front of a list still in use, then the back of its last.
+            // SAFETY: a live borrowed list.
+            let head = as_shared(xs, |w| unsafe { cheby_list_slice(w, 0, n) });
+            // SAFETY: as above.
+            let tail = as_wrapper(xs, |w| unsafe { cheby_list_slice(w, n, i64::MAX) });
+            let (part, rest) = if front { (head, tail) } else { (tail, head) };
+            release(rest);
+            part
         }
     };
     if let Some((old, old_model)) = old {
@@ -1441,8 +1422,8 @@ unsafe extern "C" fn pushes_until_the_system_refuses(ctx: *mut crate::ctx::ExecC
 /// the system allocator marks the build's domain, and `run_main` exits 101
 /// without the leak check, which would have found the list in flight and
 /// exited 102, and counts the skip.
+// @decisions: D-771
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 #[cfg_attr(miri, ignore = "runs an entry thread")]
 fn system_refusal_skips_the_leak_check_and_exits_101() {
     let _guard = crate::alloc::tests::serial();

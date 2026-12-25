@@ -12,9 +12,11 @@
 //! types and checks its bounds.
 //!
 //! `arc4random_uniform` is in the C library on macOS, the BSDs and
-//! Linux with glibc 2.36 or later, but not on Windows. There are no
-//! operating-system targets (D-214), so a portable program would link a
-//! small C shim instead, or simply use `std::random`.
+//! Linux with glibc 2.36 or later, the oldest glibc Cheby supports
+//! (D-2767). On Windows, whose C library lacks it, Cheby's runtime supplies
+//! it (D-3158). There are no operating-system targets (D-214), so for any
+//! other function that a system lacks, a portable program links a small C
+//! shim, or uses the standard library.
 
 import std::float
 import std::int

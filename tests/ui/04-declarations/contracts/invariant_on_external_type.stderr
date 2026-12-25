@@ -1,0 +1,9 @@
+error[E0013]: an external type has no contract
+ --> tests/ui/04-declarations/contracts/invariant_on_external_type.cheby:8:3
+  |
+8 |   invariant handle => True
+  |   ^^^^^^^^^
+  |
+  = note: only a type declaration with a body has an invariant (D-2335)
+  = help: remove the clause
+

@@ -1,22 +1,25 @@
 // @mode: run-fail
-// @decisions: D-2208, D-2199, D-2020
-//! With `CHEBY_BACKTRACE=1`, a `perform` of `run_parallel` whose last call,
-//! `result::expect`, panics on the fiber of a list leaves that fiber no frame
+// @decisions: D-2020, D-2199, D-2208, D-2606, D-2608, D-2787
+// @profiles: debug, release
+//! With `CHEBY_BACKTRACE=1`, a `perform` of `run_parallel` whose last call, the
+//! `/` of two `BigInt`s, panics on the fiber of a list leaves that fiber no frame
 //! of its own: the tail call replaced `perform`'s frame, and the frames of
 //! `std::property` are not shown, so the backtrace that the raise on the body
 //! takes is its heading and a line that says why no frame follows (§11.6).
+//! An operator of `BigInt` checks no `requires` clause, which would run in
+//! `perform`'s frame (D-2787).
 
+import std::bigint
 import std::channel
 import std::gen
 import std::property
-import std::result
 
-/// A machine with no state, whose commands give nothing.
-fn idle() -> property::Machine<Nil, Nil, Nil> {
+/// A machine with no state, whose commands give 1.
+fn idle() -> property::Machine<Nil, Nil, bigint::BigInt> {
   property::Machine {
     start: Nil,
     command: fn(_) { gen::constant(Nil) },
-    expect: fn(_, _) { (Nil, Nil) },
+    expect: fn(_, _) { (Nil, bigint::from_int(1)) },
   }
 }
 
@@ -30,11 +33,11 @@ fn overlapped(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Bool {
   before > 0 || during > 1
 }
 
-/// A system that cannot run two commands at once.
-fn checked(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> Result<Nil, String> {
+/// 1, and 0 when two commands ran at once.
+fn checked(tx: channel::Sender<Int>, rx: channel::Receiver<Int>) -> bigint::BigInt {
   case overlapped(tx, rx) {
-    True => Err("two commands at once")
-    False => Ok(Nil)
+    True => bigint::from_int(0)
+    False => bigint::from_int(1)
   }
 }
 
@@ -42,6 +45,6 @@ fn main() {
   use <- property::check()
   let (tx, rx) = channel::new::<Int>(1)
   let assert Ok(_) = channel::send(tx, 0)
-  property::run_parallel(idle(), 2, fn(_) { result::expect(checked(tx, rx), "the system") })
-  Nil
+  let one = bigint::from_int(1)
+  property::run_parallel(idle(), 2, fn(_) { one / checked(tx, rx) })
 }

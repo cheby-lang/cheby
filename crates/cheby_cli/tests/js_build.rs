@@ -1,9 +1,7 @@
 //! `cheby build --target js` and `cheby run --target js` end to end: the
 //! built binary, with a JS host and with stand-ins for other hosts on `PATH`
 //! (D-2252, D-2255, D-2260).
-#![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -73,12 +71,11 @@ impl Fixture {
     }
 
     /// A directory whose only program `name` is the shell script `script`.
+    #[cfg(unix)]
     fn host(&self, name: &str, script: &str) -> String {
         let dir = self.work.path().join("bin");
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join(name);
-        std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        process::shell_script(&dir.join(name), &format!("#!/bin/sh\n{script}\n")).unwrap();
         dir.to_str().unwrap().to_owned()
     }
 }
@@ -115,7 +112,19 @@ fn a_program_runs_as_on_native() {
     assert!(!fixture.app().join("build").exists());
 }
 
+/// D-2260: a host that is not on `PATH` is a tool error.
+#[test]
+fn a_missing_host_is_an_error() {
+    let fixture = Fixture::new();
+    let empty = fixture.work.path().join("empty").display().to_string();
+    let out = fixture.cheby(&["run", "--target", "js"], Some(&empty));
+    let error = "error: there is no `node` on `PATH`; `--target js` needs Node 24 or later\n";
+    assert_eq!(parts(&out), ("", error, Some(1)));
+}
+
 /// D-2260: `--host` chooses the program on `PATH`, which must be new enough.
+/// Windows starts no script by the name of a program, so no stand-in there.
+#[cfg(unix)]
 #[test]
 fn the_host_is_looked_up_and_its_version_checked() {
     let fixture = Fixture::new();
@@ -126,11 +135,6 @@ fn the_host_is_looked_up_and_its_version_checked() {
         assert_eq!((out.stdout.as_str(), out.status), ("", Some(1)));
         out.stderr
     };
-    let empty = fixture.work.path().join("empty").display().to_string();
-    assert_eq!(
-        error(&node, &empty),
-        "error: there is no `node` on `PATH`; `--target js` needs Node 24 or later\n"
-    );
     let old = fixture.host("node", "echo v22.9.0");
     assert_eq!(
         error(&node, &old),
@@ -196,7 +200,8 @@ fn a_build_replaces_only_a_build() {
     };
     // A built program is named by the path of its entry file (D-2274).
     let said = |file: &str| {
-        let path = fixture.app().join(file);
+        // As the system writes it, with one kind of separator.
+        let path: PathBuf = fixture.app().join(file).components().collect();
         format!("{} [] [1.0, 0.1, -0.0]\n", path.display())
     };
     for _ in 0..2 {

@@ -1,0 +1,55 @@
+//! A type that holds itself with larger arguments has no end when it is
+//! unfolded, so nothing of its values is stated, and the report says why
+//! (D-3094).
+// unproved: app::nest ensures #1
+// unproved: app::through ensures #1
+// proved: app::swaps ensures #1
+// proved: app::one ensures #1
+// reported: `Nest` holds itself with larger type arguments
+// run: nest(Deep(Flat((1, 2))), 1) + through([Flat(1)], 1)
+// run: swaps(Turn(End, 1), 1) + one(1)
+
+import std::io
+
+type Nest<T> {
+  Flat(T),
+  Deep(Nest<(T, T)>),
+}
+
+/// It comes back to its first arguments, so it has an end.
+type Turns<A, B> {
+  End,
+  Turn(Turns<B, A>, A),
+}
+
+fn nest(t: Nest<Int>, k: Int) -> Int
+  ensures r => r > k
+{
+  let _ = t
+  k + 1
+}
+
+fn through(ts: List<Nest<Int>>, k: Int) -> Int
+  ensures r => r > k
+{
+  let _ = ts
+  k + 1
+}
+
+fn swaps(t: Turns<Int, String>, k: Int) -> Int
+  ensures r => r > k
+{
+  let _ = t
+  k + 1
+}
+
+fn one(k: Int) -> Int
+  ensures r => r > k
+{
+  k + 1
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

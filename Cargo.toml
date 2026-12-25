@@ -53,6 +53,7 @@ crossbeam-channel = "0.5"
 crossbeam-deque = "0.8"
 crossbeam-utils = "0.8"
 # `cargo xtask dist` compresses the release archive (D-2118).
+find-msvc-tools = "0.1.16"
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4"
 # DWARF line tables in replayed objects (D-938); the version Cranelift
@@ -67,6 +68,9 @@ loom = "0.7"
 lsp-server = "0.10"
 lsp-types = "0.97"
 memchr = "2.8.3"
+# Unpacks the zip files that Microsoft's libraries for Windows come in
+# (D-3131); `object` and `flate2` already lock it.
+miniz_oxide = "0.9.1"
 mio = { version = "1", features = ["os-poll"] }
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # The JS parser and minifier of `--bundle` and `--minify` (D-2257). Their
@@ -84,27 +88,39 @@ oxc_sourcemap = "=11.0.0"
 oxc_span = "=0.163.0"
 oxc_syntax = "=0.163.0"
 parking_lot = "0.13"
+# `cargo xtask model-guard` parses the Rust functions a TLA+ model names with
+# `syn`, and prints each as tokens with `quote` and `proc-macro2` (D-2712).
+proc-macro2 = { version = "1.0.107", default-features = false }
 proptest = "1.12"
 # The Markdown of doc comments: the pages of `cheby doc` and the examples that
 # `cheby test` runs, so that both see the same code blocks (§13.10).
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rayon = "1.12"
-# HTTPS for `std::http`'s client (D-1011, D-1036): only on targets other
-# than Windows until M6.
+# HTTPS for `std::http`'s client (D-1011, D-1036) and hashes.
 ring = "0.17.14"
+# `cargo xtask model-guard` (D-2712).
+quote = { version = "1.0.47", default-features = false }
 # `cargo xtask junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree = "0.21"
 rustc-hash = "2.1"
 rustls = { version = "0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
 rustyline = { version = "19.0", default-features = false }
+# Decodes the `lld` that the feature `bundled-linker` embeds in `cheby`
+# (D-2599); `hash` checks the frame's checksum.
+ruzstd = { version = "0.9", default-features = false, features = ["hash", "std"] }
 ryu = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 siphasher = "1"
 socket2 = "0.6"
+# `cargo xtask model-guard` (D-2712).
+syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "printing"] }
 # `cargo xtask dist` writes the release archive (D-2118).
 tar = { version = "0.4", default-features = false }
 toml = { version = "1.2", features = ["preserve_order"] }
+# `cheby_link`'s tests recompute the `LC_UUID` that `ld64.lld` derives with
+# XXH3 (D-2795); `ruzstd` already depends on it.
+twox-hash = { version = "2.1.5", default-features = false }
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2"
 # The instruction-cache maintenance cranelift-jit itself uses; the version
@@ -112,6 +128,8 @@ unicode-width = "0.2"
 wasmtime-internal-jit-icache-coherence = "51"
 webpki-roots = "1.0.12"
 windows-sys = "0.101"
+# `cheby_cli`'s build script compresses the embedded `lld` (D-2599).
+zstd = { version = "0.14", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -263,6 +281,15 @@ opt-level = 2
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+# `cheby_cli`'s build script compresses the embedded `lld` at zstd's level
+# 19 with the feature `bundled-linker` (D-2599). zstd-sys is a build
+# dependency there, which cargo builds unoptimized unless it is named.
+[profile.dev.package.zstd-sys]
+opt-level = 3
+
+[profile.release.package.zstd-sys]
+opt-level = 3
 
 # The profile of `cargo xtask dist` (D-2118): release with debug info
 # stripped and symbols kept, so a panic in `cheby` still names its

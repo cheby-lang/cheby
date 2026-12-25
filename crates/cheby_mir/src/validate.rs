@@ -815,7 +815,10 @@ impl FnCx<'_> {
             // forwarders, which depend on nothing but their key (D-523).
             (FnKey::Entry(_) | FnKey::Trampoline(_), Abi::C)
             | (
-                FnKey::ValueShim(_) | FnKey::TupleDictFn { .. } | FnKey::DynForward { .. },
+                FnKey::ValueShim(_)
+                | FnKey::TupleDictFn { .. }
+                | FnKey::DynForward { .. }
+                | FnKey::IfaceEntry { .. },
                 Abi::Cheby,
             ) => {}
             (FnKey::Entry(_) | FnKey::Trampoline(_), Abi::Cheby) => {
@@ -1058,7 +1061,14 @@ impl FnCx<'_> {
                     | RuntimeFn::BytesInRange
                     | RuntimeFn::BytesByte
                     | RuntimeFn::SplitNext
-                    | RuntimeFn::SplitPart => {}
+                    | RuntimeFn::SplitPart
+                    | RuntimeFn::ContractEnter
+                    | RuntimeFn::ContractExit
+                    | RuntimeFn::MapToList
+                    | RuntimeFn::SetToList
+                    | RuntimeFn::MapWithValues
+                    | RuntimeFn::FnWrap
+                    | RuntimeFn::FnWrapped => {}
                 }
             }
         }

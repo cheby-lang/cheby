@@ -1,8 +1,8 @@
-panicked at tests/ui/13-tooling/property/network_faults_timer_race.cheby:29:10:
+panicked at tests/ui/13-tooling/property/network_faults_timer_race.cheby:30:10:
 property failed after 24 cases, shrunk in 27 runs
-  delay at tests/ui/13-tooling/property/network_faults_timer_race.cheby:21:11 in net::write_bytes: piece 1 arrives after 1ms
-  timer of net::write_bytes fired early at tests/ui/13-tooling/property/network_faults_timer_race.cheby:22:10
-panicked at tests/ui/13-tooling/property/network_faults_timer_race.cheby:22:10:
+  delay at tests/ui/13-tooling/property/network_faults_timer_race.cheby:22:11 in net::write_bytes: piece 1 arrives after 1ms
+  timer of net::write_bytes fired early at tests/ui/13-tooling/property/network_faults_timer_race.cheby:23:10
+panicked at tests/ui/13-tooling/property/network_faults_timer_race.cheby:23:10:
 assertion failed: time::elapsed(start) == duration::zero
   left: Duration { seconds: 0, nanoseconds: 1000000 }
  right: Duration { seconds: 0, nanoseconds: 0 }

@@ -1,0 +1,102 @@
+//! The definition of a function has a value where an arm panics, and it is no
+//! arm's: with the value of the last arm before it, `steps(C)` was
+//! `steps(C) + 1`, which proves anything (D-3031).
+// unproved: app::positive ensures #1
+// proved: app::true_neighbour ensures #1
+// proved: app::steps decreases #1
+// unproved: app::nested_positive ensures #1
+// proved: app::nested_steps decreases #1
+// run: positive(C, False)
+// run: nested_positive(C, False)
+
+import std::io
+
+type T {
+  A,
+  B(Int),
+  C,
+}
+
+fn steps(t: T) -> Int
+  decreases 0
+{
+  case t {
+    A => 0
+    B(n) => case t == B(n) {
+      True => 0
+      False => steps(t) + 1
+    }
+    C => panic as "no value"
+  }
+}
+
+fn positive(t: T, counts: Bool) -> Int
+  ensures r => r > 0
+{
+  case counts {
+    True => {
+      let n = steps(t)
+      case n > 0 {
+        True => n
+        False => 1
+      }
+    }
+    False => case t {
+      C => 0
+      _ => 1
+    }
+  }
+}
+
+fn nested_steps(t: T) -> Int
+  decreases 0
+{
+  case t {
+    B(n) => case t == B(n) {
+      True => 0
+      False => nested_steps(t) + 1
+    }
+    _ => case t == A {
+      True => panic as "no value"
+      False => panic as "no value"
+    }
+  }
+}
+
+fn nested_positive(t: T, counts: Bool) -> Int
+  ensures r => r > 0
+{
+  case counts {
+    True => {
+      let n = nested_steps(t)
+      case n > 0 {
+        True => n
+        False => 1
+      }
+    }
+    False => case t {
+      B(_) => 1
+      _ => 0
+    }
+  }
+}
+
+fn true_neighbour(t: T, counts: Bool) -> Int
+  ensures r => r > 0
+{
+  case counts {
+    True => {
+      let n = steps(t)
+      case n > 0 {
+        True => n
+        False => 1
+      }
+    }
+    False => 1
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

@@ -1,0 +1,27 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2523, D-2530, D-2555, D-2719
+//! A refined alias as a field's type is checked at every construction, by a
+//! constructor or a record update, before the type's invariant, and a
+//! failure panics at the construction with `invariant failed` (§4.4.2,
+//! §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0 as "a port is positive"
+
+/// A server's settings.
+type Server {
+  port: Port,
+  backlog: Int,
+}
+  invariant server => server.backlog > 0
+
+fn main() {
+  let server = Server { port: 8080, backlog: 16 }
+  io::println("{server.port}")
+  let moved = Server { ..server, port: 0, backlog: 0 }
+  io::println("{moved.port}")
+}

@@ -1,5 +1,5 @@
-//! The kernels of children where no child starts: on Windows until M6
-//! (D-1919, D-983). Each ends the program with a fatal runtime error that
+//! The kernels of children where no child starts: on neither Unix nor
+//! Windows (D-1919, D-983). Each ends the program with a fatal runtime error that
 //! names its operation, as `std::net`'s do there; the names and signatures
 //! are `work.rs`'s, so `process.rs`'s kernels forward to either.
 

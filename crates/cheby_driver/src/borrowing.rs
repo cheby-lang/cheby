@@ -123,6 +123,14 @@ impl RecordSink {
         }
     }
 
+    /// Makes the code of the package module at `path` that of a build that
+    /// leaves out the checks of `digest` (D-2885).
+    pub(crate) fn leave_out(&mut self, path: &str, digest: Hash128) {
+        if let Some(keys) = self.modules.get_mut(path) {
+            keys.f2 = crate::proofs::identity(keys.f2, digest);
+        }
+    }
+
     /// Logs that the command parsed the package module at `path` (D-1135).
     pub(crate) fn parsed(&self, path: &str) {
         self.log.parsed(path);
@@ -542,7 +550,10 @@ pub(crate) type Plan = BTreeMap<(UnitPart, ModuleId), Planned>;
 
 /// What `front`'s command knows of each package unit of `parts` before it
 /// lowers any (K4c): its identity from its hint and, with `read`, its
-/// stored facts. A unit whose facts hit need not be lowered for the build's
+/// stored facts. A release build reads its own flavor of the hints
+/// (`release`, [`code_keys::lreads_key`]) and its facts under the
+/// release identity, which `backend.rs`'s release units compute from this
+/// one (D-2590). A unit whose facts hit need not be lowered for the build's
 /// facts (D-1191); whether it is lowered at all is decided by its masks
 /// and code records. Nothing without a cache, nor for std or a module
 /// without a front record (D-964).
@@ -550,6 +561,7 @@ pub(crate) fn plan<V: KeyView + ?Sized>(
     view: &V,
     parts: &[(UnitPart, ModuleId)],
     read: bool,
+    release: bool,
 ) -> Plan {
     let Some(sink) = view.records() else {
         return Plan::new();
@@ -565,7 +577,7 @@ pub(crate) fn plan<V: KeyView + ?Sized>(
             let path = info.path.to_string();
             let keys = sink.modules.get(&path).copied()?;
             let hint = sink
-                .hint(&code_keys::lreads_key(keys.f2, part, build))
+                .hint(&code_keys::lreads_key(keys.f2, part, build, release))
                 .unwrap_or_default();
             let named: Option<Vec<(String, Hash128)>> = hint
                 .iter()
@@ -664,8 +676,11 @@ pub(crate) fn with_build_defs<V: KeyView + ?Sized, R>(
 /// What [`write_fresh`] gives each package unit the command lowered.
 #[derive(Clone, Debug)]
 pub(crate) struct FreshUnit {
-    /// Its code identity from its hidden reads (D-955).
+    /// The identity its records and code key hold: its code identity or,
+    /// in a release build, its release identity (D-2590).
     pub identity: Key,
+    /// Its code identity from its hidden reads (D-955).
+    pub code: Key,
     /// A code unit's own masks by item (empty for a tests unit).
     pub own: Vec<(String, BorrowMask)>,
 }
@@ -680,7 +695,9 @@ pub(crate) struct FreshUnit {
 /// a hit with the fresh one), and written on a miss. A lookup that
 /// [`plan`] already made with the same key and that missed is not made
 /// again. Returns each unit's identity and own masks. Nothing without a
-/// cache.
+/// cache. In a release build, `release` gives each unit's release
+/// identity from its code identity, which its facts and masks records are
+/// keyed by, and its hint is the release flavor (D-2590).
 ///
 /// # Errors
 ///
@@ -699,6 +716,7 @@ pub(crate) fn write_fresh(
     borrows: bool,
     plan: &Plan,
     read: bool,
+    release: Option<&ReleaseIdentity<'_>>,
 ) -> Result<BTreeMap<(UnitPart, ModuleId), FreshUnit>, Ice> {
     let Some(sink) = sink(front) else {
         return Ok(BTreeMap::new());
@@ -714,6 +732,7 @@ pub(crate) fn write_fresh(
             plan,
             read,
             defs,
+            release,
         };
         // Each unit's records are independent (the store takes puts from
         // any thread, the log is sorted when the command ends), so they are
@@ -733,6 +752,10 @@ pub(crate) fn write_fresh(
 /// One lowered package unit's [`FreshUnit`], by part and module.
 type FreshEntry = ((UnitPart, ModuleId), FreshUnit);
 
+/// A release build's identity of a unit from its part, module and code
+/// identity ([`write_fresh`], D-2590).
+pub(crate) type ReleaseIdentity<'r> = dyn Fn(UnitPart, ModuleId, Key) -> Key + Sync + 'r;
+
 /// What [`write_fresh`] writes with, for each unit.
 struct Writing<'a> {
     front: &'a Frontend,
@@ -745,6 +768,8 @@ struct Writing<'a> {
     /// Whether [`plan`] looked up facts records.
     read: bool,
     defs: &'a Defs<'a>,
+    /// A release build's identities ([`write_fresh`]).
+    release: Option<&'a ReleaseIdentity<'a>>,
 }
 
 impl Writing<'_> {
@@ -776,11 +801,14 @@ impl Writing<'_> {
         // A failed write is skipped (D-1129).
         if !paths.is_empty() || planned.is_some_and(|p| !p.hint.is_empty()) {
             let _ = sink.store.put_hint(
-                &code_keys::lreads_key(keys.f2, part, build),
+                &code_keys::lreads_key(keys.f2, part, build, self.release.is_some()),
                 &encode_hint(&paths),
             );
         }
-        let identity = code_keys::code_identity(keys.f2, part, build, &named);
+        let code = code_keys::code_identity(keys.f2, part, build, &named);
+        let identity = self
+            .release
+            .map_or(code, |release| release(part, module, code));
         // The facts lookup `plan` made under this identity, if it missed.
         let known_miss = self.read
             && sink.reads
@@ -818,7 +846,14 @@ impl Writing<'_> {
                 )?;
             }
         }
-        Ok(Some(((part, module), FreshUnit { identity, own })))
+        Ok(Some((
+            (part, module),
+            FreshUnit {
+                identity,
+                code,
+                own,
+            },
+        )))
     }
 }
 

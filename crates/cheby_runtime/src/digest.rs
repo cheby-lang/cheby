@@ -2,9 +2,7 @@
 //! family, HMAC over each, a constant-time comparison of bytes, and CRC32.
 //!
 //! - **Hashes and HMACs** come from `ring`, which the runtime links for
-//!   `std::http`'s TLS (D-1011). Windows gets `ring` in M6, and until then
-//!   every kernel that hashes ends the program with a fatal runtime error,
-//!   as `std::net` and `std::http` do there (D-714, D-983, D-2130).
+//!   `std::http`'s TLS (D-1011, D-2130).
 //! - **A `Hasher`** is a handle of kind 52 whose payload holds `ring`'s
 //!   state behind a lock (D-2133). It is a value: `sys_update` changes the
 //!   state in place only when the handle's count is one, which D-525 lets
@@ -37,8 +35,7 @@ pub(crate) fn kernels(out: &mut Vec<(&'static str, *const u8)>) {
 /// The std modules whose every kernel is registered here.
 pub(crate) const COMPLETE: &[&str] = &["digest"];
 
-/// The hashing itself, over `ring`, where the runtime links it.
-#[cfg(not(windows))]
+/// The hashing itself, over `ring`.
 mod engine {
     use ring::{digest, hmac};
 
@@ -104,56 +101,6 @@ mod engine {
                 Self::Hash(context) => context.finish().as_ref().to_vec(),
                 Self::Hmac(context) => context.sign().as_ref().to_vec(),
             }
-        }
-    }
-}
-
-/// Windows until M6: `ring` is not linked, so hashing is fatal (D-2130).
-#[cfg(windows)]
-mod engine {
-    use crate::panic::fatal;
-
-    /// No state: no hasher is ever made.
-    #[derive(Clone)]
-    pub(super) struct State;
-
-    fn unsupported() -> ! {
-        fatal(format_args!(
-            "std::digest is not supported on Windows until M6 (D-2130)"
-        ))
-    }
-
-    pub(super) fn hash(_: i64, _: &[u8]) -> Vec<u8> {
-        unsupported()
-    }
-
-    pub(super) fn hmac(_: i64, _: &[u8], _: &[u8]) -> Vec<u8> {
-        unsupported()
-    }
-
-    pub(super) fn new(_: i64) -> State {
-        unsupported()
-    }
-
-    pub(super) fn new_hmac(_: i64, _: &[u8]) -> State {
-        unsupported()
-    }
-
-    impl State {
-        #[expect(
-            clippy::unused_self,
-            reason = "the same method as `ring`'s state, which Windows lacks until M6"
-        )]
-        pub(super) fn update(&mut self, _: &[u8]) {
-            unsupported()
-        }
-
-        #[expect(
-            clippy::unused_self,
-            reason = "the same method as `ring`'s state, which Windows lacks until M6"
-        )]
-        pub(super) fn finish(self) -> Vec<u8> {
-            unsupported()
         }
     }
 }

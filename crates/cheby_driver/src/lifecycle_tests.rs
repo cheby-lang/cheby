@@ -97,10 +97,6 @@ fn allocations_past(domain: &Domain, than: u64) -> u64 {
 /// 50 ms twice. `shutdown` then tears it down, and its unwinding through
 /// the dropped JIT's code frees everything it held.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lifecycle_a_detached_spinner_outlives_its_jit() {
     stats::count_events();
     let dir = package(
@@ -150,10 +146,6 @@ fn parked(group: &DetachedGroup, count: usize) {
 /// unwinds through the dropped JIT's code and releases the channel, so
 /// nothing is left in the domain.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lifecycle_a_detached_receiver_outlives_its_jit() {
     let dir = package(
         "receiver",
@@ -247,10 +239,6 @@ fn wait_child(child: &mut std::process::Child) -> Option<std::process::ExitStatu
 /// worker returned. Run as a child process, whose standard input the test
 /// controls.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn lifecycle_run_main_keeps_the_code_a_blocked_worker_returns_into() {
     use std::io::Write as _;
     const NAME: &str =
@@ -324,6 +312,11 @@ fn lifecycle_program_run_keeps_the_code_of_a_worker_blocked_in_file_io() {
         .status()
         .unwrap();
     assert!(made.success(), "mkfifo failed");
+    std::fs::write(
+        dir.join("cheby.toml"),
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"file-read\"]\n",
+    )
+    .unwrap();
     std::fs::write(
         dir.join("src/main.cheby"),
         format!(

@@ -34,6 +34,7 @@ pub fn listen(host: String, port: Int) -> Result<Listener, io::Error>
 
 Starts listening for TCP connections on `host` and `port`. `host` is the address of one interface, such as `127.0.0.1` for this machine only, `0.0.0.0` for every IPv4 interface or `::` for every interface. A name is resolved, and the first address it gives is used. A `port` of 0 lets the operating system choose a free port. The operating system may queue connections that arrive before the first [`accept`](#accept).
 
+- **Capability:** `net-listen`.
 - **Fails:** `Err` for which `io::is_invalid_input` holds when `port` is outside 0 to 65535 or `host` is empty or contains U+0000, `io::is_host_not_found` when `host` cannot be resolved, `io::is_address_in_use` when another socket already listens there, and `io::is_permission_denied` when the program may not use the port. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system calls, and a name lookup when `host` is a name. Informative.
 
@@ -90,6 +91,7 @@ pub fn connect(host: String, port: Int) -> Result<Connection, io::Error>
 
 Opens a TCP connection to `host` and `port`. A name is resolved on the blocking pool, and its addresses are tried in the order the operating system gives them, until one connects. Each connection is made with Nagle's algorithm off, so small writes leave at once (D-1002). A cancelled `connect` leaves no connection (D-1000).
 
+- **Capability:** `net-connect`.
 - **Fails:** `Err` for which `io::is_invalid_input` holds when `port` is outside 0 to 65535 or `host` is empty or contains U+0000, `io::is_host_not_found` when `host` cannot be resolved, and `io::is_connection_refused` when nothing listens at the address. `Err` for every other failure of the operating system, such as an unreachable network. When every address fails, the error is the last address's.
 - **Cost:** O(1), plus the name lookup and the wait. Informative.
 
@@ -274,7 +276,6 @@ Inside a case of a property test the functions of this module work on listeners 
 - **Deadlocks.** A fiber that waits in [`accept`](#accept), `connect`, `read_bytes`, `write_bytes` or [`shutdown_write`](#shutdown_write) and can never be woken is blocked, also when it waits behind another fiber's write, and has its line in the report of a deadlocked case, because nothing outside the case can wake it. These waits are never waits on the system (D-1838, D-2223).
 - **TLS.** The TLS connect of `std::http` takes the decision of a connect and then fails with an error for which `http::is_tls` holds. It needs no listener and sends nothing, since nothing in a case speaks TLS (D-2226).
 - **Handles.** A `Listener` or a `Connection` made outside the case panics when it is used inside (D-1840). A tail call to an operation on one, such as `read_bytes` or [`close`](#close), keeps its caller's frame, since none calls a function value, so the panic names the call (D-2076).
-- **The thread backend.** On the thread backend, which Windows uses until M6, a case has no network: a `listen` or `connect` in a case panics with `a case opened a socket, and controlled cases are not built yet`, and the case fails ([`std::property`](property.md), D-2215).
 
 On native targets the simulation is code of controlled cases in the runtime, which these kernels reach only inside a case, so a program that runs no property links none of it (D-2092, D-2222). On JS it is `runtime-js/casenet.mjs`, which only a program with a property loads (D-1842).
 

@@ -75,12 +75,15 @@ pub mod completion;
 pub mod dependencies;
 pub mod examples;
 mod failures;
+pub mod fetch;
 mod fix;
 mod frontend;
+pub mod grants;
 mod js;
 mod load_set;
 mod native;
 pub mod phases;
+pub mod proofs;
 mod reuse_replay;
 mod reuse_report;
 mod second_check;
@@ -88,12 +91,15 @@ pub mod session;
 mod std_cache;
 pub mod std_lib;
 mod test;
+mod verify;
 mod warm_keys;
+pub mod windows_libs;
 
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
 pub use cheby_mir::Profile;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
 pub use cheby_package::{Kind, Target};
+pub use cheby_package::{VerifyLevel, canonicalize};
 pub use fix::{AppliedFix, apply_fixes};
 pub use js::{
     Host, JsEvaluator, JsOutput, JsProgram, PreparedJs, build_js, evaluate_constants_with,
@@ -104,6 +110,9 @@ pub use test::{
     ModuleTests, PageTest, PageTests, PreparedTests, ReportStyle, TestCounts, TestOptions,
     TestOutcome, TestProgram, TestReport, TestResult, prepare_test, prepare_test_cached,
     prepare_test_page_cached, test_std, test_std_in,
+};
+pub use verify::{
+    VerifyInput, VerifyPlan, VerifyStart, verify_input, verify_plan, verify_std_input,
 };
 
 /// What a command reads and writes in the build cache (D-956 to D-965):
@@ -168,6 +177,23 @@ impl Cache {
             reads: std::env::var_os("CHEBY_DUMP_DIR").is_none(),
             counts: Arc::default(),
         }
+    }
+
+    /// `v1/solver/` in the cache, where `cheby verify` keeps the solver it
+    /// fetched, one directory per version, platform and sum (D-2707).
+    /// Trimming never enters it, as `runtime/` and `linker/`.
+    #[must_use]
+    pub fn solver_dir(&self) -> PathBuf {
+        self.store.layout_dir().join(cache::SOLVER_DIR)
+    }
+
+    /// `v1/windows/` in the cache, where Microsoft's libraries for a link
+    /// for Windows are kept, one directory per platform and pinned set, with
+    /// the record of the accepted terms (D-3132, D-3133). Trimming never
+    /// enters it, as `solver/`.
+    #[must_use]
+    pub fn windows_dir(&self) -> PathBuf {
+        self.store.layout_dir().join(cache::WINDOWS_DIR)
     }
 
     /// Adds a front end's parsed and checked package modules to the
@@ -352,6 +378,9 @@ pub struct Module {
     pub parsed: bool,
     /// The phase-A diagnostics of the file, which loading reported.
     pub syntax_diagnostics: Vec<Diagnostic>,
+    /// Whether the module was made from an example in a doc comment
+    /// (D-197): its names need no capability (D-2506, D-2690).
+    pub example: bool,
 }
 
 /// The two hashes of a source file's bytes, both SipHash-1-3 with zero
@@ -577,6 +606,17 @@ const WORKER_STACK_SIZE: usize = 256 << 20;
 /// names none (D-2116).
 pub fn embed_runtime_archive(bytes: &'static [u8]) {
     cheby_link::archive::set_embedded(bytes);
+}
+
+/// The `lld` embedded in `cheby` with the feature `bundled-linker`
+/// (D-2599).
+pub use cheby_link::linker::Embedded as EmbeddedLinker;
+
+/// Registers the `lld` embedded in `cheby` (D-2599), which `cheby build`
+/// writes into the cache under its hash and links with when `CHEBY_LLD`
+/// names none (D-2600, D-2601).
+pub fn embed_linker(lld: EmbeddedLinker) {
+    cheby_link::linker::set_embedded(lld);
 }
 
 /// Builds the worker pool that the build graph and code generation run on
@@ -877,6 +917,7 @@ fn front_end_family<'a>(
                 lazy,
                 build,
                 dependencies: dependencies::are_cached(),
+                proofs: false,
             });
         match front_end_once(origin, mode, target, out, use_)? {
             Attempt::Done(result) => return Ok(result),
@@ -972,7 +1013,22 @@ fn front_end_once(
         &mut out.diagnostics,
         &|path, hash| dependencies::are_cached() && skip(path, hash),
     )?;
+    // The root's grants against what its git packages declare (D-2499).
+    // They read manifests only, so they are reported after the front end,
+    // whose errors they neither stop nor hide (D-2736).
+    let warn = grants::warns(&package.manifest, &package.dependencies, &out.diagnostics);
+    let grant_diagnostics = grants::check(&package.manifest, &package.dependencies, warn);
     let mut dependency_files = package.dependencies.file_set();
+    // The proof files of the package and its dependencies (D-2538, D-2551).
+    let proved = if mode == frontend::Mode::Build && matches!(origin, Origin::Package(_)) {
+        proof_sources(root, &package)
+    } else {
+        Vec::new()
+    };
+    let cache = cache.map(|use_| frontend::CacheUse {
+        proofs: !proved.is_empty(),
+        ..use_
+    });
     // The examples in doc comments, for `cheby test` (D-197). A warning in
     // one is not the package's, as one in a dependency is not.
     let mut examples = std::mem::take(&mut out.examples);
@@ -996,20 +1052,53 @@ fn front_end_once(
             return Ok(Attempt::Again);
         }
         check_clean_modules(package, mode, out);
+        out.diagnostics.extend(grant_diagnostics);
         return Ok(Attempt::Done(None));
     }
     let name = package.manifest.name.clone();
-    let Some(front) =
+    let Some(mut front) =
         frontend::run_cached(package, mode, &mut out.sources, &mut out.diagnostics, cache)?
     else {
         return Ok(Attempt::Again);
     };
     // A dependency's warnings are not its user's (D-1868).
     dependencies::drop_warnings(&dependency_files, &mut out.diagnostics);
+    out.diagnostics.extend(grant_diagnostics);
     if !front.complete {
         return Ok(Attempt::Done(None));
     }
+    if !proved.is_empty() && !out.diagnostics.iter().any(Diagnostic::is_error) {
+        let target = target.unwrap_or(Target::Native);
+        let stale = proofs::apply(&mut front, proved, target, &mut out.sources)?;
+        out.diagnostics.extend(stale);
+    }
     Ok(Attempt::Done(Some((front, name))))
+}
+
+/// The packages of the build at `root` that have a proof file and a
+/// `[verify]` table to read it by, the root package's first.
+fn proof_sources(root: &Path, package: &Package) -> Vec<proofs::Source> {
+    let own = std::iter::once((
+        package.manifest.name.clone(),
+        &package.manifest,
+        root.to_owned(),
+    ));
+    let others = package
+        .dependencies
+        .packages
+        .iter()
+        .map(|d| (d.identity.clone(), &d.manifest, d.root.clone()));
+    own.chain(others)
+        .filter(|(_, _, root)| root.join(proofs::PROOFS_FILE).is_file())
+        .filter_map(|(identity, manifest, root)| {
+            Some(proofs::Source {
+                identity,
+                name: manifest.name.clone(),
+                root,
+                verify: manifest.verify.clone()?,
+            })
+        })
+        .collect()
 }
 
 /// The later phases for the modules that phase-A errors do not reach
@@ -1085,7 +1174,10 @@ fn check_clean_modules(mut package: Package, mode: frontend::Mode, out: &mut Che
     let example_files = out.examples.file_set();
     dependencies::drop_warnings(&dependency_files, &mut later);
     later.retain(|d| {
+        // Both are about uses in the whole package, and the empty modules
+        // have none (D-2688).
         d.code != codes::UNUSED_PACKAGE_ITEM
+            && d.code != codes::UNUSED_CAPABILITY
             && d.primary_span()
                 .is_some_and(|span| !stubs.contains(&span.file) && !held.contains(&span.file))
     });
@@ -1777,6 +1869,8 @@ mod dropped_tests;
 mod failures_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod linker_tests;
 #[cfg(test)]
 mod load_set_tests;
 #[cfg(test)]

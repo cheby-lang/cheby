@@ -1,0 +1,377 @@
+//! Tests of full debug info in replayed objects (D-2644 to D-2647): a
+//! record with inline scopes and variables replayed at
+//! [`DebugInfo::Full`], read back with `gimli`: each variable under its
+//! subprogram with its name, its type and its location list, the inlined
+//! calls nested with their code, abstract origins and call sites, and the
+//! same object without them at [`DebugInfo::Lines`].
+
+#![expect(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "test arithmetic on small, known values"
+)]
+#![expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "a test matches only the variants it checks"
+)]
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
+use ::object::{RelocationTarget, SymbolKind};
+
+use cheby_codegen_clif::SourceRow;
+use cheby_codegen_clif::isa;
+use cheby_codegen_clif::record::{
+    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar,
+    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+};
+
+use crate::object::{DebugInfo, replay, replay_with};
+
+fn triple() -> String {
+    format!("{}-unknown-linux-gnu", std::env::consts::ARCH)
+}
+
+fn var(name: &str, ty: &str, repr: Repr, param: bool, ranges: Vec<VarRange>) -> RecordVar {
+    RecordVar {
+        name: name.to_owned(),
+        ty: ty.to_owned(),
+        repr,
+        param,
+        ranges,
+    }
+}
+
+const fn range(start: u32, end: u32, loc: VarLoc) -> VarRange {
+    VarRange { start, end, loc }
+}
+
+fn scope(name: &str, parent: u32, call: Option<&str>) -> RecordScope {
+    RecordScope {
+        name: name.to_owned(),
+        parent,
+        call: call.map(str::to_owned),
+        tail: false,
+    }
+}
+
+/// `f` (64 bytes) with three variables and two nested inline scopes, and
+/// `g` (32 bytes) inlining `app::check` too, in `src/main.cheby`.
+fn record() -> CodeRecord {
+    let symbol = |name: &str| RecordSymbol {
+        name: name.to_owned(),
+        kind: RecordKind::Function,
+        linkage: SymbolLinkage::Local,
+    };
+    let row = |offset, line| SourceRow {
+        offset,
+        line,
+        column: 3,
+    };
+    let f = FunctionDebug {
+        scopes: vec![
+            scope("app::check", 0, Some("src/main.cheby:4:3")),
+            scope("std::list::map", 1, Some("src/util.cheby:9:5")),
+        ],
+        // Own code to 8, `check` to 16, `map` inside it to 24, `check`
+        // again to 32, then own code.
+        scope_rows: vec![(8, 1), (16, 2), (24, 1), (32, 0)],
+        vars: vec![
+            var(
+                "count",
+                "Int",
+                Repr::Int,
+                true,
+                vec![
+                    range(0, 20, VarLoc::Reg(5)),
+                    range(20, 40, VarLoc::Frame(-24)),
+                ],
+            ),
+            var(
+                "factor",
+                "Float",
+                Repr::Float,
+                true,
+                vec![range(4, 10, VarLoc::Reg(17))],
+            ),
+            var("items", "List<Int>", Repr::Value, false, Vec::new()),
+            var(
+                "port",
+                "Port",
+                Repr::Int,
+                false,
+                vec![range(40, 48, VarLoc::Reg(3))],
+            ),
+        ],
+    };
+    let g = FunctionDebug {
+        scopes: vec![scope("app::check", 0, None)],
+        scope_rows: vec![(4, 1), (12, 0), (20, 1)],
+        vars: Vec::new(),
+    };
+    let function = |symbol, len| RecordFunction {
+        symbol,
+        align: 16,
+        bytes: vec![0; len],
+        relocs: Vec::new(),
+        positions: vec![row(0, 3), row(8, 4)],
+    };
+    CodeRecord {
+        symbols: vec![symbol("cb$fn$app$f"), symbol("cb$fn$app$g")],
+        functions: vec![function(0, 64), function(1, 32)],
+        data: Vec::new(),
+        source: Some("src/main.cheby".to_owned()),
+        profile: cheby_mir::Profile::Debug,
+        debug: RecordDebug::of(&[f, g]),
+    }
+}
+
+/// The DWARF sections of `bytes` with every relocation applied, as
+/// `dwarf_tests.rs` reads them.
+fn relocated(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    let file = ::object::File::parse(bytes).unwrap();
+    let mut out = BTreeMap::new();
+    for section in file.sections() {
+        let name = section.name().unwrap();
+        let Some(rest) = name.strip_prefix(".debug_") else {
+            continue;
+        };
+        let mut data = section.data().unwrap().to_vec();
+        for (offset, reloc) in section.relocations() {
+            let at = offset as usize;
+            let size = usize::from(reloc.size() / 8);
+            let target = match reloc.target() {
+                RelocationTarget::Symbol(index) => file.symbol_by_index(index).unwrap().address(),
+                RelocationTarget::Section(index) => file.section_by_index(index).unwrap().address(),
+                other => panic!("{other:?}"),
+            };
+            let value = (target.cast_signed() + reloc.addend()).cast_unsigned();
+            data[at..at + size].copy_from_slice(&value.to_le_bytes()[..size]);
+        }
+        out.insert(format!(".debug_{rest}"), data);
+    }
+    out
+}
+
+/// The address of the function `name` in the object `bytes`.
+fn address(bytes: &[u8], name: &str) -> u64 {
+    let file = ::object::File::parse(bytes).unwrap();
+    file.symbols()
+        .find(|s| s.kind() == SymbolKind::Text && s.name().is_ok_and(|n| n == name))
+        .unwrap_or_else(|| panic!("no {name}"))
+        .address()
+}
+
+/// One entry of the DWARF tree, as the tests compare it: its depth, its
+/// tag and a line of its attributes.
+type Entry = (isize, String, String);
+
+/// Every entry below the compile unit, in order, with the attributes the
+/// tests check written out: names, types by name, locations as their
+/// ranges and expression bytes, code ranges, abstract origins by name and
+/// call sites with their file's name.
+fn entries(sections: &BTreeMap<String, Vec<u8>>) -> Vec<Entry> {
+    let load = |id: gimli::SectionId| -> Result<Cow<'_, [u8]>, gimli::Error> {
+        Ok(sections
+            .get(id.name())
+            .map_or(Cow::Borrowed(&[][..]), |d| Cow::Borrowed(d.as_slice())))
+    };
+    let owned = gimli::DwarfSections::load(load).unwrap();
+    let dwarf = owned.borrow(|s| gimli::EndianSlice::new(s, gimli::LittleEndian));
+    let mut headers = dwarf.units();
+    let header = headers.next().unwrap().unwrap();
+    assert!(headers.next().unwrap().is_none(), "one unit");
+    let unit = dwarf.unit(header).unwrap();
+    let text = |value| {
+        dwarf
+            .attr_string(&unit, value)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let name_at = |offset: gimli::UnitOffset| {
+        let entry = unit.entry(offset).unwrap();
+        text(entry.attr_value(gimli::DW_AT_name).unwrap())
+    };
+    let files: Vec<String> = unit
+        .line_program
+        .as_ref()
+        .unwrap()
+        .header()
+        .file_names()
+        .iter()
+        .map(|f| text(f.path_name()))
+        .collect();
+    let mut out = Vec::new();
+    let mut cursor = unit.entries();
+    while let Some(entry) = cursor.next_dfs().unwrap() {
+        let depth = entry.depth();
+        if entry.tag() == gimli::DW_TAG_compile_unit {
+            continue;
+        }
+        let mut attrs = Vec::new();
+        for attr in entry.attrs() {
+            let value = match (attr.name(), attr.value()) {
+                (gimli::DW_AT_name, v) => text(v),
+                (
+                    gimli::DW_AT_type | gimli::DW_AT_abstract_origin,
+                    gimli::AttributeValue::UnitRef(o),
+                ) => name_at(o),
+                (gimli::DW_AT_location, v) => {
+                    let offset = dwarf.attr_locations_offset(&unit, v).unwrap().unwrap();
+                    let mut locs = dwarf.locations(&unit, offset).unwrap();
+                    let mut parts = Vec::new();
+                    while let Some(loc) = locs.next().unwrap() {
+                        parts.push(format!(
+                            "{:#x}..{:#x} {:02x?}",
+                            loc.range.begin,
+                            loc.range.end,
+                            loc.data.0.slice()
+                        ));
+                    }
+                    parts.join(", ")
+                }
+                (gimli::DW_AT_ranges, v) => {
+                    let offset = dwarf.attr_ranges_offset(&unit, v).unwrap().unwrap();
+                    let mut ranges = dwarf.ranges(&unit, offset).unwrap();
+                    let mut parts = Vec::new();
+                    while let Some(r) = ranges.next().unwrap() {
+                        parts.push(format!("{:#x}..{:#x}", r.begin, r.end));
+                    }
+                    parts.join(", ")
+                }
+                (gimli::DW_AT_call_file, gimli::AttributeValue::FileIndex(i)) => {
+                    files[i as usize - 1].clone()
+                }
+                (gimli::DW_AT_frame_base, gimli::AttributeValue::Exprloc(e)) => {
+                    format!("{:02x?}", e.0.slice())
+                }
+                (_, gimli::AttributeValue::Addr(a)) => format!("{a:#x}"),
+                (_, gimli::AttributeValue::Udata(n)) => n.to_string(),
+                (_, gimli::AttributeValue::Data1(n)) => n.to_string(),
+                (_, v) => format!("{v:?}"),
+            };
+            attrs.push(format!("{}={value}", attr.name()));
+        }
+        out.push((depth, entry.tag().to_string(), attrs.join(" ")));
+    }
+    out
+}
+
+/// D-2645 to D-2647 on the host's ELF: the base types and the typedef of
+/// a refined alias, each variable with its type and its locations, the
+/// frame base, and the inline scopes nested with their code, origins and
+/// call sites, a call in another file listed in the line program.
+// @decisions: D-2647
+#[test]
+fn dwarf_full_read_back() {
+    let bytes = replay_with(
+        &record(),
+        isa::isa_for(&triple()).unwrap(),
+        "app",
+        DebugInfo::Full,
+    )
+    .unwrap();
+    let sections = relocated(&bytes);
+    assert!(sections.contains_key(".debug_loc"), "{:?}", sections.keys());
+    let (f, g) = (
+        address(&bytes, "cb$fn$app$f"),
+        address(&bytes, "cb$fn$app$g"),
+    );
+    let frame = if cfg!(target_arch = "x86_64") {
+        0x56
+    } else {
+        0x6d
+    };
+    let lines: Vec<String> = entries(&sections)
+        .into_iter()
+        .map(|(depth, tag, attrs)| format!("{depth} {tag} {attrs}"))
+        .collect();
+    let expected = [
+        format!(
+            "1 DW_TAG_subprogram DW_AT_name=cb$fn$app$f DW_AT_low_pc={f:#x} DW_AT_high_pc={:#x} DW_AT_frame_base=[{frame:02x}]",
+            f + 64
+        ),
+        format!(
+            "2 DW_TAG_formal_parameter DW_AT_name=count DW_AT_type=Int DW_AT_location={:#x}..{:#x} [55], {:#x}..{:#x} [91, 78]",
+            f,
+            f + 20,
+            f + 20,
+            f + 40
+        ),
+        format!(
+            "2 DW_TAG_formal_parameter DW_AT_name=factor DW_AT_type=Float DW_AT_location={:#x}..{:#x} [61]",
+            f + 4,
+            f + 10
+        ),
+        "2 DW_TAG_variable DW_AT_name=items DW_AT_type=List<Int>".to_owned(),
+        format!(
+            "2 DW_TAG_variable DW_AT_name=port DW_AT_type=Port DW_AT_location={:#x}..{:#x} [53]",
+            f + 40,
+            f + 48
+        ),
+        format!(
+            "2 DW_TAG_inlined_subroutine DW_AT_abstract_origin=app::check DW_AT_low_pc={:#x} DW_AT_high_pc={:#x} DW_AT_call_file=main.cheby DW_AT_call_line=4 DW_AT_call_column=3",
+            f + 8,
+            f + 32
+        ),
+        format!(
+            "3 DW_TAG_inlined_subroutine DW_AT_abstract_origin=std::list::map DW_AT_low_pc={:#x} DW_AT_high_pc={:#x} DW_AT_call_file=util.cheby DW_AT_call_line=9 DW_AT_call_column=5",
+            f + 16,
+            f + 24
+        ),
+        format!(
+            "1 DW_TAG_subprogram DW_AT_name=cb$fn$app$g DW_AT_low_pc={g:#x} DW_AT_high_pc={:#x}",
+            g + 32
+        ),
+        format!(
+            "2 DW_TAG_inlined_subroutine DW_AT_abstract_origin=app::check DW_AT_ranges={:#x}..{:#x}, {:#x}..{:#x}",
+            g + 4,
+            g + 12,
+            g + 20,
+            g + 32
+        ),
+        "1 DW_TAG_base_type DW_AT_name=long DW_AT_encoding=Encoding(DwAte(5)) DW_AT_byte_size=8".to_owned(),
+        "1 DW_TAG_base_type DW_AT_name=double DW_AT_encoding=Encoding(DwAte(4)) DW_AT_byte_size=8".to_owned(),
+        "1 DW_TAG_base_type DW_AT_name=unsigned long DW_AT_encoding=Encoding(DwAte(7)) DW_AT_byte_size=8"
+            .to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=Int DW_AT_type=long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=Float DW_AT_type=double".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=List<Int> DW_AT_type=unsigned long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=Port DW_AT_type=long".to_owned(),
+        "1 DW_TAG_subprogram DW_AT_name=app::check DW_AT_inline=Inline(DwInl(1))".to_owned(),
+        "1 DW_TAG_subprogram DW_AT_name=std::list::map DW_AT_inline=Inline(DwInl(1))".to_owned(),
+    ];
+    let mut sorted = lines.clone();
+    sorted.sort();
+    let mut want = expected.to_vec();
+    want.sort();
+    assert_eq!(sorted, want, "{lines:#?}");
+}
+
+/// D-2644: line tables only by default, so the same record gives the
+/// object it gave before full debug info, and two full replays are the
+/// same bytes (D-264).
+// @decisions: D-2644
+#[test]
+fn dwarf_full_only_when_asked() {
+    let isa = || isa::isa_for(&triple()).unwrap();
+    let lines = replay(&record(), isa(), "app").unwrap();
+    let mut bare = record();
+    bare.debug = RecordDebug::default();
+    assert_eq!(lines, replay(&bare, isa(), "app").unwrap());
+    let full = replay_with(&record(), isa(), "app", DebugInfo::Full).unwrap();
+    assert_ne!(lines, full);
+    assert_eq!(
+        full,
+        replay_with(&record(), isa(), "app", DebugInfo::Full).unwrap()
+    );
+    let entries = entries(&relocated(&lines));
+    assert!(
+        entries.iter().all(|(_, tag, _)| tag == "DW_TAG_subprogram"),
+        "{entries:#?}"
+    );
+}

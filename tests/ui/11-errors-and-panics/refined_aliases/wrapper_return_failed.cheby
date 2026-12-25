@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2525, D-2820, D-2821
+//! A function value returned through a return type with a refined alias
+//! among its parameter types is wrapped, and so is one bound by an annotated
+//! `let`; a failed check panics at the written type (§4.4.3).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A handler that doubles a port.
+fn doubler() -> fn(Port) -> Int {
+  fn(port) { port * 2 }
+}
+
+fn main() {
+  let handle: fn(Port) -> Int = fn(port) { port + 1 }
+  let first = handle(1)
+  io::println("{first}")
+  let double = doubler()
+  let good = double(21)
+  io::println("{good}")
+  let wrong = double(0)
+  io::println("{wrong}")
+}

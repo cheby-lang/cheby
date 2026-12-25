@@ -40,9 +40,7 @@
 //! at once as the runtime has threads when each one starts (§13.6). One
 //! host thread starts them and waits for any of them on one channel; it
 //! tears each test's group down when the test ends, in the order they end,
-//! and judges the test on its own domain. Where fibers are not supported
-//! (Windows until M6, D-714), tests run one after another on the thread
-//! backend instead, uncaptured.
+//! and judges the test on its own domain.
 //!
 //! Each selected test gets a session record (D-1830, D-1964): the run's
 //! seed (`--seed`, 0 by default) and default number of cases (`--cases`,
@@ -87,8 +85,8 @@ use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{DefId, Ice, ModuleId, PackageId};
 use cheby_jit::{Entry, Jit, JitError};
 use cheby_mir::EntryKind;
-use cheby_package::{Manifest, ModulePath, Target};
-use cheby_runtime::alloc::{Domain, RUNTIME_KINDS};
+use cheby_package::{Capabilities, Manifest, ModulePath, Target};
+use cheby_runtime::alloc::Domain;
 use cheby_runtime::capture::{Capture, Chunk, Stream};
 use cheby_runtime::entry::{
     DEFAULT_ROOT_STACK_SIZE, DEFAULT_STACK_SIZE, EntryConfig, EntryMode, EntryOutcome,
@@ -1237,9 +1235,7 @@ impl TestProgram {
     ///
     /// A failed write to `out` or `err` ends the run at once: the runtime
     /// is halted, nothing more is written, and the report says
-    /// `terminated` (D-306, D-783, D-834), as it
-    /// does after a termination of a test on the thread backend, whose
-    /// writes are not captured.
+    /// `terminated` (D-306, D-783, D-834).
     ///
     /// # Errors
     ///
@@ -1386,7 +1382,7 @@ impl TestProgram {
         if let Some(jit) = jit {
             let mut runner = Runner {
                 jit,
-                runtime: runtime.as_ref(),
+                runtime: &runtime,
                 stacks: self.stacks,
                 capture: true,
                 limit: usize::MAX,
@@ -1407,9 +1403,7 @@ impl TestProgram {
                 }
             }
         }
-        if let Some(runtime) = runtime {
-            runtime.shutdown();
-        }
+        runtime.shutdown();
         Ok(Some(
             sessions.iter().map(|session| session.take()).collect(),
         ))
@@ -1569,33 +1563,20 @@ fn matches_filter(module: &str, name: &str, filter: Option<&str>) -> bool {
 /// The runtime a test run's tests run on (D-690), with `package` as the
 /// program name (D-369, D-578), `stacks.fiber` as the default stack of
 /// the fibers the tests spawn (D-660) and `threads` workers (`None` reads
-/// `CHEBY_THREADS`, D-658), or `None` where fibers are not supported
-/// (D-714): the tests then run on the thread backend, with the program
-/// name set for isolated entries.
+/// `CHEBY_THREADS`, D-658).
 ///
 /// # Errors
 ///
 /// An [`Error`] with D-658's message for an invalid `CHEBY_THREADS`, or if
 /// the runtime's threads cannot start.
-fn test_runtime(
-    package: &str,
-    stacks: Stacks,
-    threads: Option<usize>,
-) -> Result<Option<Runtime>, Error> {
+fn test_runtime(package: &str, stacks: Stacks, threads: Option<usize>) -> Result<Runtime, Error> {
     let config = RuntimeConfig {
         program_name: package.to_owned(),
         fiber_stack: stacks.fiber,
         threads,
         ..RuntimeConfig::default()
     };
-    match Runtime::new(&config) {
-        Ok(runtime) => Ok(Some(runtime)),
-        Err(RuntimeError::Unsupported) => {
-            cheby_runtime::entry::set_program(Vec::new(), package.to_owned());
-            Ok(None)
-        }
-        Err(error) => Err(Error::new(error.to_string())),
-    }
+    Runtime::new(&config).map_err(|error| Error::new(error.to_string()))
 }
 
 /// D-306's status, which a termination that a teardown met carries.
@@ -1607,8 +1588,7 @@ enum RunEnd {
     /// Every test ran and was handed to the sink.
     Done,
     /// A write that has no `Result` failed while test `index` or one of
-    /// its fibers ran (an uncaptured test: the std self-test, or the thread
-    /// backend), and the program ended with `status` (D-306, D-709): the
+    /// its fibers ran (an uncaptured test: the std self-test), and the program ended with `status` (D-306, D-709): the
     /// runtime's halt has started, and the run stops (D-783). The caller
     /// completes the halt while the `Jit` lives.
     Exited { index: usize, status: i32 },
@@ -1672,11 +1652,10 @@ impl Hooks {
 /// order the tests end, it tears each one's group down (D-782) and judges
 /// it on its own domain (D-771, D-786); then, in source order, as soon as
 /// the next test has ended, it hands the test to the sink with its
-/// captured output (D-598, ADR-0062). Without a runtime (D-714) the tests
-/// run one after another on the thread backend, uncaptured.
+/// captured output (D-598, ADR-0062).
 struct Runner<'a, 'h> {
     jit: &'a Jit,
-    runtime: Option<&'a Runtime>,
+    runtime: &'a Runtime,
     stacks: Stacks,
     /// Whether each test's output is captured (`cheby test`), or written
     /// to the real streams as it runs (the std self-test,
@@ -1718,30 +1697,6 @@ enum Ended {
     Exited(i32),
 }
 
-/// The objects of a domain that were live before a test ran: none for a
-/// test's own domain.
-#[derive(Clone, Copy)]
-struct Base {
-    objects: i64,
-    kinds: [i64; RUNTIME_KINDS],
-}
-
-impl Base {
-    /// A domain of the test's own, which held nothing before it.
-    const NONE: Self = Self {
-        objects: 0,
-        kinds: [0; RUNTIME_KINDS],
-    };
-
-    /// What `domain` holds now.
-    fn of(domain: &Domain) -> Self {
-        Self {
-            objects: domain.live_objects(),
-            kinds: domain.live_kinds(),
-        }
-    }
-}
-
 impl Runner<'_, '_> {
     /// Runs `tests` (their definitions by `def_of`) and hands each to
     /// `sink` in order.
@@ -1756,46 +1711,7 @@ impl Runner<'_, '_> {
         def_of: impl Fn(&T) -> DefId,
         sink: &mut Sink<'_, T>,
     ) -> Result<RunEnd, Error> {
-        match self.runtime {
-            Some(runtime) => self.run_on(runtime, tests, def_of, sink),
-            None => self.run_isolated(tests, def_of, sink),
-        }
-    }
-
-    /// The thread backend (D-714): one test after another, each on an
-    /// entry thread of its own, uncaptured, judged on the JIT's domain by
-    /// what it left there.
-    fn run_isolated<T>(
-        &self,
-        tests: &[T],
-        def_of: impl Fn(&T) -> DefId,
-        sink: &mut Sink<'_, T>,
-    ) -> Result<RunEnd, Error> {
-        let domain = self.jit.domain();
-        for (index, test) in tests.iter().enumerate() {
-            let base = Base::of(&domain);
-            let entry = self.jit.entry(EntryKind::Test(def_of(test)))?;
-            let outcome = match entry.run(&self.config(&domain, index))? {
-                // A write failed (D-306, D-709), or the test called
-                // `process::exit` (D-1023): the entry thread is parked for
-                // good, so the JIT's code it may run is kept (leaked) for
-                // the rest of the process. An exit fails only this test.
-                EntryOutcome::Exited(status) => {
-                    std::mem::forget(self.jit.code_token());
-                    match cheby_runtime::process::take_test_exit() {
-                        Some(exited) => {
-                            TestOutcome::Failed(cheby_runtime::process::test_exit_report(exited))
-                        }
-                        None => return Ok(RunEnd::Exited { index, status }),
-                    }
-                }
-                outcome => judge(outcome, &domain, base, false)?,
-            };
-            if sink(test, outcome, Vec::new()).is_err() {
-                return Ok(RunEnd::WriteFailed);
-            }
-        }
-        Ok(RunEnd::Done)
+        self.run_on(self.runtime, tests, def_of, sink)
     }
 
     /// The runtime: the tests as root fibers, several at once.
@@ -1935,8 +1851,7 @@ impl Runner<'_, '_> {
     /// The configuration of test `index`'s entry, charging `domain`: a
     /// stack as large as the root fiber that runs `main` (D-125, D-596),
     /// the manifest's `main-stack` (D-660), so a test behaves like the same
-    /// code run from `main`, and the test's session, which an isolated
-    /// entry of the thread backend reads (D-1830).
+    /// code run from `main`, and the test's session (D-1830).
     fn config(&self, domain: &Arc<Domain>, index: usize) -> EntryConfig {
         EntryConfig {
             stack_size: self.stacks.main,
@@ -1979,7 +1894,7 @@ impl Runner<'_, '_> {
         // way the test's check is skipped and counted, and only this
         // test's (D-833).
         let skip = teardown.skipped > 0 || started.domain.system_refused();
-        let outcome = judge(outcome, &started.domain, Base::NONE, skip)?;
+        let outcome = judge(outcome, &started.domain, skip)?;
         if let Some(domains) = &mut self.hooks.domains {
             domains.push((index, Arc::clone(&started.domain)));
         }
@@ -2015,18 +1930,13 @@ fn property_block(message: &str, backtrace: Option<&str>) -> String {
 
 /// How a test whose entry did not end the program ended: from `outcome`
 /// and, for a passing test whose check is not `skip`ped, the objects of
-/// `domain` still live above `base` (D-458, D-541).
+/// `domain`, the test's own, still live (D-458, D-541).
 ///
 /// # Errors
 ///
 /// An [`Error`] for an entry that returned neither `Nil` nor a `String`,
 /// or that ended the program (`Exited`, which callers handle first).
-fn judge(
-    outcome: EntryOutcome,
-    domain: &Arc<Domain>,
-    base: Base,
-    skip: bool,
-) -> Result<TestOutcome, Error> {
+fn judge(outcome: EntryOutcome, domain: &Arc<Domain>, skip: bool) -> Result<TestOutcome, Error> {
     // A test thunk returns the static `Nil` when the test passed, and the
     // text of the `Err` it returned as an owned `String` otherwise
     // (D-529, D-595). Whether it panicked comes from the entry's catch
@@ -2047,16 +1957,12 @@ fn judge(
             TestOutcome::Passed
         }
         EntryOutcome::Returned(word) if word == cheby_runtime::values::nil() => {
-            // D-541: a passing test must leave its domain as it found it,
-            // or fail with D-458's message and, when runtime kinds are
+            // D-541: a passing test must leave its domain empty, or fail with D-458's message and, when runtime kinds are
             // among the leaked objects, D-711's line (D-784).
-            let leaked = domain.live_objects().saturating_sub(base.objects);
+            let leaked = domain.live_objects();
             match cheby_runtime::entry::leak_report(leaked.max(0)) {
                 Some(message) => {
-                    let mut kinds = domain.live_kinds();
-                    for (kind, before) in kinds.iter_mut().zip(base.kinds) {
-                        *kind = kind.saturating_sub(before);
-                    }
+                    let kinds = domain.live_kinds();
                     match cheby_runtime::alloc::leaked_kinds_line(kinds, leaked) {
                         Some(line) => TestOutcome::Failed(format!("{message}{line}\n")),
                         None => TestOutcome::Failed(message),
@@ -2092,10 +1998,8 @@ fn judge(
 /// `runtime` is joined and its fibers, the running tests' included, stay
 /// frozen. The caller keeps the `Jit` alive until this returns and drops
 /// no value of the runtime (D-073, D-708).
-fn complete_halt(runtime: Option<Runtime>) {
-    if let Some(runtime) = runtime {
-        runtime.halt();
-    }
+fn complete_halt(runtime: Runtime) {
+    runtime.halt();
 }
 
 /// The package name of the std self-test's synthetic package.
@@ -2509,8 +2413,7 @@ fn std_module_tests(
                     // the runtime stops anyway.
                     Ok(jit) => {
                         let one = std::slice::from_ref(test);
-                        let ran =
-                            run_std_tests(&jit, runtime.as_ref(), &path, one, seed, &mut tests);
+                        let ran = run_std_tests(&jit, &runtime, &path, one, seed, &mut tests);
                         if let Err(error) = ran {
                             complete_halt(runtime);
                             drop(jit);
@@ -2536,7 +2439,7 @@ fn std_module_tests(
             });
         }
     };
-    let ran = run_std_tests(&batch, runtime.as_ref(), &path, selected, seed, &mut tests);
+    let ran = run_std_tests(&batch, &runtime, &path, selected, seed, &mut tests);
     if let Err(error) = ran {
         complete_halt(runtime);
         drop(batch);
@@ -2575,7 +2478,7 @@ fn std_session(path: &str, name: &str, seed: i64) -> SessionInit {
 /// The caller halts `runtime` while `jit` lives.
 fn run_std_tests(
     jit: &Jit,
-    runtime: Option<&Runtime>,
+    runtime: &Runtime,
     path: &str,
     tests: &[StdTest<'_>],
     seed: i64,
@@ -2749,8 +2652,10 @@ fn self_test_package(
     let manifest_file = sources
         .add_file("cheby.toml", manifest_text.clone())
         .map_err(|_| Error::new("internal compiler error: the std test manifest".to_owned()))?;
-    let manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
+    let mut manifest = Manifest::parse(manifest_file, &manifest_text, diagnostics)
         .ok_or_else(|| Error::from(Ice::new("the std self-test's manifest does not parse")))?;
+    // The package stands for std, which has every capability (D-2500).
+    manifest.capabilities = Capabilities::ALL;
     let hashes = crate::SourceHashes::of(text.as_bytes());
     let source = parse_file(sources, "src/main.cheby", text.into_bytes(), diagnostics)?;
     if source.has_syntax_errors {
@@ -2767,6 +2672,7 @@ fn self_test_package(
             parsed: true,
             // `test_std` uses no cache, the only reader of these.
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }
@@ -2825,10 +2731,6 @@ mod stack_tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runtime_stacks_reach_run_and_test() {
         let dir = package("set", "fiber-stack = \"3MiB\"\nmain-stack = \"5MiB\"\n");
         let (main, fiber, at_exit, stacks) = stacks_of(&dir);
@@ -2845,10 +2747,6 @@ mod stack_tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runtime_stacks_default_without_the_table() {
         let dir = package("default", "");
         let (main, fiber, _, stacks) = stacks_of(&dir);
@@ -2890,10 +2788,6 @@ mod stuck_tests {
     /// release charges "a"'s, so "b"'s check runs and finds its leak, and
     /// only "a"'s is skipped and counted.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn lifecycle_a_later_test_is_checked_while_a_skipped_fiber_lives() {
         let dir = std::env::temp_dir().join(format!("cheby_stuck_tests_{}", std::process::id()));
         if dir.exists() {
@@ -2996,7 +2890,6 @@ mod stuck_tests {
 }
 
 #[cfg(test)]
-#[cfg(unix)]
 mod runner_tests {
     //! The parallel runner (D-723): retries of a start refused a stack
     //! (D-836), the bound read at each start
@@ -3032,6 +2925,17 @@ mod runner_tests {
     /// holds [`HELPERS`], then `body`, compiled with every test selected,
     /// to run on `threads` workers.
     fn program(name: &str, imports: &str, body: &str, threads: usize) -> (PathBuf, TestProgram) {
+        program_declaring(name, "", imports, body, threads)
+    }
+
+    /// [`program`], whose manifest declares `capabilities` (D-2496).
+    fn program_declaring(
+        name: &str,
+        capabilities: &str,
+        imports: &str,
+        body: &str,
+        threads: usize,
+    ) -> (PathBuf, TestProgram) {
         let dir = std::env::temp_dir().join(format!("cheby_runner_{}_{name}", std::process::id()));
         if dir.exists() {
             std::fs::remove_dir_all(&dir).unwrap();
@@ -3039,7 +2943,7 @@ mod runner_tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
             dir.join("cheby.toml"),
-            "name = \"app\"\nversion = \"0.1.0\"\n",
+            format!("name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n"),
         )
         .unwrap();
         let source = format!(
@@ -3097,11 +3001,8 @@ mod runner_tests {
     /// another test runs waits for that test to end and is tried again;
     /// with no test running, the test fails with the runtime's text and
     /// the next one still runs.
+    // @decisions: D-836
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_retries_a_start_refused_a_stack_and_fails_it_alone() {
         let (dir, retried) = program("retry", "", TWO_TESTS, 2);
         let mut first = true;
@@ -3163,10 +3064,6 @@ mod runner_tests {
     /// starts, so a test that lowers it holds back the tests that start
     /// after it, while those already running go on.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_bound_is_read_when_each_test_starts() {
         // "a" waits first, so that "b" to "d" start under the first count.
         let body = "test \"a lowers the count\" {\n  pause(100)\n  runtime::set_thread_count(1)\n}\n\n\
@@ -3206,11 +3103,8 @@ mod runner_tests {
     /// of its own, so a test that leaks one object fails with the leak
     /// check's message while a test beside it allocates and frees a million
     /// strings, and that test passes.
+    // @decisions: D-691
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_checks_each_test_on_its_own_domain() {
         let body = format!(
             "{MAIL}fn churn(n: Int, total: Int) -> Int {{\n  case n {{\n    0 => total\n    \
@@ -3253,10 +3147,6 @@ mod runner_tests {
     /// counted; a test running beside it that leaks still fails, and a
     /// clean one is checked.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn runner_skips_only_the_check_of_the_test_refused_memory() {
         let body = format!(
             "{MAIL}@target(native)\nfn ask(done: channel::Sender<Nil>) -> Int {{\n  let _ = done\n  \
@@ -3300,10 +3190,6 @@ mod runner_tests {
     /// and "b" then passes. "a"'s failure block is the report, with the
     /// location of its receive, and no leak check runs for it (D-541).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn deadlock_of_a_test_is_reported_while_a_sibling_runs() {
         let marker = std::env::temp_dir().join(format!(
             "cheby_runner_{}_deadlock_marker",
@@ -3321,10 +3207,12 @@ mod runner_tests {
              let assert Ok(n) = channel::receive(rx)\n  \
              assert channel::send(tx, n) == Ok(Nil)\n}}\n\n\
              test \"b runs until a has ended\" {{\n  assert wait_for_marker(12000)\n}}\n",
-            marker = marker.display(),
+            // Cheby reads a `\\` as an escape, and Windows takes `/` too.
+            marker = marker.display().to_string().replace('\\', "/"),
         );
-        let (dir, program) = program(
+        let (dir, program) = program_declaring(
             "deadlock",
+            "\"file-read\"",
             "import std::channel\nimport std::io\n",
             &body,
             2,
@@ -3461,10 +3349,6 @@ mod std_session_tests {
     /// seed changes the cases, and so does the test's full name: two tests
     /// with one body draw other cases (D-1983, D-1807).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_std_test_property_sees_its_seed_and_full_name() {
         let seven = last_lines(7);
         let zero = last_lines(0);
@@ -3786,10 +3670,6 @@ mod failure_file_tests {
     /// notes, though its property failed (D-1985), also when only the
     /// summary's write fails; the same run that ends writes the entry.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_terminated_run_writes_no_failure_file() {
         let dir = package("terminated", FAILS, None);
         let report = run_into(&dir, &mut Broken);
@@ -3818,10 +3698,6 @@ mod failure_file_tests {
     /// text is stale, with a note that names its token, and the file is
     /// left as it was (D-1829, D-1973, D-1974, D-1989, D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn an_entry_runs_first_and_is_judged_by_its_end() {
         let dir = package("entry", FAILS, None);
         let (report, _) = run(&dir);
@@ -3867,10 +3743,6 @@ mod failure_file_tests {
     /// A property failure that the test catches, so that the test passes,
     /// writes no entry (D-1973).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_caught_failure_writes_no_entry() {
         let source = "//! Root.\n\nimport std::fiber\nimport std::gen\nimport std::property\n\n\
             test \"caught\" {\n  let outcome = {\n    use _ <- fiber::scope()\n    \
@@ -3923,10 +3795,6 @@ mod failure_file_tests {
     /// which got no verdict, are left alone, and no entry is added. The
     /// marker, not a fixed sleep, orders the exit after entry 5's replay.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn entries_an_exit_outside_a_case_cut_off_are_left_alone() {
         let [five, seven, three] = tokens();
         let header = "[app \"exits outside\" 1]";
@@ -3950,6 +3818,11 @@ mod failure_file_tests {
              Nil\n    }}\n    False => Nil\n  }}\n  assert n < 100\n}}\n",
             marker = marker.to_str().unwrap()
         );
+        std::fs::write(
+            dir.join("cheby.toml"),
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"file-read\"]\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("src/main.cheby"), source).unwrap();
         let (report, out) = run(&dir);
         assert_eq!(report.exit_status(), 1, "{out}");
@@ -3975,10 +3848,6 @@ mod failure_file_tests {
     /// property runs its own entry (D-1985, D-1989). An entry whose replay
     /// is not deterministic stays as it was, and no entry is added (D-1995).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn entries_a_property_did_not_reach_are_left_alone() {
         let [five, seven, three] = tokens();
         let entries = |header: &str, tokens: &[&String]| {
@@ -4059,10 +3928,6 @@ mod failure_file_tests {
     /// A property that fails on its `with_replay` token adds no entry: the
     /// test fails with the token's report, and no file is written (D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_failing_with_replay_token_adds_no_entry() {
         let [five, _, _] = tokens();
         let source = format!(
@@ -4129,10 +3994,6 @@ mod failure_file_tests {
     /// note `note: cannot write cheby.failures: line <N>: <message>`, keeps
     /// the status and leaves the file as it is (D-1975, D-2004).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_failure_file_that_no_longer_parses_is_a_note() {
         let dir = package("reread", "", None);
         let path = dir.join(failures::FILE_NAME);

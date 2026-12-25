@@ -114,11 +114,8 @@ fn outcome_of(root: &mpsc::Receiver<EntryOutcome>) -> EntryOutcome {
 /// D-984: a fiber parked on a socket wakes when the socket becomes
 /// readable, from the poll holder; its domain's count is 1 while it waits
 /// and 0 once it runs again. At one, two and four workers.
+// @decisions: D-984
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_parked_fiber_wakes_on_readiness() {
     for threads in THREADS {
         let runtime = testing::runtime(threads);
@@ -149,10 +146,6 @@ fn io_a_parked_fiber_wakes_on_readiness() {
 /// D-984: a fiber waiting to accept on a loopback listener wakes when a
 /// client connects.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_listener_wakes_a_fiber_waiting_to_accept() {
     for threads in [1, 4] {
         let runtime = testing::runtime(threads);
@@ -187,10 +180,6 @@ const WRITE_TOTAL: usize = 32 << 20;
 /// waits, parks to write once they are full, and wakes once the host reads
 /// enough of them; it writes every byte.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_fiber_waiting_to_write_wakes_when_the_peer_reads() {
     let runtime = testing::runtime(2);
     let slot: HandleSlot = Arc::default();
@@ -240,10 +229,6 @@ fn io_a_fiber_waiting_to_write_wakes_when_the_peer_reads() {
 /// is bounded by a few ticks (250 ms, scaled) except under an emulator,
 /// and printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_wakes_while_every_worker_spins() {
     for threads in [1, 2] {
         let runtime = testing::runtime(threads);
@@ -321,10 +306,6 @@ fn config(domain: &Arc<Domain>, mode: EntryMode) -> EntryConfig {
 /// domain's count above 0; once the host writes, it returns. At one and
 /// four workers, with detection on as in every host.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_waiting_fiber_is_never_reported_as_deadlocked() {
     for threads in [1, 4] {
         let runtime = testing::tuned_detecting(threads, false, true);
@@ -390,10 +371,6 @@ fn one_receive() -> String {
 /// action at one, two and four workers, and `cheby test`'s, whose root
 /// unwinds and deregisters its listener.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_an_idle_listener_does_not_hide_a_deadlock() {
     for (threads, mode) in [
         (1, EntryMode::Run),
@@ -427,10 +404,6 @@ fn io_an_idle_listener_does_not_hide_a_deadlock() {
 /// waiting on the new socket stays armed, and wakes only for its own
 /// socket's event.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_late_event_for_a_closed_socket_wakes_nothing() {
     let runtime = testing::runtime(2);
     let slot: HandleSlot = Arc::default();
@@ -492,10 +465,6 @@ struct Seen {
 /// cancellation, which the fiber raises; the root's close of the scope
 /// succeeds and nothing leaks. At one, two and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_cancelled_wait_disarms_and_its_count_drops() {
     for threads in THREADS {
         let runtime = detached_tests::runtime(threads);
@@ -568,10 +537,6 @@ fn io_a_cancelled_wait_disarms_and_its_count_drops() {
 /// without parking, and so does a second wait in a direction another
 /// fiber waits in (one parked fiber per direction).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn io_a_deregistered_or_busy_direction_does_not_park() {
     let runtime = testing::runtime(2);
     let slot: HandleSlot = Arc::default();

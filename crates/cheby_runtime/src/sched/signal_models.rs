@@ -28,8 +28,7 @@
 //! handler installed again at every arm from 0, and a signal charged to
 //! whichever scopes were armed when it was drained.
 //!
-//! loom runs each model on generator coroutines that switch stacks, so the
-//! models are ignored on Windows until M6, like the fiber tests.
+//! The models are ignored on Windows until W5 brings its signals.
 
 // The probes: `std` atomics for what a model only records, never for its
 // protocol.
@@ -426,19 +425,11 @@ fn signal_against_a_closing_scope(walk: Walk) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 fn until_interrupted_model_1_a_signal_against_a_closing_scope() {
     signal_against_a_closing_scope(Walk::Upgrades);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a walk reached a scope that was freed")]
 fn until_interrupted_model_1_twin_a_walk_without_a_share() {
     signal_against_a_closing_scope(Walk::RawPointer);
@@ -478,19 +469,11 @@ fn two_signals(second: usize) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 fn until_interrupted_model_2_a_second_sigint_ends_the_process() {
     two_signals(0);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 fn until_interrupted_model_2_a_sigterm_after_a_sigint_ends_the_process() {
     two_signals(1);
 }
@@ -528,28 +511,16 @@ fn signal_between_two_scopes(protocol: Protocol, body_returns: bool) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 fn until_interrupted_model_3_a_signal_between_two_scopes() {
     signal_between_two_scopes(Protocol::Targets, false);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 fn until_interrupted_model_3_a_signal_between_two_scopes_whose_bodies_return() {
     signal_between_two_scopes(Protocol::Targets, true);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; signals on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "a signal was lost")]
 fn until_interrupted_model_3_twin_a_signal_charged_to_the_armed() {
     signal_between_two_scopes(Protocol::ChargesTheArmed, true);

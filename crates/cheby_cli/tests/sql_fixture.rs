@@ -2,10 +2,6 @@
 //! its own tests, its form and its warnings. It needs SQLite's header and
 //! library. Its tests run with `--no-failure-file`, so a failing property
 //! never writes `cheby.failures` into the checkout (D-1828).
-//!
-//! Programs do not run on Windows until M6, so this file is not built there
-//! (D-545).
-#![cfg(not(windows))]
 
 use std::process::Command;
 use std::time::Duration;

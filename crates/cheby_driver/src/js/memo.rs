@@ -99,7 +99,11 @@ impl<'a> Memo<'a> {
         let mut key = Key::builder(KeyKind::Code, cache.store.build_id())
             .str("js")
             .str(part)
-            .hash(*f2)
+            .hash(
+                self.front
+                    .proved(module)
+                    .map_or(*f2, |digest| crate::proofs::identity(*f2, digest)),
+            )
             .settings(&self.settings);
         for other in imported(self.front, module) {
             if crate::backend::is_std(self.front, other) {

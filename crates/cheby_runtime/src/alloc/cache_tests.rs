@@ -317,7 +317,6 @@ fn check_record(ctx: &ExecCtx, problems: &Problems, context: &str) {
 /// off at once, and lifting the budget turns it on at the next switch.
 #[test]
 #[cfg_attr(miri, ignore = "runs a runtime")]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_record_follows_the_fiber_across_switches() {
     let problems = Problems::default();
     let seen = Arc::clone(&problems);
@@ -360,7 +359,6 @@ fn the_record_follows_the_fiber_across_switches() {
 /// serve, the inline code finds nothing to take and no room.
 #[test]
 #[cfg_attr(miri, ignore = "runs a runtime")]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn inline_allocations_charge_as_the_runtime_does() {
     let problems = Problems::default();
     let seen = Arc::clone(&problems);
@@ -476,28 +474,17 @@ fn the_slow_path_leaves_0_when_it_raises() {
 /// The allocation's stub leaves the object in the control block, and the
 /// free's, the drop's and the reuse count's leave the domain as it was.
 #[test]
-#[cfg(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-))]
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
 fn the_slow_path_stubs_preserve_every_register() {
-    use crate::abi::Word;
     use crate::unwind::entry_slow::tests::{Regs, call_saving};
 
     #[expect(clippy::as_conversions, reason = "functions' addresses")]
     fn stubs() -> [usize; 4] {
-        let alloc: unsafe extern "C" fn(*mut ExecCtx, u64, u64) = super::slow::cheby_rt_alloc_slow;
-        let miss: unsafe extern "C" fn(*mut ExecCtx, u64, u64) =
-            super::slow::cheby_rt_alloc_miss_slow;
-        let free: unsafe extern "C" fn(*mut ExecCtx, Word, u64) =
-            super::slow::cheby_rt_free_unique_slow;
-        let drop: unsafe extern "C" fn(*mut ExecCtx, Word) = super::slow::cheby_rt_drop_saving;
         [
-            (alloc as *const ()).addr(),
-            (miss as *const ()).addr(),
-            (free as *const ()).addr(),
-            (drop as *const ()).addr(),
+            (super::slow::cheby_rt_alloc_slow as *const ()).addr(),
+            (super::slow::cheby_rt_alloc_miss_slow as *const ()).addr(),
+            (super::slow::cheby_rt_free_unique_slow as *const ()).addr(),
+            (super::slow::cheby_rt_drop_saving as *const ()).addr(),
         ]
     }
 

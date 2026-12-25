@@ -120,7 +120,8 @@ const programs = {
       setTimeout(() => {
         // The wait is over when the signal comes, and nothing waits again.
         wake(me, 1);
-        process.emit("SIGTERM", "SIGTERM");
+        const signal = process.platform === "win32" ? "SIGINT" : "SIGTERM";
+        process.emit(signal, signal);
       }, 1);
       return yield* wait(park());
     });
@@ -137,7 +138,7 @@ const programs = {
         env.get("").t,
         env.get("A=B").t,
         env.get("CHEBY_PROGRAM_NAME").t,
-        env.program_name().replace(/.*\//, ""),
+        env.program_name().replace(/.*[\\/]/, ""),
         env.sys_current_dir().f0 === process.cwd(),
       ]) + "\n",
     );

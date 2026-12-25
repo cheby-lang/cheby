@@ -6,7 +6,7 @@
 import app::geo
 
 interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 fn measure<T: Area>(x: T) -> Float {

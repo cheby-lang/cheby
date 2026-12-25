@@ -85,6 +85,8 @@ fn push_adt(
             exposed,
             home: None,
             hooks: None,
+            invariant: None,
+            check: None,
         }),
     ));
     for (tag, (ctor, fields)) in (0_u32..).zip(ctors) {
@@ -106,6 +108,7 @@ fn push_adt(
                 ty: ty_index,
                 tag,
                 fields,
+                wraps: Box::default(),
             }),
         ));
     }
@@ -337,6 +340,9 @@ impl<'s> B<'s> {
             exprs: self.exprs,
             value,
             ret: Ty::INT,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }
@@ -673,7 +679,12 @@ fn refutable_parameters_by_origin() {
         let pat = bld.pat(ctor(world.app, 1), color, "Red", 0);
         let span = pat.span;
         let body = bld.int(1, 0);
-        let params = Box::new([Param { pat, span, origin }]);
+        let params = Box::new([Param {
+            pat,
+            span,
+            origin,
+            refine: None,
+        }]);
         let kind = match origin {
             ParamOrigin::LocalFn => ExprKind::LocalFn {
                 local: LocalId::from_u32(0),
@@ -950,6 +961,7 @@ fn nested_and_subjectless_cases() {
                 pat: param,
                 span,
                 origin: ParamOrigin::Closure,
+                refine: None,
             }]),
             body: inner,
         },

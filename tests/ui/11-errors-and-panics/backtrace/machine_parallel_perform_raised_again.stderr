@@ -1,7 +1,7 @@
-panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:43:10:
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:44:10:
 property failed after 1 case, shrunk in 26 runs
-  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:48:3, list 2: Nil
-panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:39:3:
+  command 1 at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:49:3, list 2: Nil
+panicked at tests/ui/11-errors-and-panics/backtrace/machine_parallel_perform_raised_again.cheby:40:3:
 the system cannot run a command of a list
 seed: 0  replay: AQEG7JDp5tzZkw7J-efxtdafBwAAAQAA
 backtrace:

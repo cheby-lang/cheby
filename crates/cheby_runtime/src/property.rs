@@ -58,9 +58,8 @@
 //! **Uncontrolled endings** (D-1969, D-1847, D-2036, D-2071, D-2215). What a
 //! case cannot do in a controlled world on its host ends the case with a
 //! panic ([`uncontrolled`], [`Uncontrolled`]): opening a socket, spawning a
-//! fiber or arming a timer, on the thread backend only, until M6 (D-2036,
-//! D-2215). On a runtime a case's sockets live on its simulated network
-//! (`sched/case/net.rs`, D-2222). On the thread backend `net`'s listen and
+//! fiber or arming a timer, in an isolated entry only (D-2036, D-2215). On a runtime a case's sockets live on its simulated network
+//! (`sched/case/net.rs`, D-2222). In an isolated entry `net`'s listen and
 //! connects, the spawn kernels, the sleep, a timed scope's open and a
 //! select with a pending timer arm call it before they reserve, allocate,
 //! lock or arm anything, at one load when the fiber holds no run. The panic
@@ -2093,19 +2092,19 @@ pub(crate) fn derives_stream(me: &ExecCtx) -> bool {
 
 /// What a case did that its host does not control (D-1969, D-2036, D-2215):
 /// each is a panic of the case and its ending (D-2049), the kind of the
-/// `Uncontrolled` ending. All three hold on the thread backend only, until
-/// M6, since a runtime controls spawns and timers and gives a case its
+/// `Uncontrolled` ending. All three hold in an isolated entry only,
+/// since a runtime controls spawns and timers and gives a case its
 /// simulated network (D-2036, D-2071, D-2215).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Uncontrolled {
-    /// On the thread backend: `fiber::spawn`, `fiber::spawn_with_stack`
+    /// In an isolated entry: `fiber::spawn`, `fiber::spawn_with_stack`
     /// and `fiber::spawn_detached`.
     Fiber,
-    /// On the thread backend: `time::sleep` and `time::sleep_until` of a
+    /// In an isolated entry: `time::sleep` and `time::sleep_until` of a
     /// span above zero, `fiber::timeout` and a `select` with a timer arm,
     /// also when the span never ends and nothing is armed (D-1058).
     Timer,
-    /// On the thread backend: `net::listen`, `net::connect` and the TLS
+    /// In an isolated entry: `net::listen`, `net::connect` and the TLS
     /// connect (D-2215).
     Socket,
 }

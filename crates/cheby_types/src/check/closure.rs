@@ -98,7 +98,25 @@ impl BodyCx<'_> {
             };
             let pat = self.check_pat(pattern, &ty, PatSite::Param)?;
             tys.push(ty);
-            params.push(thir::Param { pat, span, origin });
+            // A closure checks the refined aliases of its parameters when
+            // it is entered, and a local function's are its contract's
+            // (D-2523).
+            let refine = match (origin, param.ty()) {
+                (ParamOrigin::LocalFn, _) | (_, None) => None,
+                (_, Some(written)) => self
+                    .refined(
+                        written,
+                        false,
+                        &super::contract::root_of(pattern, "the argument"),
+                    )?
+                    .map(Box::new),
+            };
+            params.push(thir::Param {
+                pat,
+                span,
+                origin,
+                refine,
+            });
         }
         Ok((params, tys))
     }
@@ -156,17 +174,47 @@ impl BodyCx<'_> {
             local,
             InferTy::Fn {
                 params: tys.into(),
-                ret: Box::new(ret),
+                ret: Box::new(ret.clone()),
             },
         )?;
         let Some(block) = f.body() else {
             self.errored = true;
             return Ok(None);
         };
+        // The clauses see the parameters and the bindings around the
+        // function (D-2337), and the function itself, as its body does.
         self.local_fns.push(local);
-        let body = self.block(block, ret_expected.as_ref());
+        let contract = self.contract(f.contract(), &ret);
+        let body = match contract {
+            Ok(contract) => self
+                .block(block, ret_expected.as_ref())
+                .map(|body| (body, contract)),
+            Err(ice) => Err(ice),
+        };
         self.local_fns.pop();
-        let body = body?;
+        let (body, contract) = body?;
+        // The refined aliases of the signature are the contract's, as a
+        // top-level function's are (D-2523).
+        let mut refined_params = Vec::with_capacity(written.len());
+        for param in &written {
+            refined_params.push(match (param.ty(), param.pattern()) {
+                (Some(ty), Some(pattern)) => self.refined(
+                    ty,
+                    false,
+                    &super::contract::root_of(pattern, "the argument"),
+                )?,
+                _ => None,
+            });
+        }
+        let refined_ret = match f.ret_type().and_then(RetType::ty) {
+            Some(ty) => self.refined(ty, false, "the result")?,
+            None => None,
+        };
+        let contract = super::contract::with_refined(contract, refined_params, refined_ret);
+        let body = match contract {
+            Some(contract) => self.contracted(body, contract)?,
+            None => body,
+        };
         let id = self.push(
             ExprKind::LocalFn {
                 local,

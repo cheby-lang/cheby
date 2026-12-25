@@ -48,10 +48,6 @@ fn session_output(entries: &'static [&'static str]) -> String {
 /// takes over its slot, so code compiled later and earlier reaches the new
 /// code (`tests/repl/redefine_type.repl`'s case, on records).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_redefinition_takes_over_the_slot() {
     let printed = session_output(&[
         "fn name(n: Int) -> String {\n  \"old {n}\"\n}",
@@ -71,18 +67,14 @@ fn code_record_repl_redefinition_takes_over_the_slot() {
 /// is redefined, a new `name` that satisfies it is what a generic function
 /// compiled later reaches through the new dictionary.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_redefined_interface() {
     let printed = session_output(&[
-        "interface Named {\n  fn name(Self) -> String\n}",
+        "interface Named {\n  fn name(value: Self) -> String\n}",
         "type Cat {\n  Cat(Int),\n}",
         "fn name(_c: Cat) -> String {\n  \"cat\"\n}",
         "fn greet<T: Named>(x: T) -> String {\n  let n = Named::name(x)\n  \"hi {n}\"\n}",
         "greet(Cat(1))",
-        "interface Named {\n  fn name(Self) -> Int\n}",
+        "interface Named {\n  fn name(value: Self) -> Int\n}",
         "fn count<T: Named>(x: T) -> Int {\n  Named::name(x)\n}",
         "fn name(_c: Cat) -> Int {\n  9\n}",
         "count(Cat(6))",
@@ -97,10 +89,6 @@ fn code_record_repl_redefined_interface() {
 /// items, its `Show` function among them, whose new slot the entry's unit
 /// must call, not the older generation's that the session's seed names.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_show_of_a_redefined_type() {
     let printed = session_output(&[
         "type Cat {\n  Cat(Int),\n}",
@@ -123,10 +111,6 @@ fn code_record_repl_show_of_a_redefined_type() {
 /// in its own unit with its own copy of the descriptor, and the values are
 /// equal.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_dyn_values_of_two_entries_are_equal() {
     let printed = session_output(&[
         "interface Any",
@@ -145,10 +129,6 @@ fn code_record_repl_dyn_values_of_two_entries_are_equal() {
 /// The empty lists read the descriptors alone: a value's constructor would
 /// tell the generations apart by itself (D-559).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_redefined_type_stays_another_type() {
     let printed = session_output(&[
         "interface Any",
@@ -186,10 +166,6 @@ fn code_record_repl_redefined_type_stays_another_type() {
 /// module `<repl:N:M>`, keeps naming the descriptor of the type it named,
 /// whose module path is the type's entry's, not its own.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_definition_checked_again_keeps_its_type() {
     let printed = session_output(&[
         "interface Any",
@@ -217,10 +193,6 @@ fn code_record_repl_definition_checked_again_keeps_its_type() {
 /// §8.6.1, D-547, D-1313: a redefined interface is another
 /// interface, so `List<dyn I>` of each generation is another type.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_redefined_interface_stays_another_dyn_type() {
     let printed = session_output(&[
         "interface Any",
@@ -246,10 +218,6 @@ fn code_record_repl_redefined_interface_stays_another_dyn_type() {
 /// that holds a reloaded type is checked again, in `<repl:N:M>`, so it is
 /// another type too.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_repl_reloaded_type_stays_another_type() {
     const PRICES: &str = "//! Edited.\n\nimport rel::stay\n\n/// Not edited.\ntype T {\n  x: Int,\n}\n\n/// Boxed.\nfn make(x: Int) -> dyn stay::Any {\n  let b: dyn stay::Any = T { x }\n  b\n}\n\n/// An empty list: only the descriptor differs.\nfn none() -> dyn stay::Any {\n  let xs: List<T> = []\n  let b: dyn stay::Any = xs\n  b\n}\n";
     const STAY: &str = "//! Not edited.\n\n/// Everything.\ninterface Any\n\n/// Kept.\ntype K {\n  x: Int,\n}\n\n/// Boxed.\nfn make(x: Int) -> dyn Any {\n  let b: dyn Any = K { x }\n  b\n}\n";

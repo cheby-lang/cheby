@@ -1,0 +1,18 @@
+error[E0013]: a parameter of an interface function needs a name
+ --> tests/ui/08-interfaces/declaration/parameter_without_name.cheby:9:11
+  |
+9 |   fn area(Self) -> Float
+  |           ^^^^
+  |
+  = note: an interface function names its parameters, as a function does (D-2572)
+  = help: write a name before the type, such as `value: Self`
+
+error[E0013]: a parameter of an interface function needs a name
+  --> tests/ui/08-interfaces/declaration/parameter_without_name.cheby:10:25
+   |
+10 |   fn scale(shape: Self, Float) -> Self
+   |                         ^^^^^
+   |
+   = note: an interface function names its parameters, as a function does (D-2572)
+   = help: write a name before the type, such as `value: Float`
+

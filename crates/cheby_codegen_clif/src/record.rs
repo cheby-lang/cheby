@@ -18,6 +18,12 @@
 //!   and each function's rows ([`crate::SourceRow`]), from which
 //!   `cheby_link` writes DWARF line tables when it replays the record
 //!   (D-915). Both are empty for a unit without source positions.
+//! - each function's debug info ([`FunctionDebug`], D-2645, D-2646): the
+//!   inline scopes of its release code and where their code lies, and the
+//!   variables of its debug code with their types and locations, from
+//!   which `cheby_link` writes full debug info when a build asks for it.
+//!   Nothing else reads it, so a record keeps it encoded, in one piece
+//!   ([`RecordDebug`], D-3103).
 //!
 //! Nothing in a record is an address, an absolute path, a hash-map order
 //! or an id other than a declaration index, so its bytes follow from the
@@ -37,6 +43,7 @@
 //! | symbols   | `u32` count, then each: kind `u8`, linkage `u8`, name (`u32` length, UTF-8 bytes)                     |
 //! | functions | `u32` count, then each: symbol `u32`, align `u64`, code (`u32` length, bytes), relocations, positions |
 //! | data      | `u32` count, then each: symbol `u32`, align `u64` (0: none), contents, relocations                    |
+//! | debug     | `u32` length, then the debug info of every function in their order, or no byte when none has any       |
 //!
 //! A symbol's kind is 0 for a function, 1 for read-only data and 2 for
 //! writable data; its linkage 0 `Local`, 1 `Hidden`, 2 `Import`, 3
@@ -50,17 +57,32 @@
 //! object's contents are 0 then its bytes (`u32` length, bytes), or 1
 //! then the zero-filled size (`u64`); its relocations are a `u32` count,
 //! then each: offset `u32`, symbol `u32`, addend `i64`, every one an
-//! absolute pointer-sized word. Nothing follows the data.
+//! absolute pointer-sized word. Nothing follows the debug info.
+//!
+//! A function's debug info is three tables, each a `u32` count, with every
+//! number below unsigned LEB128 and every text a `u32` length and UTF-8
+//! bytes. The inline scopes: each its name, its parent, its call's
+//! location (0 for none, or 1 then the text) and a `u8` that is 1 for a
+//! tail call. The scope rows: each the offset's increase over the row
+//! before (the first over 0) and the scope. The variables: each its name,
+//! its type, its representation as a `u8` (0 `Value`, 1 `Int`, 2 `Float`,
+//! 3 `Bool`, 4 to 7 `I8` to `I64`, 8 to 11 `U8` to `U64`, 12 `F32`), a
+//! `u8` that is 1 for a parameter, and a count of ranges, each its start,
+//! its length and its place: 0 then a DWARF register number, or 1 then an
+//! offset from the canonical frame address, zigzag-encoded.
 //!
 //! Version 2 (D-938) added the source and the positions; version 1, which
 //! had neither, is refused like every other ([`RecordError::Version`]).
-//! Version 4 added the profile.
+//! Version 4 added the profile, and version 5 the debug info, which
+//! version 6 moved behind the data (D-3103).
 //!
 //! [`CodeRecord::decode`] reads exactly this form and never panics
 //! (D-422): every length and count is checked against the bytes that
 //! remain, nothing is preallocated from a count, and the result is checked
 //! as [`RecordingModule::finish`] checks a fresh record, so
-//! `encode(decode(b)) == b` for every `b` it accepts.
+//! `encode(decode(b)) == b` for every `b` it accepts. It takes the debug
+//! info as it is: [`CodeRecord::function_debug`], which a build with full
+//! debug info calls, reads and checks it.
 
 use std::fmt;
 
@@ -75,11 +97,15 @@ use cranelift_module::{
 
 use crate::{CodegenError, SourceRow};
 
+/// How a variable's value is held ([`RecordVar::repr`]), as MIR names it.
+pub use cheby_mir::Repr;
+
 /// The version of [`CodeRecord`]'s encoding. A record of another version
 /// is refused, never read. Version 2 holds the source positions of D-938.
 /// Version 3 (D-1041) holds the module records' function names. Version 4
-/// holds the profile.
-pub const RECORD_VERSION: u32 = 4;
+/// holds the profile. Version 5 holds each function's debug info (D-2645,
+/// D-2646), and version 6 holds it in one piece (D-3103).
+pub const RECORD_VERSION: u32 = 6;
 
 /// The first bytes of an encoded record.
 const MAGIC: [u8; 4] = *b"cbcr";
@@ -245,6 +271,112 @@ pub struct RecordFunction {
     pub positions: Vec<SourceRow>,
 }
 
+/// What full debug info knows of a function besides its rows (D-2481):
+/// the inline scopes of release code (D-2607) and where their code lies,
+/// and the variables of debug code with where they live (D-2646). A
+/// record always holds them, and `cheby_link` writes them into an object
+/// only when the build asks for full debug info (D-2645).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FunctionDebug {
+    /// The function's inline scopes: entry `n` is scope `n + 1`, each
+    /// after its parent, as [`cheby_mir::Positions::scopes`] holds them.
+    pub scopes: Vec<RecordScope>,
+    /// Where each scope's code starts: `(offset, scope)`, scope 0 for the
+    /// function's own code, which the code starts in. Sorted by strictly
+    /// increasing offset inside the code, a row only where the scope
+    /// changes; empty without scopes.
+    pub scope_rows: Vec<(u32, u32)>,
+    /// The function's variables, one per name, in the order their names
+    /// were first bound; empty in release code.
+    pub vars: Vec<RecordVar>,
+}
+
+impl FunctionDebug {
+    /// Whether it holds nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.scopes.is_empty() && self.scope_rows.is_empty() && self.vars.is_empty()
+    }
+}
+
+/// The debug info of a record's functions, encoded (D-3103). Only a build
+/// with full debug info reads it, through [`CodeRecord::function_debug`]:
+/// `cheby run` and the other builds carry it as bytes and never look
+/// inside.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordDebug(Vec<u8>);
+
+impl RecordDebug {
+    /// The debug info of `functions`, one for each function of a record, in
+    /// the record's order.
+    #[must_use]
+    pub fn of(functions: &[FunctionDebug]) -> Self {
+        let mut out = Writer(Vec::new());
+        if functions.iter().any(|f| !f.is_empty()) {
+            for function in functions {
+                out.debug(function);
+            }
+        }
+        Self(out.0)
+    }
+
+    /// Whether no function has any.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// A call that release inlining replaced with its callee's body (D-2607),
+/// as a record keeps it for debug info.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordScope {
+    /// The inlined function's display name (D-1041).
+    pub name: String,
+    /// The scope the call was made in: 0 for the function's own code,
+    /// else an earlier scope's number.
+    pub parent: u32,
+    /// The call's location, `path:line:column` (D-856), when it has one.
+    pub call: Option<String>,
+    /// Whether the call was a tail call (D-015).
+    pub tail: bool,
+}
+
+/// A variable of a function's debug code (D-2646): a source binding, with
+/// where its value lives over the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordVar {
+    /// Its name, as written.
+    pub name: String,
+    /// Its type as users write it (D-463).
+    pub ty: String,
+    /// How the value is held: an unboxed number or a uniform word.
+    pub repr: Repr,
+    /// Whether it is a parameter of the function.
+    pub param: bool,
+    /// Where it lives, sorted by start, the ranges apart; empty where code
+    /// generation kept it nowhere.
+    pub ranges: Vec<VarRange>,
+}
+
+/// Where a variable lives over the code from `start` up to `end`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VarRange {
+    pub start: u32,
+    pub end: u32,
+    pub loc: VarLoc,
+}
+
+/// A place that holds a variable's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VarLoc {
+    /// A register, by its DWARF number.
+    Reg(u16),
+    /// The stack, this many bytes from the canonical frame address, the
+    /// caller's stack pointer before the call.
+    Frame(i64),
+}
+
 /// A data object's contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordContents {
@@ -315,6 +447,10 @@ pub struct CodeRecord {
     /// settings, so the JIT and the linker refuse a batch that mixes
     /// profiles.
     pub profile: cheby_mir::Profile,
+    /// What full debug info adds to the functions' rows (D-2645, D-2646):
+    /// the calls inlined into each and their code, and its variables. Empty
+    /// for code without positions. [`CodeRecord::function_debug`] reads it.
+    pub debug: RecordDebug,
 }
 
 /// Why a record could not be made, read or replayed.
@@ -372,6 +508,11 @@ pub struct RecordingModule {
     /// The symbol index of each `DataId`, by its index.
     datas: Vec<u32>,
     functions: Vec<RecordFunction>,
+    /// The debug info of each of `functions`.
+    debug: Vec<FunctionDebug>,
+    /// The index in `functions` of the function each symbol names, by
+    /// symbol index.
+    function_of: Vec<Option<usize>>,
     data: Vec<RecordData>,
     /// The first request a record cannot hold; [`RecordingModule::finish`]
     /// returns it.
@@ -405,6 +546,8 @@ impl RecordingModule {
             funcs: Vec::new(),
             datas: Vec::new(),
             functions: Vec::new(),
+            debug: Vec::new(),
+            function_of: Vec::new(),
             data: Vec::new(),
             failed: None,
             source: None,
@@ -432,20 +575,37 @@ impl RecordingModule {
     /// [`RecordError::Malformed`] if `func` is not a function the record
     /// defines.
     pub fn set_positions(&mut self, func: FuncId, rows: Vec<SourceRow>) -> Result<(), RecordError> {
-        let symbol = usize::try_from(func.as_u32())
-            .ok()
-            .and_then(|i| self.funcs.get(i))
-            .copied()
-            .ok_or(RecordError::Malformed(
-                "positions of an undeclared function",
-            ))?;
         let function = self
-            .functions
-            .iter_mut()
-            .find(|f| f.symbol == symbol)
+            .defined_at(func)
+            .and_then(|at| self.functions.get_mut(at))
             .ok_or(RecordError::Malformed("positions of an undefined function"))?;
         function.positions = rows;
         Ok(())
+    }
+
+    /// Gives the function `func`, defined already, what full debug info
+    /// adds to its rows (D-2645, D-2646), as
+    /// [`crate::DefinedCode::debug`] holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Malformed`] if `func` is not a function the record
+    /// defines.
+    pub fn set_debug(&mut self, func: FuncId, debug: FunctionDebug) -> Result<(), RecordError> {
+        let place = self
+            .defined_at(func)
+            .and_then(|at| self.debug.get_mut(at))
+            .ok_or(RecordError::Malformed(
+                "debug info of an undefined function",
+            ))?;
+        *place = debug;
+        Ok(())
+    }
+
+    /// The index in `functions` of `func`, when it is defined.
+    fn defined_at(&self, func: FuncId) -> Option<usize> {
+        let symbol = self.func_symbol(func)?;
+        *self.function_of.get(usize::try_from(symbol).ok()?)?
     }
 
     /// The record, symbols in declaration order.
@@ -466,8 +626,10 @@ impl RecordingModule {
             data: self.data,
             source: self.source,
             profile: self.profile,
+            debug: RecordDebug::of(&self.debug),
         };
         record.check()?;
+        record.check_debug(&self.debug)?;
         Ok(record)
     }
 
@@ -534,6 +696,7 @@ impl RecordingModule {
             linkage,
         });
         self.defined.push(false);
+        self.function_of.push(None);
         if is_function {
             self.funcs.push(index);
         } else {
@@ -724,6 +887,13 @@ impl Module for RecordingModule {
             });
         }
         self.define_symbol(symbol)?;
+        if let Some(at) = usize::try_from(symbol)
+            .ok()
+            .and_then(|symbol| self.function_of.get_mut(symbol))
+        {
+            *at = Some(self.functions.len());
+        }
+        self.debug.push(FunctionDebug::default());
         self.functions.push(RecordFunction {
             symbol,
             align: alignment,
@@ -860,6 +1030,11 @@ pub(crate) fn record_into(
             if !defined.positions.is_empty() {
                 any = true;
                 module.set_positions(defined.id, defined.positions.clone())?;
+            }
+            // D-2645, D-2646: what full debug info adds to the rows.
+            if !defined.debug.is_empty() {
+                any = true;
+                module.set_debug(defined.id, defined.debug.clone())?;
             }
         }
         if any {
@@ -1095,7 +1270,44 @@ impl CodeRecord {
                 last = Some(row.offset);
             }
         }
+        if !self.debug.is_empty() && self.source.is_none() {
+            return Err(RecordError::Malformed("debug info without a source"));
+        }
         Ok(())
+    }
+
+    /// The debug info of each function (D-2645, D-2646), in the order of
+    /// [`CodeRecord::functions`], read and checked here and not by
+    /// [`CodeRecord::decode`] (D-3103). Never panics (D-422).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Malformed`] when it is not what
+    /// [`RecordDebug::of`] writes for the record's functions, or does not
+    /// fit their code.
+    pub fn function_debug(&self) -> Result<Vec<FunctionDebug>, RecordError> {
+        if self.debug.is_empty() {
+            return Ok(vec![FunctionDebug::default(); self.functions.len()]);
+        }
+        let mut input = Reader(&self.debug.0);
+        let mut out = Vec::with_capacity(self.functions.len());
+        for _ in &self.functions {
+            out.push(input.debug()?);
+        }
+        if !input.0.is_empty() {
+            return Err(RecordError::Malformed("bytes after the debug info"));
+        }
+        self.check_debug(&out)?;
+        Ok(out)
+    }
+
+    /// Checks the debug info `debug` of each function against its code
+    /// ([`check_debug`]).
+    fn check_debug(&self, debug: &[FunctionDebug]) -> Result<(), RecordError> {
+        self.functions
+            .iter()
+            .zip(debug)
+            .try_for_each(|(function, debug)| check_debug(debug, function.bytes.len()))
     }
 
     fn check_target(&self, symbol: u32) -> Result<(), RecordError> {
@@ -1160,6 +1372,7 @@ impl CodeRecord {
                 out.i64(reloc.addend);
             }
         }
+        out.blob(&self.debug.0);
         out.0
     }
 
@@ -1257,6 +1470,7 @@ impl CodeRecord {
                 relocs,
             });
         }
+        let debug = RecordDebug(input.blob()?.to_vec());
         if !input.0.is_empty() {
             return Err(RecordError::Malformed("bytes after the record"));
         }
@@ -1266,6 +1480,7 @@ impl CodeRecord {
             data,
             source,
             profile,
+            debug,
         };
         record.check()?;
         Ok(record)
@@ -1287,6 +1502,84 @@ const fn profile_of(code: u8) -> Result<cheby_mir::Profile, RecordError> {
         1 => Ok(cheby_mir::Profile::Release),
         _ => Err(RecordError::Malformed("an unknown profile")),
     }
+}
+
+/// Checks a function's debug info (D-2645, D-2646) against its code of
+/// `len` bytes: each scope's parent comes before it, the scope rows have
+/// strictly increasing offsets inside the code and name known scopes,
+/// and each variable's ranges are non-empty, apart, in order and inside
+/// the code.
+fn check_debug(debug: &FunctionDebug, len: usize) -> Result<(), RecordError> {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+    for (n, scope) in debug.scopes.iter().enumerate() {
+        if u64::from(scope.parent) > u64::try_from(n).unwrap_or(u64::MAX) {
+            return Err(RecordError::Malformed("an inline scope before its parent"));
+        }
+    }
+    let scopes = u64::try_from(debug.scopes.len()).unwrap_or(u64::MAX);
+    let mut last: Option<u32> = None;
+    for &(offset, scope) in &debug.scope_rows {
+        if last.is_some_and(|l| offset <= l) || u64::from(offset) >= len {
+            return Err(RecordError::Malformed(
+                "a scope row out of order or outside its function",
+            ));
+        }
+        if u64::from(scope) > scopes {
+            return Err(RecordError::Malformed("a scope row of an unknown scope"));
+        }
+        last = Some(offset);
+    }
+    for var in &debug.vars {
+        let mut end = 0_u32;
+        for range in &var.ranges {
+            if range.start < end || range.start >= range.end || u64::from(range.end) > len {
+                return Err(RecordError::Malformed(
+                    "a variable's range out of order or outside its function",
+                ));
+            }
+            end = range.end;
+        }
+    }
+    Ok(())
+}
+
+/// A representation's code in the encoding of a variable (D-2646).
+const fn repr_code(repr: Repr) -> u8 {
+    match repr {
+        Repr::Value => 0,
+        Repr::Int => 1,
+        Repr::Float => 2,
+        Repr::Bool => 3,
+        Repr::I8 => 4,
+        Repr::I16 => 5,
+        Repr::I32 => 6,
+        Repr::I64 => 7,
+        Repr::U8 => 8,
+        Repr::U16 => 9,
+        Repr::U32 => 10,
+        Repr::U64 => 11,
+        Repr::F32 => 12,
+    }
+}
+
+/// The representation of the code `code` ([`repr_code`]).
+const fn repr_of_code(code: u8) -> Option<Repr> {
+    Some(match code {
+        0 => Repr::Value,
+        1 => Repr::Int,
+        2 => Repr::Float,
+        3 => Repr::Bool,
+        4 => Repr::I8,
+        5 => Repr::I16,
+        6 => Repr::I32,
+        7 => Repr::I64,
+        8 => Repr::U8,
+        9 => Repr::U16,
+        10 => Repr::U32,
+        11 => Repr::U64,
+        12 => Repr::F32,
+        _ => return None,
+    })
 }
 
 /// Whether `path` is a diagnostic path a record may name (D-421, D-938):
@@ -1359,6 +1652,52 @@ impl Writer {
             self.uleb(zigzag(i64::from(row.line).wrapping_sub(i64::from(line))));
             self.uleb(u64::from(row.column));
             (offset, line) = (row.offset, row.line);
+        }
+    }
+
+    /// A function's debug info (module documentation).
+    fn debug(&mut self, debug: &FunctionDebug) {
+        self.count(debug.scopes.len());
+        for scope in &debug.scopes {
+            self.blob(scope.name.as_bytes());
+            self.uleb(u64::from(scope.parent));
+            match &scope.call {
+                None => self.u8(0),
+                Some(call) => {
+                    self.u8(1);
+                    self.blob(call.as_bytes());
+                }
+            }
+            self.u8(u8::from(scope.tail));
+        }
+        self.count(debug.scope_rows.len());
+        let mut offset = 0_u32;
+        for &(at, scope) in &debug.scope_rows {
+            self.uleb(u64::from(at.wrapping_sub(offset)));
+            self.uleb(u64::from(scope));
+            offset = at;
+        }
+        self.count(debug.vars.len());
+        for var in &debug.vars {
+            self.blob(var.name.as_bytes());
+            self.blob(var.ty.as_bytes());
+            self.u8(repr_code(var.repr));
+            self.u8(u8::from(var.param));
+            self.count(var.ranges.len());
+            for range in &var.ranges {
+                self.uleb(u64::from(range.start));
+                self.uleb(u64::from(range.end.wrapping_sub(range.start)));
+                match range.loc {
+                    VarLoc::Reg(reg) => {
+                        self.u8(0);
+                        self.uleb(u64::from(reg));
+                    }
+                    VarLoc::Frame(offset) => {
+                        self.u8(1);
+                        self.uleb(zigzag(offset));
+                    }
+                }
+            }
         }
     }
 
@@ -1442,6 +1781,93 @@ impl<'a> Reader<'a> {
             });
         }
         Ok(rows)
+    }
+
+    /// A function's debug info, as [`Writer::debug`] writes it; a number
+    /// out of range is malformed ([`check_debug`] checks the rest).
+    fn debug(&mut self) -> Result<FunctionDebug, RecordError> {
+        let too_large = || RecordError::Malformed("debug info out of range");
+        let mut scopes = Vec::new();
+        for _ in 0..self.u32()? {
+            let name = self.text()?;
+            let parent = u32::try_from(self.uleb()?).map_err(|_| too_large())?;
+            let call = match self.u8()? {
+                0 => None,
+                1 => Some(self.text()?),
+                _ => return Err(RecordError::Malformed("an unknown kind of call location")),
+            };
+            let tail = match self.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(RecordError::Malformed("unknown flags of an inline scope")),
+            };
+            scopes.push(RecordScope {
+                name,
+                parent,
+                call,
+                tail,
+            });
+        }
+        let mut scope_rows = Vec::new();
+        let mut offset = 0_u32;
+        for _ in 0..self.u32()? {
+            offset = u32::try_from(self.uleb()?)
+                .ok()
+                .and_then(|step| offset.checked_add(step))
+                .ok_or_else(too_large)?;
+            let scope = u32::try_from(self.uleb()?).map_err(|_| too_large())?;
+            scope_rows.push((offset, scope));
+        }
+        let mut vars = Vec::new();
+        for _ in 0..self.u32()? {
+            let name = self.text()?;
+            let ty = self.text()?;
+            let repr = repr_of_code(self.u8()?).ok_or(RecordError::Malformed(
+                "an unknown representation of a variable",
+            ))?;
+            let param = match self.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(RecordError::Malformed("unknown flags of a variable")),
+            };
+            let mut ranges = Vec::new();
+            for _ in 0..self.u32()? {
+                let start = u32::try_from(self.uleb()?).map_err(|_| too_large())?;
+                let end = u32::try_from(self.uleb()?)
+                    .ok()
+                    .and_then(|len| start.checked_add(len))
+                    .ok_or_else(too_large)?;
+                let loc = match self.u8()? {
+                    0 => VarLoc::Reg(u16::try_from(self.uleb()?).map_err(|_| too_large())?),
+                    1 => VarLoc::Frame(unzigzag(self.uleb()?)),
+                    _ => {
+                        return Err(RecordError::Malformed(
+                            "an unknown kind of variable location",
+                        ));
+                    }
+                };
+                ranges.push(VarRange { start, end, loc });
+            }
+            vars.push(RecordVar {
+                name,
+                ty,
+                repr,
+                param,
+                ranges,
+            });
+        }
+        Ok(FunctionDebug {
+            scopes,
+            scope_rows,
+            vars,
+        })
+    }
+
+    /// Length-prefixed UTF-8 text.
+    fn text(&mut self) -> Result<String, RecordError> {
+        std::str::from_utf8(self.blob()?)
+            .map(str::to_owned)
+            .map_err(|_| RecordError::Malformed("debug info that is not UTF-8"))
     }
 
     /// An unsigned LEB128 number in its shortest form (what

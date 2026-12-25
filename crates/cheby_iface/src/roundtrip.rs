@@ -14,7 +14,8 @@ use rustc_hash::FxHashMap;
 
 use crate::{
     CtorFields, DefId, DefIndex, DepView, Generics, Globals, Ice, IfaceItem, ItemSig,
-    ModuleInterface, ModuleTable, Ty, TyKind, TypeDefKind, decode_interface, encode, encoded_order,
+    ModuleInterface, ModuleTable, Refine, Ty, TyKind, TypeDefKind, decode_interface, encode,
+    encoded_order,
 };
 
 /// Encodes `iface`, decodes the encoding with `deps` and compares the
@@ -129,6 +130,43 @@ impl Compare<'_> {
         }
     }
 
+    /// Two shapes of refined aliases, with their definitions compared as
+    /// [`Self::def`] does (D-2718).
+    fn refine(&self, a: &Refine, b: &Refine) -> bool {
+        let opt = |x: Option<&Refine>, y: Option<&Refine>| match (x, y) {
+            (Some(x), Some(y)) => self.refine(x, y),
+            (None, None) => true,
+            _ => false,
+        };
+        let all = |x: &[Option<Refine>], y: &[Option<Refine>]| {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| opt(x.as_ref(), y.as_ref()))
+        };
+        match (a, b) {
+            (Refine::Param(x), Refine::Param(y)) => x == y,
+            (
+                Refine::Check {
+                    alias: x,
+                    inner: xi,
+                },
+                Refine::Check {
+                    alias: y,
+                    inner: yi,
+                },
+            ) => self.def(*x, *y) && opt(xi.as_deref(), yi.as_deref()),
+            (Refine::List(x), Refine::List(y)) | (Refine::Set(x), Refine::Set(y)) => {
+                self.refine(x, y)
+            }
+            (Refine::Map { key: xk, value: xv }, Refine::Map { key: yk, value: yv }) => {
+                opt(xk.as_deref(), yk.as_deref()) && opt(xv.as_deref(), yv.as_deref())
+            }
+            (Refine::Tuple(x), Refine::Tuple(y)) | (Refine::Fn(x), Refine::Fn(y)) => all(x, y),
+            (Refine::Named { def: x, args: xa }, Refine::Named { def: y, args: ya }) => {
+                self.def(*x, *y) && all(xa, ya)
+            }
+            _ => false,
+        }
+    }
+
     fn defs(&self, a: &[DefId], b: &[DefId]) -> bool {
         a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| self.def(a, b))
     }
@@ -192,12 +230,15 @@ impl Compare<'_> {
                     && a.call_site_counts == b.call_site_counts
                     && a.kernel == b.kernel
                     && a.js_kernel == b.js_kernel
+                    && a.capability == b.capability
+                    && a.reach == b.reach
             }
             (ItemSig::Type(a), ItemSig::Type(b)) => {
                 self.generics(&a.generics, &b.generics)
                     && a.exposed == b.exposed
                     && a.home == b.home
                     && a.hooks == b.hooks
+                    && a.check == b.check
                     && match (&a.kind, &b.kind) {
                         (TypeDefKind::Builtin(x), TypeDefKind::Builtin(y)) => x == y,
                         (TypeDefKind::Adt { ctors: x }, TypeDefKind::Adt { ctors: y }) => {
@@ -221,16 +262,34 @@ impl Compare<'_> {
                         }
                         _ => false,
                     }
+                    && a.wraps.len() == b.wraps.len()
+                    && a.wraps
+                        .iter()
+                        .zip(b.wraps.iter())
+                        .all(|(x, y)| x.0 == y.0 && self.refine(&x.1, &y.1))
             }
             (ItemSig::Alias(a), ItemSig::Alias(b)) => {
-                self.generics(&a.generics, &b.generics) && self.ty(a.target, b.target)
+                self.generics(&a.generics, &b.generics)
+                    && self.ty(a.target, b.target)
+                    && a.refinement == b.refinement
+                    && self.defs(&a.refined, &b.refined)
+                    && match (&a.shape, &b.shape) {
+                        (Some(x), Some(y)) => self.refine(x, y),
+                        (None, None) => true,
+                        _ => false,
+                    }
             }
             (ItemSig::Const(a), ItemSig::Const(b)) => self.ty(a.ty, b.ty),
             (ItemSig::Interface(a), ItemSig::Interface(b)) => {
                 self.defs(&a.embeds, &b.embeds) && self.indexes(&a.fns, &b.fns)
             }
             (ItemSig::InterfaceFn(a), ItemSig::InterfaceFn(b)) => {
-                self.tys(&a.params, &b.params) && self.ty(a.ret, b.ret)
+                a.params.len() == b.params.len()
+                    && a.params
+                        .iter()
+                        .zip(b.params.iter())
+                        .all(|(a, b)| a.name == b.name && self.ty(a.ty, b.ty))
+                    && self.ty(a.ret, b.ret)
             }
             (ItemSig::Test, ItemSig::Test) | (ItemSig::Error, ItemSig::Error) => true,
             _ => false,

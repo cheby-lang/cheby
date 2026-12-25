@@ -1,0 +1,44 @@
+// @mode: run-fail
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2525, D-2840, D-2899
+//! A function value that JavaScript takes is wrapped where the parameter of
+//! the `@external` function has a refined function type, so a call that
+//! JavaScript makes checks its arguments: one with a good argument runs, and
+//! one with a bad argument panics in the fiber of the callback, located at
+//! the function type (§4.4.3, §12.5.2, §12.9). A value inside a list is
+//! wrapped too, and fails when Cheby code calls it.
+
+import std::channel
+import std::duration
+import std::io
+import std::list
+import std::time
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// Calls `f` with `first`, then with `second`.
+@external(js, "./host.mjs", "callWith")
+fn call_with(first: Int, second: Int, f: fn(Port) -> Nil) -> Nil
+
+/// `fs` as JavaScript got them.
+@external(js, "./host.mjs", "same")
+fn same(fs: List<fn(Port) -> Int>) -> List<fn(Int) -> Int>
+
+fn main() {
+  let (tx, rx) = channel::new::<Int>(0)
+  call_with(8080, -1, fn(port) {
+    let _ = channel::send(tx, port)
+    Nil
+  })
+  let got = channel::receive(rx)
+  io::println("{got:?}")
+  // The second call fails before it sends anything.
+  time::sleep(duration::milliseconds(100))
+  let none = channel::receive_now(rx)
+  io::println("{none:?}")
+  let sums = list::map(same([fn(port) { port + 1 }]), fn(f) { f(0) })
+  io::println("{sums:?}")
+}

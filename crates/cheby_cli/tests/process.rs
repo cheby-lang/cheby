@@ -35,6 +35,16 @@ use cheby_test_support::process::{self, RunOutput, scaled_timeout};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 
+/// How the shell of a child stays, in the scripts below: as `sleep`, so that
+/// its id stays the child's. On Windows the shell of Git starts another
+/// process for `exec`, which the kill of the child does not reach (D-3152),
+/// so there it waits for a short sleep after another in its own process.
+const SLEEP: &str = if cfg!(windows) {
+    "while true; do sleep 1; done"
+} else {
+    "exec sleep 600"
+};
+
 /// A detached fiber starts a child and holds it, and `main` ends with `END` once the
 /// child has written its id.
 const DETACHED: &str = r#"//! Holds a child in a detached fiber, then ends main while the child runs.
@@ -50,7 +60,7 @@ import std::time
 fn main() {
   let (ready_tx, ready) = channel::new::<Nil>(1)
   fiber::spawn_detached(fn() {
-    let script = "printf '%s\n' $$ > child.pid; printf 'ready\n'; exec sleep 600"
+    let script = "printf '%s\n' $$ > child.pid; printf 'ready\n'; SLEEP"
     let spec = process::command("sh", ["-c", script])
       |> process::with_stderr(_, process::discarded())
     process::with_child(spec, fn(child) {
@@ -77,7 +87,7 @@ import std::process
 import std::time
 
 fn main() {
-  let script = "printf '%s\n' $$ > child.pid; exec sleep 600"
+  let script = "printf '%s\n' $$ > child.pid; SLEEP"
   let ran = fiber::timeout(duration::seconds(1), fn() {
     process::output(process::command("sh", ["-c", script]))
   })
@@ -100,7 +110,7 @@ import std::result
 import std::time
 
 fn main() {
-  let script = "printf '%s\n' $$ > child.pid; printf 'ready\n'; exec sleep 600"
+  let script = "printf '%s\n' $$ > child.pid; printf 'ready\n'; SLEEP"
   let spec = process::command("sh", ["-c", script])
     |> process::with_stderr(_, process::discarded())
   let outcome = process::until_interrupted(fn() {
@@ -149,7 +159,7 @@ fn start_all(n: Int) -> Nil {
     0 => Nil
     _ => {
       fiber::spawn_detached(fn() {
-        let script = "printf '%s\n' $ >> pids; exec sleep 600"
+        let script = "printf '%s\n' $$ >> pids; SLEEP"
         let spec = process::command("sh", ["-c", script])
           |> process::with_stdout(_, process::discarded())
           |> process::with_stderr(_, process::discarded())
@@ -167,6 +177,7 @@ fn main() {
 "#;
 
 /// Runs a child and prints its status (D-1927).
+#[cfg(unix)]
 const STATUS: &str = r#"//! Runs a child and prints its status.
 
 import std::io
@@ -184,16 +195,17 @@ fn limit() -> Duration {
     scaled_timeout(Duration::from_secs(120)).unwrap()
 }
 
-/// A package `name` in `dir` whose root module is `main`.
-fn package(dir: &Path, name: &str, main: &str) -> PathBuf {
+/// A package `name` in `dir` whose root module is `main`, whose manifest
+/// declares `capabilities`, a TOML list (D-2637).
+fn package(dir: &Path, name: &str, capabilities: &str, main: &str) -> PathBuf {
     let root = dir.join(name);
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("cheby.toml"),
-        format!("name = \"{name}\"\nversion = \"0.1.0\"\n"),
+        format!("name = \"{name}\"\nversion = \"0.1.0\"\ncapabilities = {capabilities}\n"),
     )
     .unwrap();
-    std::fs::write(root.join("src/main.cheby"), main).unwrap();
+    std::fs::write(root.join("src/main.cheby"), main.replace("SLEEP", SLEEP)).unwrap();
     root
 }
 
@@ -257,6 +269,7 @@ impl Running {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        process::interruptible(&mut cmd);
         let mut child = cmd.spawn().unwrap();
         let stdout = child.stdout.take().unwrap();
         let (tx, lines) = mpsc::channel();
@@ -294,18 +307,17 @@ impl Running {
         let _ = self.child.wait();
     }
 
-    /// Sends SIGINT with the shell's `kill`.
+    /// Sends SIGINT, or Ctrl-Break on Windows.
     fn interrupt(&self) {
-        let status = Command::new("sh")
-            .args(["-c", &format!("kill -INT {}", self.child.id())])
-            .status()
-            .unwrap();
-        assert!(status.success(), "kill -INT failed");
+        process::interrupt(&self.child, "INT").unwrap();
     }
 }
 
 /// Whether this process ignores SIGINT: a shell it starts then survives sending SIGINT to itself.
 fn sigint_ignored() -> bool {
+    if cfg!(windows) {
+        return false;
+    }
     let out = Command::new("sh")
         .args(["-c", "kill -INT $$; echo survived"])
         .output()
@@ -316,7 +328,6 @@ fn sigint_ignored() -> bool {
 /// D-1917: `main` ending in each way the runtime controls, here `process::exit`, a panic and a
 /// return, kills a child that a detached fiber holds, and the program ends at once.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_children_killed_when_main_ends() {
     let tmp = FreshDir::create("process-end").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
@@ -325,7 +336,12 @@ fn process_children_killed_when_main_ends() {
         ("panics", "panic as \"main fails\"", Some(101)),
         ("returns", "Nil", Some(0)),
     ] {
-        let root = package(tmp.path(), name, &DETACHED.replace("END", end));
+        let root = package(
+            tmp.path(),
+            name,
+            r#"["process"]"#,
+            &DETACHED.replace("END", end),
+        );
         let out: RunOutput = process::run(cheby_run(&root, &cache), None, limit()).unwrap();
         assert_eq!(out.status, status, "{name}: {}", out.stderr);
         assert_eq!(out.stdout, "the child runs\n", "{name}");
@@ -336,11 +352,10 @@ fn process_children_killed_when_main_ends() {
 /// D-1911: a cancelled `output` kills its child and the runtime reaps it, while the program
 /// runs on, so not even a zombie is left.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_cancelled_output_kills_and_reaps_the_child() {
     let tmp = FreshDir::create("process-cancel").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "cancelled", CANCELLED_OUTPUT);
+    let root = package(tmp.path(), "cancelled", r#"["process"]"#, CANCELLED_OUTPUT);
     let mut running = Running::start(cheby_run(&root, &cache));
     running.wait_for("timed out");
     assert_gone(&child_pid(&root), "a cancelled output");
@@ -350,11 +365,10 @@ fn process_cancelled_output_kills_and_reaps_the_child() {
 /// D-1912, D-1073: SIGINT cancels the scope of `until_interrupted`, so the body of `with_child`
 /// unwinds and the child is killed and reaped while the program runs on.
 #[test]
-#[cfg_attr(windows, ignore = "children and signals on Windows are M6 (D-1919)")]
 fn process_sigint_unwinds_with_child_and_kills_the_child() {
     let tmp = FreshDir::create("process-interrupt").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "interrupted", INTERRUPTED);
+    let root = package(tmp.path(), "interrupted", r#"["process"]"#, INTERRUPTED);
     let cmd = if sigint_ignored() {
         // A signal that this process ignores would stay ignored in `cheby` (D-1073), so
         // `perl` puts the default action back first, as in `interrupt.rs`.
@@ -387,11 +401,10 @@ fn process_sigint_unwinds_with_child_and_kills_the_child() {
 /// D-1921: a child that inherits a standard input that is a file gets the bytes that the program's
 /// reader read ahead and did not take, since the runtime moves the descriptor back over them.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_inherited_stdin_file_gives_back_the_read_ahead() {
     let tmp = FreshDir::create("process-stdin").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "read_ahead", READ_AHEAD);
+    let root = package(tmp.path(), "read_ahead", r#"["process"]"#, READ_AHEAD);
     let input = tmp.path().join("input.txt");
     std::fs::write(&input, "first\nsecond\nthird\n").unwrap();
     let mut cmd = cheby_run(&root, &cache);
@@ -412,11 +425,10 @@ fn process_inherited_stdin_file_gives_back_the_read_ahead() {
 /// that were still queued or running on the blocking pool: the end refuses later starts, waits
 /// for those in the call that creates a child, and kills each child.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_exit_during_many_starts_leaves_no_child() {
     let tmp = FreshDir::create("process-many-starts").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "many_starts", MANY_STARTS);
+    let root = package(tmp.path(), "many_starts", r#"["process"]"#, MANY_STARTS);
     for round in 0..4 {
         let _ = std::fs::remove_file(root.join("pids"));
         let out: RunOutput = process::run(cheby_run(&root, &cache), None, limit()).unwrap();
@@ -433,11 +445,11 @@ fn process_exit_during_many_starts_leaves_no_child() {
 /// D-1927: under a shell that ignores SIGCHLD, the runtime puts the default action back before
 /// its first child, so `run` reports the child's status instead of failing.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 fn process_run_reports_the_status_when_sigchld_was_ignored() {
     let tmp = FreshDir::create("process-sigchld").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "sigchld", STATUS);
+    let root = package(tmp.path(), "sigchld", r#"["process"]"#, STATUS);
     let mut cmd = Command::new("sh");
     cmd.args(["-c", "trap '' CHLD; exec \"$0\" --color=never run", CHEBY])
         .current_dir(&root)
@@ -469,11 +481,10 @@ test "child" {
 /// D-1962: of a failing property whose cases each start a child, only the reported run's
 /// output is kept, the child's included.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_a_child_in_a_case_writes_into_the_case_s_capture() {
     let tmp = FreshDir::create("process-property").unwrap();
     let cache = HarnessCache::create_with("cli-process", None).unwrap();
-    let root = package(tmp.path(), "property_child", PROPERTY_CHILD);
+    let root = package(tmp.path(), "property_child", "[]", PROPERTY_CHILD);
     let mut cmd = Command::new(CHEBY);
     cmd.args(["--color=never", "test", "--no-failure-file"])
         .current_dir(&root)

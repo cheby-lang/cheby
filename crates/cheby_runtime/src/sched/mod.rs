@@ -1,4 +1,4 @@
-//! The M:N scheduler (D-012, D-175, D-687 to D-690): one [`Runtime`] per
+//! The M:N scheduler (D-012, D-175, D-688 to D-690, D-2652): one [`Runtime`] per
 //! host run, with its workers, run queues, idle protocol and monitor.
 //!
 //! - **A runtime per host run** (D-690). `cheby run`, a `cheby test` run and
@@ -11,25 +11,28 @@
 //!   scheduling part of their control block is [`fiber`]'s; a fiber
 //!   suspends only through [`park()`], which hands the worker a post-switch
 //!   action ([`AfterSwitch`]) such as releasing the lock the fiber
-//!   registered as a waiter under (D-687).
+//!   registered as a waiter under (D-2652).
 //! - **Run queues** (D-689): per worker a runnext slot, a Chase-Lev deque
-//!   and a queue of fibers only it may run; one global injector. See
-//!   `worker` for the search order and `idle` for Tokio's protocol.
-//! - **Migration and pinning** (D-687, D-1320, D-1323): fibers resume on
-//!   any worker except while a kernel callback is on their stack. With
-//!   `CHEBY_RT_STRESS_MIGRATE=1` and another live worker, debug builds send
-//!   an unpinned fiber that has run to the next idle worker's targeted
-//!   queue, where idle means running no fiber with that queue empty. A
-//!   fiber that has never run, or that finds no idle worker, goes to the
-//!   global queue.
+//!   and a targeted queue, which only the migration stress mode fills; one
+//!   global injector. See `worker` for the search order and `idle` for
+//!   Tokio's protocol.
+//! - **Migration** (D-2652, D-1320, D-1323): fibers resume on any worker,
+//!   also while a kernel callback is on their stack, so nothing pins a
+//!   fiber to a worker. With `CHEBY_RT_STRESS_MIGRATE=1` and another live
+//!   worker, debug builds send a fiber that has run to the next idle
+//!   worker's targeted queue, where idle means running no fiber with that
+//!   queue empty. A fiber that has never run, or that finds no idle
+//!   worker, goes to the global queue.
 //! - **Preemption** (D-688): the `monitor` asks a fiber that ran 10 ms to
-//!   yield.
+//!   yield, and moves the fiber in its worker's runnext slot to the global
+//!   queue, so that a worker blocked in a call the runtime does not know
+//!   of holds no fiber but the caller (D-2653).
 //! - **Code lifetime** (D-708): a runtime holds the [`CodeToken`] of every
 //!   JIT whose code its fibers run, and drops them only after its workers
 //!   have stopped.
 //! - **Thread count** (D-658): [`threads_from_env`] reads `CHEBY_THREADS`.
-//! - **Windows** (D-714): there is no switch, so [`Runtime::new`] returns
-//!   [`RuntimeError::Unsupported`] and hosts use the thread backend.
+//! - **No switch** (D-3147): where no switch exists, as in the browser,
+//!   [`Runtime::new`] returns [`RuntimeError::Unsupported`].
 //!
 //! - **Lifecycle** (D-073, D-708 to D-710, `lifecycle`): detached fibers
 //!   live in groups ([`DetachedGroup`]) and outlive their roots; stopping a
@@ -68,7 +71,7 @@ use parking_lot::Mutex;
 pub(crate) use deadlock::end_test_root;
 pub(crate) use fiber::{
     AfterSwitch, FiberRef, FiberSched, StartFn, Unlock, Unlocks, WaitOp, begin_park, cancel_park,
-    leave_callback, park,
+    park,
 };
 pub(crate) use lifecycle::terminate;
 pub use lifecycle::{DetachedGroup, RootDone, RootHandle, TeardownReport};
@@ -101,9 +104,9 @@ pub const MAX_THREADS: usize = 1024;
 /// (D-2141): mimalloc's own purge delay.
 const IDLE_TRIM: Duration = Duration::from_secs(1);
 
-/// The debugging switch of the migration stress mode, which moves an
-/// unpinned fiber that has run to another worker when one is idle (D-687,
-/// D-1320, D-1323), honored by debug builds only.
+/// The debugging switch of the migration stress mode, which moves a fiber
+/// that has run, a kernel callback on its stack or not, to another worker
+/// when one is idle (D-2652, D-1320, D-1323), honored by debug builds only.
 pub const STRESS_MIGRATE_ENV: &str = "CHEBY_RT_STRESS_MIGRATE";
 
 /// The thread count `value` of `CHEBY_THREADS` gives (D-658): unset or
@@ -221,7 +224,8 @@ impl fmt::Debug for CodeToken {
 /// [`Shared`]'s exit status before one is fixed.
 const NO_STATUS: i64 = i64::MIN;
 
-/// Where [`Shared::schedule`] puts a runnable fiber that is not pinned.
+/// Where [`Shared::schedule`] puts a runnable fiber outside the migration
+/// stress mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Where {
     /// The current worker's runnext slot: the waker is about to block.
@@ -242,8 +246,8 @@ pub(crate) struct Shared {
     /// (D-1917, `process/registry.rs`): unique in the process, never
     /// reused, so the end of one runtime's run is never another's.
     #[cfg_attr(
-        not(unix),
-        expect(dead_code, reason = "children start on Unix only until M6 (D-1919)")
+        not(any(unix, windows)),
+        expect(dead_code, reason = "children start on Unix and Windows only (D-1919)")
     )]
     pub(crate) child_owner: u64,
     /// The worker slots, by index (D-795).
@@ -268,7 +272,7 @@ pub(crate) struct Shared {
     args: Vec<String>,
     /// The program name.
     program_name: String,
-    /// The migration stress mode (D-687).
+    /// The migration stress mode (D-1320, D-2652).
     stress_migrate: bool,
     /// Whether the monitor wakes a worker for a queued fiber that nobody
     /// looks for; only tests of the idle protocol turn it off.
@@ -320,9 +324,6 @@ pub(crate) struct Shared {
     /// job holds clones of these tokens while it runs (`blocking`), so
     /// code a pool thread runs outlives a stop.
     code: Mutex<Vec<CodeToken>>,
-    /// Pinned fibers woken after their worker ended at a stop, left alone
-    /// (D-821); [`Shared::left_at_stop`] reads it.
-    left_at_stop: AtomicUsize,
     /// Set once by the host's stop when it gives up on the fibers waiting
     /// on the blocking pool (D-815,
     /// `blocking::poll_stop`): from then on a pool completion wakes
@@ -556,26 +557,17 @@ impl Shared {
             .spawn(move || worker::main(&shared, index))
     }
 
-    /// Hands the fibers an ended slot's targeted queue still held to the
-    /// global queue, and wakes a parked worker for them (D-795, D-1324).
-    /// A pinned fiber here is fatal. Outside a stop or a halt none can be
-    /// here, since a worker leaves only once no fiber is pinned to it. In a
-    /// stop, `end_if_idle` does not read the count, and a slot restarted
-    /// then can be refused its thread, which no host reaches (D-1324). A
-    /// halt can also end a retiring worker with a fiber pinned to it. This
-    /// takes neither the thread registry's lock nor a lock held around that
-    /// one, so a caller may hold that lock or not.
+    /// Hands the fibers an ended slot's targeted queue still held, which
+    /// the migration stress mode sent there, to the global queue, and wakes
+    /// a parked worker for them (D-795, D-1324). No fiber is bound to one
+    /// worker, so any may run them (D-2652). This takes neither the thread
+    /// registry's lock nor a lock held around that one, so a caller may
+    /// hold that lock or not.
     fn requeue_left(&self, left: Vec<FiberRef>) {
         if left.is_empty() {
             return;
         }
         for fiber in left {
-            // SAFETY: a queued fiber is not retired.
-            if unsafe { fiber.ctx() }.sched.pinned() {
-                crate::panic::fatal(format_args!(
-                    "a fiber pinned to a retired worker was left behind"
-                ));
-            }
             self.injector.push(fiber);
         }
         self.notify_parked();
@@ -599,8 +591,8 @@ impl Shared {
         worker.unpark(self);
     }
 
-    /// The last step of worker `index`'s retirement, once no fiber is
-    /// pinned to it or the runtime stops: the worker rejoins as live and
+    /// The last step of worker `index`'s retirement, once it has handed its
+    /// runnext fiber and deque on (D-2652): the worker rejoins as live and
     /// false is returned if the live workers are fewer than the thread
     /// count now (it went up while this one was leaving) and the runtime
     /// runs on, or if the runtime stops without halting: a stop runs every
@@ -644,21 +636,6 @@ impl Shared {
     /// ([`RuntimeConfig::signals`], D-1073).
     pub(crate) fn signals(&self) -> bool {
         self.signals == signal::Reach::Scopes
-    }
-
-    /// How many pinned fibers a stop left alone after their worker ended
-    /// (D-821). `run_main` reads it after the stop:
-    /// above 0, its leak check is skipped and the skip counted, as for a
-    /// fiber the teardown skipped (D-786, D-710).
-    pub(crate) fn left_at_stop(&self) -> usize {
-        self.left_at_stop.load(Ordering::SeqCst)
-    }
-
-    /// A test hook: counts one more pinned fiber left alone at a stop, as
-    /// [`Shared::push_targeted`] does.
-    #[cfg(test)]
-    pub(crate) fn count_left_at_stop(&self) {
-        self.left_at_stop.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The runtime's default group: `run_root`'s roots' (D-799).
@@ -781,48 +758,29 @@ impl Shared {
         self.driver.wake();
     }
 
-    /// Queues a fiber only worker `index` may run, waking it if parked. A
-    /// worker that is leaving is out of `Idle` and is woken directly; one
-    /// that has ended takes no fiber, so an unpinned one (the migration
-    /// stress mode's) goes to the global queue instead, and a pinned one
-    /// woken after its worker ended at a stop is left alone and counted
-    /// (D-821).
+    /// Queues a fiber the migration stress mode sends to worker `index`,
+    /// waking that worker if parked. A worker that has ended takes no
+    /// fiber, so the fiber goes to the global queue instead (D-821). One
+    /// that is leaving hands what its queue holds to the global queue when
+    /// it ends, under the queue's lock, or runs it if it rejoins
+    /// (`leave_or_rejoin`), so it needs no wake: no fiber waits for one
+    /// worker (D-2652).
     fn push_targeted(&self, index: usize, fiber: FiberRef) {
         let Some(worker) = self.worker(index) else {
             crate::panic::fatal(format_args!("a fiber's worker does not exist"));
         };
         if let Err(fiber) = worker.push_targeted(fiber) {
-            // SAFETY: a runnable fiber is not retired.
-            if unsafe { fiber.ctx() }.sched.pinned() {
-                // D-821: only its worker may run it
-                // (D-687), and that worker ended at the stop, which no host
-                // of Cheby code reaches (it tears its groups down first). As
-                // D-786 skips a stuck fiber, the fiber is never run, requeued
-                // or retired, its slot and control block stay, it is
-                // counted in `left_at_stop` (D-710: `run_main` reads the
-                // count after its stop, and skips its leak check and counts
-                // the skip when it is not 0), and the stop goes on. Outside a stop, a retiring worker
-                // stays while a fiber is pinned to it, so this is a broken
-                // invariant.
-                if self.stopping() {
-                    self.left_at_stop.fetch_add(1, Ordering::SeqCst);
-                    return;
-                }
-                crate::panic::fatal(format_args!("a fiber is pinned to a retired worker"));
-            }
             self.injector.push(fiber);
             self.notify_parked();
             return;
         }
-        // The push happened before this read; a worker stores `LEAVING`
-        // before it looks at its queue, so either it sees the fiber or
-        // this read sees it leaving.
-        if self.idle.unpark_specific(index) || worker.life() == life::LEAVING {
+        if self.idle.unpark_specific(index) {
             worker.unpark(self);
         }
     }
 
-    /// Places an unpinned fiber in the migration stress mode. With another
+    /// Places a fiber in the migration stress mode, a kernel callback on its
+    /// stack or not (D-2652). With another
     /// live worker it goes to the next idle one, which runs no fiber and has
     /// an empty targeted queue, so that a fiber that has run moves (D-1320,
     /// D-1323). A targeted queue has one reader, so a fiber that has not run,
@@ -863,21 +821,16 @@ impl Shared {
         self.place_runnable(fiber, from, place);
     }
 
-    /// Places a runnable fiber: on its worker while it is pinned (D-687),
-    /// on the next idle worker or from the global queue in the migration
-    /// stress mode while another worker is live (D-1320, D-1323), otherwise
-    /// where `place` says. An idle worker runs no fiber and has an empty
+    /// Places a runnable fiber: on the next idle worker or from the global
+    /// queue in the migration stress mode while another worker is live
+    /// (D-1320, D-1323), otherwise where `place` says. A fiber with a kernel
+    /// callback on its stack is placed as any other: nothing pins it to its
+    /// worker (D-2652). An idle worker runs no fiber and has an empty
     /// targeted queue. `from` is the worker the calling thread is, if it is
     /// one of this runtime's: its runnext slot and deque are used only from
     /// that thread. A controlled case places the member it chooses here
     /// (D-2041).
     fn place_runnable(&self, fiber: FiberRef, from: Option<usize>, place: Where) {
-        // SAFETY: a runnable fiber is not retired.
-        let sched = &unsafe { fiber.ctx() }.sched;
-        if sched.pinned() {
-            self.push_targeted(sched.worker(), fiber);
-            return;
-        }
         if self.stress_migrate {
             self.schedule_stressed(fiber, from, place);
             return;
@@ -885,7 +838,7 @@ impl Shared {
         self.place(fiber, from, place);
     }
 
-    /// Queues an unpinned fiber where `place` says. `from` is the worker the
+    /// Queues a fiber where `place` says. `from` is the worker the
     /// calling thread is, if it is one of this runtime's: its runnext slot
     /// and deque are used only from that thread.
     fn place(&self, fiber: FiberRef, from: Option<usize>, place: Where) {
@@ -976,21 +929,32 @@ pub(crate) unsafe fn wake(fiber: FiberRef, from_running: bool) -> bool {
 /// take it and to steal from the local deque. Without this a fiber woken
 /// just before the call (a `send` that wakes `main`, then `io::read_line`)
 /// waited until the call returned (review finding ROB2-1 of gate 2).
-/// Fibers pinned to the worker (D-687) stay: only it may run them. Does
-/// nothing for an isolated entry, which has no runtime.
+/// In the migration stress mode the fibers of the worker's targeted queue
+/// go too: the mode sent them there because the worker looked idle, and
+/// no fiber is bound to one worker (D-2652, D-2698). On the paths that do
+/// not call this, the monitor makes the same move once the worker has run
+/// the fiber for 10 ms (D-2653). Does nothing for an isolated entry, which
+/// has no runtime.
 pub(crate) fn hand_off_before_blocking(me: &ExecCtx) {
     let Some(shared) = me.sched.runtime() else {
         return;
     };
-    // `me` runs on this thread, so this is its worker, and the runnext
-    // slot and deque are this thread's.
+    // `me` runs on this thread, so this is its worker, and the deque is
+    // this thread's. The monitor may take from the runnext slot too, by
+    // the same swap (D-2746).
     let Some(worker) = shared.worker(me.sched.worker()) else {
         return;
     };
     let next = worker.take_next();
-    let waiting = next.is_some() || worker.has_stealable();
+    let mut waiting = next.is_some() || worker.has_stealable();
     if let Some(next) = next {
         shared.injector.push(next);
+    }
+    if shared.stress_migrate {
+        for fiber in worker.take_targeted() {
+            shared.injector.push(fiber);
+            waiting = true;
+        }
     }
     if waiting {
         shared.notify_parked();
@@ -1137,7 +1101,7 @@ impl Default for Tuning {
 }
 
 /// Whether the migration stress mode is on: debug builds with
-/// `CHEBY_RT_STRESS_MIGRATE=1` (D-687).
+/// `CHEBY_RT_STRESS_MIGRATE=1` (D-1320, D-2652).
 fn stress_from_env() -> bool {
     cfg!(debug_assertions) && std::env::var_os(STRESS_MIGRATE_ENV).is_some_and(|value| value == "1")
 }
@@ -1170,8 +1134,7 @@ impl Runtime {
     ///
     /// [`RuntimeError::InvalidThreads`] for an invalid `CHEBY_THREADS`,
     /// checked first on every platform; [`RuntimeError::Unsupported`]
-    /// where there is no fiber switch (Windows until M6, D-714), so the
-    /// host falls back to the thread backend; [`RuntimeError::Spawn`] if a
+    /// where there is no fiber switch (D-3147); [`RuntimeError::Spawn`] if a
     /// thread cannot start.
     pub fn new(config: &RuntimeConfig) -> Result<Self, RuntimeError> {
         Self::tuned(config, Tuning::default())
@@ -1222,7 +1185,6 @@ impl Runtime {
             domains: DomainTable::default(),
             next_root: AtomicU64::new(0),
             code: Mutex::new(Vec::new()),
-            left_at_stop: AtomicUsize::new(0),
             pool_given_up: AtomicBool::new(false),
             pool_waiting: AtomicUsize::new(0),
             pool_done: AtomicU64::new(0),
@@ -1620,6 +1582,8 @@ mod blocking_models;
 #[cfg(test)]
 mod blocking_tests;
 #[cfg(test)]
+mod callback_tests;
+#[cfg(test)]
 mod case_models;
 #[cfg(test)]
 mod case_tests;
@@ -1637,6 +1601,10 @@ mod lifecycle_tests;
 mod park_models;
 #[cfg(test)]
 mod poll_tests;
+#[cfg(test)]
+mod retake_models;
+#[cfg(test)]
+mod retake_tests;
 #[cfg(test)]
 mod retire_models;
 #[cfg(test)]

@@ -61,7 +61,7 @@ use super::Server;
 use super::effects::Effect;
 use super::state::Published;
 use crate::analysis_thread::RunFailure;
-use crate::features::ide::actions::offers_fix;
+use crate::features::ide::actions::{offers_declare, offers_fix, offers_manifest_fix};
 use crate::text::lines::{Bom, LspLines};
 
 impl Server {
@@ -473,7 +473,7 @@ impl Server {
             .diagnostics
             .iter()
             .chain(&child)
-            .map(|d| self.diagnostic(root, path, d, served, files, &mut texts))
+            .map(|d| self.diagnostic(root, path, d, (snapshot, served), files, &mut texts))
             .collect()
     }
 
@@ -560,7 +560,7 @@ impl Server {
         root: &Path,
         path: &'a Path,
         d: &'a PlainDiagnostic,
-        served: Option<(&Snapshot, ModuleView<'_>)>,
+        (snapshot, served): (Option<&Snapshot>, Option<(&Snapshot, ModuleView<'_>)>),
         files: &'a BTreeMap<PathBuf, Arc<FileReport>>,
         texts: &mut Texts<'a>,
     ) -> Diagnostic {
@@ -609,14 +609,17 @@ impl Server {
             message.push_str(&child_line("note", note));
         }
         // A help that is a quick fix leaves the message for a client that
-        // lists code actions as literals, which offers it as one (D-1686).
+        // lists code actions as literals, which offers it as one (D-1686):
+        // a module's, the one that declares a capability in the manifest,
+        // and the root manifest's own (D-2807).
         let resolve_edits = self.caps.actions.resolves_edits();
         for help in &d.helps {
-            if self.caps.actions.literals
-                && served.is_some_and(|(snapshot, view)| {
-                    offers_fix(snapshot, view, d.code, help, path, resolve_edits)
-                })
-            {
+            let offered = served.is_some_and(|(snapshot, view)| {
+                offers_fix(snapshot, view, d.code, help, path, resolve_edits)
+                    || offers_declare(snapshot, d.code, help, resolve_edits)
+            }) || snapshot
+                .is_some_and(|snapshot| offers_manifest_fix(snapshot, help, path));
+            if self.caps.actions.literals && offered {
                 continue;
             }
             message.push_str(&child_line("help", &help.message));

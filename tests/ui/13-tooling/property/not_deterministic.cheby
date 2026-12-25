@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1806, D-1825, D-1963, D-1989
+// @capabilities: file-read, file-write
 //! A case that reads state another case left behind, here a counter in a file
 //! made outside the property, fails once and passes when it runs again from
 //! the same record. The property then fails with the first line

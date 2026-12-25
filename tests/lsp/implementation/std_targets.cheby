@@ -12,7 +12,7 @@ import std::set
 /// What has a size.
 pub interface Sized {
 //               ^ implementation
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// A bag of numbers.

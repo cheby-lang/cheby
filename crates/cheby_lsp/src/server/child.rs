@@ -549,10 +549,9 @@ impl Children {
     }
 
     /// Whether a constants child can run for a package under `env`: the
-    /// fixture stands in anywhere, and a real child needs an executable
-    /// and a platform other than Windows (D-1414).
+    /// fixture stands in anywhere, and a real child needs an executable.
     fn can_run(&self, env: &ChildEnv<'_>) -> bool {
-        env.evaluate && (self.fixture.is_some() || (!cfg!(windows) && env.exe.is_some()))
+        env.evaluate && (self.fixture.is_some() || env.exe.is_some())
     }
 
     /// The next instant the loop must wake for a child: a `Waiting` run
@@ -1001,7 +1000,7 @@ impl Children {
             self.finish(root, outcome, Some(0), now, now, out);
             return;
         }
-        let Some(exe) = env.exe.filter(|_| !cfg!(windows)) else {
+        let Some(exe) = env.exe else {
             return;
         };
         let child = match spawn(
@@ -1266,8 +1265,6 @@ impl Children {
             Some("the package has no constants")
         } else if self.fixture.is_some() {
             None
-        } else if cfg!(windows) {
-            Some("constants are not evaluated on Windows until M6 (D-1414)")
         } else if env.exe.is_none() {
             Some("the server has no `cheby` to start")
         } else {

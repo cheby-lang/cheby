@@ -1,0 +1,7 @@
+name = "app"
+version = "0.1.0"
+capabilities = []
+
+[grants]
+"https://github.com/example/old" = ["env"]
+"git@github.com:example/also-old.git" = []

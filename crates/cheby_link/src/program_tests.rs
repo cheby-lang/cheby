@@ -3,7 +3,7 @@
 //! `object` crate, and linked by `cc` against a stub archive.
 //!
 //! Mach-O is written on aarch64 hosts only: macOS is aarch64 only
-//! (D-892), so on an x86-64 host these tests cover ELF alone.
+//! (D-892), so on an x86-64 host these tests cover ELF and COFF.
 
 #![expect(
     clippy::arithmetic_side_effects,
@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
-use ::object::{RelocationFlags, RelocationTarget, SectionKind, SymbolScope, elf, macho};
+use ::object::{RelocationFlags, RelocationTarget, SectionKind, SymbolScope, elf, macho, pe};
 
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
@@ -34,20 +34,23 @@ use crate::program::{ProgramSpec, program_object};
 enum Format {
     Elf,
     MachO,
+    Coff,
 }
 
 impl Format {
-    /// ELF, and Mach-O on aarch64 hosts only (D-892).
+    /// ELF, COFF, and Mach-O on aarch64 hosts only (D-892).
     const ALL: &[Self] = if cfg!(target_arch = "aarch64") {
-        &[Self::Elf, Self::MachO]
+        &[Self::Elf, Self::MachO, Self::Coff]
     } else {
-        &[Self::Elf]
+        &[Self::Elf, Self::Coff]
     };
 
     /// The host's own format, the one `cc` links.
     fn host() -> Self {
         if cfg!(target_os = "macos") {
             Self::MachO
+        } else if cfg!(windows) {
+            Self::Coff
         } else {
             Self::Elf
         }
@@ -58,14 +61,24 @@ impl Format {
         let triple = match self {
             Self::Elf => format!("{arch}-unknown-linux-gnu"),
             Self::MachO => format!("{arch}-apple-darwin"),
+            Self::Coff => format!("{arch}-pc-windows-msvc"),
         };
         isa::isa_for(&triple).unwrap()
+    }
+
+    /// The scope of an exported symbol. COFF exports what a directive names,
+    /// and an object has none.
+    const fn exported(self) -> SymbolScope {
+        match self {
+            Self::Elf | Self::MachO => SymbolScope::Dynamic,
+            Self::Coff => SymbolScope::Linkage,
+        }
     }
 
     /// A symbol's name as the object spells it.
     fn strip(self, name: &str) -> &str {
         match self {
-            Self::Elf => name,
+            Self::Elf | Self::Coff => name,
             Self::MachO => name.strip_prefix('_').unwrap_or(name),
         }
     }
@@ -85,7 +98,7 @@ fn ret() -> Vec<u8> {
 
 /// An entries record by hand: `main`'s entry thunk and the trampolines of
 /// `arities`, each a function that returns, all local.
-fn entries(arities: &[u32]) -> CodeRecord {
+pub(crate) fn entries(arities: &[u32]) -> CodeRecord {
     let mut names = vec![ENTRY.to_owned()];
     names.extend(arities.iter().map(|n| format!("cb$tramp${n}")));
     let symbols = names
@@ -112,6 +125,7 @@ fn entries(arities: &[u32]) -> CodeRecord {
         data: Vec::new(),
         source: None,
         profile: cheby_mir::Profile::Debug,
+        debug: cheby_codegen_clif::record::RecordDebug::default(),
     }
 }
 
@@ -119,7 +133,7 @@ fn records() -> Vec<String> {
     RECORDS.map(str::to_owned).to_vec()
 }
 
-fn spec(records: &[String]) -> ProgramSpec<'_> {
+pub(crate) fn spec(records: &[String]) -> ProgramSpec<'_> {
     ProgramSpec {
         module_records: records,
         entry: ENTRY,
@@ -155,6 +169,7 @@ fn symbols(format: Format, bytes: &[u8]) -> BTreeMap<String, (bool, SymbolScope)
 /// `main` is the only exported symbol; `cb$image`, the entry thunk, the
 /// trampolines and the import words are local definitions; the module
 /// records, `cheby_rt_main` and the runtime ID's symbol are imports.
+// @decisions: D-3160
 #[test]
 fn link_program_symbols_and_linkage() {
     for &format in Format::ALL {
@@ -162,7 +177,7 @@ fn link_program_symbols_and_linkage() {
         let symbols = symbols(format, &bytes);
         assert_eq!(
             symbols.get("main"),
-            Some(&(true, SymbolScope::Dynamic)),
+            Some(&(true, format.exported())),
             "{format:?}: {symbols:?}"
         );
         for (name, (defined, scope)) in &symbols {
@@ -283,6 +298,7 @@ fn link_program_image_words() {
         let object_format = match format {
             Format::Elf => ::object::BinaryFormat::Elf,
             Format::MachO => ::object::BinaryFormat::MachO,
+            Format::Coff => ::object::BinaryFormat::Coff,
         };
         for (at, record) in [(136, RECORDS[0]), (160, RECORDS[1])] {
             let (start, end) = crate::gc::bounds(object_format, &crate::gc::key(record));
@@ -292,8 +308,8 @@ fn link_program_image_words() {
                 Some(end.as_str()),
                 "{format:?}"
             );
-            // The tag: the record's on Mach-O, whose entries share one
-            // section; 0 on ELF, whose entries' section is the record's own.
+            // The tag: the record's on Mach-O and COFF, whose entries share
+            // one section; 0 on ELF, whose entries' section is the record's own.
             let at = usize::try_from(at).unwrap();
             let tag = u32::from_le_bytes(image[at + 16..at + 20].try_into().unwrap());
             assert_eq!(
@@ -309,7 +325,6 @@ fn link_program_image_words() {
     }
 }
 
-/// Whether a relocation in text is PC-relative (D-913).
 /// D-979: the constants table follows the tables of module records and
 /// function bounds in `cb$image`, its count at 88 and a relocation to it
 /// at 96; the rest of the image is unchanged.
@@ -345,6 +360,7 @@ fn link_program_constants_follow_the_module_table() {
     }
 }
 
+/// Whether a relocation in text is PC-relative (D-913).
 fn pc_relative(flags: RelocationFlags) -> bool {
     match flags {
         RelocationFlags::Elf { r_type } => matches!(
@@ -359,6 +375,13 @@ fn pc_relative(flags: RelocationFlags) -> bool {
             r_type,
             macho::ARM64_RELOC_PAGE21 | macho::ARM64_RELOC_PAGEOFF12 | macho::ARM64_RELOC_BRANCH26
         ),
+        RelocationFlags::Coff { typ } if cfg!(target_arch = "aarch64") => matches!(
+            typ,
+            pe::IMAGE_REL_ARM64_PAGEBASE_REL21
+                | pe::IMAGE_REL_ARM64_PAGEOFFSET_12A
+                | pe::IMAGE_REL_ARM64_BRANCH26
+        ),
+        RelocationFlags::Coff { typ } => typ == pe::IMAGE_REL_AMD64_REL32,
         _ => false,
     }
 }
@@ -485,6 +508,24 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
         c.push_str("[16] = {0};\n");
     }
     std::fs::write(dir.join("stub.c"), c).unwrap();
+    archive_of_stub(dir)
+}
+
+/// `stub.c` of `dir` compiled into an archive there, or on Windows into an
+/// object, which `lld-link` takes in an archive's place.
+fn archive_of_stub(dir: &Path) -> std::path::PathBuf {
+    if cfg!(windows) {
+        std::fs::write(dir.join(crate::cc::HEADER_NAME), crate::cc::HEADER).unwrap();
+        let compiled = crate::cc::compile(&crate::cc::CompileJob {
+            root: dir,
+            source: "stub.c",
+            header_dir: dir,
+        })
+        .unwrap();
+        let object = dir.join("stub.obj");
+        std::fs::write(&object, compiled.object).unwrap();
+        return object;
+    }
     run(std::process::Command::new("cc")
         .current_dir(dir)
         .args(["-c", "-fPIC", "-o", "stub.o", "stub.c"]));
@@ -496,13 +537,26 @@ fn stub_archive(dir: &Path, with_id: bool) -> std::path::PathBuf {
     archive
 }
 
+/// What a link of this host needs besides its objects: on Windows the
+/// toolchain's `lld`, which `cargo xtask test` names, and the C runtime and
+/// the system's libraries of Visual Studio.
+fn host_link() -> (Option<std::path::PathBuf>, Vec<std::path::PathBuf>) {
+    if !cfg!(windows) {
+        return (None, Vec::new());
+    }
+    let names = ["libcmt", "libvcruntime", "libucrt", "kernel32", "ntdll"].map(str::to_owned);
+    (
+        std::env::var_os(crate::linker::LLD_VAR).map(Into::into),
+        crate::msvc::library_files(&names, &crate::msvc::lib_dirs()).unwrap(),
+    )
+}
+
 /// The program object imports the runtime ID's symbol, so a link against
 /// an archive without it fails even when `cheby build`'s check of the
 /// archive is bypassed (D-930); with the symbol, the same objects link
 /// into an executable whose `main` returns `cheby_rt_main`'s status with
 /// the image (D-925).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn link_program_imports_runtime_id() {
     let dir = std::env::temp_dir().join(format!("cheby-link-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -510,7 +564,8 @@ fn link_program_imports_runtime_id() {
     let no_records: Vec<String> = Vec::new();
     let object = program_object(format.isa(), &spec(&no_records), &entries(&[0])).unwrap();
     let objects = vec![("cb$program".to_owned(), object)];
-    let output = dir.join("prog");
+    let (lld, system) = host_link();
+    let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
 
     let stale = stub_archive(&dir, false);
     let err = crate::link::link(&crate::link::LinkJob {
@@ -518,10 +573,15 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &stale,
+        system: &system,
         output: &output,
+        lld: lld.as_deref(),
+        debug: None,
     })
     .unwrap_err();
-    let LinkError::LinkFailed { output: text, .. } = &err else {
+    let (LinkError::LinkFailed { output: text, .. } | LinkError::LldFailed { output: text, .. }) =
+        &err
+    else {
         panic!("not a failed link: {err:?}");
     };
     assert!(text.contains("cheby_rt_id$"), "{text}");
@@ -533,7 +593,10 @@ fn link_program_imports_runtime_id() {
         c_objects: &[],
         libraries: &[],
         archive: &good,
+        system: &system,
         output: &output,
+        lld: lld.as_deref(),
+        debug: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
@@ -684,16 +747,24 @@ fn program_stubs_are_global_and_hidden() {
                     assert_eq!(st_other.0 & 0x3, elf::STV_HIDDEN.0, "{format:?}: {stub}");
                 }
                 ::object::SymbolFlags::MachO { .. } => {}
+                ::object::SymbolFlags::Coff { storage_class, .. } => {
+                    assert_eq!(storage_class, pe::IMAGE_SYM_CLASS_EXTERNAL, "{stub}");
+                }
                 other => panic!("{format:?}: {other:?}"),
             }
         }
         let symbols = symbols(format, &bytes);
         let exported: Vec<&String> = symbols
             .iter()
-            .filter(|(_, (defined, scope))| *defined && *scope == SymbolScope::Dynamic)
+            .filter(|(_, (defined, scope))| *defined && *scope == format.exported())
             .map(|(name, _)| name)
             .collect();
-        assert_eq!(exported, ["main"], "{format:?}");
+        let mut wanted = vec!["main"];
+        if format == Format::Coff {
+            // The stubs are global like `main`; no object exports.
+            wanted.extend(STUBS);
+        }
+        assert_eq!(exported, wanted, "{format:?}");
         assert_eq!(
             symbols.get(abi::sym::UNRESOLVED).map(|s| s.0),
             Some(false),
@@ -796,6 +867,8 @@ fn program_stubs_none_keeps_the_object() {
             let pinned = match format {
                 Format::Elf => PINNED_ELF_AARCH64,
                 Format::MachO => PINNED_MACHO_AARCH64,
+                // Written with M6's image, which no pin is older than.
+                Format::Coff => continue,
             };
             // The pins hold version 1 of the image; K5a raised it to 2 for
             // the records' constants tables (D-1189), the
@@ -886,7 +959,6 @@ fn program_stubs_refuses_bad_names() {
 /// calls the archive's `cheby_rt_unresolved`, whose result `main`
 /// returns; and the executable exports neither stub.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn program_stubs_link_and_reach_unresolved() {
     let dir = std::env::temp_dir().join(format!("cheby-link-stubs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -908,20 +980,18 @@ fn program_stubs_link_and_reach_unresolved() {
          const unsigned char {symbol}[16] = {{0}};\n"
     );
     std::fs::write(dir.join("stub.c"), c).unwrap();
-    run(std::process::Command::new("cc")
-        .current_dir(&dir)
-        .args(["-c", "-fPIC", "-o", "stub.o", "stub.c"]));
-    let _ = std::fs::remove_file(dir.join("libstub.a"));
-    run(std::process::Command::new("ar")
-        .current_dir(&dir)
-        .args(["crs", "libstub.a", "stub.o"]));
-    let output = dir.join("prog");
+    let archive = archive_of_stub(&dir);
+    let (lld, system) = host_link();
+    let output = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
     crate::link::link(&crate::link::LinkJob {
         objects: &objects,
         c_objects: &[],
         libraries: &[],
-        archive: &dir.join("libstub.a"),
+        archive: &archive,
+        system: &system,
         output: &output,
+        lld: lld.as_deref(),
+        debug: None,
     })
     .unwrap();
     let status = std::process::Command::new(&output).status().unwrap();

@@ -2,6 +2,7 @@
 // @command: build
 // @milestone: M3
 // @decisions: D-1916, D-1911, D-1026
+// @capabilities: process
 //! An executable starts children as `cheby run` does: a child of `run` writes to the real standard
 //! output after what the program printed before, and `output` captures what a child writes.
 

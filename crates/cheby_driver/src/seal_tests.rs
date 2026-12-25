@@ -267,10 +267,6 @@ fn truncate_with_header(bytes: &mut Vec<u8>) {
 /// release builds as in debug builds, written again, and the program runs
 /// as a cold build runs it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_package_payload_flip_is_a_miss() {
     damaged_is_a_miss(
         "payload",
@@ -283,10 +279,6 @@ fn seal_package_payload_flip_is_a_miss() {
 
 /// RB-5: a byte flipped in a package code record's seal is a miss.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_package_seal_flip_is_a_miss() {
     damaged_is_a_miss("seal", "src/calc.cheby", "code.run", "app::calc", flip_seal);
 }
@@ -295,10 +287,6 @@ fn seal_package_seal_flip_is_a_miss() {
 /// every program shares (D-980), is a miss; std's first use runs again and
 /// writes it again.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_std_payload_flip_is_a_miss() {
     damaged_is_a_miss(
         "std",
@@ -312,10 +300,6 @@ fn seal_std_payload_flip_is_a_miss() {
 /// A record cut short is a miss: by its header's length, and with the
 /// length fixed, by its seal.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_truncated_record_is_a_miss() {
     damaged_is_a_miss(
         "truncated",
@@ -337,10 +321,6 @@ fn seal_truncated_record_is_a_miss() {
 /// record's bytes unchanged (D-1253); `record_hash` is the hash of those
 /// bytes, which is also the seal.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_wraps_the_record_bytes() {
     let mut f = Fixture::new("wraps");
     assert_eq!(f.run().exit, 0);
@@ -366,10 +346,6 @@ fn seal_wraps_the_record_bytes() {
 /// lookup that hits unseals exactly one record. The numbers are printed
 /// for the report (`--nocapture`); the program itself is not run.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn seal_counts_the_bytes_a_warm_run_unseals() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/runtime/rc/list_pipeline");
     let cache = TempDir::new("list_pipeline");

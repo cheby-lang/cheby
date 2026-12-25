@@ -124,10 +124,6 @@ pub(super) fn barrier(client: &mut Client) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn no_watcher_client_sees_disk_change_after_sweep() {
     let package = Temp::package("sweep", &[("src/main.cheby", MAIN), ("src/b.cheby", B)]);
     let main = package.at("src/main.cheby");
@@ -152,10 +148,6 @@ fn no_watcher_client_sees_disk_change_after_sweep() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn external_edit_of_closed_file_republishes() {
     let package = Temp::package("external", &[("src/main.cheby", MAIN), ("src/b.cheby", B)]);
     let b = package.at("src/b.cheby");
@@ -186,10 +178,6 @@ fn external_edit_of_closed_file_republishes() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn manifest_edit_on_disk_reruns() {
     let package = Temp::package("manifest_disk", &[("src/main.cheby", MAIN)]);
     let manifest = package.at("cheby.toml");
@@ -207,10 +195,6 @@ fn manifest_edit_on_disk_reruns() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn package_outside_folders_gets_relative_watchers() {
     let folder = Temp::package("rel_folder", &[("src/main.cheby", MAIN)]);
     let other = Temp::package("rel_other", &[("src/main.cheby", MAIN), ("src/b.cheby", B)]);
@@ -240,10 +224,6 @@ fn package_outside_folders_gets_relative_watchers() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn multi_root_serves_each_folder() {
     let a = Temp::package(
         "multi_a",
@@ -280,10 +260,6 @@ fn multi_root_serves_each_folder() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn nested_package_publishes_once() {
     // As a module of the outer package, `inner/src/main.cheby` imports a
     // module the outer package does not have.
@@ -321,10 +297,6 @@ fn nested_package_publishes_once() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn file_routes_by_its_own_path() {
     // Zed's server for a file outside its worktree: rooted at the file's
     // directory, which is not the package root, with no folders (CP1).
@@ -343,10 +315,6 @@ fn file_routes_by_its_own_path() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn versions_restart_at_zero_after_close_and_open() {
     let package = Temp::package("restart", &[("src/main.cheby", MAIN)]);
     let main = package.at("src/main.cheby");
@@ -373,10 +341,6 @@ fn versions_restart_at_zero_after_close_and_open() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn rename_as_close_and_open() {
     let package = Temp::package("rename", &[("src/main.cheby", MAIN), ("src/b.cheby", BAD)]);
     let b = package.at("src/b.cheby");
@@ -396,10 +360,6 @@ fn rename_as_close_and_open() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn save_with_no_change_sends_no_publish() {
     let package = Temp::package("save", &[("src/main.cheby", MAIN), ("src/b.cheby", B)]);
     let main = package.at("src/main.cheby");
@@ -477,10 +437,6 @@ fn push_with_the_cheby_key_is_not_pulled() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn session_ends_after_its_last_document_closes() {
     let package = Temp::package(
         "linger",
@@ -580,10 +536,6 @@ fn std_document_formats_to_null() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn new_manifest_routes_an_open_document_again() {
     let package = Temp::package(
         "reroute",
@@ -608,10 +560,6 @@ fn new_manifest_routes_an_open_document_again() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn new_manifest_joins_at_save_without_a_watcher() {
     let package = Temp::package(
         "rejoin",
@@ -634,10 +582,6 @@ fn new_manifest_joins_at_save_without_a_watcher() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn deleted_manifest_ends_the_session() {
     let package = Temp::package(
         "unroot",
@@ -663,10 +607,6 @@ fn deleted_manifest_ends_the_session() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn recreated_manifest_restarts_the_folder_session() {
     let package = Temp::package(
         "refold",
@@ -1296,10 +1236,6 @@ fn dependent(name: &str) -> (Temp, Temp) {
 /// A change of a path dependency on disk runs the package again, from a
 /// sweep when no watcher covers the dependency (D-2431).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn swept_dependency_reruns_its_dependents() {
     let (library, app) = dependent("dep_sweep");
     let main = app.at("src/main.cheby");
@@ -1330,10 +1266,6 @@ fn swept_dependency_reruns_its_dependents() {
 /// So does a save of the dependency's open document, which belongs to a
 /// session of its own (D-2431).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn saved_dependency_reruns_its_dependents() {
     let (library, app) = dependent("dep_save");
     let main = app.at("src/main.cheby");

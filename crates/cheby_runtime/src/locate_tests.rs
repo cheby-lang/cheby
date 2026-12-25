@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::locate::{
-    CallSiteDesc, CodeMap, CodeRangeDesc, FrameReader, LiveStack, Location, MAX_FRAMES,
-    new_code_owner, register_code, unregister_code, walk,
+    CallSiteDesc, CodeMap, CodeRangeDesc, FrameReader, InlinedDesc, LiveStack, Location,
+    MAX_FRAMES, new_code_owner, owner_ranges, register_code, unregister_code, walk,
 };
 
 /// The synthetic stack's bounds.
@@ -35,6 +35,7 @@ fn site(ret_offset: u32, location: &str) -> CallSiteDesc {
     CallSiteDesc {
         ret_offset,
         location: location.to_owned(),
+        scope: 0,
     }
 }
 
@@ -46,6 +47,7 @@ fn range(start: usize, len: u32, cheby_abi: bool, sites: Vec<CallSiteDesc>) -> C
         sites,
         name: None,
         large_body: false,
+        inlined: Arc::from([]),
     }
 }
 
@@ -501,6 +503,69 @@ fn locate_a_site_without_a_readable_location_reads_as_unknown() {
     assert_eq!(map.path_count(), 1);
     let past = Stack::new().record(0x1F_0000, 0x1F_0100, 0x8080);
     assert_eq!(run(&map, &past, 0x1F_0000), None);
+}
+
+/// D-2607: a site of inlined code without a location, such as a std
+/// body's call, is passed as a std frame is, while one with a location is
+/// the answer; the map's frame names the scope of each.
+#[test]
+fn locate_passes_a_site_of_inlined_code_without_a_location() {
+    let mut map = CodeMap::new();
+    let inlined: Arc<[InlinedDesc]> = Arc::from([InlinedDesc {
+        name: None,
+        parent: 0,
+        call: "src/main.cheby:4:4".to_owned(),
+        tail: false,
+        located: false,
+    }]);
+    let mut user = range(
+        0x8000,
+        0x40,
+        true,
+        vec![
+            CallSiteDesc {
+                ret_offset: 0x10,
+                location: String::new(),
+                scope: 1,
+            },
+            CallSiteDesc {
+                ret_offset: 0x20,
+                location: "src/main.cheby:4:4".to_owned(),
+                scope: 1,
+            },
+        ],
+    );
+    user.inlined = Arc::clone(&inlined);
+    map.register(
+        1,
+        vec![
+            user.clone(),
+            range(0x9000, 0x40, true, vec![site(0x10, "a.cheby:3:3")]),
+        ],
+    );
+    let stack = Stack::new()
+        .record(0x1F_0000, 0x1F_0100, 0x8010)
+        .record(0x1F_0100, 0x1F_0200, 0x9010);
+    assert_eq!(run(&map, &stack, 0x1F_0000), Some(loc("a.cheby", 3, 3)));
+    let stack = Stack::new().record(0x1F_0000, 0x1F_0100, 0x8020);
+    assert_eq!(
+        run(&map, &stack, 0x1F_0000),
+        Some(loc("src/main.cheby", 4, 4))
+    );
+    let frame = map.frame_at(0x8010).unwrap();
+    assert_eq!((frame.scope, frame.site), (1, None));
+    let call = map.scope_call(frame.scopes.first().unwrap());
+    assert_eq!(call, Some(loc("src/main.cheby", 4, 4)));
+    // A description outside the runtime gets the scopes back.
+    let owner = new_code_owner();
+    register_code(owner, vec![user]);
+    let described = owner_ranges(owner);
+    unregister_code(owner);
+    let [described] = &*described else {
+        panic!("{described:?}")
+    };
+    assert_eq!(*described.inlined, *inlined);
+    assert_eq!(described.sites.first().map(|s| s.scope), Some(1));
 }
 
 /// The live reader reads words through exposed provenance and only inside

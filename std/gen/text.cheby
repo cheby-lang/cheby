@@ -111,7 +111,10 @@ const json_length: Int = 8
 /// import std::list
 ///
 /// let values = gen::sample(text::json_value(), 0, 50)
-/// assert list::all(values, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
+/// assert list::all(values, fn(v) {
+///   let written = json::to_string(json::from_value(v))
+///   json::parse(written, json::value()) == Ok(v)
+/// })
 /// ```
 pub fn json_value() -> gen::Generator<json::Value> {
   json_value_at(json_depth)
@@ -156,7 +159,9 @@ test "json_value gives objects that hold a key more than once" {
   let values = gen::sample(json_value(), 3, 300)
   let repeating = list::filter(values, json_repeats_key)
   assert repeating != []
-  assert list::all(repeating, fn(v) { json::parse(json::to_string(v), json::value()) == Ok(v) })
+  assert list::all(repeating, fn(v) {
+    json::parse(json::to_string(json::from_value(v)), json::value()) == Ok(v)
+  })
 }
 
 /// How deep `document` nests arrays and objects: 0 for a value with no
@@ -290,9 +295,9 @@ test "url gives URLs with and without a port, a path and a query" {
 
 test "json parse_value reads back to_string and to_pretty_string" {
   use document <- property::for_all(json_value())
-  assert json::parse_value(json::to_string(document)) == Ok(document)
-  assert json::parse_value(json::to_pretty_string(document)) == Ok(document)
-  assert json::parse(json::to_string(document), json::value()) == Ok(document)
+  assert json::parse_value(json::to_string(json::from_value(document))) == Ok(document)
+  assert json::parse_value(json::to_pretty_string(json::from_value(document))) == Ok(document)
+  assert json::parse(json::to_string(json::from_value(document)), json::value()) == Ok(document)
 }
 
 /// The characters that `url::encode_segment` leaves as they are, and `%`,

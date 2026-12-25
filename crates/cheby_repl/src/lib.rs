@@ -175,6 +175,7 @@ fn interactive(session: &mut Session, streams: &mut Streams) {
         return;
     };
     let mut entry = String::new();
+    let mut last_type = None;
     loop {
         session.exit_if_terminated();
         let prompt = if entry.is_empty() {
@@ -204,7 +205,7 @@ fn interactive(session: &mut Session, streams: &mut Streams) {
             continue;
         }
         let _ = editor.add_history_entry(entry.as_str());
-        let text = std::mem::take(&mut entry);
+        let text = with_continuation(&mut last_type, std::mem::take(&mut entry));
         if !evaluate(session, &text, streams) {
             break;
         }
@@ -215,6 +216,7 @@ fn interactive(session: &mut Session, streams: &mut Streams) {
 /// line after its prompt.
 fn piped(session: &mut Session, streams: &mut Streams) {
     let mut entry = String::new();
+    let mut last_type = None;
     loop {
         // A termination while no entry ran (a detached fiber's failed
         // write, D-306, D-709) ends the session before the next prompt
@@ -252,11 +254,60 @@ fn piped(session: &mut Session, streams: &mut Streams) {
         if is_open(&entry) {
             continue;
         }
-        let text = std::mem::take(&mut entry);
+        let text = with_continuation(&mut last_type, std::mem::take(&mut entry));
         if !evaluate(session, &text, streams) {
             break;
         }
     }
+}
+
+/// The text to run for the complete entry `text` (D-2629, D-2677). A
+/// type's `}` ends its entry, and so does the end of an alias's line, so
+/// an entry whose first line of code starts with `invariant` continues
+/// the type declaration with a body entered just before it, and one that
+/// starts with `where` the alias entered just before it: the declaration
+/// is entered again with the clause or the condition, which redefines the
+/// type (D-043). `last_type` keeps the last entry that declared a type
+/// with a body or an alias.
+fn with_continuation(last_type: &mut Option<String>, text: String) -> String {
+    let text = match last_type.take() {
+        Some(decl) => {
+            let alias = !opens_block(&decl);
+            let keyword = if alias { "where" } else { "invariant" };
+            let continues = first_code_line(&text).is_some_and(|l| {
+                l.strip_prefix(keyword).is_some_and(|rest| {
+                    !rest.starts_with(|c: char| c == '_' || c.is_ascii_alphanumeric())
+                })
+            });
+            if continues {
+                format!("{decl}\n{text}")
+            } else {
+                text
+            }
+        }
+        None => text,
+    };
+    let declared = first_code_line(&text).and_then(|line| {
+        let mut rest = line;
+        for prefix in ["pub ", "priv ", "exposed "] {
+            rest = rest.strip_prefix(prefix).unwrap_or(rest).trim_start();
+        }
+        rest.strip_prefix("type ")
+    });
+    if let Some(rest) = declared
+        && (opens_block(&text) || rest.contains('='))
+    {
+        *last_type = Some(text.clone());
+    }
+    text
+}
+
+/// The first line of `text` that holds code: not blank, not a comment and
+/// not an attribute.
+fn first_code_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("//") && !l.starts_with('@'))
 }
 
 /// Runs an entry that the end of input left incomplete, so the checker
@@ -332,7 +383,10 @@ fn command(session: &mut Session, text: &str, streams: &mut Streams) -> bool {
 /// matches them (D-1532): a closing bracket closes the innermost open
 /// bracket of its own kind and so ends any bracket opened inside that one,
 /// and one with no open bracket of its kind matches nothing and ends the
-/// entry, even after an attribute: the checker reports it.
+/// entry, even after an attribute: the checker reports it. A function
+/// with no `@external` attribute and no body yet continues too, so its
+/// `requires`, `ensures` and `decreases` lines join it until its body's
+/// `{` (D-2629).
 #[must_use]
 pub fn is_open(text: &str) -> bool {
     match scan(text) {
@@ -340,9 +394,52 @@ pub fn is_open(text: &str) -> bool {
         Scan::Unmatched => false,
         Scan::Closed => {
             let last = text.lines().rev().map(str::trim).find(|l| !l.is_empty());
-            last.is_some_and(|l| l.starts_with('@') || l.starts_with("///"))
+            last.is_some_and(|l| l.starts_with('@') || l.starts_with("///")) || awaits_body(text)
         }
     }
+}
+
+/// Whether `text`, whose brackets are all closed, is a function's
+/// signature, with any contract clauses after it, whose body has not
+/// started (D-2629): its first line of code, after doc comments and
+/// attributes, declares a `fn`, none of its attributes is `@external`,
+/// which has no body, and no `{` opens outside its parentheses and
+/// strings. A type's invariant goes on the line of the type's `}`.
+fn awaits_body(text: &str) -> bool {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("//"));
+    let mut first = None;
+    for line in lines.by_ref() {
+        if line.starts_with("@external") {
+            return false;
+        }
+        if !line.starts_with('@') {
+            first = Some(line);
+            break;
+        }
+    }
+    let Some(first) = first else {
+        return false;
+    };
+    let rest = first
+        .strip_prefix("pub ")
+        .or_else(|| first.strip_prefix("priv "))
+        .unwrap_or(first)
+        .trim_start();
+    rest.starts_with("fn ") && !opens_block(text)
+}
+
+/// Whether a `{` opens outside every other bracket in `text`, as
+/// [`scan`] reads it: a block, since an entry's braces at the top are its
+/// items' bodies.
+fn opens_block(text: &str) -> bool {
+    text.match_indices('{').any(|(at, _)| {
+        let (before, rest) = text.split_at(at);
+        let with = text.get(..=at).unwrap_or(rest);
+        scan(before) == Scan::Closed && scan(with) == Scan::Open
+    })
 }
 
 /// What [`scan`] finds at the end of an entry's text.
@@ -605,6 +702,63 @@ mod tests {
         assert!(is_open("@external(native, \"f\")"));
         assert!(is_open("/// Docs.\n@target(native)"));
         assert!(!is_open("@external(native, \"f\")\nfn f()"));
+        // A function's contract continues its entry until the body (D-2629).
+        assert!(is_open("pub fn f(x: Int) -> Int"));
+        assert!(is_open("fn f(x: Int) -> Int\n  requires x > 0"));
+        assert!(is_open(
+            "/// Docs.\nfn f(x: Int) -> Int\n  ensures r => r > \"{x}\".size()"
+        ));
+        assert!(!is_open("fn f(x: Int) -> Int\n  requires x > 0\n{\n  x\n}"));
+        assert!(!is_open("fn f(x: Int) -> Int requires x > 0 { x }"));
+        assert!(!is_open("type T {\n  T(Int),\n}"));
+    }
+
+    #[test]
+    fn an_invariant_continues_the_type_before_it() {
+        use super::with_continuation;
+        let mut last = None;
+        let ty = with_continuation(&mut last, "pub type T {\n  T(Int),\n}".to_owned());
+        assert_eq!(ty, "pub type T {\n  T(Int),\n}");
+        let joined = with_continuation(&mut last, "  invariant T(n) => n > 0".to_owned());
+        assert_eq!(
+            joined,
+            "pub type T {\n  T(Int),\n}\n  invariant T(n) => n > 0"
+        );
+        let other = with_continuation(&mut last, "1 + 2".to_owned());
+        assert_eq!(other, "1 + 2");
+        assert_eq!(
+            with_continuation(&mut last, "invariant x => True".to_owned()),
+            "invariant x => True"
+        );
+        let alias = with_continuation(&mut last, "type A = Int".to_owned());
+        assert_eq!(alias, "type A = Int");
+        // An alias takes no invariant: the entry runs alone.
+        assert_eq!(
+            with_continuation(&mut last, "  invariant a => True".to_owned()),
+            "  invariant a => True"
+        );
+        assert!(last.is_none());
+    }
+
+    #[test]
+    fn a_condition_continues_the_alias_before_it() {
+        use super::with_continuation;
+        let mut last = None;
+        with_continuation(&mut last, "pub type Fraction = Float".to_owned());
+        let joined = with_continuation(&mut last, "  where f => f >= 0.0".to_owned());
+        assert_eq!(joined, "pub type Fraction = Float\n  where f => f >= 0.0");
+        // A type with a body takes no condition, and `whereabouts` is a name.
+        with_continuation(&mut last, "type T {\n  T(Int),\n}".to_owned());
+        assert_eq!(
+            with_continuation(&mut last, "where t => True".to_owned()),
+            "where t => True"
+        );
+        with_continuation(&mut last, "type A = Int".to_owned());
+        assert_eq!(
+            with_continuation(&mut last, "whereabouts".to_owned()),
+            "whereabouts"
+        );
+        assert!(last.is_none());
     }
 
     /// Raw strings have no escapes and no interpolation (§2, D-114, D-130).

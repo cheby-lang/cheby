@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2530, D-2556
+//! A refined alias as the type of a `let guard` is checked as in `let`, once
+//! the pattern matched (§5.2).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The port in `given`, or 1.
+fn port_of(given: Option<Int>) -> Int {
+  let guard Some(port): Option<Port> = given else {
+    1
+  }
+  port
+}
+
+fn main() {
+  let default = port_of(None)
+  io::println("{default}")
+  let wrong = port_of(Some(0))
+  io::println("{wrong}")
+}

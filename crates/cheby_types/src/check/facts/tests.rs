@@ -180,7 +180,7 @@ type Shape {
 }
 
 interface Area {
-  fn area(Self) -> Int
+  fn area(shape: Self) -> Int
 }
 
 fn area(p: Point) -> Int {
@@ -770,7 +770,7 @@ fn interpolation_has_values_and_shows() {
 #[test]
 fn a_dyn_conversion_keeps_the_value_type() {
     let items = format!(
-        "{POINT}interface Area {{\n  fn area(Self) -> Int\n}}\n\n\
+        "{POINT}interface Area {{\n  fn area(shape: Self) -> Int\n}}\n\n\
          fn area(p: Point) -> Int {{\n  p.x\n}}\n\n\
          fn f(p: Point) -> dyn Area {{\n  (p)\n}}\n"
     );
@@ -795,7 +795,7 @@ fn a_dyn_conversion_keeps_the_value_type() {
 #[test]
 fn an_unsatisfied_bound_leaves_no_callee() {
     let items = format!(
-        "{POINT}interface Area {{\n  fn area(Self) -> Int\n}}\n\n\
+        "{POINT}interface Area {{\n  fn area(shape: Self) -> Int\n}}\n\n\
          fn g<T: Area>(x: T) -> T {{\n  x\n}}\n\n\
          fn f(p: Point) -> Point {{\n  g(p)\n}}\n"
     );
@@ -816,7 +816,7 @@ fn an_unsatisfied_bound_leaves_no_callee() {
 #[test]
 fn an_unsatisfied_interface_call_leaves_no_callee() {
     let items = format!(
-        "{POINT}interface Area {{\n  fn area(Self) -> Int\n}}\n\n\
+        "{POINT}interface Area {{\n  fn area(shape: Self) -> Int\n}}\n\n\
          fn f(p: Point) -> Int {{\n  Area::area(p)\n}}\n"
     );
     recorded(&items, |r| {
@@ -828,8 +828,8 @@ fn an_unsatisfied_interface_call_leaves_no_callee() {
 
 #[test]
 fn an_unsatisfied_call_on_dyn_leaves_no_callee() {
-    let items = "interface Area {\n  fn area(Self) -> Int\n}\n\n\
-                 interface B {\n  fn b(Self) -> Int\n}\n\n\
+    let items = "interface Area {\n  fn area(shape: Self) -> Int\n}\n\n\
+                 interface B {\n  fn b(value: Self) -> Int\n}\n\n\
                  fn f(d: dyn Area) -> Int {\n  B::b(d)\n}\n";
     recorded(items, |r| {
         assert!(r.has_code("E0063"));
@@ -840,7 +840,7 @@ fn an_unsatisfied_call_on_dyn_leaves_no_callee() {
 
 #[test]
 fn an_interface_call_on_dyn_keeps_its_callee() {
-    let items = "interface Area {\n  fn area(Self) -> Int\n}\n\n\
+    let items = "interface Area {\n  fn area(shape: Self) -> Int\n}\n\n\
                  fn f(d: dyn Area) -> Int {\n  Area::area(d)\n}\n";
     recorded(items, |r| {
         let path = r.node(SyntaxKind::PATH_EXPR, "Area::area(d)");

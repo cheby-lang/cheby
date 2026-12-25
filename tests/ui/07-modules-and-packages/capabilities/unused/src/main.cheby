@@ -1,0 +1,23 @@
+// @mode: check-pass
+// @decisions: D-2512, D-2688
+// @milestone: M6
+//! A declared capability that no name of the package needs is a warning at
+//! its string in `cheby.toml`, and so is `foreign` in a package without
+//! foreign code. A name in a test block uses none (§7.8).
+
+import std::env
+import std::io
+
+fn main() {
+  case env::get("CHEBY_NO_SUCH_VARIABLE") {
+    Some(_) => io::println("set")
+    None => io::println("unset")
+  }
+}
+
+test "reads no file" {
+  case io::read_file("cheby-no-such-file.txt") {
+    Ok(_) => panic as "the file exists"
+    Err(_) => Nil
+  }
+}

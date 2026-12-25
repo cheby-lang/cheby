@@ -29,8 +29,9 @@ pub(crate) struct Extras {
 }
 
 /// The `cheby.toml` of a new package `name` (D-097); a program's names no
-/// kind (D-1851), and with `docs` the table `[doc]` names the directory of
-/// the pages (D-2443).
+/// kind (D-1851), every package declares that it reaches nothing yet with
+/// `capabilities = []` (D-2500, D-2638), and with `docs` the table `[doc]`
+/// names the directory of the pages (D-2443).
 pub(crate) fn manifest(name: &str, kind: Kind, docs: bool) -> String {
     let kind = match kind {
         Kind::Program => "",
@@ -41,7 +42,7 @@ pub(crate) fn manifest(name: &str, kind: Kind, docs: bool) -> String {
     } else {
         ""
     };
-    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}{docs}")
+    format!("name = \"{name}\"\nversion = \"0.1.0\"\n{kind}capabilities = []\n{docs}")
 }
 
 /// The `src/main.cheby` of a new package `name`: a `//!` comment and a
@@ -290,6 +291,7 @@ mod tests {
     /// The skeleton is a fixed point of the formatter at every measured
     /// width, the chosen one included, for short and long names (D-1032,
     /// D-1150, D-1252).
+    // @decisions: D-1032
     #[test]
     fn cheby_new_skeleton_is_a_fmt_fixed_point() {
         assert!(WIDTHS.contains(&cheby_fmt::WIDTH));
@@ -309,7 +311,7 @@ mod tests {
     fn cheby_new_skeleton_texts() {
         assert_eq!(
             manifest("my_app", Kind::Program, false),
-            "name = \"my_app\"\nversion = \"0.1.0\"\n"
+            "name = \"my_app\"\nversion = \"0.1.0\"\ncapabilities = []\n"
         );
         assert_eq!(
             main_source("my_app"),
@@ -343,6 +345,7 @@ mod tests {
     /// A library names its kind and has a library's root module (D-1872).
     /// D-1952: with the guide, the package has a fourth file, `AGENTS.md`,
     /// with the text `cheby guide` prints.
+    // @decisions: D-1952
     #[test]
     fn cheby_new_writes_the_guide() {
         let base = FreshDir::create("cheby-new-guide").unwrap();
@@ -364,6 +367,7 @@ mod tests {
 
     /// D-2443: with `docs/`, the manifest names it, and `cheby doc` may
     /// replace the page in it.
+    // @decisions: D-2443
     #[test]
     fn cheby_new_sets_up_the_docs() {
         let base = FreshDir::create("cheby-new-docs").unwrap();
@@ -378,7 +382,7 @@ mod tests {
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
         assert_eq!(
             read("cheby.toml"),
-            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n\n\
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\ncapabilities = []\n\n\
              [doc]\noutput = \"docs\"\n"
         );
         let page = read("docs/index.html");
@@ -419,7 +423,7 @@ mod tests {
         let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
         assert_eq!(
             read("cheby.toml"),
-            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\n"
+            "name = \"geometry\"\nversion = \"0.1.0\"\nkind = \"library\"\ncapabilities = []\n"
         );
         assert_eq!(read("src/main.cheby"), library_source("geometry"));
     }

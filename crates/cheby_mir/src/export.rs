@@ -181,7 +181,8 @@ fn bundle(
             FnKey::Closure { .. }
             | FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
-            | FnKey::DynForward { .. } => {}
+            | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. } => {}
             FnKey::Item(_) => continue,
             FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
@@ -580,6 +581,62 @@ impl PortableBody {
             .map(|(_, module, item)| (&**module, &**item))
     }
 
+    /// The same body with every def outside the builtin module renumbered
+    /// by its name: the defs sorted by module path and item, the `n`-th
+    /// the item `n` of one module that no build has. [`PortableBody::import`]
+    /// reads it as it reads the body, and its bytes depend on no module
+    /// numbering, so equal bodies give equal bytes in every build: a build
+    /// that keeps release records of its own units stores their exports in
+    /// this form and compares them by the hash of those bytes (D-2592).
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if the body names a def its names do not hold, or holds
+    /// more defs than an index counts.
+    pub fn canonical(&self) -> Result<Self, Ice> {
+        let mut ranked: Vec<&(DefId, Box<str>, Box<str>)> = self
+            .names
+            .iter()
+            .filter(|(d, _, _)| d.module != ModuleId::BUILTIN)
+            .collect();
+        ranked.sort_by(|a, b| (&a.1, &a.2).cmp(&(&b.1, &b.2)));
+        let mut map: FxHashMap<DefId, DefId> = FxHashMap::default();
+        for (rank, (d, _, _)) in ranked.into_iter().enumerate() {
+            let index = u32::try_from(rank).map_err(|_| Ice::new("too many defs in one body"))?;
+            map.insert(
+                *d,
+                DefId::new(CANONICAL_MODULE, cheby_iface::DefIndex::from_u32(index)),
+            );
+        }
+        let mut lookup = |d: DefId| {
+            if d.module == ModuleId::BUILTIN {
+                return Ok(d);
+            }
+            map.get(&d)
+                .copied()
+                .ok_or_else(|| Ice::new(format!("a portable body does not name {d:?}")))
+        };
+        let mut same = |id: StaticId| Ok(id);
+        let mut body = self.body.clone();
+        body.def = lookup(body.def)?;
+        for f in std::iter::once(&mut body.function)
+            .chain(&mut body.closures)
+            .chain(&mut body.shared)
+            .chain(&mut body.helpers)
+        {
+            map_function(f, &mut lookup, &mut same)?;
+        }
+        for s in &mut body.statics {
+            map_static_object(s, &mut lookup, &mut same)?;
+        }
+        let mut names = Vec::with_capacity(self.names.len());
+        for (d, module, item) in &self.names {
+            names.push((lookup(*d)?, module.clone(), item.clone()));
+        }
+        names.sort();
+        Ok(Self { body, names })
+    }
+
     /// The body's cost ([`crate::inline::cost`]).
     #[must_use]
     pub fn cost(&self) -> usize {
@@ -636,11 +693,29 @@ impl PortableBody {
                 decl.ty = None;
             }
             f.sites.clear();
+            f.positions.vars.clear();
         }
         for s in &mut body.statics {
             map_static_object(s, &mut lookup, &mut same)?;
         }
         Ok(Some(body))
+    }
+}
+
+/// The module of every def outside the builtin module in a canonical body
+/// ([`PortableBody::canonical`]): a number no build gives a module of
+/// its own, so a canonical body is never read with its numbers.
+const CANONICAL_MODULE: ModuleId = ModuleId::from_u32(u32::MAX);
+
+impl Exported {
+    /// Puts the export in the form a portable body keeps (its locals
+    /// without names and types, no reuse sites, a placeholder span), which
+    /// changes no import ([`PortableBody::import`]). A build that keeps
+    /// release records of its units gives its fresh exports this form, so a
+    /// unit inlines the same body whether it came fresh or from a record
+    /// (D-2592).
+    pub fn to_portable_form(&mut self) {
+        bytes::portable_form(self);
     }
 }
 
@@ -841,9 +916,7 @@ pub fn optimize_build(
         }
         let shared = &bodies;
         let step = |unit: &mut MirModule| -> Result<Vec<Exported>, Ice> {
-            let plain = crate::inline::optimize_across(unit, budget, passes, shared, defs)?;
-            crate::check_lowered(unit)?;
-            exports(unit, defs, budget, &plain, passes.spec)
+            optimize_unit(unit, shared, defs, budget, passes)
         };
         let done = each(&mut refs, &step);
         let mut found = Vec::new();
@@ -854,6 +927,29 @@ pub fn optimize_build(
         bodies.add(found);
     }
     Ok(all)
+}
+
+/// One unit's release passes, as one step of [`optimize_build`] runs
+/// them: `unit` inlined with the bodies of other units that `bodies`
+/// gives ([`crate::inline::optimize_across`]), checked as lowered again,
+/// and its exports ([`exports`]). A build that keeps release records of
+/// its units runs it unit by unit, with bodies it records the reads of
+/// (D-2590, D-2591).
+///
+/// # Errors
+///
+/// An [`Ice`] for malformed MIR, a def `defs` cannot see, or a unit that
+/// is no longer valid lowered MIR.
+pub fn optimize_unit(
+    unit: &mut MirModule,
+    bodies: &dyn crate::inline::Bodies,
+    defs: &Defs<'_>,
+    budget: &InlineBudget,
+    passes: crate::inline::Passes,
+) -> Result<Vec<Exported>, Ice> {
+    let plain = crate::inline::optimize_across(unit, budget, passes, bodies, defs)?;
+    crate::check_lowered(unit)?;
+    exports(unit, defs, budget, &plain, passes.spec)
 }
 
 /// A rewrite of the defs a function or static names.
@@ -886,9 +982,20 @@ fn map_key(key: FnKey, defs: &mut MapDef<'_>) -> Result<FnKey, Ice> {
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            tail,
         } => FnKey::DynForward {
             iface_fn: defs(iface_fn)?,
             dyn_iface: defs(dyn_iface)?,
+            tail,
+        },
+        FnKey::IfaceEntry {
+            iface_fn,
+            tail,
+            omit,
+        } => FnKey::IfaceEntry {
+            iface_fn: defs(iface_fn)?,
+            tail,
+            omit,
         },
         FnKey::Continuation { owner, index } => FnKey::Continuation {
             owner: defs(owner)?,
@@ -1204,5 +1311,5 @@ mod bytes;
 
 pub use bytes::{
     EncodedBodies, Folded, PLACEHOLDER_SPAN, decode_bodies, decode_folded, encode_bodies,
-    encode_folded,
+    encode_body, encode_folded,
 };

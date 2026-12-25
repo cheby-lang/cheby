@@ -1,0 +1,17 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2340
+//! An `ensures` clause on a function that returns `Never` is an error,
+//! since the function never returns; a `requires` clause is not
+//! (§4.2.2).
+
+fn fail(message: String) -> Never
+  requires message != ""
+  ensures _ => True
+{
+  panic as message
+}
+
+fn main() {
+  fail("stop")
+}

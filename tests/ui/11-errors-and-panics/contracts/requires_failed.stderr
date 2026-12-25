@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/requires_failed.cheby:26:15:
+precondition failed: low <= high
+  left: 10
+ right: 0

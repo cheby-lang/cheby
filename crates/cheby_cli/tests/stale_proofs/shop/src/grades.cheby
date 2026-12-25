@@ -1,0 +1,97 @@
+//! A type and the interfaces that it meets, with all that the proof of the pair
+//! rests on. The module is not verified: the pair is proved for
+//! `shop::ranks`, which uses it.
+
+import tools::{Sized}
+
+/// The result of an interface's function.
+pub type Level = Int where n => n > -9 as "level"
+
+/// The result of the type's function.
+pub type Points = Int where n => n > -8 as "points"
+
+/// A grade.
+pub type Grade {
+  points: Int,
+}
+  invariant g => g.points > -7 as "grade"
+
+/// What every rank has. The clause is false of a grade of 0.
+pub interface Base {
+  fn base(value: Self) -> Int
+    ensures n => n > 0 as "base"
+}
+
+/// A value with a rank. The clause is false of a grade of 0.
+pub interface Rank: Base {
+  fn rank(value: Self) -> Int
+    ensures r => is_rank(r) as "rank"
+    ensures r => r <= Rank::top(value)
+
+  fn top(value: Self) -> Int
+
+  fn most(value: Self) -> Level
+}
+
+/// An interface that embeds one of a dependency.
+pub interface Handing: Sized {
+  fn more(value: Self) -> Int
+}
+
+/// The grade of `points`.
+pub fn graded(points: Int) -> Grade {
+  Grade { points }
+}
+
+/// The points of a grade.
+pub fn points_of(value: Grade) -> Int {
+  value.points
+}
+
+/// The base of a grade.
+pub fn base(value: Grade) -> Int {
+  value.points
+}
+
+/// The rank of a grade.
+pub fn rank(value: Grade) -> Int
+  ensures r => r >= points_of(value) as "graded"
+{
+  let r = whole(value.points)
+  r
+}
+
+/// The top rank of a grade, which the clause calls. It promises nothing, since
+/// a clause that calls what promises something unproved has no line (D-3051).
+pub fn top(value: Grade) -> Int {
+  value.points
+}
+
+/// The greatest rank of a grade.
+pub fn most(value: Grade) -> Points {
+  value.points
+}
+
+/// Whether `r` is a rank.
+pub fn is_rank(r: Int) -> Bool {
+  r > least
+}
+
+/// What every rank is above.
+pub const least: Int = 0
+
+fn whole(n: Int) -> Int
+  ensures r => r >= n as "whole"
+{
+  n
+}
+
+/// The size of a grade.
+pub fn size(value: Grade) -> Int {
+  value.points
+}
+
+/// One more.
+pub fn more(value: Grade) -> Int {
+  value.points
+}

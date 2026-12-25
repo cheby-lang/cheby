@@ -1,0 +1,67 @@
+//! A computed callee is evaluated before the arguments (§5.15.1), so what its
+//! call asks for cannot rest on an argument that did not panic (D-3074).
+// unproved: app::added requires #1
+// unproved: app::picked requires #1
+// unproved: app::stored requires #1
+// proved: app::added_in_order requires #1
+// proved: app::by_an_earlier_part requires #1
+// run: added(220)
+// run: picked(220)
+// run: stored(220)
+// run: added(3)
+// run: added_in_order(220)
+// run: by_an_earlier_part(220)
+
+import std::io
+
+type Held {
+  run_it: fn(U8) -> U8,
+}
+
+fn adder(n: U8) -> fn(U8) -> U8
+  requires n < 200
+{
+  io::println("an adder of {n}")
+  fn(m: U8) { m }
+}
+
+fn held(n: U8) -> Held
+  requires n < 200
+{
+  io::println("one held for {n}")
+  Held { run_it: fn(m: U8) { m } }
+}
+
+fn added(n: U8) -> U8 {
+  adder(n)(n + 56)
+}
+
+fn picked(n: U8) -> U8 {
+  (case n > 9 {
+    True => adder(n)
+    False => fn(m: U8) { m }
+  })(n + 56)
+}
+
+fn stored(n: U8) -> U8 {
+  (held(n).run_it)(n + 56)
+}
+
+/// The sum is evaluated first here.
+fn added_in_order(n: U8) -> U8 {
+  let more = n + 56
+  adder(n)(more)
+}
+
+fn both(_a: U8, f: fn(U8) -> U8) -> U8 {
+  f(1)
+}
+
+fn by_an_earlier_part(n: U8) -> U8 {
+  both(n + 56, adder(n))
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

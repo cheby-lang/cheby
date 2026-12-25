@@ -27,7 +27,7 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, RecordFunction, RecordSymbol, SymbolKind as RecordKind, SymbolLinkage,
+    CodeRecord, RecordDebug, RecordFunction, RecordSymbol, SymbolKind as RecordKind, SymbolLinkage,
 };
 
 use crate::object::replay;
@@ -83,6 +83,7 @@ fn record() -> CodeRecord {
         data: Vec::new(),
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
+        debug: RecordDebug::default(),
     }
 }
 
@@ -195,12 +196,13 @@ fn read(sections: &BTreeMap<String, Vec<u8>>) -> Read {
                 else {
                     panic!("no low pc");
                 };
-                let Some(gimli::AttributeValue::Udata(len)) =
+                // D-2649: the end is an address, relocated as the start.
+                let Some(gimli::AttributeValue::Addr(high)) =
                     entry.attr_value(gimli::DW_AT_high_pc)
                 else {
                     panic!("no high pc");
                 };
-                out.subprograms.push((name, low, len));
+                out.subprograms.push((name, low, high - low));
             }
         }
         let program = unit.line_program.clone().unwrap();
@@ -243,7 +245,7 @@ fn line_at(rows: &[(u64, u64, u64, bool)], address: u64) -> Option<u64> {
 }
 
 /// ELF and Mach-O: one compile unit named by the diagnostic path, without
-/// `DW_AT_comp_dir`; the producer and the user language; a subprogram per
+/// `DW_AT_comp_dir`; the producer and C's language code; a subprogram per
 /// function at its symbol's address; the file `main.cheby` in the relative
 /// directory `src`; every row at its function's address plus its offset,
 /// each sequence ending at the function's end; an offset mapped to its
@@ -261,7 +263,8 @@ fn dwarf_read_back_in_elf_and_macho() {
         assert_eq!(read.units, vec!["src/main.cheby"], "{os}");
         assert!(!read.comp_dir, "{os}");
         assert!(read.producer.starts_with("cheby "), "{os}");
-        assert_eq!(read.language, 0x8000, "{os}");
+        // D-2648: C99, whose variables debuggers inspect.
+        assert_eq!(read.language, 0x000c, "{os}");
         assert_eq!(read.dirs, vec!["src"], "{os}");
         assert_eq!(read.files, vec!["main.cheby"], "{os}");
         let (f, g, h) = (

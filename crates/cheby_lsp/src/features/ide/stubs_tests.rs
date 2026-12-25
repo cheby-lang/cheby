@@ -28,6 +28,7 @@ fn edits_of(fixture: &Fixture, file: &str, needle: &str, action: &Action) -> Vec
         | ActionId::GenerateFn { .. }
         | ActionId::Habit { .. }
         | ActionId::Rename { .. }
+        | ActionId::Declare { .. }
         | ActionId::GenerateJson { .. }
         | ActionId::Refactor { .. } => resolve(&cx, range, id),
     }
@@ -39,16 +40,16 @@ const MAIN: &str = "//! Stubs.
 import app::geo
 
 interface Area {
-  fn area(Self) -> Float
-  fn scale(Self, Float) -> Self
+  fn area(shape: Self) -> Float
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 interface Merge {
-  fn merge(Self, Self) -> Self
+  fn merge(a: Self, b: Self) -> Self
 }
 
 interface Size {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 type Square {
@@ -145,7 +146,7 @@ fn area(square: Square) -> Float {
   todo
 }
 
-fn scale(square: Square, float_value: Float) -> Square {
+fn scale(square: Square, factor: Float) -> Square {
   todo
 }
 ";
@@ -199,7 +200,7 @@ fn a_stub_in_another_file_is_resolved() {
     assert!(edits.iter().all(|e| e.path == fixture.path("geo.cheby")));
     let after = fixture.applied("geo.cheby", &edits);
     assert!(
-        after.ends_with("  circle.radius\n}\n\npub fn area(circle: Circle) -> Float {\n  todo\n}\n\npub fn scale(circle: Circle, float_value: Float) -> Circle {\n  todo\n}\n"),
+        after.ends_with("  circle.radius\n}\n\npub fn area(circle: Circle) -> Float {\n  todo\n}\n\npub fn scale(circle: Circle, factor: Float) -> Circle {\n  todo\n}\n"),
         "{after}"
     );
 }
@@ -271,7 +272,7 @@ fn an_interpolation_and_a_type_parameter() {
 const CLASH: &str = "//! Two types in one module.
 
 interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Round {
@@ -551,7 +552,7 @@ priv fn secret() -> Int {
 
 /// Sized things.
 interface Measured {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 type Crate {

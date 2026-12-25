@@ -1,6 +1,7 @@
 // @mode: run-pass
 // @milestone: M3
-// @decisions: D-1038, D-1039, D-1040, D-1041, D-1042, D-1043
+// @decisions: D-1038, D-1039, D-1040, D-1041, D-1042, D-1043, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a detached fiber's report is followed by its
 //! backtrace, which ends at the trampoline the runtime entered the
 //! fiber's function through: its last line is

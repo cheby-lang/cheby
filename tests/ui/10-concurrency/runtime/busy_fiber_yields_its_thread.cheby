@@ -1,0 +1,26 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-028
+// @native-only: on JS a CPU-bound fiber starves the others (§12.4)
+//! A fiber that only computes does not hold its thread: the check at every
+//! function's entry lets `main` go on after its sleep on the one thread there
+//! is, though the other fiber never ends (§10.2).
+
+import std::duration
+import std::fiber
+import std::io
+import std::time
+
+fn count(n: Int) -> Nil {
+  case n {
+    1_000_000 => count(0)
+    _ => count(n + 1)
+  }
+}
+
+fn main() {
+  fiber::spawn_detached(fn() { count(0) })
+  time::sleep(duration::milliseconds(5))
+  io::println("main went on")
+}

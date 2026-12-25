@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858, D-861, D-673
+// @decisions: D-673, D-724, D-856, D-858, D-861, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! A spawned fiber's function is a tail call to `selector::select` on a
 //! selector with no arms, which waits until the fiber is cancelled.
 //! `select` keeps its tail call, so the closure's frame is gone, and the

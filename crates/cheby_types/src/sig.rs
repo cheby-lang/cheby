@@ -27,14 +27,17 @@
 
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
-    ConstSig, CtorFields, CtorSig, DefIndex, DefKind, FnSig, GenericParam, Generics, Ice,
-    IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, Name,
-    PackageId, ParamIdx, ParamSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin,
+    Capability, ConstSig, ContractSig, CtorFields, CtorSig, DefId, DefIndex, DefKind, FnSig,
+    GenericParam, Generics, Ice, IfaceItem, IndexVec, InterfaceCheck, InterfaceDef, InterfaceFnSig,
+    InvariantSig, ItemSig, JsKernel, ModuleInterface, Name, PackageId, ParamIdx, ParamSig,
+    RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, TypeHooks, builtin, checked_fn,
     interface_hash, sym,
 };
-use cheby_resolve::ItemDef;
+use cheby_resolve::{ItemDef, Res, check_name};
+use cheby_syntax::SyntaxKind;
 use cheby_syntax::ast::{
-    AstNode, AstToken, FnDecl, InterfaceFn, Item, RecordFieldList, RetType, Type, Variant,
+    AliasDecl, AstNode, AstToken, ContractClause, FnDecl, InterfaceFn, InvariantClause, Item,
+    Param, RecordField, RecordFieldList, Refinement, RetType, Type, TypeDecl, Variant,
     VariantFields,
 };
 
@@ -132,7 +135,211 @@ impl<'a> SigCx<'a> {
             DefKind::Const => self.const_sig(item),
             DefKind::Interface => self.interface_def(index, item),
             DefKind::InterfaceFn => self.interface_fn_sig(item),
+            DefKind::Check => self.check_sig(item),
         }
+    }
+
+    /// The signature of a contract's check (D-2622): a function's
+    /// parameters, or a value of a type with an invariant, and `String`,
+    /// the message of the clause that fails or `""`. Its errors are the
+    /// function's or the type's, reported with them.
+    fn check_sig(&mut self, item: &ItemDef) -> Result<ItemSig, Ice> {
+        let node = self
+            .input
+            .tree
+            .node(item.node)
+            .ok_or_else(|| Ice::new("a contract's check without a node"))?;
+        if let Some(decl) = FnDecl::cast(node) {
+            let sig = lower_fn_sig(self.input, decl, &mut Vec::new())?;
+            if sig.has_error(self.input) {
+                return Ok(ItemSig::Error);
+            }
+            let check = check_fn_sig(sig.generics, sig.params.into());
+            // The function that checks the clauses, then calls the function,
+            // returns its result (D-2952).
+            let calls = checked_fn(self.input.globals.names.get(item.name)).is_some();
+            return Ok(ItemSig::Fn(if calls {
+                FnSig {
+                    ret: sig.ret,
+                    ..check
+                }
+            } else {
+                check
+            }));
+        }
+        if let Some(f) = InterfaceFn::cast(node) {
+            return self.interface_check_sig(item, f);
+        }
+        if let Some(decl) = Refinement::cast(node)
+            .and_then(|refinement| refinement.syntax().parent())
+            .and_then(AliasDecl::cast)
+        {
+            return self.refinement_check_sig(decl);
+        }
+        // The node of an invariant's check is its clause, and that of the
+        // check of a type without one is the type (D-2719).
+        let decl = TypeDecl::cast(node)
+            .or_else(|| {
+                InvariantClause::cast(node)
+                    .and_then(|clause| clause.syntax().parent())
+                    .and_then(TypeDecl::cast)
+            })
+            .ok_or_else(|| Ice::new("a contract's check of neither a function nor a type"))?;
+        let ty_index = self
+            .input
+            .resolved
+            .item_at(decl.syntax().id(), DefKind::Type)
+            .map(|(index, _)| index)
+            .ok_or_else(|| Ice::new("an invariant's check without its type"))?;
+        let generics = plain_generics(self.input, decl.type_params())?;
+        let types = &self.input.globals.types;
+        let args: Vec<Ty> = generics.params.indices().map(|p| types.param(p)).collect();
+        let ty = types.named(self.input.def_id(ty_index), args);
+        let params = Box::new([ParamSig {
+            name: self.input.globals.names.intern("value"),
+            ty,
+        }]);
+        Ok(ItemSig::Fn(check_fn_sig(generics, params)))
+    }
+
+    /// The signature of a check of an interface function `f` (D-2861):
+    /// generic over `Self` with the interface as its bound, whose
+    /// dictionary is that of the type that meets the interface, then the
+    /// function's parameters, then for the check of its `ensures` clauses
+    /// its result, then whether to leave out the clauses that call through
+    /// `Self`'s dictionary (D-2574, D-2864). It returns `""`: a failed
+    /// check panics itself, at the interface (D-2862). A function that wraps
+    /// a parameter or the result takes that value alone and returns it
+    /// (D-2903).
+    fn interface_check_sig(&mut self, item: &ItemDef, f: InterfaceFn<'_>) -> Result<ItemSig, Ice> {
+        let fn_item = self
+            .input
+            .resolved
+            .item_at(item.node, DefKind::InterfaceFn)
+            .map(|(_, other)| other)
+            .ok_or_else(|| Ice::new("an interface function's check without its function"))?;
+        let iface = fn_item
+            .parent
+            .ok_or_else(|| Ice::new("an interface function without its interface"))?;
+        let lowering = TyLowering {
+            input: self.input,
+            paths: &self.input.resolved.sig_paths,
+        };
+        let names = &self.input.globals.names;
+        let mut params = Vec::new();
+        for param in f.params() {
+            let name = intern_or_underscore(self.input, param.name().map(AstToken::text));
+            let ty = match param.ty() {
+                Some(ty) => lowering.lower_sig(ty, &mut Vec::new(), &mut Vec::new())?,
+                None => Ty::ERROR,
+            };
+            params.push(ParamSig { name, ty });
+        }
+        let check = InterfaceCheck::of(names.get(item.name))
+            .ok_or_else(|| Ice::new("an interface function's check with another name"))?;
+        if matches!(check, InterfaceCheck::Ensures | InterfaceCheck::WrapResult) {
+            let ret = lowering.ret_sig(f.ret_type(), &mut Vec::new(), &mut Vec::new())?;
+            params.push(ParamSig {
+                name: names.intern("result"),
+                ty: ret,
+            });
+        }
+        let wrapped = match check {
+            InterfaceCheck::Wrap(i) => usize::try_from(i).ok(),
+            InterfaceCheck::WrapResult => params.len().checked_sub(1),
+            InterfaceCheck::Requires | InterfaceCheck::Ensures => None,
+        };
+        let ret = if check.wraps() {
+            let param = wrapped
+                .filter(|&i| i < params.len())
+                .map(|i| params.swap_remove(i))
+                .ok_or_else(|| Ice::new("a wrapped parameter its function does not have"))?;
+            let ty = param.ty;
+            params = vec![param];
+            ty
+        } else {
+            params.push(ParamSig {
+                name: names.intern("omit"),
+                ty: Ty::BOOL,
+            });
+            Ty::STRING
+        };
+        if params
+            .iter()
+            .any(|p| contains_error(&self.input.globals.types, p.ty))
+        {
+            return Ok(ItemSig::Error);
+        }
+        let mut generic = IndexVec::new();
+        generic.push(GenericParam {
+            name: sym::SELF_TY,
+            bounds: Box::new([self.input.def_id(iface)]),
+        })?;
+        Ok(ItemSig::Fn(FnSig {
+            ret,
+            ..check_fn_sig(Generics { params: generic }, params.into())
+        }))
+    }
+
+    /// The signature of the check of the refined alias `decl`'s condition
+    /// (D-2675): a value of the aliased type, and `String`, as an
+    /// invariant's. The alias's errors are reported with the alias.
+    fn refinement_check_sig(&mut self, decl: AliasDecl<'_>) -> Result<ItemSig, Ice> {
+        let alias_index = self
+            .input
+            .resolved
+            .item_at(decl.syntax().id(), DefKind::Alias)
+            .map(|(index, _)| index)
+            .ok_or_else(|| Ice::new("a refinement's check without its alias"))?;
+        let Some(alias) =
+            self.lowering
+                .alias_def(alias_index, decl, &mut Vec::new(), &mut Vec::new())?
+        else {
+            return Ok(ItemSig::Error);
+        };
+        let params = Box::new([ParamSig {
+            name: self.input.globals.names.intern("value"),
+            ty: alias.target,
+        }]);
+        Ok(ItemSig::Fn(check_fn_sig(alias.generics, params)))
+    }
+
+    /// The contract of the function `decl` in its interface (D-2340,
+    /// D-2622): the clauses' texts and, with `requires` clauses, the name
+    /// of their check.
+    fn contract_sig(&self, decl: FnDecl<'_>, item: &ItemDef) -> Option<Box<ContractSig>> {
+        let mut contract = ContractSig::default();
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        for clause in decl.contract() {
+            let text = clause_text(clause.syntax());
+            match clause {
+                ContractClause::Requires(_) => requires.push(text),
+                ContractClause::Ensures(_) => ensures.push(text),
+                ContractClause::Decreases(_) => contract.decreases = Some(text),
+                // Reported by the parser (D-2583).
+                ContractClause::Invariant(_) => {}
+            }
+        }
+        // The check of the `requires` clauses, which item collection made
+        // for them or for the refined aliases of the parameters (D-2622,
+        // D-2719).
+        let names = &self.input.globals.names;
+        let check = names.intern(&check_name(names.get(item.name), "requires"));
+        let has_check = self
+            .input
+            .resolved
+            .item_at(item.node, DefKind::Check)
+            .is_some();
+        if requires.is_empty() && ensures.is_empty() && contract.decreases.is_none() && !has_check {
+            return None;
+        }
+        if has_check {
+            contract.check = Some(check);
+        }
+        contract.requires = requires.into();
+        contract.ensures = ensures.into();
+        Some(Box::new(contract))
     }
 
     fn item_node(&self, item: &ItemDef) -> Result<Item<'a>, Ice> {
@@ -171,6 +378,15 @@ impl<'a> SigCx<'a> {
         let clamped = clamped_params(&sig.params, item);
         let initializer = self.constructor(item.attrs.initializer);
         let call_site = self.constructor(item.attrs.call_site);
+        let contract = self.contract_sig(decl, item);
+        // A function whose result is checked or wrapped, or whose arguments
+        // are wrapped, is called through the body that does so, never its
+        // kernel (D-2769, D-2820, D-2899).
+        let kernel = self.kernel(item);
+        let js_kernel = self.js_kernel(item);
+        let checked = (kernel.is_some() || js_kernel.is_some())
+            && (crate::refine::external_is_checked(self.input, decl)?
+                || contract.as_ref().is_some_and(|c| !c.ensures.is_empty()));
         Ok(ItemSig::Fn(FnSig {
             generics: sig.generics,
             params: sig.params.into(),
@@ -179,8 +395,12 @@ impl<'a> SigCx<'a> {
             initializer,
             call_site_counts: call_site.is_some() && item.attrs.call_site_counts,
             call_site,
-            kernel: self.kernel(item),
-            js_kernel: self.js_kernel(item),
+            kernel: kernel.filter(|_| !checked),
+            js_kernel: js_kernel.filter(|_| !checked),
+            capability: self.capability(item),
+            contract,
+            // Found from the bodies once they are checked (D-2780).
+            reach: None,
         }))
     }
 
@@ -211,6 +431,15 @@ impl<'a> SigCx<'a> {
                 is_async: item.attrs.is_async,
             })
         })
+    }
+
+    /// The capability of a std function's `@std_capability` (D-2503),
+    /// which the resolver accepts only in std ([`FnSig::capability`]).
+    fn capability(&self, item: &ItemDef) -> Option<Capability> {
+        if self.input.package != PackageId::STD {
+            return None;
+        }
+        item.attrs.capability.map(|(capability, _)| capability)
     }
 
     /// The constructor named by `@std_initializer(constructor)` (D-1599)
@@ -247,12 +476,38 @@ impl<'a> SigCx<'a> {
             hash: hash.0,
             debug: debug.0,
         });
+        // The invariant of a type with a body, whose check
+        // item collection made (D-2622).
+        let invariant = decl
+            .invariant()
+            .filter(|_| decl.body().is_some())
+            .map(|clause| {
+                let names = &self.input.globals.names;
+                Box::new(InvariantSig {
+                    text: clause_text(clause.syntax()),
+                    check: names.intern(&check_name(names.get(item.name), "invariant")),
+                })
+            });
+        // The check of every construction, which item collection made for
+        // the invariant or for the refined aliases of the fields (D-2719).
+        // Its node is the invariant, or the type without one.
+        let names = &self.input.globals.names;
+        let check_node = decl
+            .invariant()
+            .map_or_else(|| decl.syntax().id(), |clause| clause.syntax().id());
+        let check = self
+            .input
+            .resolved
+            .item_at(check_node, DefKind::Check)
+            .map(|_| names.intern(&check_name(names.get(item.name), "invariant")));
         Ok(ItemSig::Type(TypeDef {
             generics,
             kind,
             exposed: decl.is_exposed(),
             home: None,
             hooks,
+            invariant,
+            check,
         }))
     }
 
@@ -271,25 +526,47 @@ impl<'a> SigCx<'a> {
             .tree
             .node(item.node)
             .ok_or_else(|| Ice::new("a constructor without a node"))?;
-        let fields = if let Some(variant) = Variant::cast(node) {
+        let (fields, written) = if let Some(variant) = Variant::cast(node) {
             match variant.fields() {
-                None => CtorFields::Unit,
+                None => (CtorFields::Unit, Vec::new()),
                 Some(VariantFields::Positional(list)) => {
                     let mut tys = Vec::new();
+                    let mut written = Vec::new();
                     for field in list.types() {
                         tys.push(self.lower(Some(field))?);
+                        written.push(Some(field));
                     }
-                    CtorFields::Positional(tys.into())
+                    (CtorFields::Positional(tys.into()), written)
                 }
-                Some(VariantFields::Record(list)) => self.named_fields(list)?,
+                Some(VariantFields::Record(list)) => {
+                    let written = list.fields().map(RecordField::ty).collect();
+                    (self.named_fields(list)?, written)
+                }
             }
         } else if let Some(list) = RecordFieldList::cast(node) {
             // The single-variant shorthand (§4.3.3, D-082).
-            self.named_fields(list)?
+            let written = list.fields().map(RecordField::ty).collect();
+            (self.named_fields(list)?, written)
         } else {
             return Err(Ice::new("a constructor's node is not a variant"));
         };
-        Ok(ItemSig::Ctor(CtorSig { ty, tag, fields }))
+        // The fields whose function values a construction wraps (D-2820).
+        let mut wraps = Vec::new();
+        for (i, ty) in (0_u32..).zip(written) {
+            let Some(ty) = ty else { continue };
+            if let Some(wrap) =
+                crate::refine::shape_of(self.input, ty, &self.input.resolved.sig_paths)?
+                    .and_then(|shape| shape.wrap_part())
+            {
+                wraps.push((i, wrap));
+            }
+        }
+        Ok(ItemSig::Ctor(CtorSig {
+            ty,
+            tag,
+            fields,
+            wraps: wraps.into(),
+        }))
     }
 
     fn named_fields(&mut self, list: RecordFieldList<'_>) -> Result<CtorFields, Ice> {
@@ -306,10 +583,30 @@ impl<'a> SigCx<'a> {
         let Item::Alias(decl) = self.item_node(item)? else {
             return Err(Ice::new("an alias item's node is not an alias declaration"));
         };
-        let def = self
-            .lowering
-            .alias_def(index, decl, &mut self.diags, &mut self.dyns)?;
-        Ok(def.map_or(ItemSig::Error, ItemSig::Alias))
+        let Some(mut def) =
+            self.lowering
+                .alias_def(index, decl, &mut self.diags, &mut self.dyns)?
+        else {
+            return Ok(ItemSig::Error);
+        };
+        // A refined alias's condition, whose check item collection made,
+        // and the refined aliases its definition names (D-2528, D-2675).
+        def.refinement = decl.refinement().map(|refinement| {
+            let names = &self.input.globals.names;
+            Box::new(RefinementSig {
+                text: clause_text(refinement.syntax()),
+                check: names.intern(&check_name(names.get(item.name), "where")),
+            })
+        });
+        let mut refined = Vec::new();
+        if let Some(ty) = decl.ty() {
+            refined_in(self.input, ty, &mut refined, &mut vec![index])?;
+            // Where they stand, for the places that write the alias
+            // (D-2718).
+            def.shape = crate::refine::alias_shape(self.input, index, ty)?;
+        }
+        def.refined = refined.into();
+        Ok(ItemSig::Alias(def))
     }
 
     fn const_sig(&mut self, item: &ItemDef) -> Result<ItemSig, Ice> {
@@ -353,11 +650,13 @@ impl<'a> SigCx<'a> {
             .node(item.node)
             .and_then(InterfaceFn::cast)
             .ok_or_else(|| Ice::new("an interface function's node is not one"))?;
+        // Each parameter has a name (D-2572). One written without a name is
+        // a syntax error (D-2809), and `_` stands for its name here.
         let mut params = Vec::new();
-        if let Some(list) = f.param_types() {
-            for ty in list.types() {
-                params.push(self.lower(Some(ty))?);
-            }
+        for param in f.params() {
+            let name = intern_or_underscore(self.input, param.name().map(AstToken::text));
+            let ty = self.lower(param.ty())?;
+            params.push(ParamSig { name, ty });
         }
         // A missing return type means `Nil` (D-083).
         let ret = self
@@ -366,7 +665,85 @@ impl<'a> SigCx<'a> {
         Ok(ItemSig::InterfaceFn(InterfaceFnSig {
             params: params.into(),
             ret,
+            contract: self.interface_contract_sig(f, item)?,
         }))
+    }
+
+    /// The contract of the interface function `f` in its interface (D-2573,
+    /// D-2861): the clauses' texts and the names of the checks that item
+    /// collection made for them or for the refined aliases of the signature,
+    /// with those that wrap the function values of a parameter or of the
+    /// result, where its shape has any (D-2903). A `decreases` clause, an
+    /// error there (D-2583), is left out.
+    fn interface_contract_sig(
+        &self,
+        f: InterfaceFn<'_>,
+        item: &ItemDef,
+    ) -> Result<Option<Box<ContractSig>>, Ice> {
+        let mut contract = ContractSig::default();
+        let mut requires = Vec::new();
+        let mut ensures = Vec::new();
+        let mut wraps = Vec::new();
+        for clause in f.contract() {
+            let text = clause_text(clause.syntax());
+            match clause {
+                ContractClause::Requires(_) => requires.push(text),
+                ContractClause::Ensures(_) => ensures.push(text),
+                ContractClause::Decreases(_) | ContractClause::Invariant(_) => {}
+            }
+        }
+        let names = &self.input.globals.names;
+        for (_, other) in self.input.resolved.items_at(item.node) {
+            if other.kind != DefKind::Check {
+                continue;
+            }
+            let written = match InterfaceCheck::of(names.get(other.name)) {
+                Some(InterfaceCheck::Ensures) => {
+                    contract.ensures_check = Some(other.name);
+                    continue;
+                }
+                Some(InterfaceCheck::Requires) => {
+                    contract.check = Some(other.name);
+                    continue;
+                }
+                Some(InterfaceCheck::Wrap(i)) => usize::try_from(i)
+                    .ok()
+                    .and_then(|i| f.params().nth(i))
+                    .and_then(Param::ty)
+                    .map(|ty| (Some(i), ty)),
+                Some(InterfaceCheck::WrapResult) => {
+                    f.ret_type().and_then(RetType::ty).map(|ty| (None, ty))
+                }
+                None => return Err(Ice::new("an interface function's check with another name")),
+            };
+            let Some((param, ty)) = written else {
+                return Err(Ice::new(
+                    "a wrapped type the interface function does not have",
+                ));
+            };
+            let paths = &self.input.resolved.sig_paths;
+            if !crate::refine::shape_of(self.input, ty, paths)?.is_some_and(|s| s.wraps_functions())
+            {
+                continue;
+            }
+            match param {
+                Some(param) => wraps.push((param, other.name)),
+                None => contract.result_wrap = Some(other.name),
+            }
+        }
+        if requires.is_empty()
+            && ensures.is_empty()
+            && contract.check.is_none()
+            && contract.ensures_check.is_none()
+            && wraps.is_empty()
+            && contract.result_wrap.is_none()
+        {
+            return Ok(None);
+        }
+        contract.requires = requires.into();
+        contract.ensures = ensures.into();
+        contract.wraps = wraps.into();
+        Ok(Some(Box::new(contract)))
     }
 }
 
@@ -400,6 +777,89 @@ impl LoweredFnSig {
             || self.params.iter().any(|p| contains_error(types, p.ty))
             || contains_error(types, self.ret)
     }
+}
+
+/// The signature of a contract's check over `params` (D-2622).
+fn check_fn_sig(generics: Generics, params: Box<[ParamSig]>) -> FnSig {
+    FnSig {
+        generics,
+        params,
+        ret: Ty::STRING,
+        clamped: Box::new([]),
+        initializer: None,
+        call_site: None,
+        call_site_counts: false,
+        kernel: None,
+        js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
+    }
+}
+
+/// The refined aliases that the written type `ty` names, directly or
+/// through other aliases, appended to `out` once each, an alias
+/// before the ones its definition names (D-2529, D-2675). `seen`
+/// holds this module's aliases already walked, which also stops a
+/// cycle, reported elsewhere (E0070).
+pub(crate) fn refined_in(
+    input: &TypesInput<'_>,
+    ty: Type<'_>,
+    out: &mut Vec<DefId>,
+    seen: &mut Vec<DefIndex>,
+) -> Result<(), Ice> {
+    for node in ty.syntax().descendants() {
+        if node.kind() != SyntaxKind::PATH {
+            continue;
+        }
+        let Some(Res::Def(def)) = input.resolved.sig_paths.get(&node.id()).copied() else {
+            continue;
+        };
+        if def.module == input.module {
+            let Some(item) = input.resolved.item(def.index) else {
+                continue;
+            };
+            let Some(Item::Alias(decl)) = input.tree.node(item.node).and_then(Item::cast) else {
+                continue;
+            };
+            if decl.refinement().is_some() && !out.contains(&def) {
+                out.push(def);
+            }
+            if seen.contains(&def.index) {
+                continue;
+            }
+            seen.push(def.index);
+            if let Some(inner) = decl.ty() {
+                refined_in(input, inner, out, seen)?;
+            }
+        } else if let Some(IfaceItem {
+            sig: ItemSig::Alias(alias),
+            ..
+        }) = input.deps.item(def)
+        {
+            let own = alias.refinement.is_some().then_some(def);
+            for refined in own.into_iter().chain(alias.refined.iter().copied()) {
+                if !out.contains(&refined) {
+                    out.push(refined);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The text of a clause as an interface holds it, from its keyword: its
+/// lines, each trimmed,
+/// joined by one space, so a clause that `cheby fmt` lays out again keeps
+/// its text (D-2630).
+pub(crate) fn clause_text(node: cheby_syntax::SyntaxNode<'_>) -> Box<str> {
+    node.text()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
 }
 
 /// The function declaration of item `item`.

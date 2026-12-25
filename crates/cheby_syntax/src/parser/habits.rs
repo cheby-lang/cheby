@@ -46,12 +46,24 @@ pub(super) const ARM_COMMA_HELP: &str = "arms are separated by line breaks, not 
 /// (D-2185).
 pub(super) const ARM_LINE_HELP: &str = "each arm of a `case` starts on its own line";
 
+/// The help of a contract clause where an item or a statement belongs,
+/// such as inside the body (D-2582).
+pub(super) const CLAUSE_PLACE_HELP: &str = "a contract clause stands on a line of its own between a \
+                                           declaration's signature and its body";
+
 /// The help of `:` before a function's return type.
 pub(super) const RETURN_TYPE_HELP: &str = "a return type follows `->`; write `->`";
 
 /// The help of `try`.
 const TRY_HELP: &str = "Cheby has no `try`; a failure is an `Err` value, handled with `case` or \
                         `use x <- result::try(…)`";
+
+/// The help of `=>` or `==>` meant as "implies" (D-3084).
+pub(super) const IMPLIES_HELP: &str = "write \"if a then b\" as `!a || b`, or as a `case`";
+
+/// The help of `exists` before a name (D-3084).
+const EXISTS_HELP: &str = "Cheby has no quantifiers; call a function on every value, such as \
+                           `list::any(items, fn(item) { item > 0 })`";
 
 /// The help of a cast with `as`.
 pub(crate) const CAST_HELP: &str =
@@ -484,7 +496,7 @@ fn habit(cx: Cx<'_>, code: Code, i: usize) -> Option<Habit> {
             i,
             "Cheby has no references; write the value without `&`",
         ),
-        GT => not_equal(cx, i).or_else(leading),
+        GT => not_equal(cx, i).or_else(|| implies(cx, i)).or_else(leading),
         SLASH | PERCENT | EQ2 | NEQ | LT | LE | GE => leading(),
         L_BRACK => bracket(cx, i),
         DOT2 => cx
@@ -719,6 +731,12 @@ fn not_equal(cx: Cx<'_>, i: usize) -> Option<Habit> {
     Some(
         Habit::text("Cheby has no `<>`; write `!=` to compare, or `+` to join strings").cascading(),
     )
+}
+
+/// `a ==> b`, with the `>` at `i` (D-3084).
+fn implies(cx: Cx<'_>, i: usize) -> Option<Habit> {
+    cx.touching_prev(i).filter(|&j| cx.kind(j) == EQ2)?;
+    Some(Habit::text(IMPLIES_HELP).cascading())
 }
 
 /// `xs[0]`, `Int[]` or `[Int]`, at the `[` at `i`.
@@ -965,6 +983,10 @@ fn statement_word(cx: Cx<'_>, w: usize, i: usize) -> Option<Habit> {
             // `not x` becomes `!x`: the word and the space after it.
             let range = TextRange::new(cx.range(w).start(), cx.range(i).start());
             Some(Habit::edit("Cheby has no `not`; write `!`", range, "!"))
+        }
+        // `exists x in items => …`, a quantifier (D-3084).
+        "exists" if cx.next(w) == Some(i) && cx.kind(i) == LOWER_IDENT => {
+            Some(Habit::text(EXISTS_HELP))
         }
         "def" | "function" | "func" | "fun" if first => fn_word(cx, w),
         "lambda" if matches!(cx.kind(i), LOWER_IDENT | COLON) => {

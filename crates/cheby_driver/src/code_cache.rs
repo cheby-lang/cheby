@@ -42,6 +42,7 @@ use cheby_consteval::ConstInfo;
 use cheby_iface::{DefId, Ice, ModuleId};
 use cheby_jit::{BatchCx, BatchUnit, Jit, JitError, JitOptions, NativeLibrary};
 use cheby_mir::{DefName, UnitKind};
+use rayon::prelude::*;
 
 use crate::backend::{Lowered, Placed};
 use crate::cache::code_keys::UnitPart;
@@ -102,13 +103,14 @@ pub(crate) fn compile(
     drop(register);
     if let Some(sink) = crate::borrowing::sink(front) {
         let _records = crate::phases::span(crate::phases::Phase::Records);
-        for (unit, record) in batch.iter().zip(&fresh) {
+        // In parallel: a record is encoded and hashed twice.
+        batch.par_iter().zip(&fresh).for_each(|(unit, record)| {
             if let (BatchUnit::Mir(unit), Some(record)) = (unit, record)
                 && let Some((_, key)) = unit_key(lowered, unit)
             {
                 sink.code_store(key, record);
             }
-        }
+        });
     }
     Ok(jit)
 }

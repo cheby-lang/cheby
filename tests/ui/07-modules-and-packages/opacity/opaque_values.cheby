@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-048, D-233
+// @capabilities: file-read
 //! Values of an opaque type from another package can still be passed
 //! around, compared with `==`, debug-printed and given to the package's
 //! `pub` functions (§4.3.4).

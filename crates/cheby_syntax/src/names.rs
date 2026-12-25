@@ -41,9 +41,14 @@ pub fn reserved_word_help(word: &str) -> Option<String> {
         }
         "struct" | "enum" => format!("Cheby has no `{word}`; use `type`"),
         "go" => "Cheby has no `go`; spawn a fiber in a scope".to_owned(),
-        "async" | "await" | "macro" | "self" | "super" | "where" | "yield" => {
+        "async" | "await" | "macro" | "self" | "super" | "yield" => {
             "this word is reserved for future use".to_owned()
         }
+        // D-2338: kept for later additions to contracts and proofs.
+        "forall" => "Cheby has no quantifiers; call a function on every value, such as \
+             `list::all(items, fn(item) { item > 0 })`"
+            .to_owned(),
+        "pure" | "ghost" | "lemma" => "this word is reserved for contracts and proofs".to_owned(),
         _ => return None,
     };
     Some(help)

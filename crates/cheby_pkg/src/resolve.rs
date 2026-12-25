@@ -314,6 +314,7 @@ mod tests {
 
     /// Majors are packages of their own, below 1.0 too (D-239), and packages
     /// may require each other.
+    // @decisions: D-239
     #[test]
     fn majors_and_cycles() {
         let found = select(
@@ -360,6 +361,7 @@ mod tests {
     }
 
     /// The conflicts of D-238, and a pre-release below its release.
+    // @decisions: D-1885
     #[test]
     fn conflicts() {
         let table: &[(&str, &str, &str, &[&str])] = &[

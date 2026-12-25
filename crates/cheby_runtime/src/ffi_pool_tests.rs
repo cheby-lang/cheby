@@ -199,6 +199,7 @@ fn on_root(
 
 /// D-950: a job's calls enter until the mark, and none after it; the mark
 /// keeps the job's domain.
+// @decisions: D-950
 #[test]
 fn ffi_pool_job_enters_until_the_mark() {
     let domain = Domain::new();
@@ -216,10 +217,6 @@ fn ffi_pool_job_enters_until_the_mark() {
 /// the `String` it builds is charged to the fiber's domain, the fiber reads
 /// it after the call, and its release on the fiber leaves the domain empty.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_builds_values_charged_to_the_fibers_domain() {
     let domain = Domain::new();
     let probe = Probe::new();
@@ -275,10 +272,6 @@ unsafe extern "C" fn failing_shim(args: *const u64, out: *mut u64) {
 /// there, and the `out of memory` panic is raised on the fiber when it
 /// resumes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_a_failed_allocation_raises_on_the_fiber() {
     let _serial = alloc::tests::serial();
     let domain = Domain::new();
@@ -319,10 +312,6 @@ fn ffi_pool_job_a_failed_allocation_raises_on_the_fiber() {
 /// (the wrapper's helper does, `cheby_rt_ffi_value`'s cleanup), and the
 /// domain ends empty.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_a_cancelled_call_hands_its_result_back() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -408,10 +397,6 @@ unsafe extern "C" fn churning_shim(args: *const u64, out: *mut u64) {
 /// fibers of the same domain allocate and free on their workers at the
 /// same time; the domain's counts end at zero.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_charges_beside_other_fibers_of_its_domain() {
     const ROUNDS: usize = 5_000;
     STARTED.store(0, Ordering::SeqCst);
@@ -558,11 +543,8 @@ fn raised_out_of_memory(me: &ExecCtx, word: u64) -> u64 {
 /// that fiber as a pool thread would: the `String` the other fiber's C
 /// code builds is charged to the other fiber's domain, and both domains
 /// end empty.
+// @decisions: D-1268
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_inline_for_another_fiber_charges_its_domain() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_BUILD";
     if std::env::var_os(CHILD).is_some() {
@@ -581,10 +563,6 @@ fn ffi_pool_job_inline_for_another_fiber_charges_its_domain() {
 /// of another fiber's job run inline is recorded in that job and raised
 /// on its own fiber when it resumes, never on the fiber that ran it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_inline_for_another_fiber_raises_on_it() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_FAIL";
     if std::env::var_os(CHILD).is_some() {
@@ -784,11 +762,8 @@ fn check_dropped_on_the_fiber(probe: &Probe) {
 /// the last reference to a value of an external type leaves its drop
 /// function to the fiber the pool thread acts for, which runs it when the
 /// call returns.
+// @decisions: D-171
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_of_the_last_reference_runs_on_the_fiber() {
     check_dropped_on_the_fiber(&last_reference_on_the_pool(false));
 }
@@ -797,10 +772,6 @@ fn ffi_pool_job_drop_of_the_last_reference_runs_on_the_fiber() {
 /// holding the last reference, so that the free cascades through the list
 /// to the value.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_of_a_list_holding_the_last_reference_runs_on_the_fiber() {
     check_dropped_on_the_fiber(&last_reference_on_the_pool(true));
 }
@@ -957,10 +928,6 @@ fn check_abandoned(domain: &Arc<Domain>, probe: &Probe) {
 /// return NULL, -1 or nothing, its borrowed argument stays readable, and
 /// the process ends without freeing the domain.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_after_a_give_up() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_ABANDON_GIVE_UP";
     if std::env::var_os(CHILD).is_some() {
@@ -976,10 +943,6 @@ fn ffi_pool_abandon_after_a_give_up() {
 
 /// D-950, D-073: a halt abandons the job as a give-up does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_after_a_halt() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_ABANDON_HALT";
     if std::env::var_os(CHILD).is_some() {
@@ -1097,10 +1060,6 @@ fn calls_after_a_give_up() {
 /// work, and the abandoned list keeps no job of them, nor of the call the
 /// give-up marked while it ran inline.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_calls_after_a_give_up_are_not_kept() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_CALLS_AFTER_A_GIVE_UP";
     if std::env::var_os(CHILD).is_some() {
@@ -1119,10 +1078,6 @@ fn ffi_pool_abandon_calls_after_a_give_up_are_not_kept() {
 /// unregistered; a marked job run from a thread that is no fiber, as a
 /// pool thread runs it, stays there.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_a_job_marked_while_it_ran_inline_is_released() {
     let domain = Domain::new();
     let probe = Probe::new();
@@ -1225,10 +1180,6 @@ fn call_after_a_halt() {
 /// pins D-1269's logged rule ("marks it at once when the runtime already
 /// halts"), which D-1308 keeps.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_a_call_after_a_halt_runs_marked() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_CALL_AFTER_A_HALT";
     if std::env::var_os(CHILD).is_some() {
@@ -1310,11 +1261,8 @@ fn calls_after_a_give_up_without_a_halt() {
 /// registers after a give-up with no halt is not marked at its registration
 /// (a halt still marks one, [`ffi_pool_abandon_a_call_after_a_halt_runs_marked`]),
 /// so it is never on the abandoned list, even while its call runs.
+// @decisions: D-1269
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_a_call_after_a_give_up_is_not_marked() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_GIVE_UP_NOT_MARKED";
     if std::env::var_os(CHILD).is_some() {
@@ -1382,10 +1330,6 @@ unsafe extern "C" fn drop_then_wait_shim(args: *const u64, out: *mut u64) {
 /// shim runs still runs the drop function its job left to the fiber, once,
 /// before the cancellation unwinds the fiber.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_of_a_cancelled_call_runs_on_the_fiber() {
     use crate::fiber_ops::detached_tests::{
         close_scope, open_scope, release, spawn_into, yield_until,
@@ -1435,10 +1379,6 @@ fn ffi_pool_job_drop_of_a_cancelled_call_runs_on_the_fiber() {
 /// after its release still runs the drop function on the fiber, before the
 /// `out of memory` panic is raised there.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_of_a_call_whose_allocation_failed_runs_on_the_fiber() {
     let _serial = alloc::tests::serial();
     pool_node_key();
@@ -1557,10 +1497,6 @@ fn inline_drops() {
 /// the drop function waits for the job's own fiber, while the job that ran
 /// inline on its own fiber runs its drop function there at once.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_inline_for_another_fiber_runs_on_that_fiber() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_DROP";
     if std::env::var_os(CHILD).is_some() {
@@ -1656,10 +1592,6 @@ fn chain_node(
 /// queues onto the running worklist: a chain of three values ends in order,
 /// all on the fiber.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_of_a_chain_runs_on_the_fiber_in_order() {
     let domain = Domain::new();
     let probe = Probe::new();
@@ -1699,10 +1631,6 @@ fn ffi_pool_job_drop_of_a_chain_runs_on_the_fiber_in_order() {
 /// down does not run the drop functions its job left to it, as the
 /// finalizer runs none there; the value's block is freed all the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_drop_is_not_run_while_the_group_is_torn_down() {
     pool_node_key();
     let runtime = runtime(2);
@@ -1777,10 +1705,6 @@ fn deferred_then_abandoned() {
 /// it took a drop function never resumes its fiber, so the handle stays
 /// with the job, unrun, on every thread.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_abandon_a_job_that_deferred_keeps_its_drop_unrun() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_ABANDON_DEFERRED";
     if std::env::var_os(CHILD).is_some() {
@@ -1921,11 +1845,8 @@ fn check_finalized_on_the_pool(kind: HandleKind, probe: &Probe) {
 /// D-171, D-703, D-950, D-1307: a `cheby_ffi_drop` on a pool thread that
 /// releases the last reference to a std handle of any kind runs its
 /// finalizer there.
+// @decisions: D-703, D-1311
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_std_handle_on_the_pool_finalizer_thread() {
     for kind in STD_KINDS {
         let probe = last_reference_of(false, move |me, p| std_handle(me, p, kind));
@@ -1938,10 +1859,6 @@ fn ffi_pool_job_std_handle_on_the_pool_finalizer_thread() {
 /// `List` that holds the last reference, so that the free cascades through
 /// the list to the handle.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_std_handle_in_a_list_on_the_pool_finalizer_thread() {
     for kind in STD_KINDS {
         let probe = last_reference_of(true, move |me, p| std_handle(me, p, kind));
@@ -1954,10 +1871,6 @@ fn ffi_pool_job_std_handle_in_a_list_on_the_pool_finalizer_thread() {
 /// last reference, with no job installed, finalizes on the fiber, so the
 /// probe reads both answers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_std_handle_on_its_fiber_finalizer_thread() {
     for kind in STD_KINDS {
         let domain = Domain::new();
@@ -2057,10 +1970,6 @@ fn inline_std_handles() {
 /// another fiber's job inline after a refused thread acts for that fiber,
 /// and the release of a std handle's last reference finalizes it there.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs entries on fibers; Windows support is M6 (D-545)"
-)]
 fn ffi_pool_job_std_handle_inline_for_another_fiber_finalizer_thread() {
     const CHILD: &str = "CHEBY_RT_TEST_FFI_INLINE_OTHER_STD_HANDLE";
     if std::env::var_os(CHILD).is_some() {

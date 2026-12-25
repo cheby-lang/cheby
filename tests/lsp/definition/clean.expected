@@ -16,22 +16,22 @@
     },
     "targetRange": {
       "end": {
-        "character": 28,
-        "line": 9
+        "character": 34,
+        "line": 11
       },
       "start": {
         "character": 2,
-        "line": 9
+        "line": 11
       }
     },
     "targetSelectionRange": {
       "end": {
         "character": 8,
-        "line": 9
+        "line": 11
       },
       "start": {
         "character": 5,
-        "line": 9
+        "line": 11
       }
     },
     "targetUri": "<std>/std/ops.cheby"

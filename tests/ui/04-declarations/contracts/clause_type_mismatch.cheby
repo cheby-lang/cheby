@@ -1,0 +1,16 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2328, D-2340
+//! A clause's condition has type `Bool` and its message type `String`,
+//! and `cheby check` checks them in every build (§4.2.2).
+
+fn half(n: Int) -> Int
+  requires n
+  ensures result => result * 2 == n as 404
+{
+  n / 2
+}
+
+fn main() {
+  let _ = half(4)
+}

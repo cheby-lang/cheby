@@ -25,8 +25,7 @@
 //!    fibers (D-799), which keep running after the entry (D-194). A panic
 //!    is printed by the runtime, and the entry unwinds by the return flag:
 //!    its pads release what its frames held (D-712, D-733). No leak check
-//!    runs (D-458). Where fibers are not supported (Windows until M6,
-//!    D-714), the body runs isolated on its own thread instead.
+//!    runs (D-458).
 //! 5. The value of a final expression, or of a `use` that ends the entry,
 //!    prints as `<debug text> : <type>`, nothing for `Nil` (D-546,
 //!    D-1535); what the entry returned is marked shared
@@ -84,15 +83,13 @@ use cheby_mir::{
     Defs, EntryKind, EntryRequest, LowerCx, MirModule, MirOptions, Program, count_and_check_with,
     lower_entries, lower_items, lower_items_late_bound, lower_tests,
 };
-use cheby_package::{MANIFEST_FILE, Manifest, ModulePath, Target, Targets};
+use cheby_package::{Capabilities, MANIFEST_FILE, Manifest, ModulePath, Target, Targets};
 use cheby_resolve::repl::{Entered, SessionScope};
 use cheby_resolve::{
     Lookup, ModuleLookup, ResolveInput, ResolvedModule, StdCatalog, StdItems, closest_name,
     collect_imports, cycle_diagnostic, resolve_import_targets,
 };
-use cheby_runtime::{
-    DetachedGroup, EntryConfig, EntryMode, EntryOutcome, Runtime, RuntimeConfig, RuntimeError,
-};
+use cheby_runtime::{DetachedGroup, EntryConfig, EntryMode, EntryOutcome, Runtime, RuntimeConfig};
 use cheby_syntax::ast::{AstNode, SourceFile};
 use cheby_syntax::lexer::Lexed;
 use cheby_syntax::{SyntaxKind, SyntaxTree};
@@ -202,10 +199,8 @@ pub struct Session {
     /// The session's runtime (D-690, D-712): every entry runs as a root
     /// fiber of it, and the detached fibers an entry starts keep running
     /// across entries (D-194). It holds the JIT's code token, so the code
-    /// stays alive while its fibers may run it (D-708). `None` where fibers
-    /// are not supported (Windows until M6, D-714): entries then run
-    /// isolated on the thread backend; and after a termination, once the
-    /// halt has completed.
+    /// stays alive while its fibers may run it (D-708). `None` after a
+    /// termination, once the halt has completed.
     runtime: Option<Runtime>,
     /// The group of the detached fibers that entries start now (D-799).
     /// Each teardown (`:reload`) opens a fresh one, so detached fibers
@@ -274,9 +269,7 @@ impl Drop for Session {
 
 /// The runtime of a session in the package `front` (D-690, D-712), with
 /// `threads` workers (`None`: `CHEBY_THREADS`), the package's name as the
-/// program name and its `fiber-stack` for spawned fibers (D-660); `None`
-/// where fibers are not supported (Windows until M6, D-714), so entries
-/// run isolated. The manifest's `[runtime]` table is read once, when the
+/// program name and its `fiber-stack` for spawned fibers (D-660). The manifest's `[runtime]` table is read once, when the
 /// session starts: `:reload` compares module files only (D-625) and
 /// neither applies nor mentions a changed table
 /// (D-830).
@@ -284,7 +277,7 @@ impl Drop for Session {
 /// # Errors
 ///
 /// An [`Error`] if the runtime's threads cannot start.
-fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Option<Runtime>, Error> {
+fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Runtime, Error> {
     let config = RuntimeConfig {
         threads,
         args: Vec::new(),
@@ -292,11 +285,7 @@ fn session_runtime(front: &Frontend, threads: Option<usize>) -> Result<Option<Ru
         fiber_stack: crate::stack_bytes(front.fiber_stack),
         signals: false,
     };
-    match Runtime::new(&config) {
-        Ok(runtime) => Ok(Some(runtime)),
-        Err(RuntimeError::Unsupported) => Ok(None),
-        Err(error) => Err(Error::new(error.to_string())),
-    }
+    Runtime::new(&config).map_err(|error| Error::new(error.to_string()))
 }
 
 /// An entry read and parsed, before it is checked.
@@ -315,6 +304,21 @@ struct Entry {
     checked: CheckedEntry,
     /// The entry's number, `N` of `<repl:N>`.
     number: u32,
+}
+
+/// Leaves the proved checks of the loaded modules out of a session
+/// (D-2551), and returns the warnings about files that are stale. What
+/// `:reload` checks again, a changed module and all that import it, comes
+/// without marks, so its checks are back.
+fn leave_out_proved(
+    front: &mut Frontend,
+    proofs: Vec<crate::proofs::Source>,
+    sources: &mut SourceMap,
+) -> Result<Vec<Diagnostic>, Error> {
+    if proofs.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::proofs::apply(front, proofs, Target::Native, sources)
 }
 
 impl Session {
@@ -386,16 +390,31 @@ impl Session {
                 &mut diagnostics,
                 &|_, _| false,
             )?;
+            // A session runs its dependencies' code, so the root's grants
+            // stop it as they stop `cheby run`. The warnings on grants are
+            // about the manifest, not the session (D-2740).
+            let grants = crate::grants::check(&package.manifest, &package.dependencies, false);
+            diagnostics.extend(grants);
         }
         let Some(mut package) = package.filter(|_| !diagnostics.iter().any(Diagnostic::is_error))
         else {
             return Ok(Start::Failed(render(&mut diagnostics, &sources)));
         };
+        // A session has every capability, inside a package too, so the
+        // package's own modules are checked with every one here and with
+        // their manifest's by `cheby check` (D-2500, D-2689). Its
+        // dependencies keep theirs.
+        package.manifest.capabilities = Capabilities::ALL;
+        package.manifest.capability_spans.clear();
         let (std_module, synthetic) = std_module(&package, &mut sources, &mut diagnostics)?;
         let ast = synthetic_import(&std_module)?;
         package.modules.push(std_module);
         let dependency_files = package.dependencies.file_set();
-        let front = frontend::run(
+        let proofs = root
+            .iter()
+            .flat_map(|root| crate::proof_sources(root, &package));
+        let proofs: Vec<_> = proofs.collect();
+        let mut front = frontend::run(
             package,
             frontend::Mode::Build,
             &mut sources,
@@ -408,11 +427,12 @@ impl Session {
         if diagnostics.iter().any(Diagnostic::is_error) {
             return Ok(Start::Failed(render(&mut diagnostics, &sources)));
         }
+        diagnostics.extend(leave_out_proved(&mut front, proofs, &mut sources)?);
         let warnings = render(&mut diagnostics, &sources);
         // `env::program_name()` is the package's name, as under `cheby
         // run`, and `env::args()` is empty (D-578, D-612): for the
         // runtime, which keeps its own (D-690), and for isolated entries
-        // (constant evaluation, and every entry on the thread backend).
+        // (constant evaluation).
         cheby_runtime::entry::set_program(Vec::new(), front.package_name.clone());
         let mut jit = Jit::configured(codegen, JitOptions::from_env())?;
         // The package's native code, loaded by the front end (D-941).
@@ -420,9 +440,7 @@ impl Session {
             jit.add_library(library)?;
         }
         let runtime = session_runtime(&front, options.threads)?;
-        if let Some(runtime) = &runtime {
-            runtime.attach(jit.code_token());
-        }
+        runtime.attach(jit.code_token());
         let session = Self {
             options,
             mir,
@@ -446,7 +464,7 @@ impl Session {
             added: BTreeMap::new(),
             reloads: 0,
             native_generation: 0,
-            runtime,
+            runtime: Some(runtime),
             group: DetachedGroup::new(),
             stuck: Vec::new(),
             std_store: cache,
@@ -477,12 +495,10 @@ impl Session {
     /// completes the runtime's halt, which joins every thread except one
     /// blocked in a system call (D-786), then exits, dropping nothing:
     /// no session value, and not the JIT, whose code a thread still blocked
-    /// may return into. On the thread backend, the entry's isolated thread
-    /// is parked for good, so the code it runs is kept (leaked).
+    /// may return into.
     fn exit_after_termination(&mut self, status: i32) -> ! {
-        match self.runtime.take() {
-            Some(runtime) => runtime.halt(),
-            None => std::mem::forget(self.jit.code_token()),
+        if let Some(runtime) = self.runtime.take() {
+            runtime.halt();
         }
         std::process::exit(status)
     }
@@ -1055,12 +1071,11 @@ impl Session {
         let thunk = self.jit.entry(EntryKind::Repl(entry.number))?;
         // A root fiber of the session's runtime in its current group
         // (D-712, D-799), with its own root scope (§13.5.4); the detached
-        // fibers it starts outlive it (D-194). Without a runtime (D-714),
-        // an isolated entry on the thread backend.
-        let outcome = match &self.runtime {
-            Some(runtime) => thunk.run_root_in(runtime, &config, &self.group)?,
-            None => thunk.run(&config)?,
+        // fibers it starts outlive it (D-194).
+        let Some(runtime) = &self.runtime else {
+            return Err(Ice::new("an entry of a session that has ended").into());
         };
+        let outcome = thunk.run_root_in(runtime, &config, &self.group)?;
         let word = match outcome {
             EntryOutcome::Returned(word) => word,
             // The runtime printed the report after flushing standard output;
@@ -1568,7 +1583,7 @@ impl Session {
         // again beside the old, and the modules that bind native symbols
         // get new versions that call it; old code keeps the old library
         // (D-1197).
-        match self.reload_native() {
+        match self.reload_native(&reloaded) {
             Ok(true) => self.add_native_modules(&mut reloaded)?,
             Ok(false) => {}
             Err(e) => {
@@ -1606,12 +1621,21 @@ impl Session {
     /// # Errors
     ///
     /// The tool error of a failed compile or link (D-942).
-    fn reload_native(&mut self) -> Result<bool, Error> {
+    fn reload_native(&mut self, reloaded: &[Reloaded]) -> Result<bool, Error> {
         let Some((root, package, table)) = self.front.native.source.clone() else {
             return Ok(false);
         };
         let known = self.front.native.inputs;
-        let Some(native) = crate::native::prepare_unless(&root, &package, &table, None, known)?
+        // The new texts are not checked yet, so every string in them may be a
+        // name that they bind: the library exports a name only if one of the
+        // package's `libraries` defines it.
+        let mut bound = self.front.native_names();
+        for module in reloaded {
+            let text = String::from_utf8_lossy(&module.bytes);
+            bound.extend(text.split('"').skip(1).step_by(2).map(str::to_owned));
+        }
+        let Some(native) =
+            crate::native::prepare_unless(&root, &package, &table, &bound, None, known)?
         else {
             return Ok(false);
         };
@@ -2170,6 +2194,7 @@ impl Session {
             borrow: true,
             ..self.mir
         };
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         for &module in &self.front.order {
             if self
@@ -2199,6 +2224,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
+                pairs: &pairs,
             };
             let unit = lower_items(&c.thir, &|_| true, &cx)?;
             cheby_mir::check_lowered(&unit)?;
@@ -2385,6 +2411,10 @@ impl Session {
         let mut modules: Vec<ModuleId> = self.front.order.clone();
         modules.extend(self.entries.keys().copied());
         modules.push(checked.module);
+        // A session's modules make the packages of std's proved pairs without
+        // checks, as a build does (D-3042). Those of the package's own proof
+        // file keep them, since `:reload` may change the code they are of.
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         let mut items = Vec::new();
         let mut lowered_modules = Vec::new();
@@ -2403,26 +2433,21 @@ impl Session {
             if new.is_empty() && self.units.contains(&module) {
                 continue;
             }
-            let (thir, own, deps) =
-                if module == checked.module {
-                    (&checked.thir, &checked.iface, all.clone())
-                } else if let Some(c) = self.front.checked(module) {
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (&c.thir, own, c.deps.clone())
-                } else {
-                    let thir = self
-                        .entries
-                        .get(&module)
-                        .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
-                    let own =
-                        self.front.set.get(module).ok_or_else(|| {
-                            Ice::new(format!("module {module:?} has no interface"))
-                        })?;
-                    (thir, own, all.clone())
-                };
+            let own = || {
+                let own = self.front.set.get(module);
+                own.ok_or_else(|| Ice::new(format!("module {module:?} has no interface")))
+            };
+            let (thir, own, deps) = if module == checked.module {
+                (&checked.thir, &checked.iface, all.clone())
+            } else if let Some(c) = self.front.checked(module) {
+                (&c.thir, own()?, c.deps.clone())
+            } else {
+                let thir = self
+                    .entries
+                    .get(&module)
+                    .ok_or_else(|| Ice::new(format!("module {module:?} was not checked")))?;
+                (thir, own()?, all.clone())
+            };
             let view = DepView::new(&self.front.set, &deps);
             let cx = LowerCx {
                 defs: Defs {
@@ -2433,6 +2458,7 @@ impl Session {
                 },
                 sources: &self.sources,
                 target: Target::Native,
+                pairs: &pairs,
             };
             let mut unit = self.lower_items_of(module, thir, &wanted, &cx)?;
             if !self.is_std(module) {
@@ -2474,6 +2500,7 @@ impl Session {
         all: &[ModuleId],
     ) -> Result<Vec<MirModule>, Error> {
         let checked = &entry.checked;
+        let pairs = crate::proofs::std_pairs(&self.front);
         let mut units = Vec::new();
         let view = DepView::new(&self.front.set, all);
         let cx = LowerCx {
@@ -2485,6 +2512,7 @@ impl Session {
             },
             sources: &self.sources,
             target: Target::Native,
+            pairs: &pairs,
         };
         if !checked.thir.tests.is_empty() {
             let tests = thir::Module {
@@ -3235,11 +3263,15 @@ pub(crate) fn synthetic_manifest(
     let file = sources
         .add_file(format!("<{name}>/{MANIFEST_FILE}"), text.as_str())
         .map_err(|e| Error::new(e.to_string()))?;
-    Manifest::parse(file, &text, diagnostics).ok_or_else(|| {
+    let mut manifest = Manifest::parse(file, &text, diagnostics).ok_or_else(|| {
         Error::new(format!(
             "internal compiler error: the synthetic manifest of `{name}`"
         ))
-    })
+    })?;
+    // A single file has every capability, as a REPL session does, and
+    // declares none in a list that W0016 could read (D-2500, D-2689).
+    manifest.capabilities = Capabilities::ALL;
+    Ok(manifest)
 }
 
 /// The synthetic module of the session's package that imports every
@@ -3267,6 +3299,7 @@ fn std_module(
             parsed: true,
             // The REPL uses no cache (D-964), the only reader of these.
             syntax_diagnostics: Vec::new(),
+            example: false,
         },
         file,
     ))
@@ -3426,10 +3459,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_session_runs_entries_and_redefinitions() {
         let printed = session(&[
             "let x = 20",
@@ -3460,10 +3489,6 @@ mod tests {
     /// static, and nothing of the evaluations stays in the session's
     /// domain (R-1).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn repl_constants_share_earlier_installed_constants() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3533,11 +3558,8 @@ mod tests {
     /// function that only reads its `String`) runs, then is redefined with
     /// the same signature, through its all-owned slot. Counting a unit that
     /// borrows under these options would be an internal error.
+    // @decisions: D-808
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn borrow_off_in_every_unit_a_session_lowers() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3568,10 +3590,6 @@ mod tests {
     /// borrow); the first entry that needs std compiles all of them, and
     /// the session's package code stays `plain`.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn kinds_repl_runs_std_borrowed_and_package_plain() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3613,10 +3631,6 @@ mod tests {
 
     /// `--deny-warnings` refuses an entry with a warning (D-549).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn denied_warnings_refuse_the_entry() {
         let options = SessionOptions {
             deny_warnings: true,
@@ -3660,10 +3674,6 @@ mod tests {
     /// before it is bound as a session value, so its count is negative and
     /// it is never updated or reused in place (D-716).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn session_values_are_marked_shared_before_they_are_bound() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3693,10 +3703,6 @@ mod tests {
     /// goes as it unwinds, and a later `receive` finds the channel closed.
     /// Later detached fibers join a fresh group and run.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn session_reload_tears_down_a_parked_sender_and_unlinks_its_node() {
         std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -3904,19 +3910,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn session_redefinitions_under_a_detached_caller_at_two_threads() {
         redefinitions_under_a_detached_caller(2);
     }
 
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn session_redefinitions_under_a_detached_caller_at_four_threads() {
         redefinitions_under_a_detached_caller(4);
     }
@@ -3959,10 +3957,6 @@ mod tests {
     /// `:type` checks without running or keeping anything, and E0054
     /// counts only live bindings (§13.5.3, D-475).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn types_and_live_native_bindings() {
         let printed = std::thread::Builder::new()
             .stack_size(256 << 20)
@@ -4010,10 +4004,6 @@ mod tests {
     /// the module declares it or the prompt does, so a value provided for
     /// the old key is not seen and the new key's default is read.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_reload_makes_new_keys_of_the_reloaded_types() {
         const DB: &str = "//! Keys.\n\nimport std::context\n\n/// An item.\npub type Item {\n  \
                           Item(Int),\n}\n\n/// The item in use.\npub const item: \
@@ -4193,10 +4183,6 @@ mod tests {
     /// (D-1540). A transcript cannot hold one, since its last line would be
     /// fed.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn unfinished_entries_never_show_the_wrapper() {
         let printed = session(&[
             "let x = {\n  let n: Int",

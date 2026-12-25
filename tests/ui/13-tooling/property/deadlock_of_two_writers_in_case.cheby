@@ -1,5 +1,6 @@
 // @mode: run-fail
 // @decisions: D-1838, D-2049, D-2223, D-2225
+// @capabilities: net-connect, net-listen
 //! Two fibers write 100,000 bytes each to one connection whose peer never reads. The first puts in
 //! 64 KiB and waits for room, the second waits behind it for its turn, and the body waits to join
 //! them, so nothing in the case can go on: the case ends as a deadlock, with a line for each

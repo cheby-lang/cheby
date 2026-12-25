@@ -25,8 +25,8 @@ use cheby_mir::{
 use cheby_runtime::image::{FN_CHEBY_ABI, ModuleRecord, NO_STRING};
 
 use crate::record::{
-    CodeRecord, MAX_ALIGN, RECORD_VERSION, RecordContents, RecordError, RecordingModule,
-    SymbolKind, SymbolLinkage, record_unit,
+    CodeRecord, MAX_ALIGN, RECORD_VERSION, RecordContents, RecordDebug, RecordError,
+    RecordingModule, SymbolKind, SymbolLinkage, record_unit,
 };
 use crate::*;
 
@@ -445,7 +445,8 @@ fn record_decode_checks_counts() {
         Err(RecordError::Malformed("the record ends early"))
     );
     let mut empty = bytes;
-    empty.extend_from_slice(&[0; 12]);
+    // No symbol, no function, no data object and no debug info.
+    empty.extend_from_slice(&[0; 16]);
     assert_eq!(
         CodeRecord::decode(&empty),
         Ok(CodeRecord {
@@ -454,6 +455,7 @@ fn record_decode_checks_counts() {
             data: Vec::new(),
             source: None,
             profile: cheby_mir::Profile::Debug,
+            debug: RecordDebug::default(),
         })
     );
     // The release byte reads back as release.
@@ -639,7 +641,7 @@ fn record_linkage_merges_as_declarations_do() {
 /// `ModuleRecord`'s size, which the tables' offsets below rely on.
 #[test]
 fn record_modrec_size_of_module_record() {
-    assert_eq!(size_of::<ModuleRecord>(), 112);
+    assert_eq!(size_of::<ModuleRecord>(), 128);
 }
 
 /// The bytes of `record`'s object `name` and the relocations at each
@@ -712,7 +714,8 @@ fn record_modrec_layout_matches_image() {
             .map(|(_, target, addend)| (target.as_str(), *addend))
     };
     // The empty tables: types, externals, hooks, free shapes, constants.
-    for table in [16, 32, 48, 64, 96] {
+    // D-2607: no inlining in a debug build, so no inline scopes either.
+    for table in [16, 32, 48, 64, 96, 112] {
         assert_eq!(u64_at(bytes, table), 0, "table at {table}");
         assert_eq!(u64_at(bytes, table + 8), 0, "table at {table}");
         assert_eq!(reloc_at(table + 8), None, "table at {table}");
@@ -722,7 +725,7 @@ fn record_modrec_layout_matches_image() {
     let count = u64_at(bytes, 80) as usize;
     assert_eq!(count, compiled.defined.len());
     assert_eq!(count, r.functions.len());
-    assert_eq!(reloc_at(88), Some((name.as_str(), 112)));
+    assert_eq!(reloc_at(88), Some((name.as_str(), 128)));
     let strings = u64_at(bytes, 0) as usize;
     let strings_at = reloc_at(8).map(|(target, addend)| {
         assert_eq!(target, name);
@@ -733,7 +736,7 @@ fn record_modrec_layout_matches_image() {
     let mut sites_seen = Vec::new();
     for (i, (code, function)) in compiled.defined.iter().zip(&r.functions).enumerate() {
         // D-1041: 40-byte entries, the name's offset at +16 (N7b).
-        let entry = 112 + 40 * i;
+        let entry = 128 + 40 * i;
         let symbol = &r.symbols[function.symbol as usize].name;
         assert_eq!(reloc_at(entry), Some((symbol.as_str(), 0)));
         assert_eq!(u32_at(bytes, entry + 8) as usize, function.bytes.len());
@@ -758,8 +761,11 @@ fn record_modrec_layout_matches_image() {
         let (target, at) = reloc_at(entry + 32).unwrap();
         assert_eq!(target, name);
         for (k, site) in code.sites.iter().enumerate() {
-            let at = at as usize + 16 * k;
+            // D-2607: 24-byte sites, the scope at +16, 0 without inlining.
+            let at = at as usize + 24 * k;
             assert_eq!(u32_at(bytes, at), site.ret_offset);
+            assert_eq!(u32_at(bytes, at + 16), 0);
+            assert_eq!(u32_at(bytes, at + 20), 0);
             let path = u32_at(bytes, at + 4);
             assert_ne!(path, NO_STRING);
             let location = format!(

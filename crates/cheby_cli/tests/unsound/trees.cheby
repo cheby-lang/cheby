@@ -1,0 +1,192 @@
+//! A type that holds a list of itself has one more value in the solver than in
+//! Cheby (D-3030). It breaks no claim, and it proves none: a definition is not
+//! proved to end by its absence.
+// unproved: app::is_empty ensures #1
+// unproved: app::same_kids ensures #1
+// unproved: app::low_weight ensures #1
+// unproved: app::first_kid ensures #1
+// unproved: app::positive ensures #1
+// unproved: app::beside_steps ensures #1
+// unproved: app::beside_again ensures #1
+// proved: app::again decreases #1
+// proved: app::root ensures #1
+// proved: app::copy ensures #1
+// proved: app::copies ensures #1
+// proved: app::equal ensures #1
+// proved: app::tip_or_node ensures #1
+// proved: app::weight ensures #1
+// proved: app::size ensures #1
+// proved: app::count ensures #1
+// proved: app::count_all ensures #1
+// reported: it fails with t = Tree { value: 0, kids: [] }
+// reported: it fails with t = Tree { value: 2, kids: [Tree { value: 2, kids: [] }] }
+// not reported: datatype is not well-founded
+// run: is_empty(Tree { value: 1, kids: [leaf(2)] })
+// run: low_weight(Scale { weight: 0, inner: [] })
+// run: first_kid(Tree { value: 1, kids: [leaf(-2)] })
+// run: positive(leaf(0))
+// run: beside_steps(Tip)
+// run: beside_again(leaf(1), 0)
+// run: size(Tree { value: 1, kids: [leaf(2), leaf(3)] })
+
+import std::io
+import std::list
+
+type Natural = Int where n => n >= 0
+
+type Tree {
+  value: Int,
+  kids: List<Tree>,
+}
+
+type Rose {
+  Tip,
+  Rose(Int, List<Rose>),
+}
+
+type Scale {
+  weight: Natural,
+  inner: List<Scale>,
+}
+
+fn leaf(value: Int) -> Tree {
+  Tree { value, kids: [] }
+}
+
+fn is_empty(t: Tree) -> Int
+  ensures r => r == 0
+{
+  list::length(t.kids)
+}
+
+fn same_kids(a: Tree, b: Tree) -> Bool
+  ensures r => r == (a == b)
+{
+  a.value == b.value
+}
+
+fn low_weight(s: Scale) -> Int
+  ensures r => r > 0
+{
+  s.weight
+}
+
+fn first_kid(t: Tree) -> Int
+  ensures r => r >= 0
+{
+  case t.kids {
+    [kid, ..] => kid.value
+    [] => 0
+  }
+}
+
+fn positive(t: Tree) -> Int
+  ensures r => r != 0
+{
+  t.value
+}
+
+fn steps(t: Rose) -> Int
+  decreases 0
+{
+  case t {
+    Tip => 0
+    Rose(n, kids) => case t == Rose(n, kids) {
+      True => 0
+      False => steps(t) + 1
+    }
+  }
+}
+
+fn beside_steps(t: Rose) -> Int
+  ensures r => r > steps(t)
+{
+  0
+}
+
+fn again(t: Tree) -> Int
+  decreases 0
+{
+  let same = Tree { value: t.value, kids: t.kids }
+  case t == same {
+    True => 0
+    False => again(t) + 1
+  }
+}
+
+fn beside_again(t: Tree, n: Int) -> Int
+  ensures r => r > again(t) + n
+{
+  n
+}
+
+fn root(t: Tree) -> Int
+  ensures r => r == t.value
+{
+  t.value
+}
+
+fn copy(t: Tree) -> Tree
+  ensures r => r == t
+{
+  Tree { value: t.value, kids: t.kids }
+}
+
+fn copies(ts: List<Tree>) -> List<Tree>
+  ensures r => r == ts
+{
+  case ts {
+    [Tree { value, kids }, ..rest] => [Tree { value, kids }, ..rest]
+    [] => []
+  }
+}
+
+fn equal(a: Tree, b: Tree) -> Bool
+  ensures r => r == (a == b)
+{
+  a.value == b.value && a.kids == b.kids
+}
+
+fn tip_or_node(t: Rose) -> Int
+  ensures r => r == 0 || r == 1 && t != Tip
+{
+  case t {
+    Tip => 0
+    Rose(_, _) => 1
+  }
+}
+
+fn weight(s: Scale) -> Int
+  ensures r => r >= 0
+{
+  case s.inner {
+    [first, ..] => s.weight + first.weight
+    [] => s.weight
+  }
+}
+
+fn size(t: Tree) -> Int
+  ensures r => r >= 0
+{
+  list::fold(t.kids, 1, fn(n: Natural, kid) { n + size(kid) })
+}
+
+fn count(t: Tree) -> Int
+  ensures r => r >= 1
+{
+  1 + count_all(t.kids)
+}
+
+fn count_all(ts: List<Tree>) -> Int
+  ensures r => r >= 0
+{
+  case ts {
+    [] => 0
+    [t, ..rest] => count(t) + count_all(rest)
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

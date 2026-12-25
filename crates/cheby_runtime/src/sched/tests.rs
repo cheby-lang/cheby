@@ -1,7 +1,8 @@
 //! Tests of the scheduler (D-687 to D-690): Rust-level fibers that park
 //! and wake each other at several thread counts, the runnext hand-off,
-//! stealing, lost wakeups at the idle protocol, preemption, pinning and the
-//! migration stress mode, root fibers, code tokens and `CHEBY_THREADS`.
+//! stealing, lost wakeups at the idle protocol, preemption, fibers that park
+//! inside kernel callbacks and the migration stress mode, root fibers, code
+//! tokens and `CHEBY_THREADS`.
 //!
 //! `CHEBY_RT_TEST_EMULATED=1` (set by the linux/amd64 container runs; macOS
 //! x86-64 is dropped, D-892) keeps every check but the time bounds.
@@ -15,6 +16,7 @@ use crate::abi::PanicKind;
 use crate::fiber::StackPool;
 use crate::panic::cheby_rt_panic;
 
+// @decisions: D-740
 #[test]
 fn the_threads_variable_parses_as_d658_says() {
     let parse = |value: Option<&str>| parse_threads(value.map(OsStr::new), 8);
@@ -57,7 +59,6 @@ fn the_threads_variable_parses_as_d658_says() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_configured_thread_count_is_clamped() {
     let config = |threads| RuntimeConfig {
         threads: Some(threads),
@@ -70,7 +71,6 @@ fn a_configured_thread_count_is_clamped() {
 /// 10,000 fibers in rings of 100: each takes a word from its mailbox and
 /// passes it on, three times round, at 1, 2 and 4 workers.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn ten_thousand_fibers_park_and_wake_each_other() {
     const RING: usize = 100;
     const RINGS_PER_BATCH: usize = 10;
@@ -125,7 +125,6 @@ fn ten_thousand_fibers_park_and_wake_each_other() {
 /// D-689: a capacity-0-style ping-pong goes through the runnext slot, so
 /// the two fibers stay on one worker even with four.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn ping_pong_stays_on_one_worker_through_runnext() {
     const ROUNDS: u64 = 10_000;
     let runtime = runtime(4);
@@ -181,7 +180,6 @@ fn ping_pong_stays_on_one_worker_through_runnext() {
 /// time slice, so the monitor asks it to yield after one quantum, and the
 /// deque runs (review finding CONC3-1: the third fiber never ran).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_ping_pong_through_runnext_lets_the_local_deque_run() {
     const STOP: u64 = u64::MAX;
     // How long the pair may run before it gives up waiting for the third
@@ -249,7 +247,6 @@ fn a_ping_pong_through_runnext_lets_the_local_deque_run() {
 /// round the worker takes the deque before the slot, as it takes the
 /// global queue first.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_spawn_chain_through_runnext_lets_the_local_deque_run() {
     /// Where the chain gives up waiting for the deque's fiber.
     const LIMIT: u64 = 100_000;
@@ -286,7 +283,6 @@ fn a_spawn_chain_through_runnext_lets_the_local_deque_run() {
 
 /// D-689: idle workers steal from the deque of the worker that spawns.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn every_worker_steals_some_of_a_thousand_tasks() {
     const TASKS: usize = 1_000;
     const WORKERS: usize = 4;
@@ -320,7 +316,6 @@ fn every_worker_steals_some_of_a_thousand_tasks() {
 /// random moments around its worker going idle, 1,000 times, with the
 /// monitor's safety net off, so a lost wakeup would hang.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_wake_racing_a_worker_going_idle_is_never_lost() {
     let runtime = tuned(2, false, false);
     let mut random = 0x2545_f491_4f6c_dd1d_u64;
@@ -345,9 +340,9 @@ fn a_wake_racing_a_worker_going_idle_is_never_lost() {
 }
 
 /// How long a fiber looping through entry checks on a one-worker runtime
-/// keeps a spawned fiber waiting, inside a kernel callback (pinned, D-687)
-/// with `pinned`. Panics if the spawned fiber never runs.
-fn preemption_latency(pinned: bool) -> Duration {
+/// keeps a spawned fiber waiting, inside a kernel callback with
+/// `in_callback`. Panics if the spawned fiber never runs.
+fn preemption_latency(in_callback: bool) -> Duration {
     // Without preemption the loop would never end; natively 2 s is far
     // past the 50 ms D-688 allows, under an emulator only a hang counts.
     let give_up = if emulated() {
@@ -362,7 +357,7 @@ fn preemption_latency(pinned: bool) -> Duration {
         let flag = Arc::new(AtomicBool::new(false));
         let set = Arc::clone(&flag);
         spawn(me, false, move |_| set.store(true, Ordering::SeqCst));
-        if pinned {
+        if in_callback {
             me.sched.enter_callback();
         }
         let started = Instant::now();
@@ -370,8 +365,8 @@ fn preemption_latency(pinned: bool) -> Duration {
             entry_check(me);
         }
         let waited = started.elapsed();
-        if pinned {
-            leave_callback(me);
+        if in_callback {
+            me.sched.leave_callback();
         }
         if flag.load(Ordering::SeqCst) {
             u64::try_from(waited.as_micros()).unwrap_or(u64::MAX)
@@ -379,7 +374,11 @@ fn preemption_latency(pinned: bool) -> Duration {
             u64::MAX
         }
     });
-    assert_ne!(waited, u64::MAX, "never preempted (pinned: {pinned})");
+    assert_ne!(
+        waited,
+        u64::MAX,
+        "never preempted (in a callback: {in_callback})"
+    );
     Duration::from_micros(waited)
 }
 
@@ -391,11 +390,11 @@ fn preemption_latency(pinned: bool) -> Duration {
 /// the lower bound and the hang check in all of them. The bound is scaled
 /// (D-872): CI's macOS runners stretch the monitor's 10 ms waits to 30 to
 /// 90 ms, and run at a higher scale (D-892).
-fn preempted_within_fifty_milliseconds(pinned: bool) {
+fn preempted_within_fifty_milliseconds(in_callback: bool) {
     let bound = scaled(Duration::from_millis(50));
     let mut missed = Vec::new();
     for _ in 0..5 {
-        let waited = preemption_latency(pinned);
+        let waited = preemption_latency(in_callback);
         assert!(waited >= Duration::from_millis(5), "{waited:?}");
         if emulated() || waited < bound {
             return;
@@ -406,18 +405,16 @@ fn preempted_within_fifty_milliseconds(pinned: bool) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_looping_fiber_is_preempted_within_fifty_milliseconds() {
     preempted_within_fifty_milliseconds(false);
 }
 
-/// D-687 and D-688: a pinned fiber's yield lets the other fibers of its
-/// worker run, though it goes back to the worker's own targeted queue
-/// (review finding CONC2-2: it was resumed at once, and the spawned fiber
-/// never ran while the callback looped).
+/// D-688 and D-2652: a fiber that loops inside a kernel callback yields
+/// as any other does, and its yield lets the other fibers of its worker
+/// run (review finding CONC2-2, when the yield of a pinned fiber went back
+/// to its worker's own queue).
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn a_looping_pinned_fiber_is_preempted_within_fifty_milliseconds() {
+fn a_fiber_looping_inside_a_callback_is_preempted_within_fifty_milliseconds() {
     preempted_within_fifty_milliseconds(true);
 }
 
@@ -426,7 +423,6 @@ fn a_looping_pinned_fiber_is_preempted_within_fifty_milliseconds() {
 /// while the monitor still looks (review finding CONC2-1). The probe
 /// delays the monitor between reading the running fiber and its request.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_monitor_never_touches_a_fiber_another_worker_retired() {
     let runtime = tuned(2, true, true);
     runtime.shared.probe.delay_ms.store(60, Ordering::SeqCst);
@@ -453,32 +449,31 @@ fn the_monitor_never_touches_a_fiber_another_worker_retired() {
     );
 }
 
-/// D-687: a pinned fiber resumes on its worker; in the migration stress
-/// mode an unpinned one resumes on another, since a lone fiber always finds
-/// an idle worker (D-1320).
+/// D-2652, D-1320: the migration stress mode moves a fiber at every yield,
+/// with a kernel callback on its stack as without one, since a lone fiber
+/// always finds an idle worker.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-fn pinned_fibers_stay_and_the_stress_mode_migrates_the_others() {
+fn the_stress_mode_migrates_fibers_inside_callbacks_too() {
     let runtime = tuned(4, true, true);
     let moves = root(&runtime, |me| {
-        me.sched.enter_callback();
-        for _ in 0..100 {
-            let before = me.sched.worker();
-            park(me, AfterSwitch::Requeue);
-            assert_eq!(me.sched.worker(), before, "a pinned fiber moved");
-        }
-        leave_callback(me);
-        let mut moves = 0;
-        for _ in 0..100 {
-            let before = me.sched.worker();
-            park(me, AfterSwitch::Requeue);
-            if me.sched.worker() != before {
-                moves += 1;
+        let yields = |me: &ExecCtx| {
+            let mut moves = 0;
+            for _ in 0..100 {
+                let before = me.sched.worker();
+                park(me, AfterSwitch::Requeue);
+                if me.sched.worker() != before {
+                    moves += 1;
+                }
             }
-        }
-        moves
+            moves
+        };
+        me.sched.enter_callback();
+        let inside = yields(me);
+        me.sched.leave_callback();
+        let outside = yields(me);
+        inside * 1000 + outside
     });
-    assert_eq!(moves, 100);
+    assert_eq!(moves, 100 * 1000 + 100, "moves inside * 1000 + outside");
 }
 
 /// The monitor leaves a lone fiber alone, so it keeps its worker; in the
@@ -486,7 +481,6 @@ fn pinned_fibers_stay_and_the_stress_mode_migrates_the_others() {
 /// The stress window is scaled (D-872), since it bounds how long two moves
 /// may take; the calm window asserts that nothing happens and is not.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn lone_fibers_are_preempted_only_in_the_stress_mode() {
     let loop_for = |me: &ExecCtx, time| {
         let started = Instant::now();
@@ -541,7 +535,6 @@ fn slots_in_use(size: usize) -> usize {
 /// goes back to the pool when the worker ends (D-825), so
 /// the pool's count is read after the stop.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn roots_return_or_panic_and_the_runtime_goes_on() {
     let runtime = runtime(2);
     let run = |entry: EntryFn, stack_size| {
@@ -581,8 +574,8 @@ fn roots_return_or_panic_and_the_runtime_goes_on() {
 /// ends the process, and the root, which waited for the word, returns.
 /// (A spawned fiber's panic in a scope, recorded as the scope's first
 /// cause by D-666, is `fiber_ops::tests`'.)
+// @decisions: D-733
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn a_child_fibers_panic_unwinds_only_that_fiber() {
     let runtime = runtime(2);
     let word = root(&runtime, |me| {
@@ -611,7 +604,6 @@ fn a_child_fibers_panic_unwinds_only_that_fiber() {
 /// with its report, the fatal error and the status 101, while the root
 /// waits. The test runs itself in a child process.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn edgeless_spawned_fibers_inherit_their_spawners_setting() {
     const CHILD: &str = "CHEBY_RT_TEST_EDGELESS_CHILD_FIBER";
     const NAME: &str = "sched::tests::edgeless_spawned_fibers_inherit_their_spawners_setting";
@@ -674,7 +666,6 @@ fn edgeless_spawned_fibers_inherit_their_spawners_setting() {
 /// four of them run at the same time, then all raise. The test runs itself
 /// in a child process, several times, since the race is one of timing.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn edgeless_raises_on_several_workers_end_the_process_once() {
     const CHILD: &str = "CHEBY_RT_TEST_EDGELESS_SEVERAL_WORKERS";
     const NAME: &str = "sched::tests::edgeless_raises_on_several_workers_end_the_process_once";
@@ -756,7 +747,6 @@ fn edgeless_raises_on_several_workers_end_the_process_once() {
 /// D-677: a root fiber that goes deep lowers its soft limit, in doubling
 /// steps, and one that goes too deep overflows at its hard limit.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn deep_fibers_lower_their_soft_limit_and_overflow_at_the_hard_one() {
     fn recurse(ctx: &ExecCtx, depth: u64) -> u64 {
         if entry_check(ctx) {
@@ -793,7 +783,6 @@ fn deep_fibers_lower_their_soft_limit_and_overflow_at_the_hard_one() {
 
 /// D-690: a runtime's fibers read its program arguments.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn fibers_read_their_runtimes_program_arguments() {
     let runtime = Runtime::new(&RuntimeConfig {
         threads: Some(1),
@@ -813,7 +802,6 @@ fn fibers_read_their_runtimes_program_arguments() {
 /// D-708: a runtime keeps the code tokens attached to it, once each,
 /// until it stops.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn code_tokens_are_released_after_the_runtime_stops() {
     struct KeepAlive(Arc<StdMutex<bool>>);
     impl Drop for KeepAlive {
@@ -842,7 +830,6 @@ fn code_tokens_are_released_after_the_runtime_stops() {
 /// `runtime-stress` step. A fiber that has never run stays out of a targeted
 /// queue by another test, `the_stress_mode_keeps_a_new_fiber_off_a_worker_that_looks_idle`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_stress_mode_starts_a_new_fiber_beside_a_busy_worker() {
     let runtime = tuned(2, true, true);
     let started = Arc::new(AtomicBool::new(false));
@@ -882,7 +869,6 @@ fn reach_worker(me: &ExecCtx, index: usize) -> bool {
 /// queue, where worker 0 takes it. Behind the keeper, it would not run until
 /// the keeper gave up. This test does not depend on the setting.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_stress_mode_keeps_a_resumed_fiber_off_a_busy_worker() {
     let runtime = tuned(2, true, true);
     let released = Arc::new(AtomicBool::new(false));
@@ -926,7 +912,6 @@ fn the_stress_mode_keeps_a_resumed_fiber_off_a_busy_worker() {
 /// worker 1's targeted queue and keeps that worker until B has run. B finds
 /// that queue taken and goes to the global queue, where worker 0 takes it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_stress_mode_queues_one_woken_fiber_per_idle_worker() {
     let runtime = tuned(2, true, true);
     let (mail_a, mail_b) = (Arc::new(Mailbox::default()), Arc::new(Mailbox::default()));
@@ -997,7 +982,6 @@ fn the_stress_mode_queues_one_woken_fiber_per_idle_worker() {
 /// the new fiber would not run until the gate opens. On the global queue,
 /// worker 0 takes it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn the_stress_mode_keeps_a_new_fiber_off_a_worker_that_looks_idle() {
     let runtime = tuned(2, true, true);
     let leave = Arc::new(AtomicBool::new(false));

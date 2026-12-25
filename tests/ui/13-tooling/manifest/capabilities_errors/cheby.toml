@@ -1,0 +1,3 @@
+name = "app"
+version = "0.1.0"
+capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]

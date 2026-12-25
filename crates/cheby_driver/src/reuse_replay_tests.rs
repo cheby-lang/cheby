@@ -166,10 +166,6 @@ fn report_run(root: &Path, cache_dir: &Path, log: &Path) -> (String, Vec<String>
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_replay_warm_report_reads_records() {
     if std::env::var_os("CHEBY_RC").is_some() {
         // A naive run's report is its one line, and reads no lines.

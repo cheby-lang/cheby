@@ -4,7 +4,9 @@
 //! standard input, the checks, the captured output of `cheby test` and the
 //! registry's kill.
 //!
-//! The children are `/bin/sh` and the tools every Unix system has. Fibers
+//! The children are `sh` and the tools every Unix system has, which on
+//! Windows are Git's, on the `PATH` that `cargo xtask test` gives (D-3154).
+//! There a killed `sh` leaves the `sleep` it started, or became, to its end. Fibers
 //! run the work functions (`spawn::spawn`, `ChildState::wait`, …) on
 //! Rust-level roots, and one test calls the kernels with Cheby words. Every
 //! wait is bounded by `testing::hang` (D-872).
@@ -116,10 +118,18 @@ fn kind_of<T: std::fmt::Debug>(result: Result<Result<T, ProcError>, Cancelled>) 
 
 /// Whether the process `pid` is gone: reaped, so even a zombie is not
 /// left.
-fn reaped(pid: libc::pid_t) -> bool {
+#[cfg(unix)]
+fn reaped(pid: registry::Pid) -> bool {
     // SAFETY: `kill` with signal 0 only checks for the process.
     let alive = unsafe { libc::kill(pid, 0) } == 0;
     !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Whether the process `pid` is let go of: Windows keeps nothing of an
+/// ended process that no handle names.
+#[cfg(windows)]
+fn reaped(pid: registry::Pid) -> bool {
+    registry::held(pid).is_none()
 }
 
 /// Waits on the host until `ready` holds, or panics after
@@ -138,7 +148,6 @@ fn wait_until(ready: impl Fn() -> bool) {
 /// D-1913, D-1910: an exit status and a signal; a second wait returns the
 /// same status at once; a reaped child leaves the registry.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_wait_gives_the_exit_status_or_the_signal() {
     for threads in THREADS {
@@ -151,9 +160,14 @@ fn process_wait_gives_the_exit_status_or_the_signal() {
             assert!(!registry::is_open(pid));
             assert!(reaped(pid));
             // Signalling a reaped child is `Ok` and sends nothing.
-            assert_eq!(child.signal(libc::SIGTERM), Ok(()));
+            assert_eq!(child.signal(registry::SIGTERM), Ok(()));
             let child = start(me, &sh("kill -9 $$", slots(&[])), None);
-            assert_eq!(waited(me, &child), Status::Signaled(libc::SIGKILL));
+            // Windows does not say what ended a process that the program
+            // did not end itself (D-3152).
+            #[cfg(unix)]
+            assert_eq!(waited(me, &child), Status::Signaled(registry::SIGKILL));
+            #[cfg(windows)]
+            assert!(matches!(waited(me, &child), Status::Exited(code) if code != 0));
             assert_eq!(Status::Signaled(9).pair(), (1, 9));
             assert_eq!(Status::Exited(3).pair(), (0, 3));
             0
@@ -163,11 +177,13 @@ fn process_wait_gives_the_exit_status_or_the_signal() {
 
 /// D-1913: `terminate` reaches a running child.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_signals_reach_a_running_child() {
     run_root(2, |me| {
-        for (signal, expected) in [(libc::SIGTERM, libc::SIGTERM), (libc::SIGINT, libc::SIGINT)] {
+        for (signal, expected) in [
+            (registry::SIGTERM, registry::SIGTERM),
+            (registry::SIGINT, registry::SIGINT),
+        ] {
             let child = start(me, &sh("exec sleep 30", slots(&[])), None);
             assert_eq!(child.signal(signal), Ok(()));
             assert_eq!(waited(me, &child), Status::Signaled(expected));
@@ -180,7 +196,6 @@ fn process_signals_reach_a_running_child() {
 /// its limit, the rest to the end, then the end; standard error on its own
 /// pipe.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_reads_lines_bytes_and_the_rest() {
     for threads in THREADS {
@@ -214,7 +229,6 @@ fn process_reads_lines_bytes_and_the_rest() {
 /// a second close and a later write are kind 12; a write to a child that
 /// stopped reading is kind 14.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_writes_close_and_meet_a_broken_pipe() {
     for threads in THREADS {
@@ -255,7 +269,7 @@ fn process_writes_close_and_meet_a_broken_pipe() {
 /// program ignores, and descriptors 0 to 2 only, also when the program
 /// holds one without close-on-exec.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_children_get_default_sigpipe_and_three_descriptors() {
     run_root(2, |me| {
@@ -288,7 +302,6 @@ fn process_children_get_default_sigpipe_and_three_descriptors() {
 
 /// D-1914: a stream that is not piped is kind 13 for every operation.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_streams_that_are_not_piped_are_invalid_input() {
     run_root(1, |me| {
@@ -325,7 +338,6 @@ fn fiber_end(me: &ExecCtx, cancelled: bool) -> Word {
 /// the child runs on, and `finish` then kills it, waits and reaps it, and
 /// every later operation on it or its pipes is kind 12 (D-1912).
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_cancelled_wait_takes_nothing_and_finish_kills() {
     for threads in THREADS {
@@ -348,15 +360,15 @@ fn process_cancelled_wait_takes_nothing_and_finish_kills() {
             assert_eq!(*got.lock(), Some(true));
             assert_eq!(child.process().status(), None);
             assert!(registry::is_open(child.process().pid()));
-            assert_eq!(child.signal(0), Ok(()));
+            assert!(running(child.process().pid()));
             child.finish(me).unwrap();
             assert_eq!(
                 child.process().status(),
-                Some(Status::Signaled(libc::SIGKILL))
+                Some(Status::Signaled(registry::SIGKILL))
             );
             assert!(reaped(child.process().pid()));
             assert_eq!(kind_of(child.wait(me)), 12);
-            assert_eq!(child.signal(libc::SIGTERM).unwrap_err().kind, 12);
+            assert_eq!(child.signal(registry::SIGTERM).unwrap_err().kind, 12);
             assert_eq!(kind_of(child.stdout.read_line(me)), 12);
             assert_eq!(kind_of(child.stdin.write(me, b"x")), 12);
             assert_eq!(child.stdin.close().unwrap_err().kind, 12);
@@ -370,7 +382,6 @@ fn process_cancelled_wait_takes_nothing_and_finish_kills() {
 /// D-1914: `close` wakes a fiber parked in a write, which a full pipe
 /// holds, with kind 12; its prefix may have been written (D-1000).
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_close_wakes_a_parked_write() {
     for threads in THREADS {
@@ -404,7 +415,6 @@ fn process_close_wakes_a_parked_write() {
 /// D-1919: dropping a child's state, as its finalizer does, kills a child
 /// still running and the reaper reaps it: no zombie is left.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_finalizer_kills_and_the_reaper_reaps() {
     let pid = Arc::new(Mutex::new(0));
@@ -426,15 +436,14 @@ fn process_finalizer_kills_and_the_reaper_reaps() {
 /// D-1917: the registry's kill reaches every open child, and waits for
 /// none.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_kill_open_children_kills_every_open_child() {
     run_root(2, |me| {
         let first = start(me, &sh("exec sleep 30", slots(&[])), None);
         let second = start(me, &sh("exec sleep 30", slots(&[0])), None);
         super::kill_open_children();
-        assert_eq!(waited(me, &first), Status::Signaled(libc::SIGKILL));
-        assert_eq!(waited(me, &second), Status::Signaled(libc::SIGKILL));
+        assert_eq!(waited(me, &first), Status::Signaled(registry::SIGKILL));
+        assert_eq!(waited(me, &second), Status::Signaled(registry::SIGKILL));
         0
     });
 }
@@ -458,16 +467,19 @@ fn opened(me: &ExecCtx, path: &Path) -> FileState {
 /// the descriptor moves back over the read-ahead. One that cannot seek and
 /// holds read-ahead is kind 13; a closed one is kind 12.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_file_as_standard_input_gives_the_child_the_rest() {
     let dir = scratch("stdin");
     let data = dir.join("data.txt");
     std::fs::write(&data, "header\nrest one\nrest two\n").unwrap();
+    #[cfg(unix)]
     let fifo = dir.join("fifo");
-    let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-    // SAFETY: a NUL-terminated path.
-    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    #[cfg(unix)]
+    {
+        let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: a NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
     {
         run_root(2, move |me| {
             let file = opened(me, &data);
@@ -484,27 +496,30 @@ fn process_a_file_as_standard_input_gives_the_child_the_rest() {
             // The handle shares the position: at the end now.
             assert_eq!(crate::file::read_line_on(me, &file).unwrap().unwrap(), None);
             // A pipe cannot seek.
-            let writer = {
-                let fifo = fifo.clone();
-                thread::spawn(move || {
-                    let mut end = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
-                    end.write_all(b"first\nsecond\n").unwrap();
-                    end
-                })
-            };
-            let piped = opened(me, &fifo);
-            let first = crate::file::read_line_on(me, &piped).unwrap().unwrap();
-            assert_eq!(first, Some(b"first".to_vec()));
-            let spec = sh(
-                "exec cat",
-                [
-                    Slot::File(piped.child_stream().unwrap()),
-                    Slot::Discard,
-                    Slot::Discard,
-                ],
-            );
-            assert_eq!(spawn::spawn(&spec).unwrap_err().kind, 13);
-            drop(writer.join().unwrap());
+            #[cfg(unix)]
+            {
+                let writer = {
+                    let fifo = fifo.clone();
+                    thread::spawn(move || {
+                        let mut end = std::fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+                        end.write_all(b"first\nsecond\n").unwrap();
+                        end
+                    })
+                };
+                let piped = opened(me, &fifo);
+                let first = crate::file::read_line_on(me, &piped).unwrap().unwrap();
+                assert_eq!(first, Some(b"first".to_vec()));
+                let spec = sh(
+                    "exec cat",
+                    [
+                        Slot::File(piped.child_stream().unwrap()),
+                        Slot::Discard,
+                        Slot::Discard,
+                    ],
+                );
+                assert_eq!(spawn::spawn(&spec).unwrap_err().kind, 13);
+                drop(writer.join().unwrap());
+            }
             // A closed file.
             crate::file::close_on(me, &file).unwrap().unwrap();
             assert_eq!(file.child_stream().unwrap_err().kind, 12);
@@ -517,7 +532,6 @@ fn process_a_file_as_standard_input_gives_the_child_the_rest() {
 /// D-1908, D-1909: the checks made before anything starts, and the errors
 /// of a start.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_checks_and_start_errors_have_their_kinds() {
     let check = |edit: &dyn Fn(&mut Spec)| {
@@ -565,7 +579,16 @@ fn process_checks_and_start_errors_have_their_kinds() {
         spawn::spawn(&spec).unwrap_err().kind
     };
     assert_eq!(start_kind("cheby-no-such-program", None), 1);
+    #[cfg(unix)]
     assert_eq!(start_kind(plain.to_str().unwrap(), None), 2);
+    // Windows runs a program by its extension (D-3152).
+    #[cfg(windows)]
+    {
+        assert_eq!(start_kind(plain.to_str().unwrap(), None), 1);
+        let program = dir.join("plain.exe");
+        std::fs::write(&program, "no program").unwrap();
+        assert_eq!(start_kind(program.to_str().unwrap(), None), 0);
+    }
     assert_eq!(start_kind("sh", Some(&dir.join("missing"))), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -574,8 +597,8 @@ fn process_checks_and_start_errors_have_their_kinds() {
 /// `/` is the program's own working directory's, and `dir` sets the
 /// child's.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
+#[cfg(unix)]
 fn process_environment_program_and_directory() {
     let dir = scratch("env");
     let work = dir.join("work");
@@ -627,7 +650,6 @@ fn process_capture_files_are_unlinked_under_the_root() {
 /// error join the test's capture when it is reaped, standard output's bytes
 /// first; a merged standard error goes with standard output.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_captured_output_joins_the_capture_when_reaped() {
     let dir = scratch("captured");
@@ -653,21 +675,7 @@ fn process_captured_output_joins_the_capture_when_reaped() {
             spec.slots = [Slot::Discard, Slot::Inherit, Slot::SameAsStdout];
             let child = start(me, &spec, Some(Arc::clone(&capture)));
             let pid = child.process().pid();
-            wait_until(|| {
-                // SAFETY: `waitid` with `WNOWAIT` only looks at the child.
-                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-                let id = libc::id_t::try_from(pid).unwrap();
-                // SAFETY: `info` is a live slot the call writes.
-                unsafe {
-                    libc::waitid(
-                        libc::P_PID,
-                        id,
-                        &raw mut info,
-                        libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-                    ) == 0
-                        && info.si_pid() == pid
-                }
-            });
+            wait_until(|| !running(pid));
             child.finish(me).unwrap();
             assert_eq!(
                 capture.take(),
@@ -688,7 +696,6 @@ fn ok(word: Word) -> Word {
 /// The kernels with Cheby words (D-1919): a start, the handles' debug
 /// text, a wait's pair, `finish`, and an empty program's kind 13.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_kernels_start_wait_and_finish() {
     run_root(2, |me| {
@@ -755,21 +762,35 @@ fn process_kernels_start_wait_and_finish() {
     });
 }
 
+/// Makes `input` this process's standard input.
+#[cfg(unix)]
+fn set_stdin(input: impl Into<std::os::fd::OwnedFd>) {
+    let input = input.into();
+    let raw = std::os::fd::AsRawFd::as_raw_fd(&input);
+    // SAFETY: `dup2` onto descriptor 0 of this test's own process.
+    assert_eq!(unsafe { libc::dup2(raw, 0) }, 0);
+}
+
+/// Makes `input` this process's standard input.
+#[cfg(windows)]
+fn set_stdin(input: impl Into<std::os::windows::io::OwnedHandle>) {
+    use windows_sys::Win32::System::Console::{STD_INPUT_HANDLE, SetStdHandle};
+    let raw = std::os::windows::io::IntoRawHandle::into_raw_handle(input.into());
+    // SAFETY: a live handle that nothing else closes, for this test's own
+    // process.
+    assert_ne!(unsafe { SetStdHandle(STD_INPUT_HANDLE, raw) }, 0);
+}
+
 /// D-1921: a child that inherits standard input first gets the bytes the
 /// program's reader read ahead, where descriptor 0 can seek; from a pipe
 /// they stay with the program's reader.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_inherited_stdin_gets_the_read_ahead_back() {
     let dir = scratch("own-stdin");
     let data = dir.join("input.txt");
     std::fs::write(&data, "first\nsecond\nthird\n").unwrap();
-    let input = std::fs::File::open(&data).unwrap();
-    let raw = std::os::fd::AsRawFd::as_raw_fd(&input);
-    // SAFETY: `dup2` onto descriptor 0 of this test's own process.
-    let made = unsafe { libc::dup2(raw, 0) };
-    assert_eq!(made, 0);
+    set_stdin(std::fs::File::open(&data).unwrap());
     let first = crate::io::stdin_reader()
         .lock()
         .read_line(&mut std::io::stdin())
@@ -790,18 +811,10 @@ fn process_inherited_stdin_gets_the_read_ahead_back() {
     });
     assert_eq!(crate::io::stdin_reader().lock().buffered_len(), 0);
     // A pipe cannot seek: the bytes stay with the program.
-    let mut fds = [0; 2];
-    // SAFETY: `fds` holds the two descriptors the call writes.
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-    let [read, write] = fds;
-    // SAFETY: the write end this test made, written and closed once; then
-    // the read end onto descriptor 0.
-    unsafe {
-        assert_eq!(libc::write(write, b"a\nb\n".as_ptr().cast(), 4), 4);
-        libc::close(write);
-        assert_eq!(libc::dup2(read, 0), 0);
-        libc::close(read);
-    }
+    let (read, mut write) = std::io::pipe().unwrap();
+    write.write_all(b"a\nb\n").unwrap();
+    drop(write);
+    set_stdin(read);
     let a = crate::io::stdin_reader()
         .lock()
         .read_line(&mut std::io::stdin())
@@ -828,7 +841,6 @@ fn process_inherited_stdin_gets_the_read_ahead_back() {
 /// the reaper joins the capture when the host takes it, after the test's
 /// other output.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_reaped_child_output_joins_the_capture_at_the_end() {
     let dir = scratch("reaped");
@@ -869,7 +881,6 @@ fn process_reaped_child_output_joins_the_capture_at_the_end() {
 /// opened for writing given as standard input, and standard input's
 /// handle given as standard output are kind 13.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_files_in_the_wrong_direction_are_invalid_input() {
     let dir = scratch("direction");
@@ -902,8 +913,15 @@ fn process_files_in_the_wrong_direction_are_invalid_input() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Whether the child `pid` runs.
+#[cfg(windows)]
+fn running(pid: registry::Pid) -> bool {
+    registry::held(pid).is_some_and(|held| !held.exited().unwrap())
+}
+
 /// Whether the child `pid` runs: no exit is waiting to be reaped.
-fn running(pid: libc::pid_t) -> bool {
+#[cfg(unix)]
+fn running(pid: registry::Pid) -> bool {
     // SAFETY: a zeroed `siginfo_t` is valid.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let id = libc::id_t::try_from(pid).unwrap();
@@ -924,7 +942,6 @@ fn running(pid: libc::pid_t) -> bool {
 /// D-1917: the kill at a run's end reaches only the children of that run's
 /// runtime; the whole-process kill reaches every child.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_runs_end_kills_only_its_own_children() {
     run_root(2, |me| {
@@ -935,10 +952,10 @@ fn process_a_runs_end_kills_only_its_own_children() {
         let mine = start(me, &mine, None);
         let other = start(me, &other, None);
         super::kill_children_of_shared(&rt(me));
-        assert_eq!(waited(me, &mine), Status::Signaled(libc::SIGKILL));
+        assert_eq!(waited(me, &mine), Status::Signaled(registry::SIGKILL));
         assert!(running(other.process().pid()));
         super::kill_open_children();
-        assert_eq!(waited(me, &other), Status::Signaled(libc::SIGKILL));
+        assert_eq!(waited(me, &other), Status::Signaled(registry::SIGKILL));
         0
     });
 }
@@ -946,7 +963,7 @@ fn process_a_runs_end_kills_only_its_own_children() {
 /// D-1925: a signal the program ignores stays ignored in the child; only
 /// SIGPIPE gets its default action back.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_ignored_signals_stay_ignored() {
     // SAFETY: this test's own process ignores SIGUSR2 for the test.
@@ -968,7 +985,6 @@ fn process_ignored_signals_stay_ignored() {
 /// child whose start was under way is killed by its starter: none
 /// outlives the run.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_start_after_the_runs_end_leaves_no_child() {
     let owner = 0x7e57_0001;
@@ -984,7 +1000,7 @@ fn process_a_start_after_the_runs_end_leaves_no_child() {
 /// D-1926: an executable file without `#!` runs through `/bin/sh` with its
 /// path and arguments, as `execvp` does, on every platform.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_script_without_a_shebang_runs_through_sh() {
     use std::os::unix::fs::PermissionsExt;
@@ -1011,7 +1027,7 @@ fn process_a_script_without_a_shebang_runs_through_sh() {
 /// D-1927: a program that inherited SIGCHLD as ignored gets the default
 /// action back with its first child, so `wait` reports the status.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_an_ignored_sigchld_is_set_back_to_the_default() {
     registry::check_sigchld_again();
@@ -1031,7 +1047,7 @@ fn process_an_ignored_sigchld_is_set_back_to_the_default() {
 /// D-1928: the reaper never waits on one child: a child handed over while
 /// it still runs holds up no later one.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
+#[cfg(unix)]
 #[cfg_attr(miri, ignore = "starts a process")]
 #[expect(
     clippy::zombie_processes,
@@ -1069,7 +1085,6 @@ const SOME_CASE: u64 = u64::MAX - 1;
 /// end is asserted, not only its time, since `scaled` stretches the time
 /// bounds of the test but not the finish's 1 s.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_end_case_kills_only_its_cases_children() {
     run_root(2, |me| {
@@ -1092,13 +1107,12 @@ fn process_end_case_kills_only_its_cases_children() {
             "the wait ran out instead of seeing the child leave"
         );
         assert!(close_scope(me, scope));
-        assert_eq!(*seen.lock(), Some(Status::Signaled(libc::SIGKILL)));
+        assert_eq!(*seen.lock(), Some(Status::Signaled(registry::SIGKILL)));
         assert!(!registry::is_open(ours.process().pid()));
         let pid = theirs.process().pid();
         assert!(registry::is_open(pid), "the other child was killed");
-        // SAFETY: `kill` with signal 0 only checks for the process.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
-        theirs.process().signal(libc::SIGKILL).unwrap();
+        assert!(running(pid));
+        theirs.process().signal(registry::SIGKILL).unwrap();
         let _ = waited(me, &theirs);
         // Nobody reaps this one: the finish's wait ends after 1 s.
         let lonely = start(me, &spec, None);
@@ -1111,7 +1125,7 @@ fn process_end_case_kills_only_its_cases_children() {
         assert!(took >= Duration::from_secs(1), "{took:?}");
         assert!(took < testing::hang(), "{took:?}");
         assert!(registry::is_open(lonely.process().pid()));
-        assert_eq!(waited(me, &lonely), Status::Signaled(libc::SIGKILL));
+        assert_eq!(waited(me, &lonely), Status::Signaled(registry::SIGKILL));
         assert_eq!(
             registry::end_case(me, SOME_CASE),
             registry::CaseChildren::None,
@@ -1130,7 +1144,6 @@ fn process_end_case_kills_only_its_cases_children() {
 /// child meanwhile, so the finish waits out its 1 s bound and returns.
 /// At one worker and at four.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_cases_finish_kills_the_children_its_fibers_started() {
     for threads in THREADS {
@@ -1151,7 +1164,7 @@ fn process_a_cases_finish_kills_the_children_its_fibers_started() {
             let (started, child, stdin, stdout) = inside.expect("started");
             // SAFETY: `child` is a live `Child`, kept until below.
             let state = unsafe { handles::payload::<ChildState>(child, HandleKind::Child) };
-            assert_eq!(waited(me, state), Status::Signaled(libc::SIGKILL));
+            assert_eq!(waited(me, state), Status::Signaled(registry::SIGKILL));
             assert!(!registry::is_open(state.process().pid()));
             // `child` is borrowed from `started`.
             for word in [stdin, stdout, started] {
@@ -1162,10 +1175,9 @@ fn process_a_cases_finish_kills_the_children_its_fibers_started() {
             let state = unsafe { handles::payload::<ChildState>(child, HandleKind::Child) };
             let pid = state.process().pid();
             assert!(registry::is_open(pid), "the child from outside was killed");
-            // SAFETY: `kill` with signal 0 only checks for the process.
-            assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
-            state.process().signal(libc::SIGKILL).unwrap();
-            assert_eq!(waited(me, state), Status::Signaled(libc::SIGKILL));
+            assert!(running(pid));
+            state.process().signal(registry::SIGKILL).unwrap();
+            assert_eq!(waited(me, state), Status::Signaled(registry::SIGKILL));
             for word in [stdin, stdout, started] {
                 release(word);
             }
@@ -1181,7 +1193,6 @@ fn process_a_cases_finish_kills_the_children_its_fibers_started() {
 /// wakes the first, and the second then reads the end. No deadlock is
 /// judged while the body waits for both. At one worker and at four.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_two_members_on_one_pipe_do_not_stall_their_case() {
     for threads in THREADS {
@@ -1222,7 +1233,6 @@ fn process_two_members_on_one_pipe_do_not_stall_their_case() {
 /// no race against the clock. No ending is recorded. At one worker and at
 /// four.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_a_member_waiting_on_a_child_keeps_its_case_from_a_deadlock() {
     const SPAN: Duration = Duration::from_millis(50);
@@ -1300,7 +1310,6 @@ fn kernel_child(me: &ExecCtx, script: &str) -> (Word, Word, Word, Word) {
 /// a child started in the case works, and its start, wait and `finish`
 /// are one decision each (D-2043), its `close` none.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_handles_from_outside_a_case_panic_inside_it() {
     run_root(2, |me| {
@@ -1443,7 +1452,6 @@ fn wait_line(me: &ExecCtx, caller: i64) -> String {
 /// internal step, and the kernel's own function, here `process::wait`,
 /// for 0. At one worker and at four.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 #[cfg_attr(miri, ignore = "starts a process")]
 fn process_world_lines_name_the_function_that_called_the_kernel() {
     for threads in THREADS {
@@ -1520,4 +1528,88 @@ fn std_process_passes_the_codes_that_name_its_functions() {
             );
         }
     }
+}
+
+/// D-3152: on Windows a program is searched in the `PATH` the child gets,
+/// names of variables match without regard to case, a child whose
+/// environment starts empty still gets `SystemRoot`, and `dir` sets the
+/// child's directory.
+// @decisions: D-3152
+#[test]
+#[cfg(windows)]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_windows_environment_program_and_directory() {
+    let dir = scratch("env");
+    let dir_text = dir.to_str().unwrap().to_owned();
+    run_root(2, move |me| {
+        let line = "echo %CHEBY_A%,%CHEBY_B%,%HOME%,%SystemRoot%&cd";
+        let mut spec = sh("", slots(&[1]));
+        spec.program = "cmd".to_owned();
+        spec.args = vec!["/c".to_owned(), line.to_owned()];
+        spec.clear_env = true;
+        spec.env = vec![
+            ("CHEBY_A".to_owned(), Some("one".to_owned())),
+            ("CHEBY_B".to_owned(), Some("two".to_owned())),
+            ("cheby_a".to_owned(), Some("three".to_owned())),
+        ];
+        spec.dir = Some(dir_text.clone());
+        let child = start(me, &spec, None);
+        let out = child.stdout.read_all(me).unwrap().unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("three,two,%HOME%,{root}\r\n{dir_text}\r\n")
+        );
+        assert_eq!(waited(me, &child), Status::Exited(0));
+        spec.env = vec![("Path".to_owned(), Some(dir_text))];
+        assert_eq!(spawn::spawn(&spec).unwrap_err().kind, 1);
+        0
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// D-3152: an exit status is all 32 bits, and `128 + 9` from a child that
+/// the program did not kill is an exit status.
+#[test]
+#[cfg(windows)]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_windows_exit_statuses_have_32_bits() {
+    run_root(1, |me| {
+        for (code, expected) in [("-1", 0xFFFF_FFFF), ("300", 300), ("137", 137)] {
+            let mut spec = sh("", slots(&[]));
+            spec.program = "cmd".to_owned();
+            spec.args = vec!["/c".to_owned(), format!("exit {code}")];
+            let child = start(me, &spec, None);
+            assert_eq!(waited(me, &child), Status::Exited(expected));
+        }
+        0
+    });
+}
+
+/// D-3152: a batch file runs when its extension is given, gets its arguments
+/// whole, and an argument that `cmd` cannot be given safely is kind 13.
+// @decisions: D-3152
+#[test]
+#[cfg(windows)]
+#[cfg_attr(miri, ignore = "starts a process")]
+fn process_windows_batch_files_run_by_their_extension() {
+    let dir = scratch("batch");
+    std::fs::write(dir.join("tool.cmd"), "@echo [%~1][%2]\r\n").unwrap();
+    let place = dir.to_str().unwrap().to_owned();
+    run_root(1, move |me| {
+        let mut spec = sh("", slots(&[1]));
+        spec.env = vec![("PATH".to_owned(), Some(place))];
+        spec.program = "tool.cmd".to_owned();
+        spec.args = vec!["a b".to_owned(), "x&y%PATH%".to_owned()];
+        let child = start(me, &spec, None);
+        let out = child.stdout.read_all(me).unwrap().unwrap();
+        assert_eq!(waited(me, &child), Status::Exited(0));
+        assert_eq!(String::from_utf8(out).unwrap(), "[a b][\"x&y%PATH%\"]\r\n");
+        spec.args = vec!["line\nbreak".to_owned()];
+        assert_eq!(spawn::spawn(&spec).unwrap_err().kind, 13);
+        spec.program = "tool".to_owned();
+        assert_eq!(spawn::spawn(&spec).unwrap_err().kind, 1);
+        0
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
 }

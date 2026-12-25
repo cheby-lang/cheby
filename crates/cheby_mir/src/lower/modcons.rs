@@ -23,6 +23,14 @@
 //!   clone returns the value built so far. A tail call of another function
 //!   there is a call whose result fills the hole (D-2247), and a self tail
 //!   call a jump with the same value and hole.
+//! - A container of a type with an invariant that a call modulo cons
+//!   builds in place is checked once the outermost call's value is
+//!   complete, from the innermost value out (D-2717, D-2730). Each such
+//!   call pushes those containers on the pending list, which the clone
+//!   takes after the hole and passes on, and the clone's tail checks the
+//!   list's values from the last pushed to the first. A container that
+//!   gets a value in its hole is checked when it is built. A function
+//!   whose containers have no invariant has no pending list.
 //!
 //! The clone reuses the closures and local functions that lowering the
 //! function made, so each is lowered once and keeps its number.
@@ -30,11 +38,14 @@
 use cheby_diag::Span;
 use cheby_iface::{DefId, Ice, Ty};
 use cheby_resolve::LocalId;
-use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind, ListItem, UpdateField};
+use cheby_types::thir::{
+    self, Callee as ThirCallee, Check, ExprId, ExprKind, ListItem, UpdateField,
+};
 use rustc_hash::FxHashSet;
 
 use crate::ir::{
-    Callee, Const, FnKey, LayoutRef, Local, Operand, RuntimeFn, Rvalue, Stmt, Terminator,
+    ArithOp, Callee, CmpOp, Const, FnKey, LayoutRef, Local, Operand, RuntimeFn, Rvalue, Stmt,
+    Terminator,
 };
 use crate::layout::{LayoutDesc, ctor_layout};
 use crate::lower::body::BodyCx;
@@ -68,6 +79,10 @@ pub(super) struct Sites {
     /// The containers on a path from the body's tail to a call modulo
     /// cons.
     containers: FxHashSet<ExprId>,
+    /// The containers whose type has an invariant, in the order the walk
+    /// met them: a container's index here is its tag on the pending list
+    /// (D-2717).
+    checked: Vec<ExprId>,
 }
 
 /// Finds the calls modulo cons of `target` in its body `body`, whose
@@ -77,7 +92,12 @@ pub(super) struct Sites {
 ///
 /// An [`Ice`] for an expression missing from `body`, or for a function
 /// whose containers build both lists and objects, which types rule out.
-pub(super) fn scan(body: &thir::Body, value: ExprId, target: Target) -> Result<Option<Sites>, Ice> {
+pub(super) fn scan(
+    body: &thir::Body,
+    value: ExprId,
+    target: Target,
+    has_invariant: &dyn Fn(&thir::Expr) -> bool,
+) -> Result<Option<Sites>, Ice> {
     let (found, order) = walk(body, value, target)?;
     if found.is_empty() {
         return Ok(None);
@@ -85,6 +105,7 @@ pub(super) fn scan(body: &thir::Body, value: ExprId, target: Target) -> Result<O
     let mut sites = Sites {
         kind: Kind::Objects,
         containers: FxHashSet::default(),
+        checked: Vec::new(),
     };
     let mut kinds = (false, false);
     // A container leads to a call when its hole does: the hole is a call
@@ -112,6 +133,19 @@ pub(super) fn scan(body: &thir::Body, value: ExprId, target: Target) -> Result<O
         }
         (false, false) => return Ok(None),
     };
+    // A construction of a type with an invariant is a container too, and
+    // is checked once the value is complete (D-2717), unless it is proved
+    // (D-2536).
+    for &(container, _, _) in &order {
+        if sites.containers.contains(&container) {
+            let e = body
+                .expr(container)
+                .ok_or_else(|| Ice::new(format!("no THIR expression {container:?}")))?;
+            if has_invariant(e) && !body.is_proved(Check::Construction(container)) {
+                sites.checked.push(container);
+            }
+        }
+    }
     Ok(Some(sites))
 }
 
@@ -136,6 +170,8 @@ fn walk(
             .ok_or_else(|| Ice::new(format!("no THIR expression {id:?}")))?;
         match &e.kind {
             ExprKind::Block { tail: Some(t), .. } => work.push((*t, in_hole)),
+            // A body's contract: its value is the body's (D-2622).
+            ExprKind::Contracted { body: inner, .. } => work.push((*inner, in_hole)),
             ExprKind::Case { arms, .. } => {
                 for arm in arms {
                     work.push((arm.body, in_hole));
@@ -214,6 +250,7 @@ fn reaches(body: &thir::Body, id: ExprId, leads: &FxHashSet<ExprId>) -> Result<b
             .ok_or_else(|| Ice::new(format!("no THIR expression {id:?}")))?;
         match &e.kind {
             ExprKind::Block { tail: Some(t), .. } => work.push(*t),
+            ExprKind::Contracted { body: inner, .. } => work.push(*inner),
             ExprKind::Case { arms, .. } => work.extend(arms.iter().map(|a| a.body)),
             ExprKind::Block { tail: None, .. }
             | ExprKind::Lit(_)
@@ -268,9 +305,19 @@ pub(super) struct ModCons<'a> {
     /// In the clone: the value built so far and the hole.
     clone: Option<CloneParams>,
     /// The containers around the expression being lowered, outermost
-    /// first, while their hole is lowered, each with its span: the site of
-    /// the object it builds (D-852).
-    frames: Vec<(Frame<'a>, Span)>,
+    /// first, while their hole is lowered.
+    frames: Vec<Open<'a>>,
+}
+
+/// A container whose hole is being lowered.
+#[derive(Clone)]
+struct Open<'a> {
+    frame: Frame<'a>,
+    /// The site of the object it builds (D-852).
+    span: Span,
+    /// Its tag on the pending list, when its type has an invariant
+    /// (D-2717).
+    tag: Option<u32>,
 }
 
 /// The leading parameters of the clone.
@@ -280,6 +327,10 @@ struct CloneParams {
     root: Local,
     /// The address of the hole ([`Repr::U64`]), for objects.
     hole: Option<Local>,
+    /// The pending list: the objects built in place whose invariant is
+    /// checked once the value is complete, each followed by its tag when
+    /// the function has more than one such container (D-2717, D-2730).
+    pending: Option<Local>,
 }
 
 /// A container whose hole is being lowered: its other parts, already
@@ -347,6 +398,33 @@ impl ModCons<'_> {
         matches!(self.sites.kind, Kind::Objects)
     }
 
+    /// Whether the clone takes a pending list (D-2717).
+    const fn takes_pending(&self) -> bool {
+        !self.sites.checked.is_empty()
+    }
+
+    /// Whether an entry of the pending list is a value and its tag, rather
+    /// than the value alone.
+    const fn tagged(&self) -> bool {
+        self.sites.checked.len() > 1
+    }
+
+    /// The tag of the container `id` on the pending list.
+    fn tag_of(&self, id: ExprId) -> Result<Option<u32>, Ice> {
+        self.sites
+            .checked
+            .iter()
+            .position(|&c| c == id)
+            .map(count)
+            .transpose()
+    }
+
+    /// Whether the function is a top-level one, whose self calls hand on the
+    /// packages of its bounds.
+    pub(super) const fn is_of_item(&self) -> bool {
+        matches!(self.target, Target::Item(_))
+    }
+
     /// Whether this is the clone.
     pub(super) const fn is_clone(&self) -> bool {
         self.clone.is_some()
@@ -372,9 +450,14 @@ impl<'a> BodyCx<'a, '_> {
     }
 
     /// Adds the clone's leading parameters: the value built so far, then
-    /// the hole's address for objects.
+    /// the hole's address for objects, then the pending list when a
+    /// container has an invariant (D-2717).
     pub(super) fn add_clone_params(&mut self) -> Result<(), Ice> {
-        let Some(takes_hole) = self.mc.as_ref().map(ModCons::takes_hole) else {
+        let Some((takes_hole, takes_pending)) = self
+            .mc
+            .as_ref()
+            .map(|m| (m.takes_hole(), m.takes_pending()))
+        else {
             return Err(Ice::new("clone parameters outside a clone"));
         };
         let root = self.b.add_param(Repr::Value, None, None)?;
@@ -383,8 +466,17 @@ impl<'a> BodyCx<'a, '_> {
         } else {
             None
         };
+        let pending = if takes_pending {
+            Some(self.b.add_param(Repr::Value, None, None)?)
+        } else {
+            None
+        };
         if let Some(m) = self.mc.as_mut() {
-            m.clone = Some(CloneParams { root, hole });
+            m.clone = Some(CloneParams {
+                root,
+                hole,
+                pending,
+            });
         }
         Ok(())
     }
@@ -402,12 +494,145 @@ impl<'a> BodyCx<'a, '_> {
                     hole: Operand::Local(hole),
                     value,
                 }))?;
+                // The value is complete: the objects built in place are
+                // checked from the innermost out (D-2717).
+                if let Some(pending) = params.pending {
+                    self.check_pending(pending)?;
+                }
                 Operand::Local(params.root)
             }
             None => self.list_op(RuntimeFn::ListAppend, Operand::Local(params.root), value)?,
         };
+        // The value is finished: the clone wraps it (D-2820, D-3072), and that
+        // of a function with `ensures` clauses checks it once (D-2625).
+        let result = self.wrap_return(result)?;
+        self.check_ensures_word(&result)?;
         self.terminate(Terminator::Return(result))?;
         Ok(true)
+    }
+
+    /// Checks the invariant of each object on the pending list `list`,
+    /// from the last pushed, the innermost, to the first, the outermost
+    /// (D-2717): a loop over the list that reads an entry's tag when the
+    /// function has more than one checked container, and makes the check of
+    /// that container's construction, which panics there. The list is
+    /// released after the loop.
+    fn check_pending(&mut self, list: Local) -> Result<(), Ice> {
+        let Some(m) = self.mc.as_ref() else {
+            return Err(Ice::new(
+                "a pending list outside a function with calls modulo cons",
+            ));
+        };
+        let (checked, tagged) = (m.sites.checked.clone(), m.tagged());
+        let mut sites = Vec::with_capacity(checked.len());
+        for id in checked {
+            let e = self.expr_data(id)?;
+            sites.push((id, e.ty, e.span));
+        }
+        let length = self.define(
+            Repr::Int,
+            Rvalue::CallRuntime {
+                func: RuntimeFn::ListLength,
+                args: vec![Operand::Local(list)],
+            },
+        )?;
+        let header = self.new_block()?;
+        let at = self.block_param(header, Repr::Int)?;
+        let step = self.new_block()?;
+        let done = self.new_block()?;
+        self.goto(header, vec![Operand::Local(length)])?;
+        self.switch_to(header)?;
+        let more = self.define(
+            Repr::Bool,
+            Rvalue::Compare {
+                op: CmpOp::Gt,
+                lhs: Operand::Local(at),
+                rhs: Operand::Const(Const::Int(0)),
+                repr: Repr::Int,
+            },
+        )?;
+        self.terminate(Terminator::Branch {
+            cond: Operand::Local(more),
+            then_: step,
+            else_: done,
+        })?;
+        self.switch_to(step)?;
+        // A million checks skipped inside a check still let the fiber
+        // yield, be cancelled or miss its deadline.
+        self.b.call_runtime(RuntimeFn::LoopCheck, Vec::new())?;
+        let mut next = self.minus_one(at)?;
+        let tag = if tagged {
+            let word = self.list_entry(list, next)?;
+            next = self.minus_one(next)?;
+            Some(self.define(
+                Repr::Int,
+                Rvalue::Unbox {
+                    value: Operand::Local(word),
+                    to: Repr::Int,
+                },
+            )?)
+        } else {
+            None
+        };
+        let value = Operand::Local(self.list_entry(list, next)?);
+        let final_site = sites.len().saturating_sub(1);
+        for (k, &(built, ty, span)) in sites.iter().enumerate() {
+            let other = match tag {
+                Some(tag) if k < final_site => {
+                    let this = self.new_block()?;
+                    let other = self.new_block()?;
+                    let is = self.define(
+                        Repr::Bool,
+                        Rvalue::Compare {
+                            op: CmpOp::Eq,
+                            lhs: Operand::Local(tag),
+                            rhs: Operand::Const(Const::Int(i64::try_from(k).map_err(|_| {
+                                Ice::new("too many containers of calls modulo cons")
+                            })?)),
+                            repr: Repr::Int,
+                        },
+                    )?;
+                    self.terminate(Terminator::Branch {
+                        cond: Operand::Local(is),
+                        then_: this,
+                        else_: other,
+                    })?;
+                    self.switch_to(this)?;
+                    Some(other)
+                }
+                Some(_) | None => None,
+            };
+            self.check_invariant(&value, built, ty, span)?;
+            self.goto(header, vec![Operand::Local(next)])?;
+            if let Some(other) = other {
+                self.switch_to(other)?;
+            }
+        }
+        self.switch_to(done)
+    }
+
+    /// `at - 1`, an index of the pending list.
+    fn minus_one(&mut self, at: Local) -> Result<Local, Ice> {
+        self.define(
+            Repr::Int,
+            Rvalue::Wrapping {
+                op: ArithOp::Sub,
+                lhs: Operand::Local(at),
+                rhs: Operand::Const(Const::Int(1)),
+                repr: Repr::Int,
+            },
+        )
+    }
+
+    /// The entry `at` of the pending list `list`, owned.
+    fn list_entry(&mut self, list: Local, at: Local) -> Result<Local, Ice> {
+        self.define(
+            Repr::Value,
+            Rvalue::CallRuntime {
+                func: RuntimeFn::ListGet,
+                args: vec![Operand::Local(list), Operand::Local(at)],
+            },
+        )
     }
 
     /// Whether the expression `id`, in tail position, is a container on a
@@ -460,18 +685,26 @@ impl<'a> BodyCx<'a, '_> {
             return Err(Ice::new("a call modulo cons outside its function"));
         };
         let (key, kind, frames, clone) = (m.key, m.sites.kind, m.frames.clone(), m.clone);
-        let mut lead = Vec::with_capacity(args.len().saturating_add(3));
+        let (takes_pending, tagged) = (m.takes_pending(), m.tagged());
+        let mut lead = Vec::with_capacity(args.len().saturating_add(4));
         match kind {
             Kind::Objects => {
-                let (root, hole) = if let Some(((inner, at), outer)) = frames.split_last() {
-                    let (mut obj, hole) = self.at_site(*at, |cx| cx.build_hole(inner))?;
-                    for (frame, at) in outer.iter().rev() {
-                        obj = self.at_site(*at, |cx| cx.build_with(frame, obj))?;
+                // The objects built here whose invariant waits for the
+                // value to be complete, innermost first (D-2717).
+                let mut built: Vec<(Operand, u32)> = Vec::new();
+                let (root, hole) = if let Some((inner, outer)) = frames.split_last() {
+                    let (mut obj, hole) =
+                        self.at_site(inner.span, |cx| cx.build_hole(&inner.frame))?;
+                    built.extend(inner.tag.map(|tag| (obj.clone(), tag)));
+                    for open in outer.iter().rev() {
+                        obj = self.at_site(open.span, |cx| cx.build_with(&open.frame, obj))?;
+                        built.extend(open.tag.map(|tag| (obj.clone(), tag)));
                     }
                     match clone {
                         Some(CloneParams {
                             root,
                             hole: Some(at),
+                            ..
                         }) => {
                             self.emit(Stmt::Eval(Rvalue::StoreHole {
                                 hole: Operand::Local(at),
@@ -488,6 +721,7 @@ impl<'a> BodyCx<'a, '_> {
                     let Some(CloneParams {
                         root,
                         hole: Some(hole),
+                        ..
                     }) = clone
                     else {
                         return Err(Ice::new("a self jump modulo cons outside the clone"));
@@ -496,14 +730,36 @@ impl<'a> BodyCx<'a, '_> {
                 };
                 lead.push(root);
                 lead.push(Operand::Local(hole));
+                if takes_pending {
+                    let mut list = match clone {
+                        Some(CloneParams {
+                            pending: Some(list),
+                            ..
+                        }) => Operand::Local(list),
+                        Some(CloneParams { pending: None, .. }) => {
+                            return Err(Ice::new("a clone of checked objects without its list"));
+                        }
+                        None => Operand::Const(Const::EmptyList),
+                    };
+                    // Outermost first, so the last pushed is the innermost.
+                    for (obj, tag) in built.into_iter().rev() {
+                        list = self.list_op(RuntimeFn::ListPush, list, obj)?;
+                        if tagged {
+                            let tag = self
+                                .to_uniform(Operand::Const(Const::Int(i64::from(tag))), Ty::INT)?;
+                            list = self.list_op(RuntimeFn::ListPush, list, tag)?;
+                        }
+                    }
+                    lead.push(list);
+                }
             }
             Kind::List => {
                 let mut acc = match clone {
                     Some(params) => Operand::Local(params.root),
                     None => Operand::Const(Const::EmptyList),
                 };
-                for (frame, _) in &frames {
-                    let Frame::List { acc: prefix, held } = frame else {
+                for open in &frames {
+                    let Frame::List { acc: prefix, held } = &open.frame else {
                         return Err(Ice::new("an object around a list's hole"));
                     };
                     if let Some(prefix) = prefix {
@@ -522,6 +778,10 @@ impl<'a> BodyCx<'a, '_> {
         }
         lead.extend(this);
         lead.extend(args);
+        // A function with `ensures` clauses hands the clone the outermost
+        // call's arguments, which the clone checks the finished value
+        // against (D-2625).
+        lead.extend(self.carried_args());
         self.terminate(Terminator::TailCall {
             callee: Callee::Code(key),
             args: lead,
@@ -585,17 +845,26 @@ impl<'a> BodyCx<'a, '_> {
         let Some((frame, hole)) = framed else {
             return Ok(None);
         };
-        self.mc_frames()?.push((frame, span));
+        let tag = match self.mc.as_ref() {
+            Some(m) => m.tag_of(id)?,
+            None => None,
+        };
+        self.mc_frames()?.push(Open { frame, span, tag });
         let value = self.expr(hole, true);
-        let (frame, _) = self
+        let open = self
             .mc_frames()?
             .pop()
             .ok_or_else(|| Ice::new("a hole's frame went missing"))?;
         let Some(value) = value? else {
             return Ok(None);
         };
-        self.at_site(span, |cx| cx.build_with(&frame, value))
-            .map(Some)
+        let value = self.at_site(span, |cx| cx.build_with(&open.frame, value))?;
+        // Built with the value of its hole, not in place: checked now, as a
+        // construction is (D-2335).
+        if open.tag.is_some() {
+            self.check_invariant(&value, id, e.ty, span)?;
+        }
+        Ok(Some(value))
     }
 
     /// Runs `f` with `span` as the site [`BodyCx::define`] records, so an
@@ -755,7 +1024,7 @@ impl<'a> BodyCx<'a, '_> {
         Ok(Some((frame, last.value)))
     }
 
-    fn mc_frames(&mut self) -> Result<&mut Vec<(Frame<'a>, Span)>, Ice> {
+    fn mc_frames(&mut self) -> Result<&mut Vec<Open<'a>>, Ice> {
         self.mc
             .as_mut()
             .map(|m| &mut m.frames)

@@ -282,6 +282,7 @@ error[E0036]: `cheby.toml` is not valid UTF-8
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+// @decisions: D-097
 #[test]
 fn a_full_manifest() {
     let (manifest, rendered) = parse(
@@ -710,7 +711,7 @@ error[E0036]: unknown key `colour` in `cheby.toml`
 2 | colour = 1
   | ^^^^^^ unknown key
   |
-  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`
+  = help: the keys are `name`, `version`, `description`, `licences`, `kind`, `targets`, `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, `[runtime]`, `[native]` and `[verify]`
 
 "
     );
@@ -805,6 +806,7 @@ fn git_dependencies_are_read() {
 }
 
 /// `kind` is a program by default (D-1851).
+// @decisions: D-1851
 #[test]
 fn the_kind_of_a_package() {
     let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
@@ -821,6 +823,7 @@ fn the_kind_of_a_package() {
 }
 
 /// An override maps a URL to a directory (D-1865).
+// @decisions: D-1865
 #[test]
 fn overrides_are_read() {
     let of = |entry: &str| {
@@ -849,6 +852,266 @@ fn overrides_are_read() {
         let (_, rendered) = of(entry);
         assert!(rendered.contains(expected), "{entry}: {rendered}");
     }
+}
+
+/// `capabilities` lists the seven names of D-2497, none twice, and is
+/// empty without the key (D-2508, D-2634).
+#[test]
+fn capabilities_are_read() {
+    let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
+    let (manifest, rendered) = of("");
+    assert_eq!(rendered, "");
+    let manifest = manifest.unwrap();
+    assert!(manifest.capabilities.is_empty());
+    assert_eq!(manifest.capability_spans, []);
+    assert_eq!(manifest.grants, []);
+    let (manifest, rendered) = of("capabilities = []\n");
+    assert_eq!(rendered, "");
+    assert!(manifest.unwrap().capabilities.is_empty());
+    let all = "capabilities = [\"net-connect\", \"net-listen\", \"file-read\", \"file-write\", \
+               \"process\", \"env\", \"foreign\"]\n";
+    let (manifest, rendered) = of(all);
+    assert_eq!(rendered, "");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.capabilities, Capabilities::ALL);
+    let listed: Vec<Capability> = manifest.capability_spans.iter().map(|(c, _)| *c).collect();
+    assert_eq!(listed, Capability::ALL);
+    for (text, expected) in [
+        (
+            "capabilities = \"env\"",
+            "error[E0036]: `capabilities` must be a list of capabilities\n --> cheby.toml:3:16",
+        ),
+        (
+            "capabilities = [3]",
+            "error[E0036]: a capability must be a string\n --> cheby.toml:3:17",
+        ),
+        ("capabilities = [\"net\"]", "unknown capability `net`"),
+        (
+            "capabilities = [\"net\"]",
+            "help: the network is split by direction: `\"net-connect\"` and `\"net-listen\"`",
+        ),
+        (
+            "capabilities = [\"file\"]",
+            "help: files are split by direction: `\"file-read\"` and `\"file-write\"`",
+        ),
+        (
+            "capabilities = [\"File_Read\"]",
+            "help: write `\"file-read\"`",
+        ),
+        (
+            "capabilities = [\"clock\"]",
+            "help: the capabilities are `\"net-connect\"`",
+        ),
+        (
+            "capabilities = [\"env\", \"env\"]",
+            "error[E0036]: capability `env` is listed twice in `capabilities`\n --> cheby.toml:3:24",
+        ),
+    ] {
+        let (manifest, rendered) = of(text);
+        assert!(rendered.contains(expected), "{text}: {rendered}");
+        // The manifest is still read, without what is wrong.
+        let manifest = manifest.unwrap();
+        assert!(
+            !manifest.capabilities.contains(Capability::NetConnect),
+            "{text}"
+        );
+    }
+    let (manifest, _) = of("capabilities = [\"env\", 3, \"env\", \"process\"]");
+    let manifest = manifest.unwrap();
+    assert_eq!(
+        manifest.capabilities,
+        Capabilities::only(Capability::Env).with(Capability::Process)
+    );
+    assert_eq!(manifest.capability_spans.len(), 2);
+}
+
+/// The manifest keeps the span of `capabilities`'s list and of the key
+/// `native`, where the capability check's help and the language server's
+/// action point (D-2687).
+#[test]
+fn capability_and_native_spans_are_kept() {
+    let of = |text: &str| parse(&format!("name = \"p\"\nversion = \"0.1.0\"\n{text}"));
+    let (manifest, _) = of("");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.capabilities_span, None);
+    assert_eq!(manifest.native_span, None);
+    let text =
+        "name = \"p\"\nversion = \"0.1.0\"\ncapabilities = [\"env\"]\n\n[native]\nsources = []\n";
+    let (manifest, _) = parse(text);
+    let manifest = manifest.unwrap();
+    let at = |span: Option<cheby_diag::Span>| {
+        let range = span.unwrap().range;
+        let start = usize::try_from(range.start()).unwrap();
+        text.get(start..usize::try_from(range.end()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(at(manifest.capabilities_span), "[\"env\"]");
+    assert_eq!(manifest.new_capabilities, None);
+    assert_eq!(at(manifest.native_span), "native");
+    // A table with an error is no table, but still foreign code.
+    let (manifest, _) = of("[native]\nsources = 3\n");
+    let manifest = manifest.unwrap();
+    assert_eq!(manifest.native, None);
+    assert!(manifest.native_span.is_some());
+}
+
+/// A manifest without `capabilities` takes the key on a new line after the
+/// line of `version`, whatever follows it (D-2805).
+#[test]
+fn the_place_of_a_new_capabilities_key() {
+    let place = |text: &str| {
+        let (manifest, _) = parse(text);
+        let at = manifest.unwrap().new_capabilities?;
+        assert!(at.range.is_empty());
+        let at = usize::try_from(at.range.start()).unwrap();
+        Some(format!(
+            "{}\ncapabilities = [\"env\"]{}",
+            text.get(..at).unwrap(),
+            text.get(at..).unwrap()
+        ))
+    };
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\" # first\nkind = \"library\"\n").unwrap(),
+        "name = \"p\"\nversion = \"0.1.0\" # first\ncapabilities = [\"env\"]\nkind = \"library\"\n"
+    );
+    assert_eq!(
+        place("version = \"0.1.0\"\nname = \"p\"").unwrap(),
+        "version = \"0.1.0\"\ncapabilities = [\"env\"]\nname = \"p\""
+    );
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\"").unwrap(),
+        "name = \"p\"\nversion = \"0.1.0\"\ncapabilities = [\"env\"]"
+    );
+    assert_eq!(
+        place("name = \"p\"\nversion = \"0.1.0\"\ncapabilities = []\n"),
+        None
+    );
+}
+
+/// `[grants]` maps a git URL to a list of capabilities, each URL once by
+/// its canonical form (D-468, D-2499, D-2508, D-2634).
+#[test]
+fn grants_are_read() {
+    let of = |entries: &str| {
+        parse(&format!(
+            "name = \"p\"\nversion = \"0.1.0\"\n\n[grants]\n{entries}\n"
+        ))
+    };
+    let (manifest, rendered) = of(
+        "\"https://github.com/example/cheby-http\" = [\"net-connect\"]\n\
+         \"git@github.com:example/cheby-db.git\" = [\"foreign\", \"file-read\"]\n\
+         \"ssh://git@host/empty\" = []",
+    );
+    assert_eq!(rendered, "");
+    let grants = manifest.unwrap().grants;
+    let read: Vec<(&str, Capabilities)> = grants
+        .iter()
+        .map(|g| (g.git.canonical(), g.capabilities))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            (
+                "github.com/example/cheby-http",
+                Capabilities::only(Capability::NetConnect)
+            ),
+            (
+                "github.com/example/cheby-db",
+                Capabilities::only(Capability::Foreign).with(Capability::FileRead)
+            ),
+            ("host/empty", Capabilities::NONE),
+        ]
+    );
+    for (entries, expected) in [
+        ("x = 1", "the git URL `x` is no git URL"),
+        (
+            "\"https://h/a\" = \"net-connect\"",
+            "the grant of `h/a` must be a list of capabilities",
+        ),
+        ("\"https://h/a\" = [\"net\"]", "unknown capability `net`"),
+        (
+            "\"https://h/a\" = [\"env\", \"env\"]",
+            "capability `env` is listed twice in the grant of `h/a`",
+        ),
+        (
+            "\"https://h/a\" = [\"env\"]\n\"https://H/a.git\" = [\"process\"]",
+            "error[E0036]: `h/a` is granted twice\n --> cheby.toml:6:1",
+        ),
+        (
+            "\"https://h/a\" = [\"env\"]\n\"https://H/a.git\" = [\"process\"]",
+            "first granted here",
+        ),
+    ] {
+        let (_, rendered) = of(entries);
+        assert!(rendered.contains(expected), "{entries}: {rendered}");
+    }
+    let (_, rendered) = parse("name = \"p\"\nversion = \"0.1.0\"\ngrants = [\"env\"]\n");
+    assert!(rendered.contains("`grants` must be a table"), "{rendered}");
+}
+
+/// A grant keeps the spans of its names and of its list, and the manifest
+/// where a new grant goes: after the last entry's line, after the header's,
+/// or at the end of a file without `[grants]`, and nowhere in an inline
+/// table (D-2514, D-2736, D-2737).
+#[test]
+fn grant_spans_and_the_place_of_a_new_grant() {
+    let added = |text: &str| {
+        let (manifest, rendered) = parse(text);
+        assert_eq!(rendered, "", "{text}");
+        let manifest = manifest.unwrap();
+        let new = manifest.new_grant?;
+        let at = usize::try_from(new.at.range.start()).unwrap();
+        assert!(new.at.range.is_empty());
+        let url = "https://h/b";
+        let caps = Capabilities::only(Capability::Env);
+        Some(format!(
+            "{}{}{}",
+            text.get(..at).unwrap(),
+            new.text(url, caps),
+            text.get(at..).unwrap()
+        ))
+    };
+    let head = "name = \"p\"\nversion = \"0.1.0\"\n";
+    assert_eq!(
+        added(head).unwrap(),
+        format!("{head}\n[grants]\n\"https://h/b\" = [\"env\"]\n")
+    );
+    let no_newline = "name = \"p\"\nversion = \"0.1.0\"";
+    assert_eq!(
+        added(no_newline).unwrap(),
+        format!("{no_newline}\n[grants]\n\"https://h/b\" = [\"env\"]\n")
+    );
+    assert_eq!(
+        added(&format!("{head}\n[grants] # reviewed\n\n[runtime]\n")).unwrap(),
+        format!("{head}\n[grants] # reviewed\n\"https://h/b\" = [\"env\"]\n\n[runtime]\n")
+    );
+    let two = format!(
+        "{head}\n[grants]\n\"https://h/a\" = [\n  \"process\",\n]\n\"https://h/c\" = [] # none\n\n[doc]\n"
+    );
+    assert_eq!(
+        added(&two).unwrap(),
+        format!(
+            "{head}\n[grants]\n\"https://h/a\" = [\n  \"process\",\n]\n\"https://h/c\" = [] # none\n\"https://h/b\" = [\"env\"]\n\n[doc]\n"
+        )
+    );
+    assert_eq!(added(&format!("{head}grants = {{}}\n")), None);
+    let text = format!("{head}\n[grants]\n\"https://h/a\" = [\"env\", \"process\"]\n");
+    let (manifest, _) = parse(&text);
+    let grant = manifest.unwrap().grants.remove(0);
+    let at = |span: cheby_diag::Span| {
+        let range = span.range;
+        text.get(usize::try_from(range.start()).unwrap()..usize::try_from(range.end()).unwrap())
+            .unwrap()
+    };
+    assert_eq!(at(grant.value_span), "[\"env\", \"process\"]");
+    let names: Vec<(Capability, &str)> = grant.spans.iter().map(|&(c, s)| (c, at(s))).collect();
+    assert_eq!(
+        names,
+        [
+            (Capability::Env, "\"env\""),
+            (Capability::Process, "\"process\"")
+        ]
+    );
 }
 
 /// Versions order by precedence, and their majors follow D-239.
@@ -926,6 +1189,7 @@ fn path_dependencies_are_read() {
 
 /// A path that names no directory with a manifest is an error at the path
 /// (D-1862).
+// @decisions: D-1862
 #[test]
 fn a_path_dependency_names_a_package() {
     let text = "name = \"p\"\nversion = \"0.1.0\"\n[dependencies]\ngeo = { path = \"../geo\" }\n";
@@ -1035,6 +1299,7 @@ error[E0036]: unknown key `headers` in `[native]`
     );
 }
 
+// @decisions: D-1200
 #[test]
 fn manifest_native_sources_must_be_c_files_inside() {
     let text = format!(
@@ -1352,6 +1617,132 @@ fn parse_at_checks_native_sources_on_disk() {
         ["src/ok.c", "src/missing.c"]
     );
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// D-2541, D-2571, D-2708: `[verify]` names modules of the package once
+/// each, `level` defaults to `first`, and `target` comes only with the
+/// strict level, by default `native` when the package targets it.
+#[test]
+fn verify_table() {
+    let with = |head: &str, table: &str| {
+        parse(&format!(
+            "name = \"app\"\nversion = \"0.1.0\"\n{head}\n[verify]\n{table}"
+        ))
+    };
+    assert_eq!(
+        parse("name = \"app\"\nversion = \"0.1.0\"\n")
+            .0
+            .unwrap()
+            .verify,
+        None
+    );
+    let (manifest, rendered) = with("", "modules = [\"app\", \"app::billing\"]\n");
+    assert_eq!(rendered, "");
+    assert_eq!(
+        manifest.unwrap().verify,
+        Some(VerifyTable {
+            modules: vec!["app".to_owned(), "app::billing".to_owned()],
+            level: VerifyLevel::First,
+            target: None,
+        })
+    );
+    for (head, table, target) in [
+        ("", "modules = []\nlevel = \"strict\"\n", Target::Native),
+        (
+            "targets = [\"js\"]",
+            "modules = []\nlevel = \"strict\"\n",
+            Target::Js,
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"strict\"\ntarget = \"js\"\n",
+            Target::Js,
+        ),
+    ] {
+        let (manifest, rendered) = with(head, table);
+        assert_eq!(rendered, "", "{table}");
+        let verify = manifest.unwrap().verify.unwrap();
+        assert_eq!(verify.level, VerifyLevel::Strict);
+        assert_eq!(verify.target, Some(target), "{head} {table}");
+    }
+    // The name may come after an inline table, and is checked all the same.
+    let (manifest, rendered) =
+        parse("verify = { modules = [\"other::m\"] }\nname = \"app\"\nversion = \"0.1.0\"\n");
+    assert_eq!(manifest.unwrap().verify, None);
+    assert!(
+        rendered.starts_with("error[E0036]: `other::m` is not a module of this package\n"),
+        "{rendered}"
+    );
+}
+
+/// D-2571, D-2708: what `[verify]` refuses, each with its message.
+#[test]
+fn verify_table_errors() {
+    let with = |head: &str, table: &str| {
+        parse(&format!(
+            "name = \"app\"\nversion = \"0.1.0\"\n{head}\n[verify]\n{table}"
+        ))
+    };
+    for (head, table, message) in [
+        ("", "level = \"first\"\n", "`[verify]` has no `modules`"),
+        (
+            "",
+            "modules = \"app\"\n",
+            "`modules` must be a list of module paths",
+        ),
+        ("", "modules = [1]\n", "a module path must be a string"),
+        (
+            "",
+            "modules = [\"app::\"]\n",
+            "`app::` is not a module path",
+        ),
+        ("", "modules = [\"App\"]\n", "`App` is not a module path"),
+        (
+            "",
+            "modules = [\"app::fn\"]\n",
+            "`app::fn` is not a module path",
+        ),
+        (
+            "",
+            "modules = [\"app::a\", \"app::a\"]\n",
+            "`app::a` is named twice in `modules`",
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"proved\"\n",
+            "unknown level `proved`",
+        ),
+        ("", "modules = []\nlevel = 2\n", "`level` must be a string"),
+        (
+            "",
+            "modules = []\ntarget = \"js\"\n",
+            "`target` is allowed only with `level = \"strict\"`",
+        ),
+        (
+            "",
+            "modules = []\nlevel = \"strict\"\ntarget = \"wasm\"\n",
+            "unknown target `wasm`",
+        ),
+        (
+            "targets = [\"native\"]",
+            "modules = []\nlevel = \"strict\"\ntarget = \"js\"\n",
+            "the package does not target `js`",
+        ),
+        (
+            "",
+            "modules = []\nprove = true\n",
+            "unknown key `prove` in `[verify]`",
+        ),
+    ] {
+        let (manifest, rendered) = with(head, table);
+        assert_eq!(manifest.unwrap().verify, None, "{table}");
+        assert!(
+            rendered.starts_with(&format!("error[E0036]: {message}\n")),
+            "{table}: {rendered}"
+        );
+    }
+    let (_, rendered) = parse("name = \"app\"\nversion = \"0.1.0\"\nverify = [\"app\"]\n");
+    assert!(rendered.contains("`verify` must be a table"), "{rendered}");
 }
 
 /// D-2441: `[doc] output` is a directory inside the package and outside

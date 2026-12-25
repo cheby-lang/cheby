@@ -1,0 +1,47 @@
+error[E0036]: the git URL holds a password
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:5:1
+  |
+5 | "https://user:secret@github.com/example/a" = ["env"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write `https://host/path`, `ssh://git@host/path` or `git@host:path`
+
+error[E0036]: the git URL `github.com/example/b` is no git URL
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:6:1
+  |
+6 | "github.com/example/b" = ["env"]
+  | ^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: write `https://host/path`, `ssh://git@host/path` or `git@host:path`
+
+error[E0036]: the grant of `github.com/example/http` must be a list of capabilities
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:7:37
+  |
+7 | "https://github.com/example/http" = "net-connect"
+  |                                     ^^^^^^^^^^^^^ this is a string
+
+error[E0036]: unknown capability `file`
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:8:36
+  |
+8 | "https://github.com/example/db" = ["file", "foreign", "foreign"]
+  |                                    ^^^^^^
+  |
+  = help: files are split by direction: `"file-read"` and `"file-write"`
+
+error[E0036]: capability `foreign` is listed twice in the grant of `github.com/example/db`
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:8:55
+  |
+8 | "https://github.com/example/db" = ["file", "foreign", "foreign"]
+  |                                                       ^^^^^^^^^
+
+error[E0036]: `github.com/example/db` is granted twice
+ --> tests/ui/13-tooling/manifest/grants_errors/cheby.toml:9:1
+  |
+8 | "https://github.com/example/db" = ["file", "foreign", "foreign"]
+  | ------------------------------- first granted here
+9 | "git@github.com:example/db.git" = ["env"]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: two URLs with one canonical form name one package
+  = help: merge the two lists into one grant
+

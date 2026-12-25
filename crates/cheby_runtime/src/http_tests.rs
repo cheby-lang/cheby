@@ -352,6 +352,7 @@ fn http_head_request_kernel_builds_cheby_values() {
 /// Each kernel is declared in `std/http.cheby` with its `./http.mjs`
 /// binding, without `@std_context` (D-983, D-986), and its one `Bytes`
 /// parameter and its `Result` are uniform words, as `signatures` says.
+// @decisions: D-986
 #[test]
 fn http_head_kernels_match_their_declarations() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/http.cheby");

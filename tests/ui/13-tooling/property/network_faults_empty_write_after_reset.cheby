@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2217, D-2220, D-2230
+// @capabilities: net-connect, net-listen
 //! Inside `property::with_network_faults`, after a write draws a harsh reset, a non-empty write on
 //! either end fails with the reset, while an empty write on either end still returns `Ok(Nil)`,
 //! as it sends nothing, until its end is closed (§10.12). The cases that drew the reset carry a

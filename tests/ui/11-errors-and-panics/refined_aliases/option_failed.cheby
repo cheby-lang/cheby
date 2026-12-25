@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2524, D-2721
+//! A refined alias in an `Option` checks the value in a `Some` (§4.4.3,
+//! §11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+fn main() {
+  let none: Option<Port> = None
+  io::println("{none}")
+  let some: Option<Port> = Some(0)
+  io::println("{some}")
+}

@@ -1,0 +1,40 @@
+error[E0013]: an `ensures` clause names the result before its condition
+ --> tests/ui/04-declarations/contracts/ensures_without_name.cheby:9:11
+  |
+9 |   ensures result >= a && result >= b
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: name the result first: `ensures result => result >= a && result >= b`
+
+error[E0013]: an `ensures` clause names the result before its condition
+  --> tests/ui/04-declarations/contracts/ensures_without_name.cheby:18:11
+   |
+18 |   ensures n >= 0
+   |           ^^^^^^
+   |
+   = help: name the result first, as in `ensures result => result >= 0`
+
+error[E0013]: a condition and the name before it stand in no parentheses
+  --> tests/ui/04-declarations/contracts/ensures_without_name.cheby:24:10
+   |
+24 |   ensures(result => result > n)
+   |          ^
+   |
+   = help: remove the `(` and its `)`, as in `ensures result => result >= 0`
+
+error[E0013]: an `ensures` clause names the result before its condition
+  --> tests/ui/04-declarations/contracts/ensures_without_name.cheby:30:11
+   |
+30 |   ensures |result| result < n
+   |           ^
+   |
+   = help: name the result first, as in `ensures result => result >= 0`
+
+error[E0013]: expected `=>`, found `->`
+  --> tests/ui/04-declarations/contracts/ensures_without_name.cheby:36:18
+   |
+36 |   ensures result -> result == n
+   |                  ^^
+   |
+   = help: a condition follows `=>`; write `=>`
+

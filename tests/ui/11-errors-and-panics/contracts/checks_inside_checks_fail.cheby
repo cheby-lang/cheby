@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2575
+//! A call that a clause makes checks its own `requires` clauses, and a
+//! failure there is a panic at that call (§11.9).
+
+fn positive(n: Int) -> Bool
+  requires n > 0
+{
+  True
+}
+
+fn checked(n: Int) -> Int
+  requires positive(n)
+{
+  n
+}
+
+fn main() {
+  let _ = checked(0)
+}

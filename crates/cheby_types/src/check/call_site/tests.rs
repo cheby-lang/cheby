@@ -4,7 +4,8 @@
 //! the function, the closure of a mention as a value, the facts that keep
 //! the written function, and that such a function never satisfies an
 //! interface (D-1628, D-1629, D-1630, D-1631), unless its attribute says
-//! `counts`, when operators reach its constructor too (D-2519).
+//! `counts`, when operators reach its constructor too (D-2519). A call by
+//! name still checks the written function's `requires` clauses (D-2787).
 #![expect(
     clippy::wildcard_enum_match_arm,
     reason = "a test matches only the variants it checks"
@@ -339,7 +340,7 @@ fn the_facts_name_the_written_function() {
 fn a_call_site_function_never_satisfies_an_interface() {
     let b = with_site(
         "//! An interface that `site::text` would fit.\n\nimport std::site\n\n\
-         pub interface Texty {\n  fn text(Self) -> String\n}\n\n\
+         pub interface Texty {\n  fn text(value: Self) -> String\n}\n\n\
          fn of<T: Texty>(x: T) -> String {\n  Texty::text(x)\n}\n\n\
          fn direct(note: site::Note) -> String {\n  Texty::text(note)\n}\n\n\
          fn bounded(note: site::Note) -> String {\n  of(note)\n}\n",
@@ -528,7 +529,7 @@ const COUNTED: &str = "//! Operators, a bound and a call of counting call-site f
 import std::counted
 
 pub interface Plus {
-  fn add(Self, Self) -> Self
+  fn add(a: Self, b: Self) -> Self
 }
 
 fn sum(a: counted::Amount, b: counted::Amount) -> counted::Amount {
@@ -591,4 +592,77 @@ fn a_counting_call_site_function_satisfies_interfaces_and_operators_pass_their_p
     // A bound's dictionary holds `add` itself.
     assert_eq!(sites(&b, body(&b, "bounded")), []);
     assert!(thir_names(&b, b.def("std::counted", "add")));
+}
+
+/// A call-site function with a `requires` clause, for the checker's tests.
+/// Given to [`build_with_std`] as `("checked", STD_CHECKED)`.
+const STD_CHECKED: &str = r#"//! A call-site function with a clause, for the checker's tests.
+
+/// Says `message`, which must not be empty.
+@std_call_site(say_at)
+pub fn say(message: String) -> Int
+  requires message != ""
+{
+  let _ = message
+  panic as "the compiler did not replace this call of `checked::say` (D-1630)"
+}
+
+fn say_at(message: String, path: String, line: Int, column: Int) -> Int {
+  let _ = (message, path)
+  line + column
+}
+"#;
+
+const CHECKED_CALLS: &str = r#"//! Calls and a mention of a call-site function with a clause.
+
+import std::checked
+
+fn named() -> Int {
+  checked::say("hi")
+}
+
+fn piped() -> Int {
+  "hi"
+  |> checked::say
+}
+
+fn value() -> fn(String) -> Int {
+  checked::say
+}
+"#;
+
+/// A call by name of a call-site function with `requires` clauses is
+/// listed with the function it names, so lowering checks the clauses, and so
+/// is the call that a mention as a value makes (D-2787, D-2954).
+#[test]
+fn a_call_by_name_keeps_the_clauses_of_the_written_function() {
+    let b = build_with_std(&[("checked", STD_CHECKED)], &[("", CHECKED_CALLS)]);
+    assert_eq!(errors(&b), Vec::<String>::new(), "{}", b.rendered());
+    let say = b.def("std::checked", "say");
+    let say_at = b.def("std::checked", "say_at");
+    for name in ["named", "piped", "value"] {
+        let body = body(&b, name);
+        let [listed] = body.call_sites.as_slice() else {
+            panic!("{name}: {:?}", body.call_sites);
+        };
+        assert_eq!(listed.written, say, "{name}");
+        let Some(ExprKind::Call {
+            callee: Callee::Fn { def, .. },
+            args,
+        }) = body.expr(listed.call).map(|e| &e.kind)
+        else {
+            panic!("{name}: the listed call is not a call");
+        };
+        assert_eq!((*def, args.len()), (say_at, 4), "{name}");
+    }
+}
+
+/// A call of a call-site function without `requires` clauses lists
+/// nothing (D-2787).
+#[test]
+fn a_call_without_clauses_lists_nothing() {
+    let b = with_site(CALLS);
+    for name in ["plain", "piped", "used", "captured"] {
+        assert_eq!(body(&b, name).call_sites, [], "{name}");
+    }
 }

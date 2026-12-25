@@ -9,7 +9,7 @@ use cheby_diag::{FileId, Span, TextRange};
 use cheby_iface::{DefId, DefIndex, IndexVec, ModuleId};
 use cheby_mir::{
     Abi, AbiSig, Block, CType, Callee, CalleeDecl, Const, DefName, FnKey, ForeignSig, Function,
-    Local, LocalDecl, Operand, Repr, RuntimeFn, Rvalue, Stmt, Terminator, UnitKind,
+    Local, LocalDecl, Operand, Repr, RuntimeFn, Rvalue, ScopeRef, Stmt, Terminator, UnitKind,
 };
 
 use crate::*;
@@ -212,10 +212,6 @@ fn cranelift_call_sites(m: &JITModule, func: ir::Function) -> Vec<u32> {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn call_tags_pair_with_return_offsets_and_leave_the_code_alone() {
     let (m, _decls, funcs) = translated();
     let tagged = funcs[0].clone();
@@ -233,24 +229,27 @@ fn call_tags_pair_with_return_offsets_and_leave_the_code_alone() {
     assert!(with.cheby_abi);
     // The two located calls, in order, each at one of Cranelift's return
     // offsets; the tail call, the last call site, has none.
-    let ids: Vec<u32> = with.call_sites.iter().map(|&(_, s)| s.as_u32()).collect();
+    let ids: Vec<u32> = with
+        .call_sites
+        .iter()
+        .map(|&(_, s, scope)| {
+            assert!(scope.is_own());
+            s.unwrap().as_u32()
+        })
+        .collect();
     assert_eq!(ids, [0, 1], "{:?}", with.call_sites);
-    for &(ret, _) in &with.call_sites {
+    for &(ret, _, _) in &with.call_sites {
         assert!(all.contains(&ret), "{ret} not in {all:?}");
     }
     assert!(with.call_sites[0].0 < with.call_sites[1].0);
     let last = *all.last().unwrap();
-    assert!(with.call_sites.iter().all(|&(ret, _)| ret != last));
+    assert!(with.call_sites.iter().all(|&(ret, _, _)| ret != last));
     // `app::f1` makes no call with a location.
     let f1 = compile_function(isa, funcs[1].clone()).unwrap();
     assert!(f1.call_sites.is_empty() && f1.cheby_abi);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn clif_dumps_leave_out_call_tags() {
     let (_m, decls, funcs) = translated();
     let tagged = funcs[0].clone();
@@ -262,10 +261,6 @@ fn clif_dumps_leave_out_call_tags() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn wait_frame_stores_precede_waiting_kernels_only() {
     let (_m, decls, funcs) = translated();
     let text = decls.describe(&funcs[0]);
@@ -310,13 +305,37 @@ fn call_tags_pair_with_the_last_return_at_or_before_them() {
     // The probe's numbers on x86-64 (survey-locations §1.7): the `Post`
     // tags sit 4 bytes past the return addresses; a `Pre` tag is ignored;
     // the third site is a tail call's and has no tag.
-    let tags = [(80, false, 7), (100, true, 7), (153, true, 9)];
+    let own = ScopeRef::OWN;
+    let tags = [
+        (80, false, vec![7]),
+        (100, true, vec![7]),
+        (153, true, vec![9]),
+    ];
     let sites = pair_call_sites(&[96, 149, 214], tags.into_iter()).unwrap();
-    assert_eq!(sites, [(96, StrId::from_u32(7)), (149, StrId::from_u32(9))]);
+    assert_eq!(
+        sites,
+        [
+            (96, Some(StrId::from_u32(7)), own),
+            (149, Some(StrId::from_u32(9)), own)
+        ]
+    );
     // A tag exactly at a return address pairs with it.
-    let sites = pair_call_sites(&[96], [(96, true, 3)].into_iter()).unwrap();
-    assert_eq!(sites, [(96, StrId::from_u32(3))]);
-    // A tag before every call is an internal error.
-    assert!(pair_call_sites(&[96], [(40, true, 1)].into_iter()).is_err());
-    assert!(pair_call_sites(&[], [(40, true, 1)].into_iter()).is_err());
+    let sites = pair_call_sites(&[96], [(96, true, vec![3])].into_iter()).unwrap();
+    assert_eq!(sites, [(96, Some(StrId::from_u32(3)), own)]);
+    // D-2607: a call in an inline scope has the scope as a second tag,
+    // after its location or `NO_CALL_LOC`.
+    let tags = [(100, true, vec![4, 2]), (153, true, vec![NO_CALL_LOC, 1])];
+    let sites = pair_call_sites(&[96, 149], tags.into_iter()).unwrap();
+    assert_eq!(
+        sites,
+        [
+            (96, Some(StrId::from_u32(4)), ScopeRef::from_bits(2)),
+            (149, None, ScopeRef::from_bits(1)),
+        ]
+    );
+    // A tag before every call is an internal error, and so is a call with
+    // three tags.
+    assert!(pair_call_sites(&[96], [(40, true, vec![1])].into_iter()).is_err());
+    assert!(pair_call_sites(&[], [(40, true, vec![1])].into_iter()).is_err());
+    assert!(pair_call_sites(&[96], [(96, true, vec![1, 2, 3])].into_iter()).is_err());
 }

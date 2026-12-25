@@ -1,8 +1,9 @@
 // @mode: run-fail
 // @exit: 1
 // @command: test
-// @decisions: D-724, D-856, D-857, D-858, D-859, D-723
+// @decisions: D-723, D-724, D-856, D-857, D-858, D-859, D-2606, D-2608
 // @milestone: M2
+// @profiles: debug, release
 //! A test's domain holds its detached fibers (D-857): the test deadlocks
 //! while a detached fiber it started waits, and its failure block lists
 //! both. The detached fiber is then torn down as at every test's end, and

@@ -1,0 +1,20 @@
+// @mode: check-fail
+// @decisions: D-2505, D-2506, D-2687
+// @milestone: M6
+//! An item import of a gated function is a name of it, and so is each use
+//! of the name it binds outside `test` blocks; the import counts even when
+//! only a test uses the name (§7.8).
+
+import std::env::{get}
+import std::io
+
+fn main() {
+  case get("HOME") {
+    Some(home) => io::println(home)
+    None => io::println("no home")
+  }
+}
+
+test "reads a variable" {
+  assert get("CHEBY_NO_SUCH_VARIABLE") == None
+}

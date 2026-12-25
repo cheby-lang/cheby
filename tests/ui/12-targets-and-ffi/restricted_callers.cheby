@@ -1,5 +1,6 @@
 // @mode: check-pass
 // @decisions: D-056, D-451
+// @capabilities: foreign
 //! A function without a body that exists only on native is an ordinary
 //! item: code restricted to native may call it, directly or through a
 //! constant, a test or a type of the same target.

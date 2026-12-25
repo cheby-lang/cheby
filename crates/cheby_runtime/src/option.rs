@@ -44,7 +44,7 @@ pub(crate) const COMPLETE: &[&str] = &["option"];
 ///
 /// `message` and `path` are live `String`s, borrowed; the caller is
 /// generated code whose frame record is at `x29`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_option_panic_at(
@@ -74,17 +74,40 @@ pub(crate) unsafe extern "C" fn cheby_option_panic_at(
     core::arch::naked_asm!("mov r8, rbp", "jmp {body}", body = sym panic_at_from)
 }
 
-/// The plain entry under Miri and on Windows until M6 (D-1040): its
+/// As the AAPCS64 stub, on x86-64 Windows (D-3149): the arguments are in
+/// `rcx`, `rdx`, `r8` and `r9`, and `rbp` goes on the stack, at
+/// `[rsp + 32]` of a frame of the stub's own, as in `cheby_rt_panic`'s
+/// stub.
+///
+/// # Safety
+///
+/// As for the AAPCS64 stub; the caller's frame record is at `rbp`.
+#[cfg(all(target_arch = "x86_64", not(miri), windows))]
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_option_panic_at(
+    message: Word,
+    path: Word,
+    line: i64,
+    column: i64,
+) -> Word {
+    core::arch::naked_asm!(
+        "sub rsp, 40",
+        "mov qword ptr [rsp + 32], rbp",
+        "call {body}",
+        "add rsp, 40",
+        "ret",
+        body = sym panic_at_from,
+    )
+}
+
+/// The plain entry under Miri (D-1040): its
 /// backtrace has no start.
 ///
 /// # Safety
 ///
 /// `message` and `path` are live `String`s, borrowed.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_option_panic_at(
     message: Word,

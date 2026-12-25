@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1842, D-1847, D-2215, D-2218, D-2225
+// @capabilities: net-connect, net-listen
 //! Inside a case `std::net` works on the case's own network, in memory. A server fiber accepts a
 //! connection, reads a request of 100,000 bytes to its end, so that the client's write waits for
 //! the server's reads at 64 KiB, and sends the request back with a word added; the client reads

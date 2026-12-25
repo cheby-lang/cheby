@@ -1,0 +1,22 @@
+// @mode: run-pass
+// @decisions: D-2128
+//! Two UUIDs are `==` when their bits are, `compare` orders the 128 bits as an
+//! unsigned number, and the debug text is the text of `uuid::show`, without quotes
+//! (§3.13).
+
+import std::io
+import std::uuid
+
+fn main() {
+  let assert Ok(a) = uuid::parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+  let assert Ok(b) = uuid::parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F")
+  let some = Some(a)
+  io::println("{some:?}")
+  let same = a == b
+  let is_nil = a == uuid::nil
+  io::println("{same} {is_nil}")
+  let below = uuid::compare(uuid::nil, a)
+  let above = uuid::compare(uuid::max_value, a)
+  io::println("{below:?} {above:?}")
+  io::println(uuid::show(a))
+}

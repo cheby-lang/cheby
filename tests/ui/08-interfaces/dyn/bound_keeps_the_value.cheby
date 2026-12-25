@@ -8,7 +8,7 @@ import std::channel
 import std::io
 
 interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 type Holder { tx: channel::Sender<Int>, label: String }

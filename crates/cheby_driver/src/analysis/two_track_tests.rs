@@ -437,6 +437,7 @@ fn cycle_keeps_e0040_in_report_and_types_in_snapshot() {
     assert!(!report.clean);
 }
 
+// @decisions: D-1355
 #[test]
 fn validate_error_counts_as_broken() {
     let b = "//! B.\n\npub fn g() -> Int {\n  2\n}\n\n\
@@ -559,7 +560,6 @@ fn manifest_never_good_is_syntax_only() {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "git dependencies on Windows are M6 (D-1878)")]
 fn example_030_reports_e0036_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/030_shop_service");
     let mut s = Session::new(SessionConfig {
@@ -947,6 +947,7 @@ fn emptied_stub_plans_a_d_run() {
 /// D-1356: the last good text is the newest clean live text, not the disk
 /// text. B gains `k` in the editor, then breaks, and main starts to call
 /// `k`: the D run sees `k`.
+// @decisions: D-1356
 #[test]
 fn last_good_is_the_newest_live_text() {
     let b2 = "//! B.\n\npub fn g() -> Int {\n  2\n}\n\npub fn k() -> Int {\n  4\n}\n";
@@ -1051,7 +1052,7 @@ fn a_changed_dependency_plans_a_strict_run() {
     let mut session = session(&root);
     let broken = open(&root, &[("src/b.cheby", B_BROKEN, 1)]);
     let mut live = session.analyze_live(&broken).unwrap();
-    let lib = std::fs::canonicalize(root.at("lib")).unwrap();
+    let lib = cheby_package::canonicalize(root.at("lib")).unwrap();
     assert_eq!(live.dependencies.roots, BTreeSet::from([lib.clone()]));
     assert_eq!(
         live.dependencies.files,
@@ -1105,7 +1106,7 @@ fn a_dependency_with_errors_stays_reported_and_named() {
         ],
     );
     let manifest = root.at("cheby.toml");
-    let lib = BTreeSet::from([std::fs::canonicalize(root.at("lib")).unwrap()]);
+    let lib = BTreeSet::from([cheby_package::canonicalize(root.at("lib")).unwrap()]);
     let mut session = session(&root);
     let broken = open(&root, &[("src/b.cheby", B_BROKEN, 1)]);
     let mut live = session.analyze_live(&broken).unwrap();

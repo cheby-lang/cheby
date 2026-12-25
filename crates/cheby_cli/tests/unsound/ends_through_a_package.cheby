@@ -1,0 +1,126 @@
+//! A recursion also goes through an interpolation, through a function that a
+//! type gives to std, and through the function's own value (D-3006).
+// unproved: app::show decreases #1
+// unproved: app::size decreases #1
+// unproved: app::compare decreases #1
+// unproved: app::rank decreases #1
+// unproved: app::itself decreases #1
+// unproved: app::wrong ensures #1
+// proved: app::layers::show decreases #1
+// proved: app::layers::holds ensures #1
+// proved: app::trees::same ensures #1
+// run: wrong(0)
+
+import std::io
+import std::list
+import std::string
+
+type T {
+  n: Int,
+}
+
+fn show(t: T) -> String
+  decreases t.n
+{
+  case size(t) > 0 {
+    True => "a"
+    False => "b"
+  }
+}
+
+fn size(t: T) -> Int
+  decreases t.n
+{
+  string::length("{t}")
+}
+
+type Item {
+  n: Int,
+}
+
+fn compare(a: Item, b: Item) -> Order
+  decreases a.n
+{
+  let _ = b
+  rank(a)
+}
+
+fn rank(a: Item) -> Order
+  decreases a.n
+{
+  case list::sort([a, a]) {
+    [] => Less
+    _ => Equal
+  }
+}
+
+fn itself(n: Int) -> Int
+  decreases n
+{
+  let g = itself
+  g(n)
+}
+
+fn wrong(n: Int) -> Int
+  ensures r => r > n
+{
+  n
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: layers (verified)
+//! Recursions of the same kind that end.
+
+pub exposed type Count {
+  n: Int,
+}
+
+pub fn show(c: Count) -> String
+  decreases c.n
+{
+  case c.n > 0 {
+    True => {
+      let less = Count { n: c.n - 1 }
+      "{less}!"
+    }
+    False => ""
+  }
+}
+
+pub fn holds(c: Count) -> Int
+  ensures r => r == c.n
+{
+  c.n
+}
+// module: trees (verified)
+//! One whose values are parts of its own.
+
+pub exposed type Tree {
+  Leaf(Int),
+  Node(Tree, Tree),
+}
+
+pub fn show(t: Tree) -> String {
+  case t {
+    Leaf(n) => "{n}"
+    Node(left, right) => "({left} {right})"
+  }
+}
+
+/// So `show` may stand in a clause.
+pub fn wraps(t: Tree) -> String
+  ensures r => r == show(t)
+{
+  show(t)
+}
+
+pub fn same(t: Tree) -> Bool
+  ensures r => r
+{
+  let one = show(t)
+  let two = show(t)
+  one == two
+}

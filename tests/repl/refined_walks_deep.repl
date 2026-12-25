@@ -1,0 +1,37 @@
+// @decisions: D-2524, D-2721, D-2768, D-2770, D-2771
+// @milestone: M6
+> type Port = Int where p => p > 0
+> type Chain<T> {
+.   End,
+.   Link(T, Chain<T>),
+. }
+> fn build(links: Int, rest: Chain<Int>) -> Chain<Int> {
+.   case links {
+.     0 => rest
+.     _ => build(links - 1, Link(links, rest))
+.   }
+. }
+> let deep: Chain<Port> = build(1_000_000, End)
+> let wrong: Chain<Port> = Link(1, Link(0, deep))
+panicked at <repl:5>:1:12:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0
+ value: field 0 of Link of field 1 of Link of wrong
+> type Nested<T> {
+.   Leaf(T),
+.   Deeper(Nested<List<T>>),
+. }
+> fn nest<T>(count: Int, value: T) -> Nested<T> {
+.   case count {
+.     0 => Leaf(value)
+.     _ => Deeper(nest(count - 1, [value]))
+.   }
+. }
+> let levels: Nested<Port> = nest(40, 1)
+> let bottom: Nested<Port> = nest(40, 0)
+panicked at <repl:9>:1:13:
+assertion failed: Port: p > 0
+  left: 0
+ right: 0
+ value: element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of element 0 of field 0 of Leaf of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of field 0 of Deeper of bottom

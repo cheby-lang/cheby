@@ -30,9 +30,11 @@
 mod body;
 #[cfg(test)]
 mod call_site_tests;
+mod checked;
 mod closure;
 mod coerce;
 mod consts;
+mod contract;
 mod data;
 mod dict;
 mod entry;
@@ -40,7 +42,7 @@ mod equality;
 mod expr;
 mod external;
 
-pub use external::CONST_SAFE_MODULES;
+pub use external::{CONST_SAFE_MODULES, kernel_called};
 mod interp;
 #[cfg(test)]
 mod interp_tests;
@@ -52,6 +54,9 @@ mod list;
 mod modcons;
 mod panic;
 mod pat;
+mod proved;
+mod rebuild;
+mod refine;
 mod scalar;
 #[cfg(test)]
 mod scalar_tests;
@@ -60,6 +65,8 @@ mod split_fold;
 #[cfg(test)]
 mod split_tests;
 mod upsert;
+mod walk;
+mod wrap;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,6 +100,71 @@ pub struct LowerCx<'a> {
     /// body (§12.5), and whether code may use what only the native runtime
     /// has, such as an address inside a map.
     pub target: Target,
+    /// The pairs of a type and an interface that `cheby verify` proved, whose
+    /// packages the unit makes without the checks of the results (D-2990).
+    pub pairs: &'a ProvedPairs,
+}
+
+/// Pairs of an interface and a type that are proved, for the units of one
+/// module: a package of such a pair holds the type's functions without the
+/// checks that the proof makes needless (D-2577, D-2992).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProvedPairs {
+    all: BTreeSet<(DefId, DefId)>,
+    /// Those of std. The proof of one whose functions have bounds, such as the
+    /// comparison of a `List<T>`, supposes that the pairs of the bounds' types
+    /// are proved too (D-3044).
+    of_std: BTreeSet<(DefId, DefId)>,
+}
+
+impl ProvedPairs {
+    /// No pair, as in a build without `cheby.proofs`.
+    pub const NONE: &'static Self = &Self {
+        all: BTreeSet::new(),
+        of_std: BTreeSet::new(),
+    };
+
+    /// The proved pairs of std.
+    pub fn of_std(pairs: impl IntoIterator<Item = (DefId, DefId)>) -> Self {
+        let all: BTreeSet<(DefId, DefId)> = pairs.into_iter().collect();
+        Self {
+            of_std: all.clone(),
+            all,
+        }
+    }
+
+    /// Whether the pair of the interface `iface` and the type `ty` is proved.
+    #[must_use]
+    pub fn holds(&self, iface: DefId, ty: DefId) -> bool {
+        self.all.contains(&(iface, ty))
+    }
+
+    /// Whether the proved pair of `iface` and `ty` supposes that those of its
+    /// functions' bounds are proved.
+    pub(crate) fn supposes(&self, iface: DefId, ty: DefId) -> bool {
+        self.of_std.contains(&(iface, ty))
+    }
+
+    /// Adds the pairs of `others`.
+    pub fn add(&mut self, others: &Self) {
+        self.all.extend(&others.all);
+        self.of_std.extend(&others.of_std);
+    }
+
+    /// The pairs, each an interface and a type.
+    pub fn iter(&self) -> impl Iterator<Item = (DefId, DefId)> + '_ {
+        self.all.iter().copied()
+    }
+}
+
+impl FromIterator<(DefId, DefId)> for ProvedPairs {
+    /// The pairs, each an interface and a type.
+    fn from_iter<I: IntoIterator<Item = (DefId, DefId)>>(pairs: I) -> Self {
+        Self {
+            all: pairs.into_iter().collect(),
+            of_std: BTreeSet::new(),
+        }
+    }
 }
 
 impl LowerCx<'_> {
@@ -158,6 +230,19 @@ pub(crate) struct Pending {
     /// The key of each closure lowered, by its owner and body, which the
     /// clone of a function with calls modulo cons reuses (D-2248).
     made_closures: BTreeMap<(DefId, ExprId), FnKey>,
+    /// The code of each value of a function with `requires` clauses, by owner
+    /// and the expression that names the function (D-2950).
+    checked_values: BTreeMap<(DefId, ExprId), FnKey>,
+    /// The function that walks each named type's shape of refined
+    /// aliases, by owner and shape (D-2768).
+    walks: BTreeMap<(DefId, cheby_iface::Refine), FnKey>,
+    /// The code of each wrapper of a function value, by owner, function
+    /// type and the written type it was made for (D-2822).
+    wrappers: Vec<(DefId, cheby_iface::Refine, Span, FnKey)>,
+    /// The function that builds each named type's shape again with its
+    /// function values wrapped, by owner, shape and the written type it was
+    /// made for, where a wrapper's failure is located (D-2823, D-2898).
+    rebuilds: Vec<(DefId, cheby_iface::Refine, Span, FnKey)>,
     /// Where large literals are cut, when a test asks for another size
     /// than [`split::SPLIT_SIZE`].
     split: Option<usize>,
@@ -167,8 +252,13 @@ pub(crate) struct Pending {
     /// function and arity (D-167).
     tuple_fns: BTreeSet<(DefId, u32)>,
     /// The [`FnKey::DynForward`] codes the unit defines, by interface
-    /// function and the interface of the `dyn` receiver (§8.6).
-    dyn_forwards: BTreeSet<(DefId, DefId)>,
+    /// function, the interface of the `dyn` receiver (§8.6) and whether it
+    /// is the entry of tail calls (D-2863).
+    dyn_forwards: BTreeSet<(DefId, DefId, bool)>,
+    /// The [`FnKey::IfaceEntry`] codes the unit defines, by interface
+    /// function, whether it is the entry of tail calls, and whether it
+    /// leaves out the clauses through `Self` (D-2863, D-2864).
+    iface_entries: BTreeSet<(DefId, bool, bool)>,
     /// In [`StaticId`] order.
     statics: Vec<StaticObject>,
     /// Arities of the trampolines the program needs (plan §4.3.4).
@@ -290,6 +380,89 @@ impl Pending {
         self.made_closures.get(&(owner, body)).copied()
     }
 
+    /// The function of `owner` that walks a value of the shape `shape`, if
+    /// it was made (D-2768).
+    pub(crate) fn walk(&self, owner: DefId, shape: &cheby_iface::Refine) -> Option<FnKey> {
+        self.walks.get(&(owner, shape.clone())).copied()
+    }
+
+    /// Notes that `key` walks values of `shape` for `owner`.
+    pub(crate) fn note_walk(&mut self, owner: DefId, shape: cheby_iface::Refine, key: FnKey) {
+        self.walks.insert((owner, shape), key);
+    }
+
+    /// The code of the value that checks the clauses of the function that the
+    /// expression `name` of `owner` names, if it was made (D-2950).
+    pub(crate) fn checked_value(&self, owner: DefId, name: ExprId) -> Option<FnKey> {
+        self.checked_values.get(&(owner, name)).copied()
+    }
+
+    /// Notes that `key` is the code of [`Self::checked_value`].
+    pub(crate) fn note_checked_value(&mut self, owner: DefId, name: ExprId, key: FnKey) {
+        self.checked_values.insert((owner, name), key);
+    }
+
+    /// The code of the wrappers of `owner` at the function type `shape`
+    /// written at `span`, if it was made (D-2822).
+    pub(crate) fn wrapper(
+        &self,
+        owner: DefId,
+        shape: &cheby_iface::Refine,
+        span: Span,
+    ) -> Option<FnKey> {
+        self.wrappers
+            .iter()
+            .find(|(o, s, at, _)| *o == owner && s == shape && *at == span)
+            .map(|&(.., key)| key)
+    }
+
+    /// Notes that `key` is the code of `owner`'s wrappers at `shape`
+    /// written at `span`.
+    pub(crate) fn note_wrapper(
+        &mut self,
+        owner: DefId,
+        shape: cheby_iface::Refine,
+        span: Span,
+        key: FnKey,
+    ) {
+        self.wrappers.push((owner, shape, span, key));
+    }
+
+    /// The function of `owner` that builds a value of `shape` again for the
+    /// type written at `span`, if it was made (D-2823).
+    pub(crate) fn rebuild(
+        &self,
+        owner: DefId,
+        shape: &cheby_iface::Refine,
+        span: Span,
+    ) -> Option<FnKey> {
+        self.rebuilds
+            .iter()
+            .find(|(o, s, at, _)| *o == owner && *at == span && s == shape)
+            .map(|&(.., key)| key)
+    }
+
+    /// How many shapes `owner` has functions that build them again for, for
+    /// the type written at `span`.
+    pub(crate) fn rebuilds_of(&self, owner: DefId, span: Span) -> usize {
+        self.rebuilds
+            .iter()
+            .filter(|(o, _, at, _)| *o == owner && *at == span)
+            .count()
+    }
+
+    /// Notes that `key` builds values of `shape` again for `owner` and the
+    /// type written at `span`.
+    pub(crate) fn note_rebuild(
+        &mut self,
+        owner: DefId,
+        shape: cheby_iface::Refine,
+        span: Span,
+        key: FnKey,
+    ) {
+        self.rebuilds.push((owner, shape, span, key));
+    }
+
     /// Notes that the closure of `owner` whose body is `body` has `key`.
     pub(crate) fn note_closure(&mut self, owner: DefId, body: ExprId, key: FnKey) {
         self.made_closures.insert((owner, body), key);
@@ -322,9 +495,16 @@ impl Pending {
     }
 
     /// Asks for the [`FnKey::DynForward`] of `iface_fn` for receivers of
-    /// type `dyn dyn_iface` in this unit (§8.6).
-    pub(crate) fn request_dyn_forward(&mut self, iface_fn: DefId, dyn_iface: DefId) {
-        self.dyn_forwards.insert((iface_fn, dyn_iface));
+    /// type `dyn dyn_iface` in this unit (§8.6), the entry of tail calls
+    /// with `tail` (D-2863).
+    pub(crate) fn request_dyn_forward(&mut self, iface_fn: DefId, dyn_iface: DefId, tail: bool) {
+        self.dyn_forwards.insert((iface_fn, dyn_iface, tail));
+    }
+
+    /// Asks for the [`FnKey::IfaceEntry`] of `iface_fn` in this unit
+    /// (D-2863).
+    pub(crate) fn request_iface_entry(&mut self, iface_fn: DefId, tail: bool, omit: bool) {
+        self.iface_entries.insert((iface_fn, tail, omit));
     }
 
     /// Adds a static object and returns its id (its `id` field is
@@ -624,6 +804,7 @@ pub fn lower_fn(f: &thir::FnDef, cx: &LowerCx<'_>) -> Result<Vec<Function>, Ice>
 
 /// The function of one top-level function; closures go to `pending`.
 fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Result<Function, Ice> {
+    let f = &*proved::strip(f);
     let sig = cx.defs.fn_sig(f.def)?;
     let dicts = sig
         .generics
@@ -633,7 +814,12 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
         .sum::<usize>();
     if cx.target == Target::Js {
         return match (&f.js_external, &f.body) {
-            (Some(ext), _) => js::lower_wrapper(f, ext, sig, cx),
+            (Some(ext), _) => match f.foreign_checks.as_deref() {
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Js(ext), cx, pending)
+                }
+                None => js::lower_wrapper(f, ext, sig, cx),
+            },
             (None, Some(body)) => {
                 body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)
             }
@@ -669,7 +855,18 @@ fn lower_item(f: &thir::FnDef, cx: &LowerCx<'_>, pending: &mut Pending) -> Resul
                 // too is left for a later change.
                 pending.need_trampoline(0);
             }
-            external::lower_wrapper(f, ext, sig, cx)
+            match f.foreign_checks.as_deref() {
+                // A std intrinsic has a generated body, which no clause of
+                // std checks.
+                Some(_) if Intrinsic::from_symbol(&ext.symbol).is_some() => Err(Ice::new(format!(
+                    "the result of the std intrinsic `{}` is checked",
+                    ext.symbol
+                ))),
+                Some(checks) => {
+                    body::lower_checked_external(f, checks, body::Foreign::Native(ext), cx, pending)
+                }
+                None => external::lower_wrapper(f, ext, sig, cx),
+            }
         }
         (None, Some(body)) => {
             body::lower_body(FnKey::Item(f.def), f.span, body, dicts, cx, pending)
@@ -723,8 +920,11 @@ fn finish_unit(
     for &(iface_fn, arity) in &pending.tuple_fns {
         functions.push(dict::tuple_fn(iface_fn, arity, cx)?);
     }
-    for &(iface_fn, dyn_iface) in &pending.dyn_forwards {
-        functions.push(dict::dyn_forward(iface_fn, dyn_iface, cx)?);
+    for &(iface_fn, dyn_iface, tail) in &pending.dyn_forwards {
+        functions.push(dict::dyn_forward(iface_fn, dyn_iface, tail, cx)?);
+    }
+    for &(iface_fn, tail, omit) in &pending.iface_entries {
+        functions.push(dict::iface_entry(iface_fn, tail, omit, cx)?);
     }
     if cx.target == Target::Native {
         functions.extend(closure::trampolines(pending.trampolines())?);
@@ -908,6 +1108,7 @@ fn give_entry_position(f: &mut Function, pos: Pos) {
     f.positions = Positions {
         table: vec![pos],
         entry,
+        ..Positions::default()
     };
     for block in &mut f.blocks {
         block.pos = vec![entry; block.stmts.len().saturating_add(1)];
@@ -1052,9 +1253,13 @@ fn key_defs(key: FnKey, out: &mut BTreeSet<DefId>) {
         FnKey::DynForward {
             iface_fn,
             dyn_iface,
+            ..
         } => {
             out.insert(iface_fn);
             out.insert(dyn_iface);
+        }
+        FnKey::IfaceEntry { iface_fn, .. } => {
+            out.insert(iface_fn);
         }
         FnKey::Specialized { owner, origin, .. } => {
             out.insert(owner);

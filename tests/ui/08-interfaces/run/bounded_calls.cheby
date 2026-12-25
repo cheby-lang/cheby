@@ -8,7 +8,7 @@
 import std::io
 
 pub interface Formal {
-  fn greeting(Self) -> String
+  fn greeting(value: Self) -> String
 }
 
 type Person {

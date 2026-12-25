@@ -123,6 +123,7 @@ pub(crate) fn next_index(unit: &MirModule) -> u32 {
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. } => None,
         })

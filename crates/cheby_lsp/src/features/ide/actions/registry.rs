@@ -13,6 +13,7 @@ use crate::features::ide::{
 /// Each provider, by the name of the file that fills it.
 pub(crate) const PROVIDERS: &[(&str, Provide)] = &[
     ("generic", generic::provide),
+    ("declare", generic::declare),
     ("field_path", generic::use_field_path),
     ("imports_actions", imports_actions::provide),
     ("fill_arms", fill_arms::provide),
@@ -40,6 +41,7 @@ pub(crate) const fn resolver(id: &ActionId) -> Resolve {
         ActionId::MakeVisible { .. } => stubs::resolve_make_visible,
         ActionId::Habit { .. } => habits::resolve,
         ActionId::Rename { .. } => generic::resolve_rename,
+        ActionId::Declare { .. } => generic::resolve_declare,
         // The frame resolves a refactor through `refactor::resolve_checked`
         // and `verify` (G2 plan §1.5); this arm keeps the match exhaustive
         // and serves tests that set `TEST_RESOLVERS`.

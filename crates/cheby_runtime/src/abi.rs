@@ -185,7 +185,12 @@ pub mod layout {
     /// A nominal descriptor (D-524): a static object per type with its
     /// printed name and module path as static strings.
     pub const DESC_NOMINAL: LayoutId = 12;
-    /// The last id reserved for runtime kinds; 13 to 15 are unassigned.
+    /// A wrapper of a function value at a refined function type (D-2525,
+    /// D-2822): a closure whose captures are the wrapped value and the
+    /// text of the function type it was made for, relabeled from
+    /// [`CLOSURE`] by `cheby_rt_fn_wrap`.
+    pub const WRAPPER: LayoutId = 13;
+    /// The last id reserved for runtime kinds; 14 and 15 are unassigned.
     pub const RUNTIME_RESERVED_END: LayoutId = 15;
     /// `Nil`.
     pub const NIL: LayoutId = 16;
@@ -350,9 +355,14 @@ pub const CTX_ALLOC_RESULT: i32 = 32;
 /// [`sym::STACK_SLOW_FRAME_UNWIND`], which reads it there. Passed as an
 /// argument, it would be the helper's seventh, which System V x86-64
 /// passes on the stack, and the caller's frame would never be empty.
-/// Generated code only writes it. The Rust part of the block starts after
-/// it, at byte 48.
+/// Generated code only writes it.
 pub const CTX_FRAME_SIZE: i32 = 40;
+
+/// Byte offset of the fiber's level of checks of contracts, a `u32`
+/// (D-2575, D-2623): generated code loads it when it enters a check, and
+/// stores it one higher while it is below 2, and one lower when it leaves.
+/// The Rust part of the block starts after it, at byte 52.
+pub const CTX_CONTRACT_LEVEL: i32 = 48;
 
 /// The block cache as generated code reads and writes it
 /// (`crate::alloc::BlockCache`, at [`CTX_ALLOC_CACHE`]): for each of its
@@ -661,8 +671,9 @@ pub use crate::runtime_id::{RUNTIME_ID, RUNTIME_ID_HEX};
 /// by field. It goes up with every change of that layout: 2 since the
 /// module records' `constants` tables name each constant beside its slot
 /// (K5a, D-1189), 3 since the function entries name their functions (N7b,
-/// D-1041).
-pub const IMAGE_VERSION: u32 = 3;
+/// D-1041), 4 since the call sites name their inline scopes and the
+/// records list them (D-2607).
+pub const IMAGE_VERSION: u32 = 4;
 
 /// Names of the C-ABI symbols generated code imports.
 /// Runtime internals are `cheby_rt_*`; kernels are
@@ -907,6 +918,11 @@ pub mod sym {
     /// map inserts the key, hashing it. Generated code stores into a slot
     /// inline.
     pub const MAP_UPSERT_STORE: &str = "cheby_rt_map_upsert_store";
+    /// `uint64_t cheby_rt_map_with_values(ExecCtx *ctx, uint64_t map, uint64_t values)`:
+    /// a map of the keys of `map`, each with the element of the list
+    /// `values` at its place in `map::to_list`'s order (D-2901). Borrows
+    /// both and hashes no key.
+    pub const MAP_WITH_VALUES: &str = "cheby_rt_map_with_values";
     /// `uint64_t cheby_rt_sort_start(ExecCtx *ctx, uint64_t xs)`: the state of a
     /// direct `list::sort_with` of the borrowed `xs`, whose comparison
     /// generated code calls: an object it owns, or a tagged word for fewer
@@ -950,6 +966,14 @@ pub mod sym {
     /// returned `next` found, a new string, or `text` itself when it is the
     /// whole text.
     pub const SPLIT_PART: &str = "cheby_rt_split_part";
+    /// `uint64_t cheby_rt_fn_wrap(uint64_t wrapper, uint64_t inner, uint64_t tag)`: marks
+    /// `wrapper`, a new closure whose captures are `inner` and `tag`, as a
+    /// wrapper of a function value (D-2822), and returns it.
+    pub const FN_WRAP: &str = "cheby_rt_fn_wrap";
+    /// `bool cheby_rt_fn_wrapped(uint64_t f, uint64_t tag)`: whether the function value
+    /// `f` is a wrapper made for the function type whose text is `tag`, or
+    /// wraps one (D-2822).
+    pub const FN_WRAPPED: &str = "cheby_rt_fn_wrapped";
     /// Data: the runtime's event-counting flag, one byte
     /// (`crate::stats::counting_flag`): not [`COUNTING_OFF`] while
     /// counting is on or not yet settled.
@@ -959,7 +983,7 @@ pub mod sym {
     pub const COUNTING_OFF: u8 = crate::stats::COUNTING_OFF;
     /// Std externals whose bodies the compiler generates (D-693, D-1758).
     /// Never registered.
-    pub const INTRINSICS: [&str; 8] = [
+    pub const INTRINSICS: [&str; 9] = [
         "cheby_rt_scope_run",
         "cheby_rt_std_list_push",
         "cheby_rt_std_list_prepend",
@@ -968,6 +992,7 @@ pub mod sym {
         "cheby_rt_std_heap_pop",
         "cheby_rt_std_heap_from_list",
         "cheby_rt_std_heap_to_list",
+        "cheby_rt_std_map_upsert",
     ];
     /// `void cheby_io_print(void *ctx, uint64_t text)`, `text` borrowed;
     /// `@std_context` (D-2042).
@@ -1055,7 +1080,7 @@ pub mod sym {
     /// order `symbols()` lists them first. Kernels
     /// (`cheby_<module>_<function>`) follow in `symbols()`; they come from
     /// each kernel module's registration (plan §4.3.3).
-    pub const ALL: [&str; 96] = [
+    pub const ALL: [&str; 99] = [
         ALLOC,
         DUP,
         DROP,
@@ -1116,6 +1141,7 @@ pub mod sym {
         MAP_SLOT_TAKE,
         MAP_UPSERT_FOUND,
         MAP_UPSERT_STORE,
+        MAP_WITH_VALUES,
         SORT_START,
         BUFFER_STEP,
         BUFFER_FINISH,
@@ -1126,6 +1152,8 @@ pub mod sym {
         HEAP_STEP,
         SPLIT_NEXT,
         SPLIT_PART,
+        FN_WRAP,
+        FN_WRAPPED,
         STATS_COUNTING,
         DESC_SYMBOLS[0],
         DESC_SYMBOLS[1],
@@ -1318,9 +1346,9 @@ mod tests {
             assert_eq!(sym::desc_symbol(name), Some(symbol));
         }
         assert_eq!(sym::desc_symbol("dyn"), None);
-        assert_eq!(sym::ALL.get(71..94), Some(&sym::DESC_SYMBOLS[..]));
+        assert_eq!(sym::ALL.get(74..97), Some(&sym::DESC_SYMBOLS[..]));
         assert_eq!(
-            sym::ALL.get(94..),
+            sym::ALL.get(97..),
             Some(&[sym::FFI_EXTERNAL, sym::FFI_VALUE][..])
         );
         assert_eq!(

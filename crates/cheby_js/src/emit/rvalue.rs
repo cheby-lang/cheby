@@ -52,6 +52,10 @@ pub(super) fn may_throw(s: &Stmt) -> bool {
                 | RuntimeFn::ListLength
                 | RuntimeFn::EffectCheck
                 | RuntimeFn::LoopCheck
+                | RuntimeFn::ContractEnter
+                | RuntimeFn::ContractExit
+                | RuntimeFn::FnWrap
+                | RuntimeFn::FnWrapped
         ),
         // A full stack while a small object is made leaks what it holds.
         Rvalue::Use(_)
@@ -575,6 +579,7 @@ impl<'a> Builder<'_, 'a> {
     }
 
     /// A call of a runtime helper.
+    #[expect(clippy::too_many_lines, reason = "one arm per runtime helper")]
     fn runtime_call(
         &mut self,
         source: usize,
@@ -620,6 +625,18 @@ impl<'a> Builder<'_, 'a> {
                 ("generic.mjs", "$equal".to_owned())
             }
             RuntimeFn::Debug => ("generic.mjs", "$debug".to_owned()),
+            // The walk of a refined alias inside a map or a set (D-2720):
+            // what `map::to_list` and `set::to_list` call.
+            RuntimeFn::MapToList => ("map.mjs", "$mapToList".to_owned()),
+            RuntimeFn::SetToList => ("map.mjs", "$mapKeys".to_owned()),
+            // The wrapping of the function values inside a map (D-2901).
+            RuntimeFn::MapWithValues => ("map.mjs", "$mapWithValues".to_owned()),
+            // The level of checks of contracts (D-2575, D-2623).
+            RuntimeFn::ContractEnter => ("sched.mjs", "$contractEnter".to_owned()),
+            RuntimeFn::ContractExit => ("sched.mjs", "$contractExit".to_owned()),
+            // The wrappers of function values (D-2525, D-2822).
+            RuntimeFn::FnWrap => ("generic.mjs", "$fnWrap".to_owned()),
+            RuntimeFn::FnWrapped => ("generic.mjs", "$fnWrapped".to_owned()),
             RuntimeFn::ListLength => {
                 let e = values.pop().unwrap_or(Expr::Undefined);
                 return Ok(e.member("n"));
@@ -675,11 +692,22 @@ impl<'a> Builder<'_, 'a> {
             }
         };
         let f = self.cx.runtime(file, &name)?;
-        Ok(if matches!(func, RuntimeFn::Equal | RuntimeFn::Debug) {
-            Expr::call(f, values)
-        } else {
-            reading(f, values, holds)
-        })
+        // The level of checks changes, so its calls stay where they are, as
+        // does the marking of a wrapper.
+        Ok(
+            if matches!(
+                func,
+                RuntimeFn::Equal
+                    | RuntimeFn::Debug
+                    | RuntimeFn::ContractEnter
+                    | RuntimeFn::ContractExit
+                    | RuntimeFn::FnWrap
+            ) {
+                Expr::call(f, values)
+            } else {
+                reading(f, values, holds)
+            },
+        )
     }
 
     /// An element of a list of floats, with the list and the index in

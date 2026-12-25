@@ -1,7 +1,7 @@
-panicked at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:18:10:
+panicked at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:19:10:
 property failed after 1 case, shrunk in 23 runs
-  short read at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:38:34 in net::read_bytes: 3 of 4 bytes
-panicked at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:33:10:
+  short read at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:39:34 in net::read_bytes: 3 of 4 bytes
+panicked at tests/ui/13-tooling/property/network_shrinks_in_case.cheby:34:10:
 assertion failed: answers == Ok(["pong", "pong"])
   left: Ok(["what", "what"])
  right: Ok(["pong", "pong"])

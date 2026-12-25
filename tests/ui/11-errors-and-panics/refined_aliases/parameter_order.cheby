@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2555
+//! A function checks the refined aliases of its parameters, in order, before
+//! its written `requires` clauses (§11.9).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// Whether `low` comes before `high`.
+fn before(low: Port, high: Port) -> Bool
+  requires low != high
+{
+  low < high
+}
+
+fn main() {
+  let good = before(1, 2)
+  io::println("{good}")
+  let wrong = before(1, 0)
+  io::println("{wrong}")
+}

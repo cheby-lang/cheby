@@ -28,12 +28,12 @@ use crate::consteval::{cheby_rt_const_missing, cheby_rt_effect_check, cheby_rt_u
 use crate::fiber_ops::scope::{cheby_rt_scope_close, cheby_rt_scope_open};
 use crate::hamt::{
     cheby_rt_map_find, cheby_rt_map_slot_take, cheby_rt_map_upsert, cheby_rt_map_upsert_found,
-    cheby_rt_map_upsert_store, cheby_rt_map_value_at,
+    cheby_rt_map_upsert_store, cheby_rt_map_value_at, cheby_rt_map_with_values,
 };
 use crate::helpers::{
     cheby_rt_box_f32, cheby_rt_box_f64, cheby_rt_box_i64, cheby_rt_box_u64, cheby_rt_debug,
-    cheby_rt_equal, cheby_rt_fmod_f32, cheby_rt_fmod_f64, cheby_rt_str_append, cheby_rt_str_eq,
-    cheby_rt_str_with_capacity,
+    cheby_rt_equal, cheby_rt_fmod_f32, cheby_rt_fmod_f64, cheby_rt_fn_wrap, cheby_rt_fn_wrapped,
+    cheby_rt_str_append, cheby_rt_str_eq, cheby_rt_str_with_capacity,
 };
 use crate::list::{
     cheby_rt_buffer_finish, cheby_rt_buffer_step, cheby_rt_heap_heapify, cheby_rt_heap_list_start,
@@ -75,7 +75,7 @@ fn data<T>(object: &'static T) -> *const u8 {
     clippy::too_many_lines,
     reason = "one entry per runtime symbol, in the order of `sym::ALL`"
 )]
-fn runtime_symbols() -> [(&'static str, *const u8); 71] {
+fn runtime_symbols() -> [(&'static str, *const u8); 74] {
     [
         (sym::ALLOC, cheby_rt_alloc as *const u8),
         (sym::DUP, cheby_rt_dup as *const u8),
@@ -170,6 +170,7 @@ fn runtime_symbols() -> [(&'static str, *const u8); 71] {
             sym::MAP_UPSERT_STORE,
             cheby_rt_map_upsert_store as *const u8,
         ),
+        (sym::MAP_WITH_VALUES, cheby_rt_map_with_values as *const u8),
         (sym::SORT_START, cheby_rt_sort_start as *const u8),
         (sym::BUFFER_STEP, cheby_rt_buffer_step as *const u8),
         (sym::BUFFER_FINISH, cheby_rt_buffer_finish as *const u8),
@@ -180,6 +181,8 @@ fn runtime_symbols() -> [(&'static str, *const u8); 71] {
         (sym::HEAP_STEP, cheby_rt_heap_step as *const u8),
         (sym::SPLIT_NEXT, cheby_rt_split_next as *const u8),
         (sym::SPLIT_PART, cheby_rt_split_part as *const u8),
+        (sym::FN_WRAP, cheby_rt_fn_wrap as *const u8),
+        (sym::FN_WRAPPED, cheby_rt_fn_wrapped as *const u8),
         (sym::STATS_COUNTING, data(crate::stats::counting_flag())),
     ]
 }
@@ -571,7 +574,7 @@ mod tests {
             );
         }
         assert_eq!(registered, declared);
-        assert_eq!(registered.len(), 30 + 38 + 11 + 4);
+        assert_eq!(registered.len(), 30 + 39 + 11 + 4);
     }
 
     /// A kernel declaration: its native symbol, whether it is
@@ -969,33 +972,21 @@ mod tests {
         assert_eq!(registered.len(), 32);
     }
 
-    /// `std::heap`'s kernels have the C signatures of their `@external`
-    /// declarations in `std/heap.cheby`, and none is `@std_context`: they
-    /// call `compare` back through `callback::call`, as
-    /// `list::sort_with`'s kernel does (D-1613, D-526). The updates a direct
-    /// call reaches are intrinsics, which have no kernel (D-693).
+    /// Every binding of `std::heap` is an intrinsic: a heap's updates call
+    /// `compare` from generated code, so no kernel is registered for one
+    /// (D-693, D-1787, D-3115).
     #[test]
-    fn heap_kernels_match_their_declarations() {
+    fn heap_declares_only_intrinsics() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let source = std::fs::read_to_string(root.join("heap.cheby")).unwrap();
-        let mut declared = BTreeMap::new();
-        for (symbol, context, signature) in kernel_declarations(&source) {
-            if sym::INTRINSICS.contains(&symbol.as_str()) {
-                continue;
-            }
-            assert!(!context, "{symbol} is `@std_context`");
+        let declared = kernel_declarations(&source);
+        assert_eq!(declared.len(), 4);
+        for (symbol, _, _) in declared {
             assert!(
-                declared.insert(symbol.clone(), signature).is_none(),
-                "{symbol} is declared twice"
+                sym::INTRINSICS.contains(&symbol.as_str()),
+                "{symbol} is a kernel"
             );
         }
-        let registered: BTreeMap<String, (Vec<&'static str>, &'static str)> =
-            list::heap_signatures()
-                .into_iter()
-                .map(|(name, params, result)| (name.to_owned(), (params.to_vec(), result)))
-                .collect();
-        assert_eq!(registered, declared);
-        assert_eq!(registered.len(), 4);
     }
 
     /// `std::bigint`'s kernels have the C signatures of their `@external`

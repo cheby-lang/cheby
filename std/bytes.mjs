@@ -27,6 +27,17 @@ export const length = (data) => data.n;
 export const get = (data, index) =>
   index >= 0 && index < data.n ? $some(data.u[data.s + index]) : $None;
 
+/** Whether the bytes of `data` from `start` to `end` are `other`. */
+export const equals_range = (data, start, end, other) => {
+  const { u, s, n } = data;
+  const { u: v, s: t, n: k } = other;
+  if (start < 0 || end > n || end - start !== k) return false;
+  for (let i = 0; i < k; i++) {
+    if (u[s + start + i] !== v[t + i]) return false;
+  }
+  return true;
+};
+
 /** The first byte from `from` on that JSON text escapes, or the end. */
 export const json_plain_end = (data, from) => {
   const { u, s, n } = data;

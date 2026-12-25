@@ -259,7 +259,6 @@ const THREADS: [usize; 3] = [1, 2, 4];
 /// its result is released when it returns; it is a member of the root's
 /// group until it ends.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_runs_on_its_own_and_releases_its_result() {
     for threads in THREADS {
         run_and_shutdown(threads, |me| {
@@ -289,7 +288,6 @@ fn detached_runs_on_its_own_and_releases_its_result() {
 /// the timeout's cancellation of its spawner's scope, and later sends on a
 /// channel the root receives from.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_survives_its_spawners_timeout() {
     for threads in THREADS {
         run_and_shutdown(threads, |me| {
@@ -333,7 +331,6 @@ fn detached_survives_its_spawners_timeout() {
 /// D-669: a detached fiber spawned by a member of a scope that fails (a
 /// sibling panics) survives the scope's cancellation of its members.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_survives_its_spawners_failed_scope() {
     for threads in THREADS {
         run_and_shutdown(threads, |me| {
@@ -396,7 +393,6 @@ fn detached_survives_its_spawners_failed_scope() {
 /// D-799: a detached fiber that a detached fiber spawns
 /// joins the same group, and a teardown waits for both.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_spawned_by_a_detached_fiber_joins_its_group() {
     for threads in THREADS {
         let runtime = runtime(threads);
@@ -529,7 +525,6 @@ fn detached_spawn_in_a_case_without_a_runtime_panics() {
 /// sibling detached fiber and the root go on. Runs itself in a child
 /// process whose standard output and error share one pipe.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_panic_is_reported_after_flushing_and_cancels_nothing() {
     const CHILD: &str = "CHEBY_RT_TEST_DETACHED_PANIC";
     const NAME: &str =
@@ -585,17 +580,7 @@ fn detached_panic_is_reported_after_flushing_and_cancels_nothing() {
         eprintln!("|child done");
         return;
     }
-    let exe = std::env::current_exe().unwrap();
-    let out = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg("exec \"$0\" --exact \"$1\" --nocapture --test-threads=1 -q 2>&1")
-        .arg(exe)
-        .arg(NAME)
-        .env(CHILD, "1")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{text}");
+    let text = crate::test_child::run_with_one_pipe(NAME, CHILD);
     assert!(
         text.contains("before the panic|panicked at d.cheby:3:4:\na detached failure\n"),
         "{text}"
@@ -608,7 +593,6 @@ fn detached_panic_is_reported_after_flushing_and_cancels_nothing() {
 /// the call ends; a spawn that runs out of slots is `out of memory` and
 /// leaves the group as it was.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn detached_spawn_out_of_memory_leaves_the_group_as_it_was() {
     run_and_shutdown(1, |me| {
         let group = group_of(me);

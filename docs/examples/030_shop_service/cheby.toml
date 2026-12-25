@@ -1,6 +1,10 @@
 name = "shop_service"
 version = "0.1.0"
 targets = ["native"]
+capabilities = ["net-listen", "file-read", "env"]
 
 [dependencies]
 sql = { git = "https://github.com/example/cheby-sql", tag = "v1.4.0" }
+
+[grants]
+"https://github.com/example/cheby-sql" = ["foreign"]

@@ -4,9 +4,9 @@ error[E0048]: this function takes 2 arguments but 1 argument was supplied
 13  |   let a = set::count(s)
     |                     ^^^ expected 2 arguments
     |
-   ::: std/set.cheby:375:8
+   ::: std/set.cheby:378:8
     |
-375 | pub fn count<T>(s: Set<T>, predicate: fn(T) -> Bool) -> Int {
+378 | pub fn count<T>(s: Set<T>, predicate: fn(T) -> Bool) -> Int {
     |        ----- `count` is declared here
     |
     = help: `set::count` counts the elements a function accepts; the number of elements is `set::size(s)`
@@ -17,9 +17,9 @@ error[E0048]: this function takes 2 arguments but 1 argument was supplied
 14  |   let b = map::count(m)
     |                     ^^^ expected 2 arguments
     |
-   ::: std/map.cheby:392:8
+   ::: std/map.cheby:398:8
     |
-392 | pub fn count<K, V>(m: Map<K, V>, predicate: fn(K, V) -> Bool) -> Int {
+398 | pub fn count<K, V>(m: Map<K, V>, predicate: fn(K, V) -> Bool) -> Int {
     |        ----- `count` is declared here
     |
     = help: `map::count` counts the elements a function accepts; the number of elements is `map::size(m)`
@@ -30,9 +30,9 @@ error[E0048]: this function takes 2 arguments but 1 argument was supplied
 15  |   let c = list::count([1, 2])
     |                      ^^^^^^^^ expected 2 arguments
     |
-   ::: std/list.cheby:416:8
+   ::: std/list.cheby:419:8
     |
-416 | pub fn count<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Int {
+419 | pub fn count<T>(xs: List<T>, predicate: fn(T) -> Bool) -> Int {
     |        ----- `count` is declared here
     |
     = help: `list::count` counts the elements a function accepts; the number of elements is `list::length(xs)`

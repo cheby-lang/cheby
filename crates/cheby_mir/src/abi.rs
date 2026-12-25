@@ -118,6 +118,7 @@ pub fn fixed_sig(key: FnKey) -> Option<AbiSig> {
         | FnKey::Closure { .. }
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Continuation { .. }
         | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => None,
@@ -252,6 +253,9 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         }
     }
 

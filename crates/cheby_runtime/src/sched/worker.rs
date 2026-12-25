@@ -5,17 +5,17 @@
 //! the fiber's [`AfterSwitch`] action there, after the fiber's registers
 //! are saved. Where it looks, in order (architecture §3.5):
 //!
-//! 1. its targeted queue: fibers only it may run (pinned ones, D-687, and
-//!    in the migration stress mode fibers moved off another worker); right
-//!    after a pinned fiber yielded, this queue comes after step 5 instead,
-//!    so the yield lets the worker's other fibers run;
+//! 1. its targeted queue: in the migration stress mode, fibers moved off
+//!    another worker (D-1320); no fiber is bound to one worker (D-2652);
 //! 2. every 61st round, the due timers, then the global queue first, then
 //!    the local deque, so neither is starved;
 //! 3. its runnext slot: the fiber the running one woke just before it
 //!    blocked, which keeps a capacity-0 ping-pong on one worker; it
 //!    inherits the time slice, so the pair yields after one quantum (Go's
 //!    `inheritTime`); a chain of spawns through the slot, which never
-//!    yields between links, gives way to the deque at step 2;
+//!    yields between links, gives way to the deque at step 2; no thief
+//!    takes from the slot, but the monitor moves its fiber to the global
+//!    queue when the worker has run one fiber for 10 ms (D-2653);
 //! 4. its local Chase-Lev deque;
 //! 5. the global queue;
 //! 6. the due timers (D-682), then the global queue again;
@@ -44,7 +44,7 @@
 //! ```text
 //! LIVE --set_thread_count lowers the count--> RETIRING --raised again--> LIVE
 //! RETIRING --the worker, at its next scheduling point--> LEAVING
-//! LEAVING --its pinned fibers are gone, the count is still lower--> DEAD
+//! LEAVING --its fibers handed on, the count is still lower--> DEAD
 //! LEAVING --the count went up meanwhile, or the runtime stops--> LIVE (the same thread rejoins)
 //! DEAD --set_thread_count raises the count--> LIVE (a new thread)
 //! LIVE or RETIRING --a stop, nothing runnable, its targeted queue empty--> DEAD (final)
@@ -55,23 +55,21 @@
 //! C-5), so even a lone fiber (D-737) gives the worker back at its next
 //! entry check or suspension. The request comes from `retire_worker` if it
 //! sees the fiber running, and otherwise from the worker itself when it
-//! resumes a fiber while `RETIRING` (`run_fiber`), and again when a fiber
-//! leaves its last kernel callback on a retiring or leaving worker
-//! (`leave_callback`). Then, at the top of its loop, the worker
-//! moves its runnext fiber and its deque to the global queue, as
-//! `hand_off_before_blocking` does before a blocking call, ends its search,
-//! leaves `Idle`, and wakes a parked worker for those fibers and, if it
-//! held the poller, to hold it next. While fibers are pinned to it (a
-//! kernel callback on their stacks, D-687) it keeps running them from its
-//! targeted queue, parked aside from the poller in between, and takes no
-//! other fiber. Then it marks its slot `DEAD` and its thread ends; the
-//! runtime's stop and halt join it like every other worker (C-7). A stop
+//! resumes a fiber while `RETIRING` (`run_fiber`). Then, at the top of its
+//! loop, the worker moves its runnext fiber and its deque to the global
+//! queue, as `hand_off_before_blocking` does before a blocking call, ends
+//! its search, leaves `Idle`, and wakes a parked worker for those fibers
+//! and, if it held the poller, to hold it next. It waits for no fiber: one
+//! with a kernel callback on its stack resumes on any worker (D-2652,
+//! D-2697). Then it marks its slot `DEAD`, under its targeted queue's lock,
+//! hands what that queue held (the stress mode's) to the global queue, and
+//! its thread ends; the runtime's stop and halt join it like every other
+//! worker (C-7). A stop
 //! that is not a halt runs every runnable fiber first, so a worker that is
 //! retiring when it begins stays, and one that is leaving rejoins; both end
 //! as live workers do, once nothing is runnable: under the targeted
 //! queue's lock with that queue empty, marking the slot `DEAD`, so a fiber
-//! pushed there afterwards goes to the global queue, or, if pinned, is left
-//! alone and counted (D-821).
+//! pushed there afterwards goes to the global queue (D-821).
 //!
 //! # The slot cache (D-825, D-677, D-749)
 //!
@@ -135,7 +133,8 @@ pub(super) mod life {
     /// Its worker retires at its next scheduling point, unless the thread
     /// count goes up first.
     pub(in crate::sched) const RETIRING: u8 = 1;
-    /// Its worker has left `Idle` and runs only the fibers pinned to it.
+    /// Its worker has left `Idle` and handed its fibers on, and is about to
+    /// end or rejoin.
     pub(in crate::sched) const LEAVING: u8 = 2;
     /// No worker runs there: never started, or its thread has ended or is
     /// ending and no longer uses the slot.
@@ -210,7 +209,7 @@ impl Workers {
 
     /// The first live slot after `index`, going round, other than `index`
     /// itself: the migration stress mode acts only when there is one
-    /// (D-687, D-1320).
+    /// (D-1320).
     pub(super) fn next_live_after(&self, index: usize) -> Option<usize> {
         let count = self.filled();
         (1..count)
@@ -246,14 +245,19 @@ impl Workers {
 
 /// A worker's part of the shared runtime.
 pub(crate) struct WorkerShared {
-    /// The fiber to run next on this worker, or null.
+    /// The fiber to run next on this worker, or null. The worker's own
+    /// thread puts fibers here and takes them; the monitor takes from it
+    /// too, from a worker that has run one fiber for 10 ms (D-2653). Every
+    /// access that changes it is a swap, so exactly one taker gets each
+    /// fiber (D-2746).
     runnext: AtomicPtr<ExecCtx>,
     /// The worker's local deque. Only the worker's own thread uses it:
     /// the worker loop, and a fiber while it runs on this worker.
     local: std::cell::UnsafeCell<crossbeam_deque::Worker<FiberRef>>,
     /// The other end of `local`, for thieves.
     stealer: Stealer<FiberRef>,
-    /// Fibers only this worker may run, never stolen.
+    /// Fibers the migration stress mode sent to this worker (D-1320),
+    /// never stolen; any worker may run them once they leave it.
     targeted: Mutex<std::collections::VecDeque<FiberRef>>,
     /// Where the worker's thread blocks while idle: in the poller or on a
     /// condition variable (D-680).
@@ -283,9 +287,6 @@ pub(crate) struct WorkerShared {
     looking: AtomicBool,
     /// One of [`life`]'s values.
     life: AtomicU8,
-    /// The fibers pinned to it now (D-687): a retiring worker stays until
-    /// none is left.
-    pinned: AtomicUsize,
     /// Up to four free stack slots kept for this worker's own spawns
     /// (D-825): filled by `Worker::retire`, taken by
     /// `fiber::create` on this worker, and drained to the global pool
@@ -328,7 +329,6 @@ impl WorkerShared {
             gate: Mutex::new(()),
             looking: AtomicBool::new(false),
             life: AtomicU8::new(life::DEAD),
-            pinned: AtomicUsize::new(0),
             cache: std::cell::UnsafeCell::new(SlotCache::new()),
         }
     }
@@ -459,29 +459,6 @@ impl WorkerShared {
         matches!(self.life(), life::LIVE | life::RETIRING)
     }
 
-    /// A fiber running on this worker became pinned (D-687).
-    pub(super) fn pin(&self) {
-        self.pinned.fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// A fiber pinned to this worker, and running on it, is no longer
-    /// pinned. Returns whether the worker is retiring or leaving: the fiber
-    /// must then be asked to yield, since nothing else moves a fiber that
-    /// computes alone (D-737) off a worker that must end (D-657).
-    pub(super) fn unpin(&self) -> bool {
-        let _ = self
-            .pinned
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
-                count.checked_sub(1)
-            });
-        matches!(self.life(), life::RETIRING | life::LEAVING)
-    }
-
-    /// The number of fibers pinned to it now.
-    pub(super) fn pinned(&self) -> usize {
-        self.pinned.load(Ordering::SeqCst)
-    }
-
     /// The cell of the worker's own context.
     pub(super) fn saved(&self) -> *mut Saved {
         self.saved.get()
@@ -510,7 +487,8 @@ impl WorkerShared {
         })
     }
 
-    /// Empties the runnext slot and returns the fiber it held.
+    /// Empties the runnext slot and returns the fiber it held: on the
+    /// worker's own thread, or on the monitor's (D-2653, D-2746).
     pub(super) fn take_next(&self) -> Option<FiberRef> {
         let old = self.runnext.swap(ptr::null_mut(), Ordering::AcqRel);
         ptr::NonNull::new(old).map(|old| {
@@ -521,9 +499,9 @@ impl WorkerShared {
         })
     }
 
-    /// Queues a fiber only this worker may run, or gives it back if the
-    /// worker has ended (`DEAD`, decided under the same lock as its last
-    /// look at the queue).
+    /// Queues a fiber the migration stress mode sends here, or gives it
+    /// back if the worker has ended (`DEAD`, decided under the same lock as
+    /// its last look at the queue).
     pub(super) fn push_targeted(&self, fiber: FiberRef) -> Result<(), FiberRef> {
         let mut targeted = self.targeted.lock();
         if self.life() == life::DEAD {
@@ -541,8 +519,8 @@ impl WorkerShared {
         targeted.drain(..).collect()
     }
 
-    /// A live worker's end at a stop (D-821, D-795,
-    /// D-687): under the targeted queue's lock, marks the slot `DEAD` and
+    /// A live worker's end at a stop (D-821, D-795): under the targeted
+    /// queue's lock, marks the slot `DEAD` and
     /// returns true if that queue is empty; otherwise returns false, and
     /// the worker runs what it holds first. A push decides under the same
     /// lock, so after this returns true every push here is rejected and
@@ -563,6 +541,13 @@ impl WorkerShared {
 
     fn has_targeted(&self) -> bool {
         !self.targeted.lock().is_empty()
+    }
+
+    /// Empties the targeted queue and returns what it held, for a fiber of
+    /// this worker about to block it (`hand_off_before_blocking`, D-2698),
+    /// or for the monitor, which moves them off a busy worker (D-2747).
+    pub(super) fn take_targeted(&self) -> Vec<FiberRef> {
+        self.targeted.lock().drain(..).collect()
     }
 
     /// Wakes the worker's thread: from the poller, from its condition
@@ -653,10 +638,6 @@ struct Worker<'a> {
     searching: bool,
     /// A xorshift state for choosing the first victim.
     random: u64,
-    /// Whether the fiber that just switched back was pinned and yielded:
-    /// the next search then takes the targeted queue after the runnext
-    /// slot, the local deque and the global queue, not first.
-    pinned_yielded: bool,
     /// Whether the last fiber found came from the runnext slot: it then
     /// continues the time slice of the fiber that woke it (Go's
     /// `inheritTime`, [`Worker::run_fiber`]).
@@ -684,7 +665,6 @@ pub(super) fn main(shared: &Shared, index: usize) {
         tick: 0,
         searching: false,
         random: seed,
-        pinned_yielded: false,
         from_runnext: false,
     };
     worker.run();
@@ -731,7 +711,7 @@ impl Worker<'_> {
             // with its targeted queue empty, and marks its slot `DEAD` under
             // that queue's lock, so no fiber is queued here after it ended
             // (in the migration stress mode another worker sends its fibers
-            // here, D-687); otherwise it runs what arrived. A worker that was
+            // here, D-1320); otherwise it runs what arrived. A worker that was
             // retiring when the stop began, or leaving and rejoined, ends
             // here too. It does not end while a fiber of the runtime waits
             // on the blocking pool, whose completion makes it runnable,
@@ -774,16 +754,12 @@ impl Worker<'_> {
     }
 
     fn find_runnable(&mut self) -> Option<FiberRef> {
-        // A pinned fiber that yielded is back in the targeted queue; taking
-        // that queue first would resume it at once, and a preemption
-        // (D-688) would let nothing else run on this worker while a kernel
-        // callback loops (D-687; review finding CONC2-2). So for this one
-        // search the queue comes after this worker's other runnable fibers
-        // and the global queue, as Go puts a yielded goroutine at the
-        // global queue's tail.
-        let yielded = std::mem::take(&mut self.pinned_yielded);
         self.from_runnext = false;
-        if !yielded && let Some(fiber) = self.me.targeted.lock().pop_front() {
+        // The stress mode's fibers: sent here because this worker looked
+        // idle, so they come first (D-1320). A fiber that yields never
+        // comes back to its own worker's queue (D-2652).
+        let sent = self.me.targeted.lock().pop_front();
+        if let Some(fiber) = sent {
             return Some(fiber);
         }
         if self.tick.is_multiple_of(GLOBAL_FIRST_EVERY) {
@@ -816,12 +792,9 @@ impl Worker<'_> {
         if let Some(fiber) = retry(|| self.shared.injector.steal_batch_and_pop(local)) {
             return Some(fiber);
         }
-        if yielded && let Some(fiber) = self.me.targeted.lock().pop_front() {
-            return Some(fiber);
-        }
         // Before it searches or parks, the worker fires the timers that are
         // due (D-682; one atomic read when none is armed). The fibers they
-        // wake go to the global queue, or to their worker if pinned.
+        // wake go to the global queue.
         if self.shared.fire_if_due()
             && let Some(fiber) = retry(|| self.shared.injector.steal_batch_and_pop(local))
         {
@@ -928,7 +901,9 @@ impl Worker<'_> {
 
     /// Retires this worker (module documentation; D-689): hands its runnext
     /// fiber and deque to the global queue, ends its search, leaves
-    /// `Idle`, runs the fibers pinned to it until none is left, then ends.
+    /// `Idle`, then ends, handing on what its targeted queue held. It waits
+    /// for no fiber, a fiber with a kernel callback on its stack included
+    /// (D-2652).
     /// Returns whether the thread ends; false if the retirement was taken
     /// back, or the thread count went up meanwhile and the worker rejoins.
     /// Cold and never inlined (S7's K3), so `run_fiber` is inlined into
@@ -975,37 +950,23 @@ impl Worker<'_> {
         {
             other.unpark(shared);
         }
-        // 4. The fibers pinned here run only here (D-687).
-        loop {
-            if shared.halting() {
-                // The halt joins this thread; its fibers stay frozen.
-                self.drain_slot_cache();
-                return true;
-            }
-            let next = self.me.targeted.lock().pop_front();
-            if let Some(fiber) = next {
-                // A new time slice for the monitor's samples (D-688).
-                self.tick = self.tick.wrapping_add(1);
-                self.from_runnext = false;
-                self.run_fiber(fiber);
-                continue;
-            }
-            if self.me.pinned() == 0 || shared.stopping() {
-                break;
-            }
-            self.me.parker.park_aside();
-        }
-        // 5. End, or rejoin if the count went up while it was leaving. The
+        // 4. End, or rejoin if the count went up while it was leaving. The
         //    cached slots go back first: once the slot is `DEAD`, a new
-        //    thread may start there and use the cache.
+        //    thread may start there and use the cache. Ending hands what
+        //    the targeted queue still holds to the global queue, under its
+        //    lock, so a fiber the stress mode sent here meanwhile is not
+        //    lost (`Shared::leave_or_rejoin`). A halt joins this thread
+        //    instead, and its fibers stay frozen.
         self.drain_slot_cache();
+        if shared.halting() {
+            return true;
+        }
         shared.leave_or_rejoin(self.index)
     }
 
     /// Runs `fiber` until it switches back, then runs its action. Inlined
-    /// into the worker loop (S7's K3: outlined, with two call sites, it
-    /// cost a call and its spills on every resume); `leave`, its other
-    /// caller, is cold.
+    /// into the worker loop (S7's K3: outlined, it cost a call and its
+    /// spills on every resume).
     #[expect(
         clippy::inline_always,
         reason = "the resume path: MA's attribution (S7's K3) measured the outlined call"
@@ -1076,8 +1037,6 @@ impl Worker<'_> {
         let after = unsafe { fiber::after_switch(message) };
         match after {
             AfterSwitch::Requeue => {
-                // A pinned fiber goes back to this worker's targeted queue.
-                self.pinned_yielded = ctx.sched.pinned();
                 ctx.sched.state().store(state::RUNNABLE, Ordering::SeqCst);
                 self.shared.schedule(fiber, Some(self.index), Where::Global);
             }
@@ -1089,10 +1048,7 @@ impl Worker<'_> {
                 ctx.sched.state().store(state::RUNNABLE, Ordering::SeqCst);
                 if !case_hooks::handed_over(self.shared, fiber, to, self.index) {
                     // Nothing was handed over, and the case does not hold
-                    // the fiber: a plain yield, as `Requeue` does, so a
-                    // pinned fiber goes back to this worker's targeted
-                    // queue behind its other work.
-                    self.pinned_yielded = ctx.sched.pinned();
+                    // the fiber: a plain yield, as `Requeue` does.
                     self.shared.schedule(fiber, Some(self.index), Where::Global);
                 }
             }

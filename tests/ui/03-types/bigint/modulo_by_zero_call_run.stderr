@@ -1,2 +1,4 @@
 panicked at tests/ui/03-types/bigint/modulo_by_zero_call_run.cheby:12:18:
-division by zero
+precondition failed: b != from_int(0)
+  left: 0
+ right: 0

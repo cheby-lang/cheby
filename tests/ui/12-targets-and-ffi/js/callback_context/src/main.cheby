@@ -1,0 +1,46 @@
+// @mode: run-pass
+// @milestone: M6
+// @flags: --target js
+// @decisions: D-1569, D-2269
+//! A function passed to foreign code keeps the context of the fiber that
+//! passed it, in the fiber of each call. Under a seeded generator each call
+//! draws from a stream of its own, which the same seed gives again (§12.9).
+
+import std::channel
+import std::context
+import std::io
+import std::list
+import std::random
+
+@external(js, "./host.mjs", "eachOf")
+fn each_of(count: Int, f: fn(Int) -> Nil) -> Nil
+
+const name: context::Key<String> = context::key("nobody")
+
+fn drawn(seed: Int) -> List<(String, Int)> {
+  let (tx, rx) = channel::new::<(String, Int)>(3)
+  {
+    use <- context::provide(name, "somebody")
+    use <- random::with_generator(random::from_seed(seed))
+    each_of(3, fn(_) {
+      let _ = channel::send(tx, (context::get(name), random::int_between(1, 1_000_000_000)))
+      Nil
+    })
+  }
+  list::map([1, 2, 3], fn(_) {
+    let assert Ok(draw) = channel::receive(rx)
+    draw
+  })
+}
+
+fn main() {
+  let first = drawn(7)
+  let (names, numbers) = list::unzip(first)
+  let here = context::get(name)
+  io::println("{names:?} in {here}")
+  let again = drawn(7) == first
+  let other = drawn(8) == first
+  io::println("again: {again}, another seed: {other}")
+  let different = list::length(list::unique(numbers))
+  io::println("different numbers: {different}")
+}

@@ -1,0 +1,9 @@
+name = "app"
+version = "0.1.0"
+capabilities = ["net-connect", "net-listen", "file-read", "file-write", "process", "env", "foreign"]
+
+[grants]
+"https://github.com/example/cheby-http" = ["net-connect"]
+"ssh://git@github.com/example/cheby-db" = ["foreign", "file-read", "file-write"]
+"git@gitlab.com:example/cheby-env.git" = ["env"]
+"https://github.com/example/cheby-pure" = []

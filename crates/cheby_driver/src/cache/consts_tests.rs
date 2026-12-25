@@ -56,6 +56,7 @@ fn const_cache_key_is_the_same_in_both_profiles() {
     assert_eq!(key(&super::consts::settings(release)), key(&base));
 }
 
+// @decisions: D-1260
 #[test]
 fn const_cache_key_holds_every_seed_input() {
     let build = BuildId([7; 16]);
@@ -398,10 +399,6 @@ fn helper(factor: u32) -> String {
 /// `code.run` miss is the edited module's (module code reads constants
 /// through slots, D-257). A second warm run evaluates nothing.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_const_body_edit_reevaluates_only_its_constant() {
     let mut f = Fixture::new(
         "body_edit",
@@ -493,10 +490,6 @@ fn verdict(ran: &Ran) -> (Vec<String>, bool) {
 /// warm command's verdict is the cached one (`const app::held hit`), and
 /// the cold verdicts of both orders agree (both evaluate on `plain` code).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_const_memory_limit_one_verdict_either_order() {
     let mut f = Fixture::new("memory", NEAR_LIMIT, &[("main.cheby", &near_limit(1))]);
     // The largest `n` that passes, to a step of 16 pairs.
@@ -552,11 +545,8 @@ fn cache_hit_const_memory_limit_one_verdict_either_order() {
 /// A constant that panics is cached with its diagnostics (D-977) and
 /// replayed: a warm `cheby check` and a warm `cheby run` print what the
 /// cold ones do, and evaluate nothing.
+// @decisions: D-977, D-1260
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_failure_is_replayed() {
     const BROKEN: &str = "//! A constant that panics.
 
@@ -586,11 +576,8 @@ fn main() {
 
 /// D-964: a constant that runs out of time is never cached: the machine's
 /// speed is outside the key, so the next command evaluates it again.
+// @decisions: D-964, D-1260
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_time_limit_failure_is_not_stored() {
     const ENDLESS: &str = "//! An endless constant.
 
@@ -622,10 +609,6 @@ fn main() {
 /// `pair` hits but is evaluated again with `base`, so the two images
 /// installed together come from one evaluation; the run's asserts pass.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_shared_image_is_evaluated_with_what_it_references() {
     const SHARED: &str = "//! Two constants that share a list.
 
@@ -769,10 +752,6 @@ fn keys_after(
 /// source hashes), equal the keys after it, from the reach and
 /// `const_infos` (D-1259).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_keys_before_check_equal_keys_after() {
     let mut f = Fixture::new(
         "keys",
@@ -873,10 +852,6 @@ fn const_cache_keys_before_check_equal_keys_after() {
 /// package's limits changed, so every constant's key did): it is evaluated
 /// again, and the run prints what the first one did.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_std_constant_misses_beside_std_hits() {
     const PI: &str = "//! Reads a std constant.
 
@@ -913,10 +888,6 @@ fn main() {
 /// summaries does not count it, while it counts what `main` reaches,
 /// through functions and other constants' initializers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_reached_from_main_leaves_test_only_constants_out() {
     const ROOT: &str = "//! Root.
 
@@ -1036,11 +1007,8 @@ fn literal_package(wrap: &dyn Fn(&str) -> String) -> [(&'static str, String); 2]
 /// lookup), under `cheby check` nothing is lowered either, and every
 /// constant's entry holds the image its evaluation writes, byte for byte:
 /// the one of the same package whose initializers are computed.
+// @decisions: D-1764
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_literals_need_no_evaluation_module() {
     let literal = literal_package(&|value| value.to_owned());
     let computed = literal_package(&|value| format!("pick({value})"));
@@ -1101,10 +1069,6 @@ fn const_cache_literals_need_no_evaluation_module() {
 /// A literal that a computed constant reads is evaluated with it, so the
 /// computed one's image and the literal's come from one evaluation.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_literal_read_by_a_constant_is_evaluated_with_it() {
     const READ: &str = "//! A literal read by a computed constant.
 
@@ -1142,10 +1106,6 @@ fn main() {
 /// evaluated, so E0078 reports it as before; a literal inside the range is
 /// not evaluated.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_cache_literal_outside_the_js_range_is_e0078() {
     const BIG: &str = "//! A literal past JavaScript's safe integers.
 

@@ -23,6 +23,8 @@
 //! until then `cheby check` checks their types, restrictions and direct
 //! cycles only, and `cheby run` reports E0038 for a reachable constant.
 
+use std::collections::VecDeque;
+
 use cheby_diag::{Diagnostic, Span, codes};
 use cheby_iface::{
     DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, ModuleInterface, Ty, TyKind, TypeDefKind,
@@ -55,7 +57,7 @@ pub(crate) fn check_module(
         let ItemSig::Const(sig) = &item.sig else {
             continue;
         };
-        if let Some(found) = Search::new(input, own).find(sig.ty)? {
+        if let Some(found) = search(input, own, sig.ty)? {
             diags.push(invalid_type(input, own, index, sig.ty, &found)?);
         }
     }
@@ -82,51 +84,51 @@ struct Found {
     through: Option<(Ty, Ty)>,
 }
 
-/// A depth-first search for a forbidden type.
-struct Search<'a, 'i> {
-    input: &'a TypesInput<'i>,
-    own: &'a ModuleInterface,
-    seen: FxHashSet<Ty>,
-}
+/// More types than this means one that keeps growing as it is unfolded
+/// (polymorphic recursion). The rest of it is taken to hold nothing forbidden,
+/// as the range check of constants takes it to hold no `Int` (D-619, D-2982).
+const MAX_TYPES: usize = 1 << 16;
 
-impl<'a, 'i> Search<'a, 'i> {
-    fn new(input: &'a TypesInput<'i>, own: &'a ModuleInterface) -> Self {
-        Self {
-            input,
-            own,
-            seen: FxHashSet::default(),
+/// Searches `declared`, a constant's type, for a forbidden type, the types
+/// nearest to it first, and a constructor's fields in order. A work list and
+/// no recursion: a type that grows as it unfolds has no end (D-2982).
+fn search(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    declared: Ty,
+) -> Result<Option<Found>, Ice> {
+    let types = &input.globals.types;
+    let mut seen: FxHashSet<Ty> = FxHashSet::default();
+    // Each type with the innermost constructor field it was found through.
+    let mut work: VecDeque<(Ty, Option<(Ty, Ty)>)> = VecDeque::from([(declared, None)]);
+    while let Some((ty, through)) = work.pop_front() {
+        if seen.len() >= MAX_TYPES {
+            break;
         }
-    }
-
-    fn find(&mut self, ty: Ty) -> Result<Option<Found>, Ice> {
-        if !self.seen.insert(ty) {
-            return Ok(None);
+        if !seen.insert(ty) {
+            continue;
         }
-        let types = &self.input.globals.types;
-        let direct = |what| {
-            Ok(Some(Found {
-                what,
-                through: None,
-            }))
-        };
+        let found = |what| Ok(Some(Found { what, through }));
         match types.kind(ty) {
-            TyKind::Error | TyKind::Never | TyKind::Param(_) => Ok(None),
-            TyKind::Fn { .. } => direct(Forbidden::Function(ty)),
-            TyKind::Dyn { .. } => direct(Forbidden::Dyn(ty)),
-            TyKind::Tuple(parts) => self.find_all(parts),
+            TyKind::Error | TyKind::Never | TyKind::Param(_) => {}
+            TyKind::Fn { .. } => return found(Forbidden::Function(ty)),
+            TyKind::Dyn { .. } => return found(Forbidden::Dyn(ty)),
+            TyKind::Tuple(parts) => work.extend(parts.iter().map(|&part| (part, through))),
             // A key's type argument is not looked at: its default is
             // checked when the constant is evaluated (E0081, D-1578,
             // D-1591).
-            TyKind::Named { def, .. } if is_key_type(self.input, self.own, *def)? => Ok(None),
+            TyKind::Named { def, .. } if is_key_type(input, own, *def)? => {}
             TyKind::Named { def, args } => {
-                let item = self.input.item(self.own, *def)?;
+                let item = input.item(own, *def)?;
+                let arguments = args.iter().map(|&arg| (arg, through));
                 let ItemSig::Type(def_sig) = &item.sig else {
                     // An erroneous type: already reported.
-                    return self.find_all(args);
+                    work.extend(arguments);
+                    continue;
                 };
                 match &def_sig.kind {
-                    TypeDefKind::External => direct(Forbidden::External(ty)),
-                    TypeDefKind::Builtin(_) => self.find_all(args),
+                    TypeDefKind::External => return found(Forbidden::External(ty)),
+                    TypeDefKind::Builtin(_) => work.extend(arguments),
                     // Only the fields hold values: a type argument that no
                     // field uses holds nothing.
                     TypeDefKind::Adt { ctors } => {
@@ -135,36 +137,23 @@ impl<'a, 'i> Search<'a, 'i> {
                         let note = def.module != ModuleId::BUILTIN;
                         for &ctor in ctors {
                             let ctor = DefId::new(def.module, ctor);
-                            let ItemSig::Ctor(ctor_sig) = &self.input.item(self.own, ctor)?.sig
-                            else {
+                            let ItemSig::Ctor(ctor_sig) = &input.item(own, ctor)?.sig else {
                                 continue;
                             };
                             for &field in ctor_sig.fields.types() {
                                 let field = subst(types, field, args)?;
-                                if let Some(found) = self.find(field)? {
-                                    let here = note.then_some((ty, field));
-                                    return Ok(Some(Found {
-                                        through: found.through.or(here),
-                                        what: found.what,
-                                    }));
-                                }
+                                work.push_back((
+                                    field,
+                                    if note { Some((ty, field)) } else { through },
+                                ));
                             }
                         }
-                        Ok(None)
                     }
                 }
             }
         }
     }
-
-    fn find_all(&mut self, tys: &[Ty]) -> Result<Option<Found>, Ice> {
-        for &ty in tys {
-            if let Some(found) = self.find(ty)? {
-                return Ok(Some(found));
-            }
-        }
-        Ok(None)
-    }
+    Ok(None)
 }
 
 /// The field types of a constructor, in declaration order.
@@ -362,6 +351,8 @@ fn first_reference(body: &thir::Body, targets: &[DefId]) -> Option<(DefId, Span)
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => None,
         })
         .min_by_key(|(_, span)| (span.range.start(), span.range.end()))
@@ -488,7 +479,7 @@ mod check_tests {
     fn function_dyn_and_external_types() {
         let b = build(&[(
             "",
-            "pub interface Named {\n  fn name(Self) -> String\n}\n\n@external(native, \"db_close\")\n@external(js, \"./db.mjs\", \"close\")\npub type Db\n\n@external(native, \"db_open\")\n@external(js, \"./db.mjs\", \"open\")\npub fn open() -> Db\n\npub fn double(n: Int) -> Int {\n  n * 2\n}\n\npub type Handler {\n  Handler { run: fn(Int) -> Int },\n}\n\npub type Holder<T> {\n  Holder(T),\n}\n\npub type Tag<T> {\n  Tag,\n}\n\npub const tag: Tag<fn() -> Int> = Tag\n\npub const step: fn(Int) -> Int = double\n\npub const steps: List<fn(Int) -> Int> = [double]\n\npub const handler: Handler = Handler { run: double }\n\npub const db: Db = open()\n\npub const maybe: Option<Db> = None\n\npub const held: Holder<Db> = Holder(open())\n\npub const any: List<dyn Named> = []\n",
+            "pub interface Named {\n  fn name(value: Self) -> String\n}\n\n@external(native, \"db_close\")\n@external(js, \"./db.mjs\", \"close\")\npub type Db\n\n@external(native, \"db_open\")\n@external(js, \"./db.mjs\", \"open\")\npub fn open() -> Db\n\npub fn double(n: Int) -> Int {\n  n * 2\n}\n\npub type Handler {\n  Handler { run: fn(Int) -> Int },\n}\n\npub type Holder<T> {\n  Holder(T),\n}\n\npub type Tag<T> {\n  Tag,\n}\n\npub const tag: Tag<fn() -> Int> = Tag\n\npub const step: fn(Int) -> Int = double\n\npub const steps: List<fn(Int) -> Int> = [double]\n\npub const handler: Handler = Handler { run: double }\n\npub const db: Db = open()\n\npub const maybe: Option<Db> = None\n\npub const held: Holder<Db> = Holder(open())\n\npub const any: List<dyn Named> = []\n",
         )]);
         assert_eq!(
             errors(&b),
@@ -510,6 +501,24 @@ mod check_tests {
         assert!(
             rendered.contains("note: `Holder<Db>` has a field of type `Db`"),
             "{rendered}"
+        );
+    }
+
+    /// D-2982: a type that grows as it unfolds has no end, and the search
+    /// ends all the same: with none of what it looks for, and with a function
+    /// type that only the third unfolding holds.
+    // @decisions: D-2982
+    #[test]
+    fn types_that_grow_as_they_unfold() {
+        let b = build(&[(
+            "",
+            "pub type Nest<T> {\n  Last(Int),\n  More(Nest<List<T>>),\n}\n\npub type Shift<A, B, C> {\n  Stop(A),\n  Next(Shift<B, C, List<C>>),\n}\n\npub const good: Nest<Bool> = Last(1)\n\npub const bad: Shift<Int, Bool, fn() -> Int> = Stop(1)\n",
+        )]);
+        assert_eq!(
+            errors(&b),
+            [
+                "E0068: the constant `bad` has a type that contains a function [\"this type contains `fn() -> Int`\"]",
+            ]
         );
     }
 

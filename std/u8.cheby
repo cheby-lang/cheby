@@ -273,13 +273,19 @@ pub fn mul(a: U8, b: U8) -> U8 {
   a * b
 }
 
-/// Returns `a / b` toward zero, panicking like `/`. It makes `U8` satisfy `Div`.
-pub fn div(a: U8, b: U8) -> U8 {
+/// Returns `a / b` toward zero, panicking like `/`. It makes `U8` satisfy `Div`. Its
+/// `requires` clause rejects a zero divisor at the call (D-2786).
+pub fn div(a: U8, b: U8) -> U8
+  requires b != 0
+{
   a / b
 }
 
-/// Returns `a % b`, with the sign of `a`, and panics on a zero divisor.
-pub fn rem(a: U8, b: U8) -> U8 {
+/// Returns `a % b`, with the sign of `a`. Its `requires` clause rejects a zero divisor at
+/// the call (D-2786).
+pub fn rem(a: U8, b: U8) -> U8
+  requires b != 0
+{
   a % b
 }
 

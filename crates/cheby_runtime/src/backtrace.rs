@@ -26,7 +26,10 @@
 //! checked against the fiber's stack as D-856's walk checks them, and
 //! resolves each return address against the call-site map under its read
 //! lock (D-867, D-1042): the function's display name (D-1041) and, for a
-//! frame above the first, the location of its call. The first line's
+//! frame above the first, the location of its call. A return address in
+//! code that release inlining copied gives the frames of the inlined calls
+//! first, as the calls would have made them ([`frame_lines`], D-2606), so a
+//! release build's backtrace is a debug build's. The first line's
 //! position is the report's location. Unnamed code is not shown, nor a
 //! large function's outer frame when its inner body is the next frame
 //! inward. More than [`FOLD`] equal lines in a row print [`FOLD`] and a
@@ -63,7 +66,9 @@ use std::sync::OnceLock;
 
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryMode, RuntimeError, STACK_HEADROOM};
-use crate::locate::{self, CodeMap, FRAME_ALIGN, FrameReader, LiveStack, MAX_FRAMES, RECORD};
+use crate::locate::{
+    self, CodeMap, FRAME_ALIGN, FrameReader, LiveStack, MAX_FRAMES, MapFrame, RECORD,
+};
 use crate::panic::UNKNOWN_LOCATION;
 
 /// The variable that turns the backtrace on (D-1038).
@@ -193,8 +198,7 @@ pub(crate) enum Start {
 }
 
 /// The start a stub passes: [`Start::Frame`], or [`Start::Unknown`] when
-/// the entry was called as a plain function (Miri, Windows until M6,
-/// D-1040), which passes 0 for both words.
+/// the entry was called as a plain function (Miri, D-1040), which passes 0 for both words.
 pub(crate) const fn start_at(fp: usize, ra: usize) -> Start {
     if fp == 0 || ra == 0 {
         Start::Unknown
@@ -464,11 +468,9 @@ pub(crate) fn render(
         }
         Start::Frame { fp, ra } => match map.frame_at(reader.strip(ra)) {
             Some(frame) if frame.cheby_abi => {
-                if let Some(name) = frame.name {
-                    let known = location != UNKNOWN_LOCATION;
-                    let at: Option<&dyn fmt::Display> = if known { Some(&location) } else { None };
-                    out.frame(name.as_str(), at);
-                }
+                let known = location != UNKNOWN_LOCATION;
+                let at: Option<&dyn fmt::Display> = if known { Some(&location) } else { None };
+                frame_lines(&mut out, map, &frame, Innermost::Raise(at));
                 (fp, frame.large_body)
             }
             _ => return out.no_frames(),
@@ -498,11 +500,8 @@ pub(crate) fn render(
         }
         // A large function's outer frame is not shown when its inner body
         // is the next frame inward (D-1039).
-        if !inner_large && let Some(name) = frame.name {
-            match &frame.site {
-                Some(site) => out.frame(name.as_str(), Some(site)),
-                None => out.frame(name.as_str(), None),
-            }
+        if !inner_large {
+            frame_lines(&mut out, map, &frame, Innermost::Call);
         }
         inner_large = frame.large_body;
         if caller <= fp {
@@ -513,12 +512,81 @@ pub(crate) fn render(
     out.finish(end)
 }
 
+/// Where the innermost line of a frame record's function is.
+#[derive(Clone, Copy)]
+enum Innermost<'a> {
+    /// Frame 0: at the raise's location, if known.
+    Raise(Option<&'a dyn fmt::Display>),
+    /// A frame further out: at its call's location, if recorded.
+    Call,
+}
+
+/// The lines of one frame record's function, resolved by the map as
+/// `frame` (D-1039, D-2606): first the frames of the inline scopes that
+/// hold the call or the raise, innermost first, then the function's own.
+/// The innermost line's position is the raise's in frame 0
+/// ([`Innermost::Raise`]), and otherwise the call's when the line's code
+/// is located; each line after
+/// it shows the location of the inlined call of the scope inward of it,
+/// when its own code is located (the function's own line shows it when
+/// the call has one, as a site does). The line of a scope or of the
+/// function whose callee was inlined at a tail call is not shown, since
+/// that call replaced its frame (D-015). Unnamed code shows no line.
+fn frame_lines(out: &mut Printer, map: &CodeMap, frame: &MapFrame, innermost: Innermost<'_>) {
+    let mut index = frame.scope;
+    let mut hidden = false;
+    let mut inner = true;
+    let mut at: Option<locate::Location> = None;
+    while let Some(scope) = index
+        .checked_sub(1)
+        .and_then(|i| frame.scopes.get(usize::try_from(i).ok()?))
+    {
+        if !hidden && let Some(name) = scope.name {
+            let shown = match (inner, innermost) {
+                (true, Innermost::Raise(raise)) => raise,
+                (true, Innermost::Call) => frame
+                    .site
+                    .as_ref()
+                    .filter(|_| scope.located)
+                    .map(as_display),
+                (false, _) => at.as_ref().filter(|_| scope.located).map(as_display),
+            };
+            out.frame(name.as_str(), shown);
+        }
+        inner = false;
+        hidden = scope.tail;
+        at = map.scope_call(scope);
+        // A parent comes before its child; anything else ends the chain.
+        if scope.parent >= index {
+            return;
+        }
+        index = scope.parent;
+    }
+    if hidden {
+        return;
+    }
+    let Some(name) = frame.name else {
+        return;
+    };
+    let shown = match (inner, innermost) {
+        (true, Innermost::Raise(raise)) => raise,
+        (true, Innermost::Call) => frame.site.as_ref().map(as_display),
+        (false, _) => at.as_ref().map(as_display),
+    };
+    out.frame(name.as_str(), shown);
+}
+
+/// `location` as a frame line's position.
+fn as_display(location: &locate::Location) -> &dyn fmt::Display {
+    location
+}
+
 /// Whether code outside Cheby code that `fiber`'s walk reaches is an entry
 /// thunk: the fiber is an entry's root (a host waits for its outcome) and
-/// no kernel callback is on its stack (D-687), whose trampoline would be
+/// no kernel callback is on its stack (D-526), whose trampoline would be
 /// reached first. A spawned fiber starts in a trampoline (D-526).
 fn entry_base(fiber: &ExecCtx) -> bool {
-    fiber.outcome().is_some() && !fiber.sched.pinned()
+    fiber.outcome().is_some() && !fiber.sched.in_callback()
 }
 
 /// The backtrace of a panic raised on `fiber` from `start`, whose report's

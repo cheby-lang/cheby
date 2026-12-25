@@ -194,7 +194,7 @@ fn interface_entry(i: InterfaceDecl<'_>) -> Option<OutlineItem> {
         .filter_map(|f| {
             let fname = f.name()?.syntax();
             let detail = join(&[
-                f.param_types().map(AstNode::syntax),
+                f.param_list().map(AstNode::syntax),
                 f.ret_type().map(AstNode::syntax),
             ]);
             Some(entry(
@@ -348,7 +348,7 @@ type Pair<A> = (A, A)
 const limit: Int = 10
 
 pub interface Show {
-  fn show(Self) -> String
+  fn show(value: Self) -> String
 }
 
 test "adds \"two\"" {
@@ -377,7 +377,12 @@ test "adds \"two\"" {
             (0, K::Alias, s("Pair"), Some(s("(A, A)"))),
             (0, K::Constant, s("limit"), Some(s("Int"))),
             (0, K::Interface, s("Show"), None),
-            (1, K::InterfaceFn, s("show"), Some(s("(Self) -> String"))),
+            (
+                1,
+                K::InterfaceFn,
+                s("show"),
+                Some(s("(value: Self) -> String")),
+            ),
             (0, K::Test, s("adds \"two\""), None),
         ];
         assert_eq!(got, want);
@@ -442,10 +447,6 @@ test "adds \"two\"" {
     /// item's name, and nothing else but record fields, on every module of
     /// every example (X §5.1).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-    )]
     fn the_outline_equals_the_item_list_on_all_examples() {
         let globals = Arc::new(Globals::new());
         let mut modules = 0_usize;

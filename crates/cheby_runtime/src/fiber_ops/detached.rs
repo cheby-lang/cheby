@@ -21,7 +21,7 @@
 //!
 //! `sys_spawn_detached(f)`, in order:
 //!
-//! 0. in a case of a property: on the thread backend, which has no runtime,
+//! 0. in a case of a property: in an isolated entry, which has no runtime,
 //!    panics with `a case spawned a fiber, and controlled cases are not
 //!    built yet` (D-2036, D-1969); on a runtime, decides (D-2041, D-2043),
 //!    before the fiber exists, and then checks for a cancellation, which the

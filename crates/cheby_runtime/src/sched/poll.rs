@@ -382,7 +382,6 @@ mod tests {
     /// longer an invalid argument (the poll returns at the wake sent first,
     /// where it was a fatal error before).
     #[test]
-    #[cfg_attr(windows, ignore = "the poller on Windows is M6 (D-545, D-714)")]
     fn poller_a_far_deadline_polls_the_system() {
         let driver = Driver::new().unwrap();
         let timers = Timers::new(Instant::now());

@@ -32,6 +32,20 @@ pub struct DependencyPackage {
     pub root: PathBuf,
     /// The canonical URL of a git package, or of the one it overrides.
     pub url: Option<String>,
+    /// The URL of a git package, or of the one it overrides, as the
+    /// manifest that first named it wrote it: what a grant's help writes
+    /// (D-2738).
+    pub git: Option<GitUrl>,
+    /// The path in `[overrides]` of the directory that stands in for a git
+    /// package, which takes that package's grant (D-2499).
+    pub overridden_by: Option<String>,
+    /// The packages between the root and this one, each as [`Self::shown`]
+    /// shows it, from the root's dependency down: the chain that brings it
+    /// into the build first, in manifest order (D-2514, D-2738).
+    pub chain: Vec<String>,
+    /// The key in the root manifest's `[dependencies]` that starts
+    /// [`Self::chain`], where a missing grant is reported (D-2738).
+    pub brought_by: Span,
     /// Its name or URL and its exact version, as locations show it.
     pub shown: String,
     pub manifest: Manifest,
@@ -54,16 +68,9 @@ pub struct Dependencies {
     /// error included. A package from the store is not here: its checksum
     /// fixes its files (D-1878), so nothing in it changes.
     pub local_roots: BTreeSet<PathBuf>,
-}
-
-/// Whether this platform stops the package at `dir` because it has a git
-/// dependency, as Windows does until M6 (D-1878): the tests that take every
-/// package through the front end leave such a package out.
-#[cfg(test)]
-pub(crate) fn not_yet_here(dir: &Path) -> bool {
-    cfg!(windows)
-        && std::fs::read_to_string(dir.join(cheby_package::MANIFEST_FILE))
-            .is_ok_and(|manifest| manifest.lines().any(|line| line.contains("{ git = ")))
+    /// Whether every dependency loaded with no error, so that the packages
+    /// are all the build has: the warnings on grants wait for it (D-2739).
+    pub complete: bool,
 }
 
 /// What the first segment of an import means in each package of a build
@@ -175,6 +182,7 @@ pub(crate) fn load(
     skip: &Skip<'_>,
 ) -> Result<Dependencies, Error> {
     let mut local_roots = BTreeSet::new();
+    let errors = diagnostics.iter().filter(|d| d.is_error()).count();
     let (packages, keys) = load_noting(
         root,
         manifest,
@@ -184,10 +192,12 @@ pub(crate) fn load(
         skip,
         &mut local_roots,
     )?;
+    let complete = diagnostics.iter().filter(|d| d.is_error()).count() == errors;
     Ok(Dependencies {
         packages,
         keys,
         local_roots,
+        complete,
     })
 }
 
@@ -212,7 +222,7 @@ fn load_noting(
         );
         return Ok((Vec::new(), BTreeMap::new()));
     }
-    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let canonical = cheby_package::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut loader = Loader {
         root,
         targets,
@@ -224,6 +234,7 @@ fn load_noting(
         loaded: Vec::new(),
         local_roots,
         stack: vec![(canonical, manifest.name.clone())],
+        trail: Vec::new(),
     };
     loader.check_overrides()?;
     let keys = loader.keys(root, manifest, false)?;
@@ -233,7 +244,7 @@ fn load_noting(
 /// `dir` with its links resolved, as far as it exists: the directory of a
 /// missing package is the one it will have.
 fn resolved(dir: &Path) -> PathBuf {
-    if let Ok(real) = std::fs::canonicalize(dir) {
+    if let Ok(real) = cheby_package::canonicalize(dir) {
         return real;
     }
     match (dir.parent(), dir.file_name()) {
@@ -255,6 +266,7 @@ pub(crate) fn load_tolerant(
     let all = &|_: &ModulePath, _: Hash128| false;
     let mut local_roots = BTreeSet::new();
     let targets = manifest.targets;
+    let errors = diagnostics.iter().filter(|d| d.is_error()).count();
     let loaded = load_noting(
         root,
         manifest,
@@ -264,14 +276,17 @@ pub(crate) fn load_tolerant(
         all,
         &mut local_roots,
     );
+    let mut complete = diagnostics.iter().filter(|d| d.is_error()).count() == errors;
     let (packages, keys) = loaded.unwrap_or_else(|e| {
         tool.push(e.message().to_owned());
+        complete = false;
         Default::default()
     });
     Dependencies {
         packages,
         keys,
         local_roots,
+        complete,
     }
 }
 
@@ -312,6 +327,10 @@ struct Loader<'a> {
     /// The directories being loaded, the root package's first, with their
     /// packages' names (D-1864).
     stack: Vec<(PathBuf, String)>,
+    /// The packages being loaded below the root, each as it is shown and
+    /// with the key that names it in its parent's manifest: the chain of
+    /// [`DependencyPackage::chain`].
+    trail: Vec<(String, Span)>,
 }
 
 /// Where a package is loaded from.
@@ -320,6 +339,11 @@ struct Place {
     /// The canonical URL of a git package or of the one a directory
     /// overrides; `None` for a path dependency.
     url: Option<String>,
+    /// The URL as written, `None` for a path dependency.
+    git: Option<GitUrl>,
+    /// The path in `[overrides]` of a directory that overrides a git
+    /// package.
+    overridden_by: Option<String>,
     /// Whether it was fetched, so it may not have path dependencies
     /// (D-1859). An override may (D-1866).
     fetched: bool,
@@ -415,9 +439,11 @@ impl Loader<'_> {
                     let dir = root.join(path);
                     self.local_roots.insert(resolved(&dir));
                     Place {
-                        dir: std::fs::canonicalize(dir)
+                        dir: cheby_package::canonicalize(dir)
                             .map_err(|e| Error::new(format!("cannot read `{path}`: {e}")))?,
                         url: None,
+                        git: None,
+                        overridden_by: None,
                         fetched: false,
                     }
                 }
@@ -465,9 +491,11 @@ impl Loader<'_> {
             && Manifest::peek_version(&dir).is_some_and(|(_, v)| v.major_part() == locked.major())
         {
             return Ok(Some(Place {
-                dir: std::fs::canonicalize(&dir)
+                dir: cheby_package::canonicalize(&dir)
                     .map_err(|e| Error::new(format!("cannot read `{}`: {e}", entry.path)))?,
                 url,
+                git: Some(git.clone()),
+                overridden_by: Some(entry.path.clone()),
                 fetched: false,
             }));
         }
@@ -475,6 +503,8 @@ impl Loader<'_> {
             return Ok(Some(Place {
                 dir,
                 url,
+                git: Some(git.clone()),
+                overridden_by: None,
                 fetched: true,
             }));
         }
@@ -552,9 +582,10 @@ impl Loader<'_> {
             self.two_directories(&manifest, at);
             return Ok(None);
         }
-        self.stack.push((dir.to_path_buf(), manifest.name.clone()));
+        let (chain, brought_by) = self.chain(at);
+        self.enter(dir, &manifest.name, &shown, at);
         let keys = self.keys(dir, &manifest, place.fetched);
-        self.stack.pop();
+        self.leave();
         let keys = keys?;
         let mut found = Vec::new();
         let mut files = cheby_package::discover(dir, &identity, &mut found)
@@ -577,6 +608,10 @@ impl Loader<'_> {
             identity: identity.clone(),
             root: dir.to_path_buf(),
             url: place.url.clone(),
+            git: place.git.clone(),
+            overridden_by: place.overridden_by.clone(),
+            chain,
+            brought_by,
             shown,
             manifest,
             modules,
@@ -584,6 +619,26 @@ impl Loader<'_> {
             keys,
         });
         Ok(Some(identity))
+    }
+
+    /// The chain of a package named by the key at `at`, and the key of the
+    /// root's `[dependencies]` that starts it ([`DependencyPackage::chain`]).
+    fn chain(&self, at: Span) -> (Vec<String>, Span) {
+        let chain = self.trail.iter().map(|(shown, _)| shown.clone()).collect();
+        (chain, self.trail.first().map_or(at, |&(_, span)| span))
+    }
+
+    /// Starts loading the dependencies of the package `name` in `dir`,
+    /// shown as `shown` and named by the key at `at`.
+    fn enter(&mut self, dir: &Path, name: &str, shown: &str, at: Span) {
+        self.stack.push((dir.to_path_buf(), name.to_owned()));
+        self.trail.push((shown.to_owned(), at));
+    }
+
+    /// Ends what [`Self::enter`] started.
+    fn leave(&mut self) {
+        self.trail.pop();
+        self.stack.pop();
     }
 
     /// Two directories hold one identity (D-1857).

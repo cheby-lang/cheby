@@ -52,6 +52,7 @@ use cheby_mir::{AbiSig, FnKey, UnitKind};
 use cheby_runtime::abi::sym;
 use cheby_runtime::image::{self, ModuleRecord};
 
+use crate::native::runtime_symbol;
 use crate::timing::Stopwatch;
 use crate::{Jit, JitError, JitRecord, resolve_generation};
 
@@ -150,7 +151,8 @@ const fn owner_of(key: FnKey) -> Option<DefId> {
         | FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => None,
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => None,
     }
 }
 
@@ -318,7 +320,6 @@ impl Jit {
         &self,
         names: impl IntoIterator<Item = &'n str>,
     ) -> Result<(), JitError> {
-        let runtime = cheby_runtime::symbols();
         let mut missing: Vec<String> = Vec::new();
         {
             let table = self
@@ -326,7 +327,7 @@ impl Jit {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for name in names {
-                if name.starts_with(sym::DESC_PREFIX) && !runtime.iter().any(|(n, _)| *n == name) {
+                if name.starts_with(sym::DESC_PREFIX) && runtime_symbol(name).is_none() {
                     return Err(JitError::ice(format!(
                         "the runtime does not define `{name}`"
                     )));
@@ -345,10 +346,7 @@ impl Jit {
         if !self.options.stub_unresolved {
             return Err(JitError::UnresolvedSymbols(missing));
         }
-        let stub = runtime
-            .iter()
-            .find(|(name, _)| *name == sym::UNRESOLVED)
-            .map(|&(_, address)| address)
+        let stub = runtime_symbol(sym::UNRESOLVED)
             .ok_or_else(|| JitError::ice("the runtime does not define `cheby_rt_unresolved`"))?;
         let mut table = self
             .symbols

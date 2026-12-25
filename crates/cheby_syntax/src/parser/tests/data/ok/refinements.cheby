@@ -1,0 +1,19 @@
+//! Refined aliases (D-2521, D-2527): a `where` condition on the alias's
+//! line or at the start of the next (D-2549).
+
+import std::list
+
+pub type Port = Int where p => p > 0 && p < 65_536
+
+pub type NonEmpty<T> = List<T> where items => !list::is_empty(items)
+
+pub type UserPort = Port where p => p >= 1024 as "a port below 1024 needs privileges"
+
+pub type Fraction = Float
+  // before the condition
+  where f => f >= 0.0 && f <= 1.0 as "a fraction lies between 0 and 1, both included"
+
+type Pair = (Int, Int) where (low, high) =>
+  low <= high
+
+type Call = fn(Int) -> Int where _ => True

@@ -1,0 +1,32 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-064, D-524, D-2863
+//! A function package built at run time, here for `Pair<T>` inside a
+//! generic function, holds the checking entries too, and a package passed
+//! on to the pair's own calls checks them again (§8.5.1).
+
+import std::io
+
+import ui_test::api
+import ui_test::pair
+
+type Phone {
+  Phone(String)
+}
+
+fn dial(value: Phone, port: Int) -> String {
+  let Phone(name) = value
+  "{name}:{port}"
+}
+
+fn call<T: api::Dial>(value: T, port: Int) -> String {
+  let both: dyn api::Dial = pair::Pair(value, value)
+  let line = api::Dial::dial(both, port)
+  "dialled {line}"
+}
+
+fn main() {
+  io::println(call(Phone("home"), 80))
+  io::println(call(Phone("work"), -1))
+}

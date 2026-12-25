@@ -23,6 +23,19 @@
 //! - `[dependencies]`: a git URL with a tag or a commit (D-097, D-1879), or
 //!   a path that names a directory with a manifest (D-1862).
 //! - `[overrides]`: directories that replace git packages (D-1865).
+//! - `capabilities`: optional, a list of the seven names of D-2497, none
+//!   twice; none by default (D-2508).
+//! - `[grants]`: git URLs in the forms of D-1879, each with a list in the
+//!   form of `capabilities`. Two keys with one canonical URL (D-468) are
+//!   E0036. Only the root's table applies, which this crate does not
+//!   decide; every manifest's is checked (D-2499).
+//! - `[verify]`: what `cheby verify` proves (D-2541, D-2571, D-2708):
+//!   `modules`, required, a list of distinct module paths of the package
+//!   itself; `level`, `"first"` (the default) or `"strict"`; and `target`,
+//!   `"native"` or `"js"`, only at the strict level and only a target of
+//!   `targets`, by default `native` when `targets` include it. Whether a
+//!   module exists is `cheby verify`'s to say, since the manifest does not
+//!   read `src/`.
 //! - `[native]`: the package's native code (D-940, §12.5.4), `sources`
 //!   (C files by package-relative path) and `libraries` (names the linker
 //!   takes after `-l`). A source must end in `.c`, and [`Manifest::load`]
@@ -45,6 +58,7 @@ use toml::Spanned;
 use toml::de::{DeTable, DeValue};
 
 use crate::PackageError;
+use crate::capability::{Capabilities, Capability};
 use crate::names::{is_valid_name, suggest_name};
 use crate::url::{GitUrl, is_valid_rev, is_valid_tag};
 
@@ -72,6 +86,30 @@ pub struct Manifest {
     /// `[overrides]`, in manifest order. Only the root package's apply
     /// (D-1860).
     pub overrides: Vec<Override>,
+    /// `capabilities`: what the package's own code may reach (§7.8,
+    /// D-2496, D-2508). Empty without the key.
+    pub capabilities: Capabilities,
+    /// Each capability of [`Manifest::capabilities`] with the span of its
+    /// string in `cheby.toml`, in manifest order, a repeated one once, for
+    /// the warning on a capability that the code never uses (D-2512).
+    pub capability_spans: Vec<(Capability, Span)>,
+    /// The span of the value of `capabilities`, the list, when the key is
+    /// there: where a missing capability's help and the language server's
+    /// action add a name (D-2514, D-2687).
+    pub capabilities_span: Option<Span>,
+    /// Where a manifest without `capabilities` takes the key: an empty span
+    /// at the end of the line of `version`, after which a new line holds
+    /// it, for the help of a missing capability and the language server's
+    /// action (D-2687, D-2805). `None` when the key is there, or there is
+    /// no `version` to follow.
+    pub new_capabilities: Option<Span>,
+    /// `[grants]`, in manifest order, without the entries that have an
+    /// error. Only the root package's apply (D-2499).
+    pub grants: Vec<Grant>,
+    /// Where a new entry of `[grants]` goes, for the help of a missing
+    /// grant and the language server's action (D-2514, D-2736); `None`
+    /// when the table is written inline or by dotted keys.
+    pub new_grant: Option<NewGrant>,
     /// `[const-eval] time-limit`: the wall-clock time one constant's
     /// evaluation may take (D-536); [`Manifest::DEFAULT_TIME_LIMIT`] when
     /// not given.
@@ -92,9 +130,16 @@ pub struct Manifest {
     /// `[native]` (D-940), validated; `None` without the table, or when
     /// the table has an error.
     pub native: Option<NativeTable>,
+    /// The span of the key `native` when the manifest has the table, valid
+    /// or not: the package then has foreign code and must declare
+    /// `foreign` (D-2507, D-2687).
+    pub native_span: Option<Span>,
     /// `[doc] output`: the directory, relative to the package, where
     /// `cheby doc` writes its pages (D-2441); `None` when not given.
     pub doc_output: Option<String>,
+    /// `[verify]` (D-2541, D-2571), validated; `None` without the table,
+    /// or when the table has an error.
+    pub verify: Option<VerifyTable>,
     /// The `cheby.toml` file in the source map, for diagnostics about the
     /// package as a whole.
     pub file: FileId,
@@ -116,6 +161,44 @@ impl NativeTable {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.sources.is_empty() && self.libraries.is_empty()
+    }
+}
+
+/// The `[verify]` table of a manifest (D-2541, D-2571, D-2708): what
+/// `cheby verify` proves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifyTable {
+    /// `modules`: the module paths that must verify (D-2349), in manifest
+    /// order, each a path of this package and none twice. A path may still
+    /// name no module, which `cheby verify` reports (D-2708).
+    pub modules: Vec<String>,
+    /// `level`, `first` when not given (D-2347, D-2571).
+    pub level: VerifyLevel,
+    /// The target whose integer range bounds overflow: `target`, or its
+    /// default, `native` when `targets` include it and `js` otherwise.
+    /// `None` at the first level, which proves nothing about overflow
+    /// (D-2571).
+    pub target: Option<Target>,
+}
+
+/// The level of `cheby verify` (D-2347, ADR-0098).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VerifyLevel {
+    /// `Int` is the mathematical integers, and overflow is no obligation.
+    #[default]
+    First,
+    /// Overflow is proved impossible against the range of a target.
+    Strict,
+}
+
+impl VerifyLevel {
+    /// The spelling in `cheby.toml`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Strict => "strict",
+        }
     }
 }
 
@@ -197,6 +280,48 @@ impl fmt::Display for GitReference {
         match self {
             Self::Tag(tag) => write!(f, "tag:{tag}"),
             Self::Rev(rev) => write!(f, "rev:{rev}"),
+        }
+    }
+}
+
+/// One entry of `[grants]` (D-2499, D-2508): the capabilities that the
+/// packages of a git URL may declare, every major of it, when the manifest
+/// is the root's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub git: GitUrl,
+    pub capabilities: Capabilities,
+    /// The span of the URL in `cheby.toml`.
+    pub span: Span,
+    /// Each granted capability with the span of its string, in manifest
+    /// order, a repeated one once, for the warning on a grant wider than
+    /// its package's set (D-2512, D-2737).
+    pub spans: Vec<(Capability, Span)>,
+    /// The span of the list: what the help of a narrow grant and the
+    /// language server's action replace (D-2514, D-2736).
+    pub value_span: Span,
+}
+
+/// Where a manifest takes a new grant (D-2514, D-2736): an empty span at
+/// the end of a line, after which a new line holds the entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewGrant {
+    /// The end of the line of the last entry of `[grants]` or of its
+    /// header, or the end of the file when the manifest has no `[grants]`.
+    pub at: Span,
+    /// Whether the manifest has no `[grants]`, so that the header is
+    /// written before the entry.
+    pub header: bool,
+}
+
+impl NewGrant {
+    /// The text that adds the entry `"url" = list` at [`NewGrant::at`].
+    #[must_use]
+    pub fn text(&self, url: &str, capabilities: Capabilities) -> String {
+        if self.header {
+            format!("\n[grants]\n\"{url}\" = {capabilities}\n")
+        } else {
+            format!("\n\"{url}\" = {capabilities}")
         }
     }
 }
@@ -345,6 +470,7 @@ impl Manifest {
         };
         Reader {
             file,
+            text,
             root,
             diagnostics,
             missing: Vec::new(),
@@ -618,11 +744,11 @@ fn stays_inside(path: &Path) -> bool {
 /// disk: missing, not a regular file, or outside the package once
 /// symbolic links are resolved; `None` when it is a file inside.
 fn source_on_disk(root: &Path, path: &Path) -> Option<SourceProblem> {
-    let Ok(full) = std::fs::canonicalize(root.join(path)) else {
+    let Ok(full) = crate::canonicalize(root.join(path)) else {
         return Some(SourceProblem::Missing);
     };
     // A root that cannot be resolved has no file inside it.
-    let Ok(root) = std::fs::canonicalize(root) else {
+    let Ok(root) = crate::canonicalize(root) else {
         return Some(SourceProblem::Missing);
     };
     if !full.starts_with(&root) {
@@ -652,6 +778,8 @@ fn span(file: FileId, range: Range<usize>) -> Span {
 /// Checks a parsed manifest and reports into `diagnostics`.
 struct Reader<'d> {
     file: FileId,
+    /// The text of the manifest, for where a new grant goes (D-2736).
+    text: &'d str,
     /// The package directory, when the manifest was loaded from one: the
     /// sources of `[native]` are then checked on disk (D-940).
     root: Option<&'d Path>,
@@ -671,10 +799,32 @@ const MEMORY_UNITS: &[(&str, u64)] = &[("KiB", 1 << 10), ("MiB", 1 << 20), ("GiB
 /// The top-level keys, in the order §13.3 lists them, for help lines
 /// (D-444, D-940).
 const KNOWN_KEYS: &str = "`name`, `version`, `description`, `licences`, `kind`, `targets`, \
-     `[dependencies]`, `[overrides]`, `[const-eval]`, `[doc]`, `[runtime]` and `[native]`";
+     `capabilities`, `[dependencies]`, `[overrides]`, `[grants]`, `[const-eval]`, `[doc]`, \
+     `[runtime]`, `[native]` and `[verify]`";
+
+/// The help line of an unknown capability (D-2497).
+const CAPABILITY_NAMES: &str = "the capabilities are `\"net-connect\"`, `\"net-listen\"`, \
+     `\"file-read\"`, `\"file-write\"`, `\"process\"`, `\"env\"` and `\"foreign\"`";
 
 /// The help line of an unknown key in `[doc]` (D-2441).
 const DOC_KEYS: &str = "the only key is `output`";
+
+/// The help line of an unknown key in `[verify]` (D-2541).
+const VERIFY_KEYS: &str = "the keys are `modules`, `level` and `target`";
+
+/// `[verify]` as written, before the package name and `targets`, which
+/// may come later in the file, are known (D-2708).
+struct RawVerify {
+    /// The span of the table's key.
+    at: Range<usize>,
+    /// `modules`, each with its span; `None` without the key.
+    modules: Option<Vec<(String, Range<usize>)>>,
+    level: VerifyLevel,
+    /// `target` with its span.
+    target: Option<(Target, Range<usize>)>,
+    /// Whether every key and value had its form.
+    ok: bool,
+}
 
 /// The help line of an unknown key in `[native]` (D-940).
 const NATIVE_KEYS: &str = "the keys are `sources` and `libraries`";
@@ -701,17 +851,27 @@ impl Reader<'_> {
         let mut dependencies = Vec::new();
         let mut dependency_keys = Vec::new();
         let mut overrides = Vec::new();
+        let mut capabilities = (Capabilities::NONE, Vec::new());
+        let mut capabilities_span = None;
+        let mut version_end = None;
+        let mut grants = Vec::new();
+        let mut new_grant = Some(self.end_of_file());
         let mut time_limit = Manifest::DEFAULT_TIME_LIMIT;
         let mut memory_limit = Manifest::DEFAULT_MEMORY_LIMIT;
         let mut fiber_stack = Manifest::DEFAULT_FIBER_STACK;
         let mut main_stack = Manifest::DEFAULT_MAIN_STACK;
         let mut native = None;
         let mut doc_output = None;
+        let mut verify = None;
         for (key, value) in table {
             match key.get_ref().as_ref() {
                 "native" => native = Some((key.span(), self.native(value))),
+                "verify" => verify = self.verify(key.span(), value),
                 "name" => name = self.name(value),
-                "version" => version = self.version(value),
+                "version" => {
+                    version_end = Some(value.span().end);
+                    version = self.version(value);
+                }
                 "kind" => kind = self.kind(value).unwrap_or_default(),
                 "targets" => targets = self.targets(value).unwrap_or(Targets::ALL),
                 "description" => description = self.string(value, "`description`"),
@@ -719,6 +879,11 @@ impl Reader<'_> {
                 "doc" => doc_output = self.doc(value),
                 "const-eval" => self.const_eval(value, &mut time_limit, &mut memory_limit),
                 "overrides" => overrides = self.overrides(value),
+                "capabilities" => {
+                    capabilities_span = Some(span(self.file, value.span()));
+                    capabilities = self.capabilities(value, "`capabilities`");
+                }
+                "grants" => (new_grant, grants) = (self.new_grant(value), self.grants(value)),
                 "runtime" => self.runtime(value, &mut fiber_stack, &mut main_stack),
                 "dependencies" => {
                     (dependencies, dependency_keys) = self.dependencies(value);
@@ -735,6 +900,49 @@ impl Reader<'_> {
                 }
             }
         }
+        self.required_keys(table);
+        if let Some(name) = &name {
+            self.dependency_keys(name, &dependency_keys);
+        }
+        let new_capabilities = version_end
+            .filter(|_| capabilities_span.is_none())
+            .map(|end| {
+                let end = self.line_end(end);
+                span(self.file, end..end)
+            });
+        let native_span = native.as_ref().map(|(at, _)| span(self.file, at.clone()));
+        let native = self.native_for(native, targets);
+        let verify = verify.and_then(|raw| self.verify_table(raw, name.as_deref(), targets));
+        Some(Manifest {
+            name: name?,
+            version: version?,
+            targets,
+            kind,
+            description,
+            licences,
+            dependencies,
+            missing: std::mem::take(&mut self.missing),
+            overrides,
+            capabilities: capabilities.0,
+            capability_spans: capabilities.1,
+            capabilities_span,
+            new_capabilities,
+            grants,
+            new_grant,
+            const_eval_time_limit: time_limit,
+            const_eval_memory_limit: memory_limit,
+            fiber_stack,
+            main_stack,
+            native,
+            native_span,
+            doc_output,
+            verify,
+            file: self.file,
+        })
+    }
+
+    /// An error for each of `name` and `version` that `table` lacks.
+    fn required_keys(&mut self, table: &DeTable<'_>) {
         for (key, example) in [
             ("name", "name = \"my_app\""),
             ("version", "version = \"0.1.0\""),
@@ -749,10 +957,16 @@ impl Reader<'_> {
                 );
             }
         }
-        if let Some(name) = &name {
-            self.dependency_keys(name, &dependency_keys);
-        }
-        let native = match native {
+    }
+
+    /// `[native]` as read, unless the package does not target `native`,
+    /// which is an error at the table (D-940).
+    fn native_for(
+        &mut self,
+        native: Option<(Range<usize>, Option<NativeTable>)>,
+        targets: Targets,
+    ) -> Option<NativeTable> {
+        match native {
             Some((at, _)) if !targets.contains(Target::Native) => {
                 let diag = self
                     .diag(
@@ -766,24 +980,191 @@ impl Reader<'_> {
             }
             Some((_, table)) => table,
             None => None,
+        }
+    }
+
+    /// Reads the keys of `[verify]` (D-2541): `modules`, a list of strings,
+    /// `level` and `target`, and no other key. Their meaning is checked by
+    /// [`Reader::verify_table`] once the package's name and targets are
+    /// known.
+    fn verify(&mut self, at: Range<usize>, value: &Spanned<DeValue<'_>>) -> Option<RawVerify> {
+        let Some(table) = value.get_ref().as_table() else {
+            self.wrong_type(value, "`verify`", "a table");
+            return None;
         };
-        Some(Manifest {
-            name: name?,
-            version: version?,
-            targets,
-            kind,
-            description,
-            licences,
-            dependencies,
-            missing: std::mem::take(&mut self.missing),
-            overrides,
-            const_eval_time_limit: time_limit,
-            const_eval_memory_limit: memory_limit,
-            fiber_stack,
-            main_stack,
-            native,
-            doc_output,
-            file: self.file,
+        let mut raw = RawVerify {
+            at,
+            modules: None,
+            level: VerifyLevel::First,
+            target: None,
+            ok: true,
+        };
+        for (key, value) in table {
+            match key.get_ref().as_ref() {
+                "modules" => {
+                    let Some(items) = value.get_ref().as_array() else {
+                        self.wrong_type(value, "`modules`", "a list of module paths");
+                        // Written, so not missing: one error is enough.
+                        raw.modules = Some(Vec::new());
+                        raw.ok = false;
+                        continue;
+                    };
+                    let mut modules = Vec::with_capacity(items.len());
+                    for item in items {
+                        if let Some(text) = item.get_ref().as_str() {
+                            modules.push((text.to_owned(), item.span()));
+                        } else {
+                            self.wrong_type(item, "a module path", "a string");
+                            raw.ok = false;
+                        }
+                    }
+                    raw.modules = Some(modules);
+                }
+                "level" => match value.get_ref().as_str() {
+                    Some("first") => raw.level = VerifyLevel::First,
+                    Some("strict") => raw.level = VerifyLevel::Strict,
+                    Some(other) => {
+                        let diag = self
+                            .diag(
+                                format!("unknown level `{}`", other.escape_debug()),
+                                value.span(),
+                                "",
+                            )
+                            .with_help("the levels are `\"first\"` and `\"strict\"`");
+                        self.push(diag);
+                        raw.ok = false;
+                    }
+                    None => {
+                        self.wrong_type(value, "`level`", "a string");
+                        raw.ok = false;
+                    }
+                },
+                "target" => match value
+                    .get_ref()
+                    .as_str()
+                    .map(|text| (text, Target::parse(text)))
+                {
+                    Some((_, Some(target))) => raw.target = Some((target, value.span())),
+                    Some((text, None)) => {
+                        let diag = self
+                            .diag(
+                                format!("unknown target `{}`", text.escape_debug()),
+                                value.span(),
+                                "",
+                            )
+                            .with_help("the targets are `\"native\"` and `\"js\"`");
+                        self.push(diag);
+                        raw.ok = false;
+                    }
+                    None => {
+                        self.wrong_type(value, "`target`", "a string");
+                        raw.ok = false;
+                    }
+                },
+                other => {
+                    let diag = self
+                        .diag(
+                            format!("unknown key `{other}` in `[verify]`"),
+                            key.span(),
+                            "unknown key",
+                        )
+                        .with_help(VERIFY_KEYS);
+                    self.push(diag);
+                    raw.ok = false;
+                }
+            }
+        }
+        Some(raw)
+    }
+
+    /// Checks what `[verify]` means for the package `name` with
+    /// `targets` (D-2571, D-2708): `modules` is there, and each is a module
+    /// path of this package, named once; `target` comes only with the
+    /// strict level and names one of `targets`. Returns the table when it
+    /// has no error, with `target`'s default filled in.
+    fn verify_table(
+        &mut self,
+        raw: RawVerify,
+        name: Option<&str>,
+        targets: Targets,
+    ) -> Option<VerifyTable> {
+        let mut ok = raw.ok;
+        let Some(written) = raw.modules else {
+            let diag = self
+                .diag("`[verify]` has no `modules`", raw.at, "")
+                .with_help(
+                    "name the modules that must verify, such as `modules = [\"app::billing\"]`",
+                );
+            self.push(diag);
+            return None;
+        };
+        let mut modules: Vec<String> = Vec::with_capacity(written.len());
+        for (text, at) in written {
+            let segments: Vec<&str> = text.split("::").collect();
+            if !segments.iter().all(|segment| is_valid_name(segment)) {
+                let diag = self
+                    .diag(
+                        format!("`{}` is not a module path", text.escape_debug()),
+                        at,
+                        "",
+                    )
+                    .with_help(
+                        "a module path is the package's name and module names, joined by `::`, \
+                         such as `app::billing`",
+                    );
+                self.push(diag);
+                ok = false;
+            } else if let Some(name) = name
+                && segments.first() != Some(&name)
+            {
+                let diag = self
+                    .diag(format!("`{text}` is not a module of this package"), at, "")
+                    .with_help(format!(
+                        "`modules` names modules of `{name}`, whose paths start with `{name}`"
+                    ));
+                self.push(diag);
+                ok = false;
+            } else if modules.contains(&text) {
+                let diag = self.diag(format!("`{text}` is named twice in `modules`"), at, "");
+                self.push(diag);
+                ok = false;
+            } else {
+                modules.push(text);
+            }
+        }
+        let target = match (raw.level, raw.target) {
+            (VerifyLevel::First, None) => None,
+            (VerifyLevel::First, Some((_, at))) => {
+                let diag = self
+                    .diag("`target` is allowed only with `level = \"strict\"`", at, "")
+                    .with_help(
+                        "the first level proves nothing about overflow, so it has no target; \
+                         remove `target`, or add `level = \"strict\"`",
+                    );
+                self.push(diag);
+                ok = false;
+                None
+            }
+            (VerifyLevel::Strict, Some((target, at))) => {
+                if !targets.contains(target) {
+                    let diag = self
+                        .diag(format!("the package does not target `{target}`"), at, "")
+                        .with_help(format!(
+                            "add `\"{target}\"` to `targets`, or verify against a target the \
+                             package has"
+                        ));
+                    self.push(diag);
+                    ok = false;
+                }
+                Some(target)
+            }
+            (VerifyLevel::Strict, None) if targets.contains(Target::Native) => Some(Target::Native),
+            (VerifyLevel::Strict, None) => Some(Target::Js),
+        };
+        ok.then_some(VerifyTable {
+            modules,
+            level: raw.level,
+            target,
         })
     }
 
@@ -1358,6 +1739,146 @@ impl Reader<'_> {
             GitReference::Tag(text)
         } else {
             GitReference::Rev(text)
+        })
+    }
+
+    /// A list of capabilities (D-2508), `what` in messages: the set, and
+    /// each name with its span, a repeated one once. Reports a value that
+    /// is not a list, an item that is not a string, an unknown name and a
+    /// repeated one, and leaves each out.
+    fn capabilities(
+        &mut self,
+        value: &Spanned<DeValue<'_>>,
+        what: &str,
+    ) -> (Capabilities, Vec<(Capability, Span)>) {
+        let Some(items) = value.get_ref().as_array() else {
+            self.wrong_type(value, what, "a list of capabilities");
+            return (Capabilities::NONE, Vec::new());
+        };
+        let mut set = Capabilities::NONE;
+        let mut spans = Vec::new();
+        for item in items {
+            let Some(text) = item.get_ref().as_str() else {
+                self.wrong_type(item, "a capability", "a string");
+                continue;
+            };
+            let Some(capability) = Capability::parse(text) else {
+                self.unknown_capability(text, item.span());
+                continue;
+            };
+            if set.insert(capability) {
+                spans.push((capability, span(self.file, item.span())));
+            } else {
+                let diag = self.diag(
+                    format!("capability `{text}` is listed twice in {what}"),
+                    item.span(),
+                    "",
+                );
+                self.push(diag);
+            }
+        }
+        (set, spans)
+    }
+
+    /// E0036 for `text`, which is no capability, with the name it most
+    /// likely means: `net` and `file` are split by direction (D-2497).
+    fn unknown_capability(&mut self, text: &str, at: Range<usize>) {
+        let help = match (text, Capability::near(text)) {
+            (_, Some(near)) => format!("write `\"{near}\"`"),
+            ("net" | "network", None) => {
+                "the network is split by direction: `\"net-connect\"` and `\"net-listen\"`"
+                    .to_owned()
+            }
+            ("file" | "files" | "fs", None) => {
+                "files are split by direction: `\"file-read\"` and `\"file-write\"`".to_owned()
+            }
+            _ => CAPABILITY_NAMES.to_owned(),
+        };
+        let diag = self
+            .diag(format!("unknown capability `{text}`"), at, "")
+            .with_help(help);
+        self.push(diag);
+    }
+
+    /// `[grants]` (D-2499, D-2508): a git URL in the forms of D-1879 to a
+    /// list of capabilities, each URL once (D-468).
+    fn grants(&mut self, value: &Spanned<DeValue<'_>>) -> Vec<Grant> {
+        let Some(table) = value.get_ref().as_table() else {
+            self.wrong_type(value, "`grants`", "a table");
+            return Vec::new();
+        };
+        let mut out: Vec<Grant> = Vec::new();
+        for (key, value) in table {
+            let git = self.git_url(key.get_ref().as_ref(), key.span());
+            let what = match &git {
+                Some(git) => format!("the grant of `{}`", git.canonical()),
+                None => "a grant".to_owned(),
+            };
+            let (capabilities, spans) = self.capabilities(value, &what);
+            let Some(git) = git else {
+                continue;
+            };
+            if let Some(first) = out.iter().find(|g| g.git.canonical() == git.canonical()) {
+                let diag = self
+                    .diag(
+                        format!("`{}` is granted twice", git.canonical()),
+                        key.span(),
+                        "",
+                    )
+                    .with_secondary(first.span, "first granted here")
+                    .with_note("two URLs with one canonical form name one package")
+                    .with_help("merge the two lists into one grant");
+                self.push(diag);
+                continue;
+            }
+            out.push(Grant {
+                git,
+                capabilities,
+                span: span(self.file, key.span()),
+                spans,
+                value_span: span(self.file, value.span()),
+            });
+        }
+        out
+    }
+
+    /// Where a manifest without `[grants]` takes the table: the end of the
+    /// file (D-2736).
+    fn end_of_file(&self) -> NewGrant {
+        NewGrant {
+            at: span(self.file, self.text.len()..self.text.len()),
+            header: true,
+        }
+    }
+
+    /// The end of the line that holds byte `at`, before its line break, or
+    /// the end of the text.
+    fn line_end(&self, at: usize) -> usize {
+        self.text
+            .get(at..)
+            .and_then(|rest| rest.find('\n'))
+            .map_or(self.text.len(), |n| at.saturating_add(n))
+    }
+
+    /// Where `[grants]`, the value `value`, takes a new entry: the end of
+    /// the line of its last entry, or of its header when it has none. Only
+    /// a table under its own header has lines to add to; one written inline
+    /// or by dotted keys gets no place (D-2736).
+    fn new_grant(&self, value: &Spanned<DeValue<'_>>) -> Option<NewGrant> {
+        let header = value.span();
+        let table = value.get_ref().as_table()?;
+        if !self.text.get(header.clone())?.starts_with('[') {
+            return None;
+        }
+        let last = table
+            .values()
+            .map(|v| v.span().end)
+            .fold(header.end, usize::max);
+        self.text.get(last..)?;
+        let end = self.line_end(last);
+        Some(NewGrant {
+            at: span(self.file, end..end),
+            header: false,
         })
     }
 

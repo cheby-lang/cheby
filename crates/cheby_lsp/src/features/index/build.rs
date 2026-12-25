@@ -197,7 +197,7 @@ const fn item_kind(kind: DefKind) -> NameKind {
         DefKind::Interface => NameKind::Interface,
         DefKind::InterfaceFn => NameKind::InterfaceFn,
         DefKind::Ctor => NameKind::Constructor,
-        DefKind::Test => NameKind::Test,
+        DefKind::Test | DefKind::Check => NameKind::Test,
     }
 }
 
@@ -382,7 +382,9 @@ impl<'s> Cx<'s> {
             self.paths.entry(node).or_insert_with(|| Ref::of(res));
         }
         for (index, item) in resolved.items.iter_enumerated() {
-            let ctor = item.kind == DefKind::Ctor;
+            // A constructor and a contract's check share the node of the
+            // item that declares them, which keeps it (D-2622).
+            let ctor = matches!(item.kind, DefKind::Ctor | DefKind::Check);
             self.items_by_node
                 .entry(item.node)
                 .and_modify(|held| {
@@ -648,7 +650,16 @@ impl<'s> Cx<'s> {
             Ref::TyParam | Ref::SelfTy => return Err(Unknown::NotRecorded),
             Ref::Err => return Err(Unknown::UnresolvedPath),
         };
-        if target.symbol.text() == text {
+        // A dependency's root module is written with its key in
+        // `[dependencies]`, not with the package's identity (D-238).
+        let written = |module: ModuleId| {
+            self.snapshot
+                .written_path(module)
+                .is_some_and(|path| path.segments().last().is_some_and(|last| last == text))
+        };
+        if target.symbol.text() == text
+            || matches!(target.meaning, Meaning::Module(module) if written(module))
+        {
             return Ok(target);
         }
         let ns = match target.meaning {
@@ -704,9 +715,25 @@ impl<'s> Cx<'s> {
     }
 
     /// The local `slot` of the body of `item` (D-1365): its item, name and
-    /// ordinal among the item's locals of that name, in source order.
+    /// ordinal among the item's locals of that name, in source order. The
+    /// clauses of an interface's function are the body of each check made
+    /// from them (D-2573), and the first check has their locals.
     fn local(&self, item: DefIndex, slot: u32) -> Result<Target, Unknown> {
         let resolved = self.resolved.ok_or(Unknown::BodyLost)?;
+        let check = |index: DefIndex| {
+            let item = resolved.item(index)?;
+            (item.kind == DefKind::Check).then_some(item)
+        };
+        let item = check(item).map_or(item, |of| {
+            let same = |index: &DefIndex| check(*index).is_some_and(|c| c.node == of.node);
+            resolved
+                .bodies
+                .keys()
+                .copied()
+                .filter(same)
+                .min()
+                .unwrap_or(item)
+        });
         let body = resolved.bodies.get(&item).ok_or(Unknown::NotRecorded)?;
         let at = usize::try_from(slot).map_err(|_| Unknown::NotRecorded)?;
         let decl = body.locals.iter().nth(at).ok_or(Unknown::NotRecorded)?;
@@ -718,10 +745,16 @@ impl<'s> Cx<'s> {
             .filter(|&(n, other)| other.name == decl.name && (other.span.range.start(), n) < key)
             .count();
         let ordinal = u32::try_from(before).map_err(|_| Unknown::NotRecorded)?;
-        let owner = self
-            .snapshot
-            .key_of(resolved.def_id(item))
-            .ok_or(Unknown::NotRecorded)?;
+        let owner = match check(item) {
+            Some(check) => {
+                let name = self.text_of(check.name);
+                Symbol::item(self.out.index.path.clone(), SymbolNs::Value, name)
+            }
+            None => self
+                .snapshot
+                .key_of(resolved.def_id(item))
+                .ok_or(Unknown::NotRecorded)?,
+        };
         Ok(Target {
             symbol: owner.with_member(Member::Local {
                 name: self.text_of(decl.name).into(),
@@ -886,7 +919,8 @@ impl<'s> Cx<'s> {
             | DefKind::Const
             | DefKind::Interface
             | DefKind::InterfaceFn
-            | DefKind::Test => index,
+            | DefKind::Test
+            | DefKind::Check => index,
         };
         let name = self.lookup(token.text()).ok_or(Unknown::NotRecorded)?;
         self.field_of(resolved.def_id(ty), name)
@@ -925,7 +959,7 @@ impl<'s> Cx<'s> {
                 Some(p) => p.child(segment.text()),
             });
         }
-        match prefix.and_then(|p| self.snapshot.table().find(&p)) {
+        match prefix.and_then(|p| self.snapshot.find_written(&p)) {
             Some(module) => single(self.module_target(module), Role::Import),
             None if k == 0 && self.is_package_name(text) => Outcome::Unnamed(Unnamed::Package),
             None => Outcome::Unknown(Unknown::UnresolvedPath),
@@ -1119,7 +1153,8 @@ fn operator_token(node: SyntaxNode<'_>) -> Option<SyntaxToken<'_>> {
 }
 
 /// Whether the binding `node` is a parameter's name in a function with no
-/// body: a label of the signature, which binds nothing.
+/// body, an `@external` one or an interface's (D-1717, D-2811): a label of
+/// the signature, which binds nothing.
 fn is_label(node: SyntaxNode<'_>) -> bool {
     let decl = node
         .parent()
@@ -1127,5 +1162,8 @@ fn is_label(node: SyntaxNode<'_>) -> bool {
         .and_then(SyntaxNode::parent)
         .filter(|list| list.kind() == K::PARAM_LIST)
         .and_then(SyntaxNode::parent);
-    decl.is_some_and(|d| d.kind() == K::FN_DECL && !d.children().any(|c| c.kind() == K::BLOCK))
+    decl.is_some_and(|d| {
+        d.kind() == K::INTERFACE_FN
+            || (d.kind() == K::FN_DECL && !d.children().any(|c| c.kind() == K::BLOCK))
+    })
 }

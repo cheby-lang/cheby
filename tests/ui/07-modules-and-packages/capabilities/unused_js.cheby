@@ -1,0 +1,17 @@
+// @mode: check-pass
+// @decisions: D-2512, D-2688
+// @milestone: M6
+// @flags: --target js
+// @capabilities: env, process
+//! A declared capability that no name of the package needs is the same
+//! warning when the package is checked for `js` (§7.8).
+
+import std::env
+import std::io
+
+fn main() {
+  case env::get("CHEBY_NO_SUCH_VARIABLE") {
+    Some(_) => io::println("set")
+    None => io::println("unset")
+  }
+}

@@ -347,6 +347,7 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
             },
             sources: &sources,
             target: Target::Js,
+            pairs: cheby_mir::ProvedPairs::NONE,
         };
         let wanted = |def: DefId| !only_reached || reach.contains(def);
         units.push(lower_items(thir, &wanted, &cx).unwrap());
@@ -366,6 +367,7 @@ pub(crate) fn build(files: &[(&str, &str)], with_tests: bool, only_reached: bool
         },
         sources: &sources,
         target: Target::Js,
+        pairs: cheby_mir::ProvedPairs::NONE,
     };
     let mut requests = vec![EntryRequest {
         kind: EntryKind::Main(main.def),

@@ -16,14 +16,25 @@ cheby_link.workspace = true
 cheby_syntax.workspace = true
 cheby_test_support.workspace = true
 clap.workspace = true
+# `test` finds `cl` where no Visual Studio prompt is open (D-3166).
+find-msvc-tools.workspace = true
 # `dist` writes the release archive (D-2118).
 flate2.workspace = true
 # The allocator of `cheby`, for what the benchmarks measure in process (D-2371).
 libmimalloc-sys.workspace = true
+# `windows-link` writes COFF objects and reads the program (D-3136).
+object = { workspace = true, features = ["write"] }
+# `model-guard` parses the Rust functions a TLA+ model names, and reads the
+# model's list and record (D-2712, D-2714).
+proc-macro2.workspace = true
+quote.workspace = true
 # `junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+syn.workspace = true
 tar.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

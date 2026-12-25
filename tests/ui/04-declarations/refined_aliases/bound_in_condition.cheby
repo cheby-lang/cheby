@@ -1,0 +1,18 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2527, D-2679
+//! The type parameters of a refined alias carry no bounds, so its
+//! condition uses only what holds for a value of every type (§4.4.1).
+
+import std::list
+
+type Sorted<T> = List<T> where items => list::sort(items) == items
+
+/// A concrete type states what the condition needs.
+type SortedInts = List<Int> where items => list::sort(items) == items
+
+fn main() {
+  let sorted: Sorted<Int> = [1, 2]
+  let ints: SortedInts = sorted
+  assert ints == [1, 2]
+}

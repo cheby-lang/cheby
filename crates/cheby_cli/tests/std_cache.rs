@@ -86,7 +86,7 @@ import std::list
 const size: Int = list::length([1, 2, 3])
 
 fn main() {
-  io::println(json::to_string(json::Int(size)))
+  io::println(json::to_string(json::int(size)))
 }
 
 test \"size\" {
@@ -192,11 +192,8 @@ fn cheby(dir: &Path, args: &[&str], cache: &Path, log: &Path) -> Ran {
 /// first is std's first use, which parses every std module once; the
 /// second parses no std module, misses no std record and prints what the
 /// first printed.
+// @decisions: D-980, D-2478
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_second_command_parses_no_std() {
     let s = Scratch::new("second");
     let app = s.package("app", JSON);
@@ -246,11 +243,8 @@ fn std_cache_second_command_parses_no_std() {
 /// no std front record, a `cheby check` first included
 /// (D-1266: a check that reads no std record is std's
 /// first use too).
+// @decisions: D-255, D-1266
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_other_commands_after_the_first_use() {
     let s = Scratch::new("mixed");
     let hello = s.package("hello", HELLO);
@@ -294,11 +288,8 @@ fn std_cache_other_commands_after_the_first_use() {
 /// D-953, D-1136's pattern: a decoded std interface holds no `priv` item,
 /// so an error against std is found again with std checked from source; a
 /// cold and a warm command print the error a check without a cache prints.
+// @decisions: D-953
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_error_against_std_is_reported_from_source() {
     let s = Scratch::new("private");
     let hello = s.package("hello", HELLO);
@@ -336,10 +327,6 @@ fn std_cache_error_against_std_is_reported_from_source() {
 /// (`CHEBY_DUMP_DIR`, D-965); the first run evaluates the key and the
 /// warm one takes it from its entry; and `cheby test` passes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and executables; Windows support is M6 (D-545, D-935)"
-)]
 fn std_cache_priv_constant_logs_on_every_path() {
     let s = Scratch::new("logs");
     let app = s.package("app", LOGS);
@@ -406,18 +393,15 @@ fn main() {
 }
 ";
 
-/// The report `EXPECTS` writes to standard error.
-const EXPECT_PANIC: &str = "panicked at src/main.cheby:8:16:\na second word\n";
+/// The report `EXPECTS` writes to standard error: the message of the
+/// `requires` clause that `option::expect` checks at its call (D-2788).
+const EXPECT_PANIC: &str = "panicked at src/main.cheby:8:16:\nprecondition failed: a second word\n";
 
 /// D-1647, D-1631: the panic of `option::expect` names the place of the
 /// call on std's first use and on a warm run, which reads the attribute
 /// and the constructor from std's records, so both runs replace the call
 /// the same way.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545, D-935)"
-)]
 fn std_cache_expect_panics_at_its_call_on_every_run() {
     let s = Scratch::new("expects");
     let app = s.package("app", EXPECTS);
@@ -437,10 +421,6 @@ fn std_cache_expect_panics_at_its_call_on_every_run() {
 /// no std module; a damaged export record is a miss that the command
 /// computes again and rewrites, so the command after it hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_cache_release_reads_the_export_record() {
     let s = Scratch::new("release");
     let app = s.package("app", JSON);
@@ -538,10 +518,6 @@ fn main() {
 /// executables are the same bytes, and they print what the debug build
 /// prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds and runs native code; Windows support is M6 (D-545)"
-)]
 fn std_cache_release_clones_the_same_with_and_without_the_record() {
     let s = Scratch::new("clones");
     let app = s.package("app", CLONES);
@@ -635,10 +611,6 @@ test \"draws\" {
 /// each `draw` on std's first use and on a warm run, which reads
 /// `@std_call_site` from std's records, so both runs print the same report.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545, D-935)"
-)]
 fn std_cache_property_draws_name_their_places_on_every_run() {
     let s = Scratch::new("draws");
     let app = s.package("app", DRAWS);

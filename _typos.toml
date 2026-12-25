@@ -14,8 +14,12 @@ extend-exclude = [
 extend-ignore-re = ["\\b[0-9a-f]{7,40}\\b"]
 
 [default.extend-words]
+# DWARF's section of address ranges, `.debug_aranges` (D-2927).
+aranges = "aranges"
 # THIR, the typed high-level IR.
 thir = "thir"
+# TCP's retransmission timeout, in names of Windows (D-3150).
+rto = "rto"
 # The `flate2` crate (D-2118, D-2122).
 flate = "flate"
 # Short words in test inputs, such as completion prefixes (`fo‸`), byte

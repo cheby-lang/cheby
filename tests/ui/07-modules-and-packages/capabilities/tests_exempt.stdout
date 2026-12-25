@@ -1,0 +1,4 @@
+test ui_test "reads no variable" ... ok
+test ui_test "reads no file" ... ok
+
+test result: ok. 2 passed; 0 failed; 0 filtered out

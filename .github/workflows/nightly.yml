@@ -121,10 +121,39 @@
 #   summary. A failing property's report ends with its seed and token, so
 #   a finding is replayed with `cheby test --seed N` or `cargo xtask
 #   test-std --seed N` and the test's name as the filter.
-# - The `rc_differential` fuzz jobs, the `other seeds` job and both
-#   sanitizer jobs build `cheby_cli`, whose mimalloc libmimalloc-sys
-#   compiles from C, so they first run `.github/actions/c-compiler`, which
-#   checks the image's C compiler and installs nothing (D-890).
+# - `proofs`: `proof_differential` (D-3077) for 40 minutes from the seed of
+#   the run, its number times 1,000,000. It generates packages with
+#   contracts, proves them, and runs each with and without its proof file, on
+#   native and on Node. The seed and the counts go to the step summary, and a
+#   finding names the seed that repeats it with `CHEBY_PROOF_SEED`. Z3 is the
+#   pinned one, which the test fetches (D-2540, D-2890).
+# - `TLA+ models`: `cargo xtask tla` checks the TLA+ model of the
+#   scheduler, docs/models/scheduler (D-2367, D-2614), with TLC from
+#   tla2tools.jar at the version and SHA-256 that xtask/src/tla.rs pins
+#   (D-2616), on the runner's Java. Every .cfg file is one check: the
+#   scenarios must pass, and the mutations and the variants that reproduce
+#   D-1321's limits must find the counterexample their first line names
+#   (D-2617). TLC's output uploads on failure.
+# - `compile-speed budgets`: `cargo xtask bench-budgets` reads D-1315's
+#   edit-to-run latencies (0.65 s on `wide`, 6.5 s on `deep`, 1M lines),
+#   D-1316's 20,000 lines per second per core and D-267's release-to-debug
+#   ratio of three or below, each as the median of five rounds, and fails
+#   on a miss (D-2483, D-2662, D-2663). The tables go to the step summary,
+#   and the JSON, with the runner's CPU, uploads whatever the outcome
+#   (D-2664). A run on a slow CPU of the label (D-1314) fails only the
+#   night, never a push. Its first reading of the ratio confirms D-2665's
+#   provisional settlement of OQ-P12 (D-2483).
+# - `the playground`: `cargo xtask check-playground` type-checks the
+#   compiler of cheby-lang/playground, at the head of its `main`, against
+#   this commit for `wasm32-wasip1` (D-3013). It fails when a change here
+#   breaks a build that nothing else makes, or when the playground has yet
+#   to follow a changed interface, so it is no check of a push.
+# - The `rc_differential` fuzz jobs, the `other seeds` and `proofs` jobs, both
+#   sanitizer jobs and the `compile-speed budgets` job build `cheby_cli`,
+#   and the `TLA+ models` job builds xtask, which links the same
+#   mimalloc. Its libmimalloc-sys compiles from C, so they first run
+#   `.github/actions/c-compiler`, which checks the image's C compiler and
+#   installs nothing (D-890).
 #
 # Until the `runtime` branch is pushed, a local run of the same driver on
 # this nightly is the evidence (D-862, as D-781 did for fuzzing): both
@@ -316,3 +345,106 @@ jobs:
           echo "cargo xtask test-std --seed $seed"
           echo "Std: \`cargo xtask test-std --seed $seed\`" >> "$GITHUB_STEP_SUMMARY"
           cargo xtask test-std --seed "$seed"
+
+  proofs:
+    name: proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: proofs
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.151
+      - name: Generated packages with and without their proofs
+        env:
+          CHEBY_PROOF_SECONDS: 2400
+        run: |
+          export CHEBY_PROOF_SEED=$(( GITHUB_RUN_NUMBER * 1000000 ))
+          echo "Proofs: \`CHEBY_PROOF_SEED=$CHEBY_PROOF_SEED\`" >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          status=0
+          cargo xtask test -E 'binary_id(cheby_cli::proof_differential)' --no-capture 2>&1 \
+            | tee "$RUNNER_TEMP/proofs.log" || status=$?
+          grep '^Counts' "$RUNNER_TEMP/proofs.log" >> "$GITHUB_STEP_SUMMARY" || true
+          exit "$status"
+
+  tla:
+    name: TLA+ models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: tla
+      - uses: ./.github/actions/c-compiler
+      - name: Java
+        run: java -version
+      - name: cargo xtask tla
+        run: cargo xtask tla --workers 4
+      - name: Upload TLC's output
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tla-logs
+          path: target/tla/*.log
+          if-no-files-found: ignore
+
+  playground:
+    name: the playground
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: playground
+      - uses: ./.github/actions/c-compiler
+      - name: The target of the playground's compiler
+        run: rustup target add wasm32-wasip1
+      - name: cargo xtask check-playground
+        run: cargo xtask check-playground
+
+  budgets:
+    name: compile-speed budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: budgets
+      - uses: ./.github/actions/c-compiler
+      # The release `cheby` with its runtime archive, and the release xtask
+      # that `cargo xtask bench-budgets` re-runs itself as, built locked
+      # first. Two invocations, as the command makes them: one invocation
+      # would unify the packages' features and build both again.
+      - name: Build cheby and xtask, optimized
+        run: |
+          cargo build --release --locked --package cheby_cli --package cheby_rt_exe
+          cargo build --release --locked --package xtask
+      - name: cargo xtask bench-budgets
+        run: |
+          mkdir -p budgets
+          cargo xtask bench-budgets --json budgets/budgets.json \
+            --summary "$GITHUB_STEP_SUMMARY"
+      # A job cut off at its limit ends `cancelled`, so the reading uploads
+      # on `always()`.
+      - name: Upload the reading
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: budgets-${{ github.run_id }}
+          path: budgets/
+          if-no-files-found: warn

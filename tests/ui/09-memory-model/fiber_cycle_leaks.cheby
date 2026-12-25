@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @exit: 102
+// @milestone: M2
+// @decisions: D-029, D-670, D-784, D-2658
+// @native-only: the host frees memory on `js`, so nothing leaks there
+//! A fiber whose result holds its own `Fiber` is a reference cycle (§9.6):
+//! the fiber keeps its result while a `Fiber` value for it exists. A
+//! toolchain with debug assertions reports it at exit, naming `<Fiber>`.
+
+import std::channel
+import std::fiber
+import std::io
+
+type Own {
+  Own(fiber::Fiber<Own>),
+}
+
+fn main() {
+  let (tx, rx) = channel::new::<fiber::Fiber<Own>>(1)
+  let _ = fiber::scope(fn(s) {
+    let f = fiber::spawn(s, fn() {
+      let assert Ok(me) = channel::receive(rx)
+      Own(me)
+    })
+    channel::send(tx, f)
+  })
+  io::println("done")
+}

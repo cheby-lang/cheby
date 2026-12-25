@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 16,
-          "line": 8
+          "line": 9
         },
         "start": {
           "character": 10,
-          "line": 8
+          "line": 9
         }
       },
       "relatedInformation": [
@@ -23,11 +23,11 @@
             "range": {
               "end": {
                 "character": 9,
-                "line": 5
+                "line": 6
               },
               "start": {
                 "character": 3,
-                "line": 5
+                "line": 6
               }
             },
             "uri": "src/main.cheby"
@@ -41,7 +41,7 @@
   ]
 }
 
-== src/main.cheby:9:11 action Add `@target(js)`
+== src/main.cheby:10:11 action Add `@target(js)`
 {
   "actions": [
     "Add `@target(js)`",
@@ -52,8 +52,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        236,
-        236
+        262,
+        262
       ],
       "uri": "src/main.cheby"
     },
@@ -67,11 +67,11 @@
         "range": {
           "end": {
             "character": 16,
-            "line": 8
+            "line": 9
           },
           "start": {
             "character": 10,
-            "line": 8
+            "line": 9
           }
         },
         "relatedInformation": [
@@ -80,11 +80,11 @@
               "range": {
                 "end": {
                   "character": 9,
-                  "line": 5
+                  "line": 6
                 },
                 "start": {
                   "character": 3,
-                  "line": 5
+                  "line": 6
                 }
               },
               "uri": "src/main.cheby"
@@ -105,11 +105,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 7
+                  "line": 8
                 },
                 "start": {
                   "character": 0,
-                  "line": 7
+                  "line": 8
                 }
               }
             }
@@ -127,7 +127,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:9:11 action Add `@!target(js)`
+== src/main.cheby:10:11 action Add `@!target(js)`
 {
   "actions": [
     "Add `@target(js)`",
@@ -138,8 +138,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        236,
-        236
+        262,
+        262
       ],
       "uri": "src/main.cheby"
     },
@@ -153,11 +153,11 @@
         "range": {
           "end": {
             "character": 16,
-            "line": 8
+            "line": 9
           },
           "start": {
             "character": 10,
-            "line": 8
+            "line": 9
           }
         },
         "relatedInformation": [
@@ -166,11 +166,11 @@
               "range": {
                 "end": {
                   "character": 9,
-                  "line": 5
+                  "line": 6
                 },
                 "start": {
                   "character": 3,
-                  "line": 5
+                  "line": 6
                 }
               },
               "uri": "src/main.cheby"
@@ -191,11 +191,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 3
+                  "line": 4
                 },
                 "start": {
                   "character": 0,
-                  "line": 3
+                  "line": 4
                 }
               }
             }

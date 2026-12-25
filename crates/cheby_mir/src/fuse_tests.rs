@@ -644,6 +644,7 @@ fn fuse_dump_syntax() {
 /// The forms check (D-850): a hand-counted specialized drop
 /// and a keep list are accepted, and modelled as their `dup`s, then the
 /// release.
+// @decisions: D-850
 #[test]
 fn fuse_forms_are_accepted_as_their_dups_then_the_release() {
     let t1 = LayoutRef::Tuple(1);
@@ -776,6 +777,7 @@ fn fuse_validator_rejects_bad_keep_lists() {
 
 /// The drop-position check (D-851): a `drop` placed
 /// after a later call is rejected.
+// @decisions: D-851
 #[test]
 fn drop_position_rejects_a_drop_moved_past_a_call() {
     let t1 = LayoutRef::Tuple(1);

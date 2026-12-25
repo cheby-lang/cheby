@@ -1,0 +1,4 @@
+panicked at tests/ui/08-interfaces/contracts/embedded_twice.cheby:17:18:
+postcondition failed: r > 0
+  left: -3
+ right: 0

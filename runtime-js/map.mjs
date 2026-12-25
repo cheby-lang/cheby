@@ -641,9 +641,9 @@ export function* $mapUpsert$s(m, k, update) {
 
 /**
  * A collection of `n` entries: `key` and `value` give those of entry `i`,
- * borrowed. The first of equal keys stays, with the last value (D-588).
+ * none of them counted. The first of equal keys stays, with the last value (D-588).
  */
-const build = (empty, n, key, value, isCounted) => {
+const build = (empty, n, key, value) => {
   const s = $hashing.key;
   const y = empty.$make(0, EMPTY, s, new Owner());
   for (let i = 0; i < n; i++) {
@@ -656,10 +656,6 @@ const build = (empty, n, key, value, isCounted) => {
     } else if (empty === $EmptyMap) {
       y.r = put(y.r, new Entry(x, hit.k, value(i)), hit, y.t, isPlain(k));
     }
-  }
-  if (isCounted) {
-    $parts(y, $dup);
-    y.h = 1;
   }
   return y;
 };
@@ -684,24 +680,12 @@ class HashSet {
 }
 export const $hashSet = () => new HashSet();
 
-/** `map::from_list`: the map of a list of pairs. */
-export const $mapFromList = (xs) => {
-  const a = $listArray(xs);
-  return build($EmptyMap, xs.n, (i) => a[i].f0, (i) => a[i].f1, xs.h !== undefined);
-};
-
-/** `set::from_list`. */
-export const $setFromList = (xs) => {
-  const a = $listArray(xs);
-  return build($EmptySet, xs.n, (i) => a[i], nothing, xs.h !== undefined);
-};
-
 /** The map of a constant: an array of `[key, value]` arrays. */
 export const $mapOf = (entries) =>
-  build($EmptyMap, entries.length, (i) => entries[i][0], (i) => entries[i][1], false);
+  build($EmptyMap, entries.length, (i) => entries[i][0], (i) => entries[i][1]);
 
 /** The set of a constant: an array of its elements. */
-export const $setOf = (items) => build($EmptySet, items.length, (i) => items[i], nothing, false);
+export const $setOf = (items) => build($EmptySet, items.length, (i) => items[i], nothing);
 
 export const $mapKeys = (m) => $listOfBorrowed(entriesOf(m).map((e) => e.k));
 export const $mapValues = (m) => $listOfBorrowed(entriesOf(m).map((e) => e.v));
@@ -711,4 +695,32 @@ export const $mapToList = (m) => {
     isCounted ? pair($dup(k), $dup(v)) : new $T2(k, v),
   );
   return $listOwning(pairs);
+};
+
+/**
+ * The map of the keys of `m`, each with the element of the list `xs` at its
+ * place in `$mapToList`'s order (D-2901). The nodes keep their shape, so no key
+ * is hashed. It borrows both.
+ */
+export const $mapWithValues = (m, xs) => {
+  settle(m);
+  if (m.n === 0) return $EmptyMap;
+  const values = $listArray(xs);
+  const owner = new Owner();
+  let next = 0;
+  const copied = (node) => {
+    const y = node.slice();
+    y[1] = owner;
+    for (let i = ITEMS; i < y.length; i++) {
+      const c = y[i];
+      y[i] = Array.isArray(c) ? copied(c) : new Entry(c.x, c.k, values[next++]);
+    }
+    return y;
+  };
+  const y = m.$make(m.n, copied(m.r), m.s, owner);
+  if (m.h !== undefined || xs.h !== undefined) {
+    $parts(y, $dup);
+    y.h = 1;
+  }
+  return y;
 };

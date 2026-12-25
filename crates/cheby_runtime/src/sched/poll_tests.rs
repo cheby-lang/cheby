@@ -123,13 +123,11 @@ fn parked_on_a_timer(threads: usize) {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn poller_wakes_a_fiber_parked_on_a_timer_at_one_worker() {
     parked_on_a_timer(1);
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn poller_wakes_a_fiber_parked_on_a_timer_at_four_workers() {
     parked_on_a_timer(4);
 }
@@ -138,7 +136,6 @@ fn poller_wakes_a_fiber_parked_on_a_timer_at_four_workers() {
 /// pushed from the host wakes it through the waker. The monitor's rescue
 /// is off, so a lost wake would hang until the cap.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn poller_a_push_wakes_the_poll_holder() {
     let runtime = quiet(1, false);
     for round in 0..3_u64 {
@@ -158,7 +155,6 @@ fn poller_a_push_wakes_the_poll_holder() {
 /// wakes it, it polls again with the shorter limit, and it fires the new
 /// timer itself, on time and not before.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn poller_a_new_earlier_timer_shortens_the_wait() {
     let runtime = quiet(1, true);
     let shared = Arc::clone(&runtime.shared);

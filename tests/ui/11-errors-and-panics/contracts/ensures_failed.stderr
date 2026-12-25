@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/ensures_failed.cheby:11:27:
+postcondition failed: half + half + rest == n
+  left: 8
+ right: 7

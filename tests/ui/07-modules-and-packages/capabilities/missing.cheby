@@ -1,0 +1,37 @@
+// @mode: check-fail
+// @decisions: D-2496, D-2501, D-2505, D-2514, D-2686, D-2687
+// @milestone: M6
+//! A name that resolves to a gated function of std is an error in a
+//! package that does not declare its capability: in a call, a pipe stage,
+//! a capture and a function used as a value. Importing the module needs
+//! none, and neither does a function that works on a handle. The help is
+//! the line that declares every capability the package needs (§7.8).
+
+import std::env
+import std::file
+import std::io
+
+pub fn home() -> Option<String> {
+  env::get("HOME")
+}
+
+pub fn listing(path: String) -> Result<List<String>, io::Error> {
+  path
+  |> file::list_dir
+}
+
+pub fn opener() -> fn(String) -> Result<file::File, io::Error> {
+  file::open
+}
+
+pub fn truncater() -> fn(String) -> Result<Nil, io::Error> {
+  io::write_file(_, "")
+}
+
+pub fn first_line(source: file::File) -> Result<Option<String>, io::Error> {
+  file::read_line(source)
+}
+
+fn main() {
+  io::println("hello")
+}

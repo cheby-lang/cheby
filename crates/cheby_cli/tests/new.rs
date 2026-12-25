@@ -71,6 +71,7 @@ fn new_app(work: &FreshDir) -> PathBuf {
 
 /// Exactly the files of the answer, the guide and `docs/` (D-2443), with their texts; no `git init`;
 /// the package checks and is in `cheby fmt`'s form.
+// @decisions: D-1214, D-2638
 #[test]
 fn cheby_new_package_checks_and_is_formatted() {
     let work = fresh();
@@ -82,9 +83,10 @@ fn cheby_new_package_checks_and_is_formatted() {
     );
     assert_eq!(names_in(&app.join("src")), ["main.cheby"]);
     let read = |rel: &str| std::fs::read_to_string(app.join(rel)).unwrap();
+    // A new package declares that it reaches nothing (D-2638).
     assert_eq!(
         read("cheby.toml"),
-        "name = \"app\"\nversion = \"0.1.0\"\n\n[doc]\noutput = \"docs\"\n"
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = []\n\n[doc]\noutput = \"docs\"\n"
     );
     assert_eq!(
         read("src/main.cheby"),
@@ -106,6 +108,7 @@ fn cheby_new_package_checks_and_is_formatted() {
 
 /// A library skeleton checks, is formatted and has no default program
 /// (D-1855, D-1872).
+// @decisions: D-1853, D-1855, D-1871, D-1872
 #[test]
 fn cheby_new_library_checks_and_is_formatted() {
     let work = fresh();
@@ -136,11 +139,8 @@ fn cheby_new_library_checks_and_is_formatted() {
 
 /// A library's skeleton passes its test, and `cheby build` compiles it and
 /// writes nothing (D-1852).
+// @decisions: D-1875
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cheby_new_library_tests_and_builds() {
     let work = fresh();
     cheby(work.path(), &["new", "--library", "geometry"]);
@@ -179,10 +179,6 @@ fn cheby_new_library_tests_and_builds() {
 
 /// The skeleton runs and prints its greeting.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cheby_new_package_runs() {
     let work = fresh();
     let app = new_app(&work);
@@ -195,6 +191,7 @@ fn cheby_new_package_runs() {
 
 /// An invalid name is a tool error, with a `help:` line when a valid name
 /// is close, and writes nothing.
+// @decisions: D-1215
 #[test]
 fn cheby_new_refuses_an_invalid_name() {
     let work = fresh();
@@ -271,6 +268,7 @@ fn cheby_new_refuses_an_existing_path() {
 
 /// `cheby doc` replaces the first page of a new package's `docs/`, and
 /// `--no-docs` leaves the directory and the `[doc]` table out (D-2443).
+// @decisions: D-2442
 #[test]
 fn cheby_new_docs_are_ready_for_the_pages() {
     let work = fresh();
@@ -294,6 +292,6 @@ fn cheby_new_docs_are_ready_for_the_pages() {
     assert_eq!(names_in(&dir), [".gitignore", "cheby.toml", "src"]);
     assert_eq!(
         std::fs::read_to_string(dir.join("cheby.toml")).unwrap(),
-        "name = \"bare\"\nversion = \"0.1.0\"\n"
+        "name = \"bare\"\nversion = \"0.1.0\"\ncapabilities = []\n"
     );
 }

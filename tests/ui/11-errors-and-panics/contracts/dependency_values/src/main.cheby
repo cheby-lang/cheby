@@ -1,0 +1,44 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2950, D-2952, D-2953
+//! A function of another package checks its `requires` clauses at each call
+//! of its value, wherever the value was made, and so does one that a bound or
+//! a `dyn` value reaches: the interface of the package carries the clauses
+//! and the function that checks them (§8.5, §11.9).
+
+import std::fiber
+import std::io
+import std::list
+import std::ops
+import std::string
+
+import bank
+
+/// What `f` returned, or where and why it panicked.
+fn attempt(what: String, f: fn() -> Int) {
+  let line = case fiber::scope(fn(_) { f() }) {
+    Ok(value) => "returned {value}"
+    Err(failure) => string::replace(fiber::show(failure), "\n", ";")
+  }
+  io::println("{what}: {line}")
+}
+
+fn sum<T: ops::Add>(a: T, b: T) -> T {
+  a + b
+}
+
+fn main() {
+  let debt = bank::Money(-5)
+  let much = bank::Money(500)
+  attempt("map", fn() { list::sum(list::map([4, -2], bank::half), 0) })
+  attempt("made there", fn() { bank::halver()(-2) })
+  attempt("holds", fn() { bank::halver()(8) })
+  attempt("operator", fn() { bank::cents(debt + much) })
+  attempt("bound", fn() { bank::cents(sum(debt, much)) })
+  attempt("interpolated", fn() { string::length("{much}") })
+  attempt("dyn", fn() {
+    let shown: dyn Show = much
+    string::length(Show::show(shown))
+  })
+}

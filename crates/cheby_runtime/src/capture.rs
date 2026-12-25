@@ -62,7 +62,7 @@ pub struct Capture {
     /// or `finish` joined, because an unwinding body left the child to the
     /// reaper (D-1922): their bytes follow the chunks when the host takes
     /// them at the test's end. A leaf lock.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pending: Mutex<Vec<(Stream, Arc<std::fs::File>)>>,
 }
 
@@ -78,9 +78,12 @@ impl Capture {
     /// file's bytes as one chunk (D-1922).
     #[must_use]
     pub fn take(&self) -> Vec<Chunk> {
-        #[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix keeps files"))]
+        #[cfg_attr(
+            not(any(unix, windows)),
+            expect(unused_mut, reason = "only a host with children keeps files")
+        )]
         let mut chunks = std::mem::take(&mut *self.chunks.lock());
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let pending = std::mem::take(&mut *self.pending.lock());
             for (stream, file) in pending {
@@ -95,7 +98,7 @@ impl Capture {
 
     /// Keeps the temporary file of a child's inherited output on `stream`
     /// until the host takes the chunks (D-1922).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn keep_output(&self, stream: Stream, file: Arc<std::fs::File>) {
         self.pending.lock().push((stream, file));
     }
@@ -113,7 +116,7 @@ impl Capture {
     /// Appends a child's captured output on `stream`, read from its
     /// temporary file once the child was reaped, as one chunk (D-1918);
     /// nothing when it is empty.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn append_output(&self, stream: Stream, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
@@ -142,15 +145,23 @@ impl Capture {
 }
 
 /// Every byte of `file`, from its start, read without moving its
-/// position; what a read error leaves out is lost (D-1918).
-#[cfg(unix)]
+/// position; on Windows the position ends at the file's end. What a read
+/// error leaves out is lost (D-1918).
+#[cfg(any(unix, windows))]
 pub(crate) fn file_contents(file: &std::fs::File) -> Vec<u8> {
+    #[cfg(unix)]
     use std::os::unix::fs::FileExt;
+    #[cfg(windows)]
+    use std::os::windows::fs::FileExt;
     let mut data = Vec::new();
     let mut block = vec![0_u8; 64 << 10];
     loop {
         let offset = u64::try_from(data.len()).unwrap_or(u64::MAX);
-        match file.read_at(&mut block, offset) {
+        #[cfg(unix)]
+        let read = file.read_at(&mut block, offset);
+        #[cfg(windows)]
+        let read = file.seek_read(&mut block, offset);
+        match read {
             Ok(0) => return data,
             Ok(count) => data.extend_from_slice(block.get(..count).unwrap_or_default()),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}

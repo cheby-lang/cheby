@@ -122,7 +122,7 @@ test "get reads by position" {
 - **Description.** What the function returns, in one or two sentences.
 - **Fails.** For functions that return `Option` or `Result`: every case that gives `None` or `Err`.
 - **Clamps.** The count, width and length parameters that are clamped (D-298). The source marks them with the standard-library-only attribute `@std_clamped` (§4.8, D-482), and passing a negative integer literal for one of them is a warning (D-303, §13.8).
-- **Requires.** A condition on the arguments that the caller must make hold. The source states it as a `requires` clause (§4.2.2, D-2341). A call that breaks it panics as the entry's **Panics** line says, and under `cheby test` it is reported at the call as a failed precondition (§11.9).
+- **Requires.** A condition on the arguments that the caller must make hold. The source states it as a `requires` clause, which the signature shows (§4.2.2, D-2341, D-2789). A call that breaks it panics in every build, with `precondition failed:` and the clause's text or its message, at the call, or for a function value where the function is named (§11.9, D-2531, D-2950).
 - **Panics.** Present where a language rule makes the function panic, such as overflow (D-025), and where a call breaks the entry's **Requires** line. A function has no other panic for a bad argument (D-297, D-2341).
 - **Cost.** In terms of `n`, the size of the first argument, unless the entry says otherwise. A cost marked **required** is an upper bound every implementation must meet. One marked **informative** is not binding (D-300).
 - **Example.** At least one `test` block. Its body is the example in the function's doc comment in `std/` (D-2439). The examples are written as if the module that contains them imports every module they name, as in `import std::list`. Test names are unique within a file, so a whole file's examples can run as one test module. A test that holds on only one target carries `@target(…)` ([§12.6](../spec/12-targets-and-ffi.md#126-target-specific-code)).
@@ -283,7 +283,7 @@ pub fn neg(n: T) -> T
 pub fn abs(n: T) -> T
 ```
 
-These are the operators as functions, so that the numeric types satisfy `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` (§8.7, D-2105) and can be passed as values. They behave exactly like `+`, `-`, `*`, `/`, `%` and unary `-` (§5.4.2), including their panics on integer overflow and division by zero (D-025, D-069). `abs` panics for an integer type's `min_value`, like `neg`.
+These are the operators as functions, so that the numeric types satisfy `Add`, `Sub`, `Mul`, `Div`, `Rem` and `Neg` (§8.7, D-2105) and can be passed as values. They behave exactly like `+`, `-`, `*`, `/`, `%` and unary `-` (§5.4.2), including their panics on integer overflow and division by zero (D-025, D-069). For the integer types, `div` and `rem` carry `requires b != 0`, so a call with a zero divisor fails as a precondition, at the call or where the function is named as a value (D-2341, D-2786, D-2950). A call through a `Div` or `Rem` bound panics with `division by zero` (D-2787). `abs` panics for an integer type's `min_value`, like `neg`.
 
 ### Checked arithmetic (integer types)
 

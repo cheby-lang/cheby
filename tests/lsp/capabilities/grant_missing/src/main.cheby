@@ -1,0 +1,12 @@
+// @decisions: D-2514, D-2736, D-2737, D-2806, D-2807, D-2808
+// @milestone: M6
+//! A git package whose capabilities the root does not grant is E0088 at the
+//! key that brings it in, in `cheby.toml`, and its help's line of the grant
+//! is a quick fix of the manifest, with its edit at listing (§13.11). The
+//! marker is a TOML comment of the manifest, which the harness then opens.
+
+import sql
+
+fn main() {
+  let _ = sql::connect(sql::in_memory, 1)
+}

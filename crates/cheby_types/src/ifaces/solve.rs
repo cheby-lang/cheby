@@ -2,15 +2,40 @@
 //! matching their signatures, and building dictionaries.
 
 use cheby_iface::{
-    DefId, DefKind, Generics, Ice, IfaceItem, InterfaceDef, ItemSig, ModuleId, ModuleInterface,
-    Name, Namespace, ParamIdx, Ty, TyKind, Vis, builtin, interface_fns,
+    Capability, DefId, DefKind, Generics, Ice, IfaceItem, InterfaceDef, ItemSig, ModuleId,
+    ModuleInterface, Name, Namespace, ParamIdx, Ty, TyKind, Vis, builtin, interface_fns,
 };
 
 use super::tyutil::{match_ty, mentions, params_of, subst};
 use super::{IfaceCx, OpFn, Reason, SELF, Unsatisfied, Want, is_builtin_numeric};
+use crate::TypesInput;
 use crate::check::{call_site_fn, key_fn};
 use crate::infer::contains_error;
 use crate::thir::{Callee, Dict, DictFn, OpImpl};
+
+/// The capability of `def` when it is a gated function of std, one that
+/// carries `@std_capability` (D-2503).
+fn gated_fn(
+    input: &TypesInput<'_>,
+    own: &ModuleInterface,
+    def: DefId,
+) -> Result<Option<Capability>, Ice> {
+    let item = input.item(own, def)?;
+    if item.kind != DefKind::Fn {
+        return Ok(None);
+    }
+    Ok(match &item.sig {
+        ItemSig::Fn(sig) => sig.capability,
+        ItemSig::Type(_)
+        | ItemSig::Ctor(_)
+        | ItemSig::Alias(_)
+        | ItemSig::Const(_)
+        | ItemSig::Interface(_)
+        | ItemSig::InterfaceFn(_)
+        | ItemSig::Test
+        | ItemSig::Error => None,
+    })
+}
 
 /// How deep satisfaction may recurse through the bounds of satisfying
 /// functions and tuple elements before it gives up cleanly. Each level is
@@ -157,7 +182,8 @@ impl<'a> IfaceCx<'a> {
             ItemSig::InterfaceFn(sig) => Some(Required {
                 name: item.name,
                 func: Some(f),
-                params: sig.params.clone(),
+                // Satisfaction compares types, never names (D-2572).
+                params: sig.params.iter().map(|p| p.ty).collect(),
                 ret: sig.ret,
             }),
             ItemSig::Fn(_)
@@ -229,15 +255,26 @@ impl<'a> IfaceCx<'a> {
     /// `@std_initializer`, as the key functions of `std::context` do
     /// (D-1593, D-1599), or `@std_call_site`, as the log functions of
     /// `std::log` do, since a dictionary holds a function with no place to
-    /// pass it (D-1630), unless its attribute says `counts` (D-2519).
+    /// pass it (D-1630), unless its attribute says `counts` (D-2519), or
+    /// `@std_capability`, as `process::run` does, since a call through an
+    /// interface would reach it without its capability (D-2504).
     fn never_counts(&self, found: DefId, func: Option<DefId>) -> Result<Option<Reason>, Ice> {
-        Ok(if key_fn(self.input, self.own, found)?.is_some() {
-            Some(Reason::KeyFunction { found, func })
-        } else if call_site_fn(self.input, self.own, found)?.is_some_and(|which| !which.counts) {
-            Some(Reason::CallSiteFunction { found, func })
-        } else {
-            None
-        })
+        Ok(
+            if let Some(capability) = gated_fn(self.input, self.own, found)? {
+                Some(Reason::GatedFunction {
+                    found,
+                    func,
+                    capability,
+                })
+            } else if key_fn(self.input, self.own, found)?.is_some() {
+                Some(Reason::KeyFunction { found, func })
+            } else if call_site_fn(self.input, self.own, found)?.is_some_and(|which| !which.counts)
+            {
+                Some(Reason::CallSiteFunction { found, func })
+            } else {
+                None
+            },
+        )
     }
 
     fn find_fn(
@@ -642,14 +679,14 @@ impl<'a> IfaceCx<'a> {
             return Ok(None);
         };
         let iface = self.parent_iface(iface_fn)?;
-        let Some(k) = sig.params.iter().position(|&p| mentions(types, p, SELF)) else {
+        let Some(k) = sig.params.iter().position(|p| mentions(types, p.ty, SELF)) else {
             return Ok(None);
         };
-        let (Some(&pattern), Some(&arg)) = (sig.params.get(k), args.get(k)) else {
+        let (Some(pattern), Some(&arg)) = (sig.params.get(k), args.get(k)) else {
             return Ok(None);
         };
         let mut bound = [None];
-        if !match_ty(types, pattern, arg, &mut bound)? {
+        if !match_ty(types, pattern.ty, arg, &mut bound)? {
             return Ok(None);
         }
         let [Some(self_ty)] = bound else {
@@ -701,7 +738,9 @@ impl<'a> IfaceCx<'a> {
                         let matches = matches!(
                             &item.sig,
                             ItemSig::InterfaceFn(sig)
-                                if item.name == req.name && sig.params == req.params && sig.ret == req.ret
+                                if item.name == req.name
+                                    && sig.params.iter().map(|p| p.ty).eq(req.params.iter().copied())
+                                    && sig.ret == req.ret
                         );
                         if !matches {
                             continue;

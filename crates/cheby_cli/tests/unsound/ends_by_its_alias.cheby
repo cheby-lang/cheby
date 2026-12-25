@@ -1,0 +1,51 @@
+//! That a recursion ends is not proved by what the function itself is said to
+//! be, here through the condition of a refined alias (D-2961).
+// unproved: app::low ensures #1
+// unproved: app::positive ensures #1
+// proved: app::two ensures #1
+// run: positive()
+
+import std::io
+
+type Z = Int where n => f(n) == 3
+
+fn f(n: Int) -> Int
+  decreases n
+{
+  let _: Z = n
+  f(n) + 1
+}
+
+fn low() -> Int
+  ensures r => r > 0 || f(0) == r
+{
+  -1
+}
+
+fn positive() -> Int
+  ensures r => r > 0
+{
+  low()
+}
+
+type Small = Int where n => half(n) < 10
+
+fn half(n: Int) -> Int
+  decreases n
+{
+  case n > 1 {
+    True => half(n - 2) + 1
+    False => 0
+  }
+}
+
+fn two() -> Small
+  ensures r => half(r) == 1
+{
+  2
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

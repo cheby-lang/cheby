@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-342, D-345, D-368, D-482
+// @capabilities: file-read
 //! `io::Error` compares, hashes and prints through its `@std_hooks`:
 //! two "not found" errors are `==` and hash equally, and `{e:?}` shows
 //! the text of its `show`, never its internal fields (§3.13, D-345).

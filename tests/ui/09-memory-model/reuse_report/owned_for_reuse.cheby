@@ -1,6 +1,6 @@
 // @mode: run-pass
 // @milestone: M2
-// @decisions: D-841, D-806, D-717
+// @decisions: D-841, D-806, D-717, D-005
 // @flags: --reuse-report
 //! A parameter that a function only reads, here through fields that are
 //! not counted, would be borrowed from its caller (D-806). One whose

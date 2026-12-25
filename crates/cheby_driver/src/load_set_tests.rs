@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use cheby_iface::{ModuleId, PackageId};
+use cheby_iface::{DefId, ItemSig, ModuleId, PackageId};
 use cheby_mir::Program;
 use cheby_mir::reach::{Reach, Root, reachable_with_hooks};
 use cheby_types::thir;
@@ -22,8 +22,6 @@ fn example_dirs() -> Vec<PathBuf> {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|dir| dir.join("cheby.toml").is_file())
-        .filter(|dir| !crate::native::not_yet_here(dir))
-        .filter(|dir| !crate::dependencies::not_yet_here(dir))
         .collect();
     dirs.sort();
     dirs
@@ -144,6 +142,34 @@ fn assert_load_set(
     }
 }
 
+/// A check of std names a function that is bound to a kernel only to call it,
+/// so the load set may leave the kernel's module out (D-3048).
+fn assert_only_calls_kernels(front: &Frontend, check: &thir::FnDef) {
+    let is_kernel = |def: DefId| {
+        let sig = front.set.get(def.module).and_then(|m| m.item(def.index));
+        let info = front.modules.get(def.module).unwrap();
+        matches!(sig.map(|item| &item.sig), Some(ItemSig::Fn(sig))
+            if cheby_mir::kernel_called(sig, info).is_some())
+    };
+    for expr in check.body.iter().flat_map(|body| &body.exprs) {
+        if let thir::ExprKind::FnRef { def, .. } = &expr.kind {
+            assert!(!is_kernel(*def), "{def:?} is a value in {:?}", check.def);
+        }
+        for dict in thir::held_dicts(&expr.kind) {
+            if let thir::Dict::Impl { fns, .. } = dict {
+                for f in fns {
+                    assert!(
+                        !is_kernel(f.def),
+                        "{:?} is handed on in {:?}",
+                        f.def,
+                        check.def
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// On every std module's tests, as `cargo xtask test-std` builds them one
 /// module at a time (D-542), the summaries reach what THIR reaches.
 #[test]
@@ -163,9 +189,11 @@ fn load_set_equals_the_thir_walk_on_std_tests() {
         if front.modules.get(module).unwrap().package != PackageId::STD {
             continue;
         }
-        let tests: Vec<&thir::TestDef> = front
-            .checked(module)
-            .unwrap()
+        let checked = front.checked(module).unwrap();
+        for check in checked.thir.fns.iter().filter(|f| f.check_of.is_some()) {
+            assert_only_calls_kernels(&front, check);
+        }
+        let tests: Vec<&thir::TestDef> = checked
             .thir
             .tests
             .iter()

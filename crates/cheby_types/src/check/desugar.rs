@@ -170,10 +170,23 @@ impl BodyCx<'_> {
             };
             let pat = self.check_pat(pattern, &ty, PatSite::UseBinder)?;
             tys.push(ty);
+            // A `use` binder's written type is checked as a closure
+            // parameter's, when the callback is entered (D-2556).
+            let refine = match binder.ty() {
+                Some(written) => self
+                    .refined(
+                        written,
+                        false,
+                        &super::contract::root_of(pattern, "the value"),
+                    )?
+                    .map(Box::new),
+                None => None,
+            };
             params.push(thir::Param {
                 pat,
                 span,
                 origin: ParamOrigin::Use,
+                refine,
             });
         }
         let ret_expected = shape.map(|(_, ret)| Expected::plain(ret));
@@ -402,13 +415,15 @@ impl BodyCx<'_> {
             .map(|&field| instantiate(types, field, &args))
             .collect();
         let (thir_params, refs) = self.closure_params(&params, span)?;
+        // A field whose written type wraps a function value (D-2820).
+        let refs = self.wrapped_fields(def, refs.into(), span)?;
         let call = self.push(
             ExprKind::Call {
                 callee: Callee::Ctor {
                     ctor: def,
                     ty_args: Box::new([]),
                 },
-                args: refs.into(),
+                args: refs,
             },
             ty.clone(),
             span,
@@ -443,7 +458,7 @@ impl BodyCx<'_> {
         let params: Vec<InferTy> = isig
             .params
             .iter()
-            .map(|&param| instantiate(types, param, &inst))
+            .map(|param| instantiate(types, param.ty, &inst))
             .collect();
         let ret = instantiate(types, isig.ret, &inst);
         let (thir_params, refs) = self.closure_params(&params, span)?;
@@ -490,6 +505,7 @@ impl BodyCx<'_> {
                 pat,
                 span,
                 origin: ParamOrigin::Closure,
+                refine: None,
             });
             refs.push(self.push(ExprKind::Local(local), ty.clone(), span)?);
         }

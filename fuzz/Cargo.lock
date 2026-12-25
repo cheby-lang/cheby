@@ -158,6 +158,7 @@ dependencies = [
  "cheby_syntax",
  "cheby_types",
  "libc",
+ "miniz_oxide",
  "pulldown-cmark",
  "rayon",
  "rustc-hash",
@@ -236,6 +237,8 @@ dependencies = [
  "gimli",
  "libc",
  "object",
+ "ruzstd",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -299,6 +302,7 @@ dependencies = [
  "socket2",
  "unicode-segmentation",
  "webpki-roots",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -316,6 +320,7 @@ dependencies = [
  "cheby_syntax",
  "serde_json",
  "toml",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1669,6 +1674,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1930,6 +1944,12 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "unicase"

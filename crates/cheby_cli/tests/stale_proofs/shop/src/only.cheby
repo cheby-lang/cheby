@@ -1,0 +1,20 @@
+//! A type that meets an interface when its type argument does.
+
+import shop::grades::{Base}
+
+/// One value.
+pub type Only<T> {
+  Only(T)
+}
+
+/// One value.
+pub fn only<T>(value: T) -> Only<T> {
+  Only(value)
+}
+
+/// The base of the value.
+pub fn base<T: Base>(value: Only<T>) -> Int {
+  let Only(inner) = value
+  let n = Base::base(inner)
+  n
+}

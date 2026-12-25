@@ -256,7 +256,8 @@ impl<'a> Prelude<'a> {
             | DefKind::Alias
             | DefKind::Const
             | DefKind::InterfaceFn
-            | DefKind::Test => "type",
+            | DefKind::Test
+            | DefKind::Check => "type",
         });
         let owner = item
             .filter(|item| item.kind == DefKind::Ctor)
@@ -560,12 +561,15 @@ mod tests {
                 exposed: true,
                 home: None,
                 hooks: None,
+                invariant: None,
+                check: None,
             })
         };
         let ctor = ItemSig::Ctor(CtorSig {
             ty: DefIndex::from_u32(T),
             tag: 0,
             fields: CtorFields::Unit,
+            wraps: Box::default(),
         });
         let items = vec![
             item("T", DefKind::Type, None, ty(&[T_CTOR])),

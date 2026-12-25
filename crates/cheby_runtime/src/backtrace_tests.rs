@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::sync::Arc;
 
 use crate::abi::PanicKind;
 use crate::backtrace::{
@@ -11,7 +12,9 @@ use crate::backtrace::{
 };
 use crate::ctx::{ExecCtx, FiberInit};
 use crate::entry::{ConstEvalLimits, EntryMode, RuntimeError};
-use crate::locate::{CallSiteDesc, CodeMap, CodeRangeDesc, FrameReader, FunctionName, MAX_FRAMES};
+use crate::locate::{
+    CallSiteDesc, CodeMap, CodeRangeDesc, FrameReader, FunctionName, InlinedDesc, MAX_FRAMES,
+};
 use crate::panic::{PanicReport, UNKNOWN_LOCATION};
 
 /// D-1038: `1` is on; unset, empty and `0` are off; anything else is the
@@ -144,6 +147,7 @@ impl F {
                 .map(|location| CallSiteDesc {
                     ret_offset: SITE,
                     location: location.to_owned(),
+                    scope: 0,
                 })
                 .into_iter()
                 .collect(),
@@ -152,6 +156,7 @@ impl F {
                 .name()
                 .map(|name| unsafe { FunctionName::in_record(name) }),
             large_body: self == F::BigInner,
+            inlined: Arc::from([]),
         }
     }
 }
@@ -540,5 +545,109 @@ fn backtrace_walk_prints_with_the_report() {
     assert_eq!(
         report.to_string(),
         format!("panicked at a.cheby:1:2:\nboom\n{text}")
+    );
+}
+
+/// The start of the release function of [`inlined_map`].
+const RELEASE_MAIN: usize = 0x30_0000;
+
+/// The synthetic functions and a release `demo::main` that inlined
+/// `double_all`, and into it `check` and `std::list::fold`, and tail-called
+/// `helper`, inlined too (D-2607). Its sites: the panic in `check` at 0x10,
+/// a call without a location in `fold` at 0x30, and a call in `helper` at
+/// 0x40.
+fn inlined_map() -> CodeMap {
+    let scope = |name: &'static str, parent: u32, call: &str, tail: bool, located: bool| {
+        InlinedDesc {
+            // SAFETY: a static text, valid for the whole test.
+            name: Some(unsafe { FunctionName::in_record(name) }),
+            parent,
+            call: call.to_owned(),
+            tail,
+            located,
+        }
+    };
+    let inlined: Arc<[InlinedDesc]> = Arc::from([
+        scope("demo::double_all", 0, "src/main.cheby:19:17", false, true),
+        scope("demo::check", 1, "src/main.cheby:14:43", false, true),
+        scope("std::list::fold", 1, "src/main.cheby:14:17", false, false),
+        scope("demo::helper", 0, "src/main.cheby:20:3", true, true),
+    ]);
+    let site = |ret_offset: u32, location: &str, scope: u32| CallSiteDesc {
+        ret_offset,
+        location: location.to_owned(),
+        scope,
+    };
+    let main = CodeRangeDesc {
+        start: RELEASE_MAIN,
+        len: 0x100,
+        cheby_abi: true,
+        sites: vec![
+            site(0x10, "", 2),
+            site(0x30, "", 3),
+            site(0x40, "src/main.cheby:30:5", 4),
+        ],
+        // SAFETY: a static text, valid for the whole test.
+        name: Some(unsafe { FunctionName::in_record("demo::main") }),
+        large_body: false,
+        inlined,
+    };
+    let mut map = CodeMap::new();
+    let mut descs: Vec<CodeRangeDesc> = ALL.iter().map(|f| f.desc()).collect();
+    descs.push(main);
+    map.register(1, descs);
+    map
+}
+
+/// D-2606: a return address in inlined code gives the frames of the
+/// inlined calls first, as the calls would have made them. A panic in
+/// inlined code starts in its scope at the report's location; a std
+/// function's line has no position, and the line of a function whose call
+/// to an inlined function was a tail call is not shown.
+#[test]
+fn backtrace_walk_shows_inlined_frames() {
+    let map = inlined_map();
+    let fp = |k: usize| LO.wrapping_add(0x100_usize.wrapping_mul(k.wrapping_add(1)));
+    // A panic raised in `check`, inlined into `double_all`, inlined into
+    // `main`.
+    let mut words = Words::default();
+    words.0.insert(fp(0), fp(1));
+    words.0.insert(fp(0).wrapping_add(8), OUTSIDE_CODE);
+    let start = Start::Frame {
+        fp: fp(0),
+        ra: RELEASE_MAIN.wrapping_add(0x10),
+    };
+    assert_eq!(
+        render(&map, &words, start, (LO, HI), "a.cheby:1:2", true),
+        "backtrace:\n\
+         \x20 in demo::check at a.cheby:1:2\n\
+         \x20 in demo::double_all at src/main.cheby:14:43\n\
+         \x20 in demo::main at src/main.cheby:19:17\n"
+    );
+    // A panic in `demo::check`, a function of its own, called from the
+    // inlined `fold`, then from the inlined `helper`.
+    let mut words = Words::default();
+    words.0.insert(fp(0), fp(1));
+    words
+        .0
+        .insert(fp(0).wrapping_add(8), RELEASE_MAIN.wrapping_add(0x30));
+    words.0.insert(fp(1), fp(2));
+    words
+        .0
+        .insert(fp(1).wrapping_add(8), RELEASE_MAIN.wrapping_add(0x40));
+    words.0.insert(fp(2), fp(3));
+    words.0.insert(fp(2).wrapping_add(8), OUTSIDE_CODE);
+    let start = Start::Frame {
+        fp: fp(0),
+        ra: F::Check.start().wrapping_add(0x40),
+    };
+    assert_eq!(
+        render(&map, &words, start, (LO, HI), "a.cheby:1:2", true),
+        "backtrace:\n\
+         \x20 in demo::check at a.cheby:1:2\n\
+         \x20 in std::list::fold\n\
+         \x20 in demo::double_all at src/main.cheby:14:17\n\
+         \x20 in demo::main at src/main.cheby:19:17\n\
+         \x20 in demo::helper at src/main.cheby:30:5\n"
     );
 }

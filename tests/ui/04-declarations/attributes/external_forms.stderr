@@ -1,79 +1,79 @@
 error[E0045]: malformed `@external` attribute
- --> tests/ui/04-declarations/attributes/external_forms.cheby:6:1
+ --> tests/ui/04-declarations/attributes/external_forms.cheby:7:1
   |
-6 | @external(native)
+7 | @external(native)
   | ^^^^^^^^^^^^^^^^^
   |
   = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
 
 error[E0046]: the function `a` has no body
- --> tests/ui/04-declarations/attributes/external_forms.cheby:7:8
+ --> tests/ui/04-declarations/attributes/external_forms.cheby:8:8
   |
-7 | pub fn a() -> Int
+8 | pub fn a() -> Int
   |        ^
   |
   = help: add a body, or an `@external` attribute that names its foreign implementation
 
 error[E0045]: malformed `@external` attribute
- --> tests/ui/04-declarations/attributes/external_forms.cheby:9:1
-  |
-9 | @external(native, "")
-  | ^^^^^^^^^^^^^^^^^^^^^
-  |
-  = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:10:1
+   |
+10 | @external(native, "")
+   | ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
 
 error[E0046]: the function `b` has no body
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:10:8
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:11:8
    |
-10 | pub fn b() -> Int
+11 | pub fn b() -> Int
    |        ^
    |
    = help: add a body, or an `@external` attribute that names its foreign implementation
 
 error[E0045]: malformed `@external` attribute
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:12:1
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:13:1
    |
-12 | @external(js, "./m.mjs")
+13 | @external(js, "./m.mjs")
    | ^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
 
 error[E0046]: the function `c` has no body
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:13:8
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:14:8
    |
-13 | pub fn c() -> Int
+14 | pub fn c() -> Int
    |        ^
    |
    = help: add a body, or an `@external` attribute that names its foreign implementation
 
 error[E0045]: malformed `@external` attribute
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:15:1
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:16:1
    |
-15 | @external(js, "./m.mjs", "")
+16 | @external(js, "./m.mjs", "")
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
    = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
 
 error[E0046]: the function `d` has no body
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:16:8
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:17:8
    |
-16 | pub fn d() -> Int
+17 | pub fn d() -> Int
    |        ^
    |
    = help: add a body, or an `@external` attribute that names its foreign implementation
 
 error[E0045]: malformed `@external` attribute
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:18:1
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:19:1
    |
-18 | @external(wasm, "e")
+19 | @external(wasm, "e")
    | ^^^^^^^^^^^^^^^^^^^^
    |
    = help: write `@external(native, "symbol")` or `@external(js, "./module.mjs", "name")`
 
 error[E0046]: the function `e` has no body
-  --> tests/ui/04-declarations/attributes/external_forms.cheby:19:8
+  --> tests/ui/04-declarations/attributes/external_forms.cheby:20:8
    |
-19 | pub fn e() -> Int
+20 | pub fn e() -> Int
    |        ^
    |
    = help: add a body, or an `@external` attribute that names its foreign implementation

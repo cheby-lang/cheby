@@ -603,9 +603,66 @@ fn the_builder_refuses_misplaced_edges() {
     assert_eq!(bb(&f, 0).unwind, [(0, pad), (1, pad)]);
 }
 
+/// The level of checks of contracts is read and written in place, and
+/// entering gives whether the check runs (D-2623).
 #[test]
+fn the_contract_level_helpers() {
+    assert!(!RuntimeFn::ContractEnter.may_unwind());
+    assert!(!RuntimeFn::ContractExit.may_unwind());
+    assert_eq!(RuntimeFn::ContractEnter.ret(), Some(Repr::Bool));
+    assert_eq!(RuntimeFn::ContractExit.ret(), None);
+    assert_eq!(RuntimeFn::ContractEnter.params(), []);
+    assert_eq!(RuntimeFn::ContractEnter.name(), "contract_enter");
+}
+
+#[test]
+fn the_walk_helpers() {
+    // The walks of refined aliases inside a map or a set list it first,
+    // borrowing it (D-2720).
+    for walk in [RuntimeFn::MapToList, RuntimeFn::SetToList] {
+        assert_eq!(walk.params(), [(Repr::Value, UseKind::Borrowed)]);
+        assert_eq!(walk.ret(), Some(Repr::Value));
+    }
+    // A map is built again around its wrapped values, which it borrows too
+    // (D-2901).
+    assert_eq!(
+        RuntimeFn::MapWithValues.params(),
+        [
+            (Repr::Value, UseKind::Borrowed),
+            (Repr::Value, UseKind::Borrowed)
+        ]
+    );
+    assert_eq!(RuntimeFn::MapWithValues.ret(), Some(Repr::Value));
+    assert!(RuntimeFn::MapWithValues.may_unwind());
+    assert_eq!(RuntimeFn::MapWithValues.name(), "map_with_values");
+}
+
+#[test]
+fn the_wrapper_helpers() {
+    // A wrapper is marked as it is made, and found through the chain of
+    // wrappers around a value (D-2822); neither can raise.
+    assert_eq!(
+        RuntimeFn::FnWrap.params(),
+        [
+            (Repr::Value, UseKind::Owned),
+            (Repr::Value, UseKind::Borrowed),
+            (Repr::Value, UseKind::Borrowed)
+        ]
+    );
+    assert_eq!(RuntimeFn::FnWrap.ret(), Some(Repr::Value));
+    assert_eq!(RuntimeFn::FnWrapped.ret(), Some(Repr::Bool));
+    assert!(!RuntimeFn::FnWrap.may_unwind());
+    assert!(!RuntimeFn::FnWrapped.may_unwind());
+    assert_eq!(RuntimeFn::FnWrapped.name(), "fn_wrapped");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the helpers' table, with the list of those that cannot unwind"
+)]
 fn the_scope_helpers() {
-    assert_eq!(RuntimeFn::ALL.len(), 47);
+    assert_eq!(RuntimeFn::ALL.len(), 54);
     // An upsert's first step takes the map over and may raise; the steps
     // after it only read and write the slot it opened.
     assert_eq!(
@@ -701,6 +758,10 @@ fn the_scope_helpers() {
             RuntimeFn::BytesInRange,
             RuntimeFn::BytesByte,
             RuntimeFn::SplitNext,
+            RuntimeFn::ContractEnter,
+            RuntimeFn::ContractExit,
+            RuntimeFn::FnWrap,
+            RuntimeFn::FnWrapped,
         ]
     );
     assert_eq!(Const::Ctx.repr(), Repr::U64);

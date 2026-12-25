@@ -171,12 +171,16 @@ test "lazy_unwrap_or calls the default only for an error" {
 
 ```cheby
 pub fn expect<T, E: Show>(r: Result<T, E>, message: String) -> T
+  requires is_ok(r) as case r {
+    Ok(_) => message
+    Err(error) => "{message}: {error}"
+  }
 ```
 
-Returns the value of an `Ok`, and panics on an `Err` (D-1646). The panic's message is `message`, then `: ` and the `show` of the error, so `result::expect(int::parse("x"), "bad count")` panics with `bad count: Nil`.
+Returns the value of an `Ok`, and panics on an `Err` (D-1646). The call fails its precondition, so `result::expect(int::parse("x"), "bad count")` panics with `precondition failed: bad count: Nil`: the message, then `: ` and the `show` of the error. For `expect` passed as a function value, each call of the value fails so (D-2788, D-2839, D-2954).
 
-- **Requires:** `result::is_ok(r)` (D-2341).
-- **Panics:** on an `Err`, with the message above. The panic is located at the place of the call, the start of the path that names `expect`, as for [`option::expect`](option.md#expect) (§4.8, §11.6, D-1629, D-1647).
+- **Requires:** `r` is an `Ok`, with `message` and the error as the precondition's message (D-2341, D-2788, D-2839).
+- **Panics:** on an `Err`, with a message above. The panic is located at the place of the call, the start of the path that names `expect`, as for [`option::expect`](option.md#expect) (§4.8, §11.6, D-1629, D-1647).
 - **Cost:** O(1), plus the `show` of the error on an `Err`. Informative.
 
 ```cheby

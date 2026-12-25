@@ -21,6 +21,7 @@ const option = (result) => {
   const value = show(result);
   return typeof value === "string" ? value : value.t === 1 ? null : value.f0;
 };
+const isWindows = process.platform === "win32";
 const READ = 0;
 const CREATE = 1;
 const APPEND = 2;
@@ -81,7 +82,8 @@ test("a handle writes, appends and creates only what is new", () => {
   assert.equal(show(file.sys_open(root, READ)), "5");
   assert.equal(show(file.sys_open(root, CREATE)), "5");
   assert.equal(show(file.sys_open(at("none/x"), CREATE)), "1");
-  assert.equal(show(file.sys_open(at("out/x"), READ)), "6");
+  // Windows says that nothing is there.
+  assert.equal(show(file.sys_open(at("out/x"), READ)), isWindows ? "1" : "6");
 });
 
 test("directories are made, listed and removed", () => {
@@ -134,15 +136,16 @@ test("info gives the size, the kind and the time", () => {
   fs.utimesSync(at("sized"), 1_000_000_000.25, 1_000_000_000.25);
   assert.deepEqual(info(at("sized")), [5, 1, 1_000_000_000, 250_000_000]);
   assert.equal(info(root)[1], 2);
-  assert.equal(info("/dev/null")[1], 0);
+  assert.equal(info(isWindows ? "\\\\.\\NUL" : "/dev/null")[1], 0);
   assert.equal(show(file.sys_info(at("none"))), "1");
 });
 
 test("a temporary directory is new and the user's own", () => {
   const path = show(file.sys_create_temp_dir());
   try {
-    assert.match(path, /\/cheby-[0-9a-f]{16}$/);
-    assert.equal(fs.statSync(path).mode & 0o777, 0o700);
+    assert.match(path, /[\\/]cheby-[0-9a-f]{16}$/);
+    // Windows's temporary directory is the user's own already.
+    if (!isWindows) assert.equal(fs.statSync(path).mode & 0o777, 0o700);
   } finally {
     fs.rmdirSync(path);
   }

@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-455
+// @capabilities: foreign
 //! Every `@external(native, "symbol")` that names one C symbol must give
 //! it the same C signature, so the second declaration that disagrees is
 //! an error (§12.5.1).

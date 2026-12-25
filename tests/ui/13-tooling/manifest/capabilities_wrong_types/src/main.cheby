@@ -1,0 +1,10 @@
+// @mode: check-fail
+// @decisions: D-2508, D-2634
+// @milestone: M6
+//! `capabilities` is a list and `[grants]` a table (§13.3).
+
+import std::io
+
+fn main() {
+  io::println("hello")
+}

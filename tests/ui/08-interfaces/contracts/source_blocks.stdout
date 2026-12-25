@@ -1,0 +1,23 @@
+a block: 3 bytes
+the end: the end
+an error: no more
+a long block: postcondition failed: case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
+an empty block: postcondition failed: case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
+no limit: precondition failed: limit > 0
+  left: 0
+ right: 0
+copy: postcondition failed: case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
+a file: 2 bytes
+a file, no limit: precondition failed: limit > 0
+  left: 0
+ right: 0
+by name: Ok(Some(bytes::from_list([0x65])))

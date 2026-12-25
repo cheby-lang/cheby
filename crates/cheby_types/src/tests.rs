@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use cheby_diag::{Diagnostic, SourceMap};
 use cheby_iface::{
-    DefId, DepView, Globals, InterfaceSet, ItemSig, ModuleInfo, ModuleTable, PackageId, Ty, TyKind,
-    builtin,
+    DefId, DepView, Globals, InterfaceSet, ItemSig, ModuleInfo, ModuleTable, Namespace, PackageId,
+    Ty, TyKind, builtin,
 };
 use cheby_package::ModulePath;
 use cheby_resolve::{ResolveInput, StdCatalog, resolve_module};
@@ -560,17 +560,69 @@ fn interface_hash_ignores_bodies_and_private_items() {
     assert_eq!(ha, build(&[("", a)]).iface("app").hash);
 }
 
+/// A contract is part of its function's interface, and an invariant of
+/// its type's: each clause's text from its keyword, each line trimmed and
+/// joined by one space, and
+/// the name of the check that callers call, so editing a clause changes the
+/// interface hash and re-indenting one does not (D-2340, D-2622, D-2630).
+// @decisions: D-2630
+#[test]
+fn contracts_are_in_the_interface() {
+    let src = |requires: &str| {
+        format!(
+            "//! Test.\n\npub fn half(n: Int) -> Int\n  requires {requires}\n  ensures h => h * 2 == n as \"odd\"\n{{\n  n / 2\n}}\n\npub type Even {{\n  Even(Int),\n}}\n  invariant Even(n) => n % 2 == 0\n"
+        )
+    };
+    let b = build(&[("", &src("n % 2 == 0"))]);
+    assert!(b.diags.is_empty(), "{:?}", b.messages());
+    let ItemSig::Fn(sig) = b.fn_sig("app", "half") else {
+        panic!("not a function");
+    };
+    let contract = sig.contract.as_ref().expect("a contract");
+    assert_eq!(
+        &*contract.requires,
+        [Box::<str>::from("requires n % 2 == 0")]
+    );
+    assert_eq!(
+        &*contract.ensures,
+        [Box::<str>::from("ensures h => h * 2 == n as \"odd\"")]
+    );
+    assert!(contract.decreases.is_none());
+    let check = contract.check.expect("a requires check");
+    assert_eq!(b.globals.names.get(check), "half$requires");
+    let even = b.def_in("app", Namespace::Type, "Even");
+    let ItemSig::Type(even) = &b
+        .set
+        .get(even.module)
+        .unwrap()
+        .item(even.index)
+        .unwrap()
+        .sig
+    else {
+        panic!("not a type");
+    };
+    let invariant = even.invariant.as_ref().expect("an invariant");
+    assert_eq!(&*invariant.text, "invariant Even(n) => n % 2 == 0");
+    let hash = b.iface("app").hash;
+    assert_eq!(
+        hash,
+        build(&[("", &src("n % 2 ==\n    0"))]).iface("app").hash
+    );
+    assert_ne!(hash, build(&[("", &src("n % 2 == 1"))]).iface("app").hash);
+}
+
 /// An error in a body is a body matter: the function's interface, its
 /// hash and what dependents are told are those of the same function
-/// without it (D-246, §13.12.3, B8).
+/// without it (D-246, §13.12.3, B8), when that body reaches no foreign
+/// code. A body with an error records no fact of what it reaches
+/// (D-2784).
+// @decisions: D-246
 #[test]
 fn body_errors_do_not_change_interfaces() {
     let lib = |body: &str| {
-        format!(
-            "//! Test.\n\nimport std::io\n\npub fn show(text: String) {{\n{body}  io::println(text)\n}}\n"
-        )
+        format!("//! Test.\n\npub fn show(text: String) -> String {{\n{body}  text\n}}\n")
     };
-    let main = "//! Test.\n\nimport app::lib\n\nfn main() {\n  lib::show(Nil)\n}\n";
+    let main = "//! Test.\n\nimport app::lib\n\nfn main() {\n  let _ = lib::show(Nil)\n}\n";
     let plain = build(&[("", main), ("lib", &lib(""))]);
     let broken = build(&[("", main), ("lib", &lib("  let n: String = 1\n"))]);
     assert_eq!(plain.iface("app::lib").hash, broken.iface("app::lib").hash);
@@ -583,6 +635,22 @@ fn body_errors_do_not_change_interfaces() {
         broken.messages()
     );
     assert!(broken.thir_fn("app::lib", "show").is_none());
+    // The same body with a call of foreign code has a fact, which the
+    // broken one does not record (D-2784).
+    let loud = |body: &str| {
+        format!(
+            "//! Test.\n\nimport std::io\n\npub fn show(text: String) -> String {{\n{body}  io::println(text)\n  text\n}}\n"
+        )
+    };
+    let reach = |b: &Build| match b.fn_sig("app::lib", "show") {
+        ItemSig::Fn(sig) => sig.reach.is_some(),
+        other => panic!("not a function: {other:?}"),
+    };
+    assert!(reach(&build(&[("", main), ("lib", &loud(""))])));
+    assert!(!reach(&build(&[
+        ("", main),
+        ("lib", &loud("  let n: String = 1\n"))
+    ])));
 }
 
 #[test]
@@ -1117,7 +1185,7 @@ fn local_bindings_are_monomorphic() {
 
 // ---- 4. expected types and conversions -----------------------------------
 
-const SHAPES: &str = "interface Shape {\n  fn area(Self) -> Float\n}\n\ntype Circle {\n  radius: Float,\n}\n\ntype Square {\n  side: Float,\n}\n\nfn area(shape: Circle) -> Float {\n  shape.radius\n}\n\n";
+const SHAPES: &str = "interface Shape {\n  fn area(shape: Self) -> Float\n}\n\ntype Circle {\n  radius: Float,\n}\n\ntype Square {\n  side: Float,\n}\n\nfn area(shape: Circle) -> Float {\n  shape.radius\n}\n\n";
 
 #[test]
 fn never_takes_the_expected_type() {
@@ -1165,7 +1233,7 @@ fn values_convert_to_dyn_where_dyn_is_expected() {
     let ExprKind::DynCoerce { iface, dict, .. } = &coerced[0].kind else {
         panic!()
     };
-    let shape = b.def_in("app", cheby_iface::Namespace::Type, "Shape");
+    let shape = b.def_in("app", Namespace::Type, "Shape");
     assert_eq!(*iface, shape);
     assert!(matches!(dict, Dict::Impl { .. }), "{dict:?}");
     assert!(matches!(
@@ -1183,7 +1251,7 @@ fn values_convert_to_dyn_where_dyn_is_expected() {
 #[test]
 fn dyn_values_convert_to_embedded_interfaces() {
     let src = format!(
-        "import std::list\n\ninterface Named {{\n  fn name(Self) -> String\n}}\n\ninterface Labeled: Named {{\n  fn label(Self) -> String\n}}\n\n{SHAPES}fn widen(x: dyn Labeled) -> dyn Named {{\n  x\n}}\n\nfn convert(circles: List<Circle>) -> List<dyn Shape> {{\n  let converted: List<dyn Shape> = list::map(circles, fn(c) -> dyn Shape {{ c }})\n  converted\n}}\n"
+        "import std::list\n\ninterface Named {{\n  fn name(value: Self) -> String\n}}\n\ninterface Labeled: Named {{\n  fn label(value: Self) -> String\n}}\n\n{SHAPES}fn widen(x: dyn Labeled) -> dyn Named {{\n  x\n}}\n\nfn convert(circles: List<Circle>) -> List<dyn Shape> {{\n  let converted: List<dyn Shape> = list::map(circles, fn(c) -> dyn Shape {{ c }})\n  converted\n}}\n"
     );
     let b = clean(&src);
     let body = body(&b, "widen");
@@ -1889,7 +1957,7 @@ fn the_real_std_checks_cleanly() {
     let refs: Vec<(&str, &str)> = std.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let imports: String = std
         .iter()
-        .filter(|(p, _)| p != "json::tree")
+        .filter(|(p, _)| p != "json::scan" && p != "json::tree")
         .fold(String::new(), |text, (p, _)| {
             text + "import std::" + p + "\n"
         });

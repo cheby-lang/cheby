@@ -259,10 +259,6 @@ fn three(name: &str) -> Pkg {
 /// D-1264, and the entries unit is lowered, D-964) and loads them from their records in
 /// build order, writing no record.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_warm_run_lowers_no_package_unit() {
     let mut p = three("warm");
     let cold = p.run();
@@ -301,11 +297,8 @@ fn code_record_warm_run_lowers_no_package_unit() {
 
 /// D-812's no-mask case: a body edit that changes no mask misses only the
 /// edited module's code record.
+// @decisions: D-812
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_body_edit_misses_only_its_module() {
     let mut p = three("body");
     p.run();
@@ -325,10 +318,6 @@ fn code_record_body_edit_misses_only_its_module() {
 /// `RECORD_VERSION`) is a miss, compiled again and written again, and the
 /// next run finds it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_other_version_is_a_miss_and_written_again() {
     let mut p = three("version");
     p.run();
@@ -391,10 +380,6 @@ fn hints(p: &Pkg) -> Vec<Vec<String>> {
 /// the root's front identity stays, its planned key misses, and its stale
 /// hint is rewritten on that lookup, so the run after it hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_stale_lowering_hint_is_rewritten() {
     let mut p = Pkg::new(
         "hint",
@@ -434,10 +419,6 @@ fn code_record_stale_lowering_hint_is_rewritten() {
 /// lines; the next report reads every record. The report is the same warm
 /// as cold.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_reuse_report_reads_records_with_lines() {
     let mut p = three("reuse");
     let report = |p: &mut Pkg| {
@@ -480,10 +461,6 @@ fn code_record_reuse_report_reads_records_with_lines() {
 /// record, so its dump is of fresh code, and still writes its records: the
 /// next run on the same cache, with reads, finds them all.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_dump_reads_none_and_writes() {
     let mut p = three("dump");
     let (cache, log) = p.open();
@@ -520,10 +497,6 @@ const TESTED: &str = "//! Util.\n\nfn check(s: String) -> Bool {\n  s == \"x\"\n
 /// tests, and names and counts the same tests as a cold run with that
 /// filter.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_record_tests_unit_serves_every_selection() {
     let mut cold = three("tests_cold");
     cold.write("util.cheby", TESTED);

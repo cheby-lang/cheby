@@ -1,0 +1,16 @@
+error[E0063]: `process::Command` does not satisfy `Runs`
+  --> tests/ui/08-interfaces/satisfaction/gated_function_never_satisfies.cheby:21:3
+   |
+21 |   Runs::run(process::command("true", []))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Runs::run` is called with `Self` = `process::Command`
+   |
+   = note: `process::run` exists but does not count, because it needs the capability `process`, which a call through an interface would use without naming the function (§8.2, D-2504)
+
+error[E0063]: `process::Command` does not satisfy `Runs`
+  --> tests/ui/08-interfaces/satisfaction/gated_function_never_satisfies.cheby:25:3
+   |
+25 |   generic(process::command("true", []))
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by a bound of `generic`
+   |
+   = note: `process::run` exists but does not count, because it needs the capability `process`, which a call through an interface would use without naming the function (§8.2, D-2504)
+

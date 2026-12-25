@@ -64,7 +64,7 @@ pub use cheby_iface::{
     ParamIdx, ParamSig, SigOpts, Ty, TyKind, TypeDef, TypeDefKind, Vis, builtin, def_path, display,
     interface_fns, item_signature, missing_imports, structure_visible,
 };
-pub use cheby_package::{ModulePath, Target, Targets};
+pub use cheby_package::{Capability, MANIFEST_FILE, ModulePath, Target, Targets};
 pub use cheby_resolve::std_alias;
 pub use cheby_resolve::{
     BodyRes, ImportItemRequest, ImportRequest, ImportTarget, ItemDef, ItemHelp, LocalDecl, LocalId,

@@ -298,9 +298,9 @@ pub(crate) unsafe fn signal(ctx: *mut ExecCtx, child: Word, which: i64) -> Word 
     // SAFETY: forwarded from the caller.
     let child = unsafe { child_of(me, child) };
     let signal = match which {
-        0 => libc::SIGINT,
-        1 => libc::SIGTERM,
-        2 => libc::SIGKILL,
+        0 => registry::SIGINT,
+        1 => registry::SIGTERM,
+        2 => registry::SIGKILL,
         _ => return ProcError::invalid_input().word(),
     };
     outcome(ctx, Ok(child.signal(signal)), |()| values::nil())

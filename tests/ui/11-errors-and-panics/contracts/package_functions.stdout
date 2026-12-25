@@ -1,0 +1,15 @@
+operator: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:87:31:;precondition failed: a.cents >= 0 && b.cents >= 0
+operator holds: returned 10
+negation: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:89:31:;precondition failed: a.cents > 0;  left: -5; right: 0
+comparison: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:91:10:;precondition failed: a.cents < 50;  left: 5000; right: 50
+interpolated: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:96:58:;precondition failed: m.cents < 1000;  left: 5000; right: 1000
+bound: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:33:12:;precondition failed: a.cents >= 0 && b.cents >= 0
+bound holds: returned 10
+show: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:45:12:;precondition failed: m.cents < 1000;  left: 5000; right: 1000
+tuple: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:45:12:;precondition failed: m.cents < 1000;  left: 5000; right: 1000
+list of values: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:101:66:;precondition failed: m.cents < 1000;  left: 5000; right: 1000
+dyn: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:45:12:;precondition failed: m.cents < 1000;  left: 5000; right: 1000
+sort: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:51:12:;precondition failed: a.cents < 50;  left: 5000; right: 50
+refined: panicked at tests/ui/11-errors-and-panics/contracts/package_functions.cheby:63:28:;precondition failed: Port: p > 0;  left: 0; right: 0
+division: panicked at std/int.cheby:357:3:;division by zero
+bigint: panicked at std/bigint.cheby:454:11:;division by zero

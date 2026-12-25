@@ -234,7 +234,7 @@ pub(crate) const KIND_PERMISSION_DENIED: i64 = 2;
 pub(crate) const KIND_INVALID_DATA: i64 = 3;
 /// The kind code of `io::is_closed` (D-981, D-1063): `std::process`'s
 /// handles after `finish` or `close` (D-1912, D-1914).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) const KIND_CLOSED: i64 = 12;
 /// The kind code of `io::is_invalid_input`: a path that contains U+0000
 /// (D-981).
@@ -242,7 +242,7 @@ pub(crate) const KIND_INVALID_INPUT: i64 = 13;
 /// The kind code of `io::is_broken_pipe` (D-1915): a write to a child's
 /// pipe whose reading end is closed. Only `std::process`'s writes give it
 /// (`process.rs`); a socket's `EPIPE` stays kind 9 (D-981).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) const KIND_BROKEN_PIPE: i64 = 14;
 
 /// The failure of a whole-file kernel whose `path` contains U+0000, which
@@ -850,27 +850,53 @@ static STDIN: Mutex<LineReader> = Mutex::new(LineReader::new());
 /// cannot (a pipe, a terminal), or while a refill holds the reader, the
 /// bytes stay with the program. Called on the blocking pool, right before
 /// the child starts (`process.rs`); it never waits for the reader.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn give_back_stdin() {
     let Some(mut reader) = STDIN.try_lock() else {
         return;
     };
     let buffered = reader.buffered_len();
-    let Ok(back) = libc::off_t::try_from(buffered) else {
+    let Ok(back) = i64::try_from(buffered) else {
         return;
     };
-    if back == 0 {
-        return;
-    }
-    // SAFETY: `lseek` on descriptor 0 takes no pointer; a descriptor that
-    // cannot seek fails with `ESPIPE` and is left as it was.
-    if unsafe { libc::lseek(0, back.saturating_neg(), libc::SEEK_CUR) } >= 0 {
+    if back != 0 && move_stdin_back(back) {
         reader.discard();
     }
 }
 
+/// Moves standard input's position back by `back` bytes, where it can seek.
+#[cfg(unix)]
+fn move_stdin_back(back: libc::off_t) -> bool {
+    // SAFETY: `lseek` on descriptor 0 takes no pointer; a descriptor that
+    // cannot seek fails with `ESPIPE` and is left as it was.
+    unsafe { libc::lseek(0, back.saturating_neg(), libc::SEEK_CUR) >= 0 }
+}
+
+/// Moves standard input's position back by `back` bytes, where it is a file
+/// on a disk: only those can seek.
+#[cfg(windows)]
+fn move_stdin_back(back: i64) -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_CURRENT, FILE_TYPE_DISK, GetFileType, SetFilePointerEx,
+    };
+    let stdin = io::stdin().as_raw_handle();
+    // SAFETY: the process's own handle, which the calls only read; a null
+    // one fails. No pointer to the new position is asked for.
+    unsafe {
+        GetFileType(stdin) == FILE_TYPE_DISK
+            && SetFilePointerEx(
+                stdin,
+                back.saturating_neg(),
+                std::ptr::null_mut(),
+                FILE_CURRENT,
+            ) != 0
+    }
+}
+
 /// Standard input's reader, for tests that fill it.
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 pub(crate) fn stdin_reader() -> &'static Mutex<LineReader> {
     &STDIN
 }
@@ -1103,7 +1129,7 @@ impl LineReader {
     /// taken; the kept failure instead, when the input failed. `None` while
     /// no end is kept: a read must fill the reader first (`process::read_all`,
     /// D-1911).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn take_all(&mut self) -> Option<io::Result<Vec<u8>>> {
         self.end.as_ref()?;
         Some(self.take_end()?.map(|()| {
@@ -1122,7 +1148,7 @@ impl LineReader {
     /// `Ok` after some bytes, or at the end of input, which is kept; the
     /// read's error otherwise, `WouldBlock` and `Interrupted` included,
     /// with nothing kept, so the caller waits or reads again.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn read_available(&mut self, input: &mut impl Read) -> io::Result<()> {
         self.data.drain(..self.start.min(self.data.len()));
         self.start = 0;
@@ -1150,7 +1176,7 @@ impl LineReader {
     /// How many bytes the reader holds and has not returned: those a child
     /// given the reader's file as its standard input would miss (D-1909,
     /// `file.rs`).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn buffered_len(&self) -> usize {
         self.data.len().saturating_sub(self.start)
     }
@@ -1158,7 +1184,7 @@ impl LineReader {
     /// Drops every buffered byte and a kept end, after the file's
     /// descriptor was moved back over those bytes for a child (D-1909): the
     /// next read reads the file again, from where the child left it.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn discard(&mut self) {
         self.data.clear();
         self.start = 0;
@@ -2102,7 +2128,6 @@ mod tests {
     /// stress mode off and on, and in every round; another world gives
     /// another order of the same lines.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn prints_of_two_members_interleave_as_their_world_says() {
         let switching = vec![1; 16];
         let first = two_members_print(1, false, Vec::new());

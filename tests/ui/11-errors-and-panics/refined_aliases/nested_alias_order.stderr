@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/refined_aliases/nested_alias_order.cheby:25:15:
+precondition failed: a port below 1024 needs privileges
+  left: 80
+ right: 1024

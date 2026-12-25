@@ -1,0 +1,17 @@
+// @mode: check-fail
+// @decisions: D-2496, D-2505, D-2686
+// @milestone: M6
+// @flags: --target js
+//! The check reads the source, not one target's build, so a name of a
+//! gated function is the same error when the package is checked for `js`
+//! (§7.8).
+
+import std::env
+import std::io
+
+fn main() {
+  case env::get("HOME") {
+    Some(home) => io::println(home)
+    None => io::println("no home")
+  }
+}

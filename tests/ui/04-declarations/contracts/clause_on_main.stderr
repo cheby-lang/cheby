@@ -1,0 +1,18 @@
+error[E0085]: `main` cannot have a contract
+ --> tests/ui/04-declarations/contracts/clause_on_main.cheby:7:3
+  |
+7 |   requires 1 > 0
+  |   ^^^^^^^^ a clause of `main`
+  |
+  = note: nothing calls `main`, so no call would check its clauses, and its result goes to the runtime (D-2340)
+  = help: check the program's input with `assert` or `case` in the body
+
+error[E0085]: `main` cannot have a contract
+ --> tests/ui/04-declarations/contracts/clause_on_main.cheby:8:3
+  |
+8 |   ensures _ => True
+  |   ^^^^^^^ a clause of `main`
+  |
+  = note: nothing calls `main`, so no call would check its clauses, and its result goes to the runtime (D-2340)
+  = help: check the program's input with `assert` or `case` in the body
+

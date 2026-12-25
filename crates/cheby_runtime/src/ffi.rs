@@ -474,7 +474,7 @@ fn describe(id: Option<abi::LayoutId>) -> String {
     match id {
         ids::NIL => "Nil".to_owned(),
         ids::TUPLE => "a tuple".to_owned(),
-        ids::CLOSURE => "a function".to_owned(),
+        ids::CLOSURE | ids::WRAPPER => "a function".to_owned(),
         _ => layout::get(id).map_or_else(
             || format!("a value of layout {id}"),
             |info| format!("a value of type `{}`", info.type_name),
@@ -1124,7 +1124,7 @@ const EXTERNAL_SIZE: u64 = 16;
 /// `ctx` is the running fiber's control block; `raw` is 0 or a live value;
 /// `message` and `location` are live `String`s; the caller is generated
 /// code whose frame record is at `x29`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_ffi_value(
@@ -1165,18 +1165,42 @@ pub unsafe extern "C" fn cheby_rt_ffi_value(
     )
 }
 
-/// The plain entry under Miri and on Windows until M6 (D-1040): a NULL
+/// D-1230: as the AAPCS64 stub, on x86-64 Windows, with a frame of its own
+/// for the body's two arguments on the stack, as `cheby_rt_panic`'s stub
+/// has (D-3149).
+///
+/// # Safety
+///
+/// As for the AAPCS64 stub; the caller's frame record is at `rbp`.
+#[cfg(all(target_arch = "x86_64", not(miri), windows))]
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cheby_rt_ffi_value(
+    ctx: *mut ExecCtx,
+    raw: Word,
+    message: Word,
+    location: Word,
+) {
+    core::arch::naked_asm!(
+        "mov rax, qword ptr [rsp]",
+        "sub rsp, 56",
+        "mov qword ptr [rsp + 32], rbp",
+        "mov qword ptr [rsp + 40], rax",
+        "call {body}",
+        "add rsp, 56",
+        "ret",
+        body = sym ffi_value_from,
+    )
+}
+
+/// The plain entry under Miri (D-1040): a NULL
 /// result's backtrace has no start.
 ///
 /// # Safety
 ///
 /// `ctx` is the running fiber's control block; `raw` is 0 or a live value;
 /// `message` and `location` are live `String`s.
-#[cfg(not(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(windows)
-)))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_ffi_value(
     ctx: *mut ExecCtx,

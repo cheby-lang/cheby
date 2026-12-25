@@ -13,7 +13,7 @@ pub type Paths = List<Path>
 
 @target(native)
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 pub fn first(paths: Paths) -> Option<Path> {

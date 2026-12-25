@@ -4,6 +4,7 @@
 // @flags: --seed 3
 // @decisions: D-2079, D-2029, D-2074, D-1971
 // @native-only: its token replays a schedule of native (D-1835)
+// @capabilities: process
 //! Two fibers wait on children inside timeouts of one deadline. The firing wakes both out of their
 //! waits on the system, and the line of the decision after it names the wait of the fiber chosen,
 //! at the user's call of `process::wait`, since a wait on the system publishes a switch site as a

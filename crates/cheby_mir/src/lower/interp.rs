@@ -217,6 +217,8 @@ impl BodyCx<'_, '_> {
                 let Some(value) = self.expr_as(expr, repr)? else {
                     return Ok(None);
                 };
+                // The clauses of a `show` with `requires` (D-2953).
+                self.check_requires(*def, &dict_ops, std::slice::from_ref(&value), span)?;
                 self.call_fn(*def, dict_ops, vec![value], Ty::STRING, false)
             }
             Some(Callee::Iface { iface_fn, dict }) => {

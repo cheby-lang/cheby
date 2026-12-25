@@ -1,0 +1,2815 @@
+//! Prototype B of the spike F3.1: decoders that list an object's fields
+//! before it is read, as `object1` to `object8` with a function that builds
+//! the value (D-2566).
+//!
+//! An object decoder reads each member once: it compares the key in place
+//! with the fields' names, decodes the value with that field's decoder into
+//! the field's slot, and skips a member no field reads. A later member with
+//! the same key replaces the slot and its errors (D-2565). Once the `}` is
+//! read, each required field that was not found adds its error, in the order
+//! of the fields, and `build` makes the value (D-322, D-401, D-2564, D-2875).
+//! Every decoder also runs over a `json::Value`, for `decode_value` over a
+//! tree (D-2876).
+//!
+//! The `objectN` functions differ only in N, so the code of each is
+//! generated from one template (`gen-object.mjs`).
+
+// The module has functions named `float`, `int` and `list`, so it imports
+// those modules under other names (§7.5.1, D-062).
+import std::bytes
+import std::float as floats
+import std::int as ints
+import std::json
+import std::json::decode
+import std::list as lists
+
+import json_spike::prim
+import json_spike::scan
+
+/// A decoder of a `T`: from text at an offset, and from a `json::Value`.
+/// `placeholder` is what it gives where no value is read (D-401).
+pub type Decoder<T> {
+  text: fn(bytes::Bytes, Int) -> scan::Got<T>,
+  tree: fn(json::Value) -> (T, scan::Errors),
+  placeholder: T,
+}
+
+/// A field of an object decoder: the member's name, as text and as bytes,
+/// its decoder, the value of a member that is missing, and whether a
+/// missing member is an error.
+pub type Field<T> {
+  name: String,
+  key: bytes::Bytes,
+  decoder: Decoder<T>,
+  absent: T,
+  required: Bool,
+}
+
+/// Decodes `text` with `decoder`, as `json::parse` does.
+pub fn parse<T>(text: String, decoder: Decoder<T>) -> Result<T, json::Error> {
+  let data = bytes::from_string(text)
+  scan::finish(data, decoder.text(data, 0))
+}
+
+/// Decodes `document` with `decoder`, over the tree, as
+/// `json::decode_value` does.
+pub fn decode_value<T>(
+  document: json::Value,
+  decoder: Decoder<T>,
+) -> Result<T, List<decode::Error>> {
+  let (decoded, errors) = decoder.tree(document)
+  case errors {
+    scan::NoErrors => Ok(decoded)
+    _ => Err(scan::to_list(errors))
+  }
+}
+
+/// A required field: a missing member is an error, and gives the
+/// decoder's placeholder.
+pub fn field<T>(name: String, decoder: Decoder<T>) -> Field<T> {
+  Field {
+    name,
+    key: bytes::from_string(name),
+    decoder,
+    absent: decoder.placeholder,
+    required: True,
+  }
+}
+
+/// An optional field: a missing member gives `default` and no error.
+pub fn optional_field<T>(name: String, default: T, decoder: Decoder<T>) -> Field<T> {
+  Field { name, key: bytes::from_string(name), decoder, absent: default, required: False }
+}
+
+/// The error of a required field that is missing, or the field's errors.
+priv fn missing<T>(wanted: Field<T>, bit: Int, errors: scan::Errors) -> scan::Errors {
+  case bit == 0 && wanted.required {
+    True => scan::Under(wanted.name, scan::Mismatch("Field", "Nothing"))
+    False => errors
+  }
+}
+
+/// The kind of `value`, as `decode::Error` names it (D-323).
+priv fn kind(value: json::Value) -> String {
+  case value {
+    json::Null => "Null"
+    json::Bool(_) => "Bool"
+    json::Int(_) => "Int"
+    json::Float(_) => "Float"
+    json::String(_) => "String"
+    json::Array(_) => "Array"
+    json::Object(_) => "Object"
+  }
+}
+
+// Primitive decoders
+
+/// Decodes an `Int`. The placeholder is `0`.
+pub fn int() -> Decoder<Int> {
+  Decoder { text: scan::read_int, tree: tree_int, placeholder: 0 }
+}
+
+priv fn tree_int(value: json::Value) -> (Int, scan::Errors) {
+  case value {
+    json::Int(n) => (n, scan::NoErrors)
+    _ => (0, scan::Mismatch("Int", kind(value)))
+  }
+}
+
+/// Decodes a `String`. The placeholder is `""`.
+pub fn string() -> Decoder<String> {
+  Decoder { text: scan::read_string, tree: tree_string, placeholder: "" }
+}
+
+priv fn tree_string(value: json::Value) -> (String, scan::Errors) {
+  case value {
+    json::String(text) => (text, scan::NoErrors)
+    _ => ("", scan::Mismatch("String", kind(value)))
+  }
+}
+
+/// Decodes a `Bool`. The placeholder is `False`.
+pub fn bool() -> Decoder<Bool> {
+  Decoder { text: scan::read_bool, tree: tree_bool, placeholder: False }
+}
+
+priv fn tree_bool(value: json::Value) -> (Bool, scan::Errors) {
+  case value {
+    json::Bool(flag) => (flag, scan::NoErrors)
+    _ => (False, scan::Mismatch("Bool", kind(value)))
+  }
+}
+
+/// Decodes any number as a `Float` (D-402). The placeholder is `0.0`.
+pub fn float() -> Decoder<Float> {
+  Decoder { text: scan::read_float, tree: tree_float, placeholder: 0.0 }
+}
+
+priv fn tree_float(value: json::Value) -> (Float, scan::Errors) {
+  case value {
+    json::Float(x) => (x, scan::NoErrors)
+    json::Int(n) => (floats::from_int(n), scan::NoErrors)
+    _ => (0.0, scan::Mismatch("Float", kind(value)))
+  }
+}
+
+/// Decodes `null` as `None` and any other value with `decoder`. The
+/// placeholder is `Some` of the decoder's (D-401).
+pub fn optional<T>(decoder: Decoder<T>) -> Decoder<Option<T>> {
+  Decoder {
+    text: fn(data, i) {
+      case scan::is_null(data, i) {
+        True => scan::Got { value: None, errors: scan::NoErrors, at: scan::skip(data, i) }
+        False => {
+          let got = decoder.text(data, i)
+          scan::Got { value: Some(got.value), errors: got.errors, at: got.at }
+        }
+      }
+    },
+    tree: fn(value) {
+      case value {
+        json::Null => (None, scan::NoErrors)
+        _ => {
+          let (decoded, errors) = decoder.tree(value)
+          (Some(decoded), errors)
+        }
+      }
+    },
+    placeholder: Some(decoder.placeholder),
+  }
+}
+
+/// Decodes an array, each element with `decoder`. The placeholder is `[]`.
+pub fn list<T>(decoder: Decoder<T>) -> Decoder<List<T>> {
+  Decoder {
+    text: fn(data, i) {
+      let j = scan::space(data, i)
+      case bytes::get(data, j) {
+        Some(0x5B) => {
+          let first = scan::space(data, j + 1)
+          case bytes::get(data, first) {
+            Some(0x5D) => scan::Got { value: [], errors: scan::NoErrors, at: first + 1 }
+            _ => items(decoder, data, first, 0, [], scan::NoErrors)
+          }
+        }
+        _ => scan::mismatch("Array", [], data, j)
+      }
+    },
+    tree: fn(value) {
+      case value {
+        json::Array(elements) => tree_items(decoder, elements, 0, [], scan::NoErrors)
+        _ => ([], scan::Mismatch("Array", kind(value)))
+      }
+    },
+    placeholder: [],
+  }
+}
+
+/// Reads the elements of an array from the one at `i`, the `index`th.
+priv fn items<T>(
+  decoder: Decoder<T>,
+  data: bytes::Bytes,
+  i: Int,
+  index: Int,
+  done: List<T>,
+  found: scan::Errors,
+) -> scan::Got<List<T>> {
+  let got = decoder.text(data, i)
+  case got.at < 0 {
+    True => scan::Got { value: [], errors: scan::NoErrors, at: got.at }
+    False => {
+      let more = case got.errors {
+        scan::NoErrors => found
+        errors => scan::both(found, scan::Under(ints::show(index), errors))
+      }
+      let k = scan::space(data, got.at)
+      case bytes::get(data, k) {
+        Some(0x2C) => items(decoder, data, k + 1, index + 1, [..done, got.value], more)
+        Some(0x5D) => scan::Got { value: [..done, got.value], errors: more, at: k + 1 }
+        _ => scan::Got { value: [], errors: scan::NoErrors, at: scan::fault(k) }
+      }
+    }
+  }
+}
+
+/// Decodes the elements of an array over the tree.
+priv fn tree_items<T>(
+  decoder: Decoder<T>,
+  rest: List<json::Value>,
+  index: Int,
+  done: List<T>,
+  found: scan::Errors,
+) -> (List<T>, scan::Errors) {
+  case rest {
+    [] => (done, found)
+    [element, ..tail] => {
+      let (decoded, errors) = decoder.tree(element)
+      let more = case errors {
+        scan::NoErrors => found
+        _ => scan::both(found, scan::Under(ints::show(index), errors))
+      }
+      tree_items(decoder, tail, index + 1, [..done, decoded], more)
+    }
+  }
+}
+
+// Objects
+
+/// The slots of an object of 1 field while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots1<A> {
+  a: A,
+  ea: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the field given, reading each member once, and
+/// builds its value with `build`.
+pub fn object1<A, R>(build: fn(A) -> R, fa: Field<A>) -> Decoder<R> {
+  let start = Slots1 { a: fa.absent, ea: scan::NoErrors, found: 0 }
+  Decoder {
+    text: fn(data, i) { text1(build, fa, start, data, i) },
+    tree: fn(value) { tree1(build, fa, start, value) },
+    placeholder: build(fa.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text1<A, R>(
+  build: fn(A) -> R,
+  fa: Field<A>,
+  start: Slots1<A>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close1(build, fa, start, first + 1)
+        _ => members1(build, fa, start, data, first)
+      }
+    }
+    _ => scan::mismatch("Object", build(fa.absent), data, j)
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members1<A, R>(
+  build: fn(A) -> R,
+  fa: Field<A>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which1(data, i + 1, end, fa)
+          value1(build, fa, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named1(key.value, fa)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value1(build, fa, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault1(build, fa, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 1 for a member that no field reads.
+priv fn which1<A>(data: bytes::Bytes, start: Int, end: Int, fa: Field<A>) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    _ => 1
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 1.
+priv fn named1<A>(key: String, fa: Field<A>) -> Int {
+  case {
+    key == fa.name => 0
+    _ => 1
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value1<A, R>(
+  build: fn(A) -> R,
+  fa: Field<A>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault1(build, fa, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots1 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next1(build, fa, filled, data, got.at)
+      }
+      _ => next1(build, fa, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next1<A, R>(
+  build: fn(A) -> R,
+  fa: Field<A>,
+  slots: Slots1<A>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault1(build, fa, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members1(build, fa, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close1(build, fa, slots, k + 1)
+        _ => fault1(build, fa, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close1<A, R>(build: fn(A) -> R, fa: Field<A>, slots: Slots1<A>, at: Int) -> scan::Got<R> {
+  let ta = missing(fa, slots.found & 1, slots.ea)
+  scan::Got { value: build(slots.a), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault1<A, R>(build: fn(A) -> R, fa: Field<A>, at: Int) -> scan::Got<R> {
+  scan::Got { value: build(fa.absent), errors: scan::NoErrors, at }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree1<A, R>(
+  build: fn(A) -> R,
+  fa: Field<A>,
+  start: Slots1<A>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots1 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          _ => slots
+        }
+      })
+      let closed = close1(build, fa, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (build(fa.absent), scan::Mismatch("Object", kind(value)))
+  }
+}
+
+/// The slots of an object of 2 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots2<A, B> {
+  a: A,
+  b: B,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object2<A, B, R>(build: fn(A, B) -> R, fa: Field<A>, fb: Field<B>) -> Decoder<R> {
+  let start = Slots2 {
+    a: fa.absent,
+    b: fb.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text2(build, fa, fb, start, data, i) },
+    tree: fn(value) { tree2(build, fa, fb, start, value) },
+    placeholder: build(fa.absent, fb.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  start: Slots2<A, B>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close2(build, fa, fb, start, first + 1)
+        _ => members2(build, fa, fb, start, data, first)
+      }
+    }
+    _ => scan::mismatch("Object", build(fa.absent, fb.absent), data, j)
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which2(data, i + 1, end, fa, fb)
+          value2(build, fa, fb, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named2(key.value, fa, fb)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value2(build, fa, fb, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault2(build, fa, fb, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 2 for a member that no field reads.
+priv fn which2<A, B>(data: bytes::Bytes, start: Int, end: Int, fa: Field<A>, fb: Field<B>) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    _ => 2
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 2.
+priv fn named2<A, B>(key: String, fa: Field<A>, fb: Field<B>) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    _ => 2
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault2(build, fa, fb, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots2 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next2(build, fa, fb, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots2 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next2(build, fa, fb, filled, data, got.at)
+      }
+      _ => next2(build, fa, fb, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  slots: Slots2<A, B>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault2(build, fa, fb, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members2(build, fa, fb, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close2(build, fa, fb, slots, k + 1)
+        _ => fault2(build, fa, fb, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  slots: Slots2<A, B>,
+  at: Int,
+) -> scan::Got<R> {
+  let tb = missing(fb, slots.found & 2, slots.eb)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got { value: build(slots.a, slots.b), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault2<A, B, R>(build: fn(A, B) -> R, fa: Field<A>, fb: Field<B>, at: Int) -> scan::Got<R> {
+  scan::Got { value: build(fa.absent, fb.absent), errors: scan::NoErrors, at }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree2<A, B, R>(
+  build: fn(A, B) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  start: Slots2<A, B>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots2 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots2 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          _ => slots
+        }
+      })
+      let closed = close2(build, fa, fb, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (build(fa.absent, fb.absent), scan::Mismatch("Object", kind(value)))
+  }
+}
+
+/// The slots of an object of 3 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots3<A, B, C> {
+  a: A,
+  b: B,
+  c: C,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+) -> Decoder<R> {
+  let start = Slots3 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text3(build, fa, fb, fc, start, data, i) },
+    tree: fn(value) { tree3(build, fa, fb, fc, start, value) },
+    placeholder: build(fa.absent, fb.absent, fc.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  start: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close3(build, fa, fb, fc, start, first + 1)
+        _ => members3(build, fa, fb, fc, start, data, first)
+      }
+    }
+    _ => scan::mismatch("Object", build(fa.absent, fb.absent, fc.absent), data, j)
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which3(data, i + 1, end, fa, fb, fc)
+          value3(build, fa, fb, fc, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named3(key.value, fa, fb, fc)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value3(build, fa, fb, fc, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault3(build, fa, fb, fc, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 3 for a member that no field reads.
+priv fn which3<A, B, C>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    _ => 3
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 3.
+priv fn named3<A, B, C>(key: String, fa: Field<A>, fb: Field<B>, fc: Field<C>) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    _ => 3
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault3(build, fa, fb, fc, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots3 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next3(build, fa, fb, fc, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots3 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next3(build, fa, fb, fc, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots3 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next3(build, fa, fb, fc, filled, data, got.at)
+      }
+      _ => next3(build, fa, fb, fc, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  slots: Slots3<A, B, C>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault3(build, fa, fb, fc, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members3(build, fa, fb, fc, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close3(build, fa, fb, fc, slots, k + 1)
+        _ => fault3(build, fa, fb, fc, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  slots: Slots3<A, B, C>,
+  at: Int,
+) -> scan::Got<R> {
+  let tc = missing(fc, slots.found & 4, slots.ec)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got { value: build(slots.a, slots.b, slots.c), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got { value: build(fa.absent, fb.absent, fc.absent), errors: scan::NoErrors, at }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree3<A, B, C, R>(
+  build: fn(A, B, C) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  start: Slots3<A, B, C>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots3 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots3 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots3 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          _ => slots
+        }
+      })
+      let closed = close3(build, fa, fb, fc, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (build(fa.absent, fb.absent, fc.absent), scan::Mismatch("Object", kind(value)))
+  }
+}
+
+/// The slots of an object of 4 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots4<A, B, C, D> {
+  a: A,
+  b: B,
+  c: C,
+  d: D,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  ed: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+) -> Decoder<R> {
+  let start = Slots4 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    d: fd.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    ed: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text4(build, fa, fb, fc, fd, start, data, i) },
+    tree: fn(value) { tree4(build, fa, fb, fc, fd, start, value) },
+    placeholder: build(fa.absent, fb.absent, fc.absent, fd.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  start: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close4(build, fa, fb, fc, fd, start, first + 1)
+        _ => members4(build, fa, fb, fc, fd, start, data, first)
+      }
+    }
+    _ => scan::mismatch("Object", build(fa.absent, fb.absent, fc.absent, fd.absent), data, j)
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which4(data, i + 1, end, fa, fb, fc, fd)
+          value4(build, fa, fb, fc, fd, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named4(key.value, fa, fb, fc, fd)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value4(build, fa, fb, fc, fd, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault4(build, fa, fb, fc, fd, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 4 for a member that no field reads.
+priv fn which4<A, B, C, D>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    prim::same(data, start, end, fd.key) => 3
+    _ => 4
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 4.
+priv fn named4<A, B, C, D>(
+  key: String,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    key == fd.name => 3
+    _ => 4
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault4(build, fa, fb, fc, fd, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots4 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next4(build, fa, fb, fc, fd, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots4 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next4(build, fa, fb, fc, fd, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots4 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next4(build, fa, fb, fc, fd, filled, data, got.at)
+      }
+      3 => {
+        let got = fd.decoder.text(data, at)
+        let filled = Slots4 {
+          ..slots,
+          d: got.value,
+          ed: scan::under(fd.name, got.errors),
+          found: slots.found | 8,
+        }
+        next4(build, fa, fb, fc, fd, filled, data, got.at)
+      }
+      _ => next4(build, fa, fb, fc, fd, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  slots: Slots4<A, B, C, D>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault4(build, fa, fb, fc, fd, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members4(build, fa, fb, fc, fd, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close4(build, fa, fb, fc, fd, slots, k + 1)
+        _ => fault4(build, fa, fb, fc, fd, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  slots: Slots4<A, B, C, D>,
+  at: Int,
+) -> scan::Got<R> {
+  let td = missing(fd, slots.found & 8, slots.ed)
+  let tc = scan::both(missing(fc, slots.found & 4, slots.ec), td)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got { value: build(slots.a, slots.b, slots.c, slots.d), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got { value: build(fa.absent, fb.absent, fc.absent, fd.absent), errors: scan::NoErrors, at }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree4<A, B, C, D, R>(
+  build: fn(A, B, C, D) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  start: Slots4<A, B, C, D>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots4 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots4 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots4 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          key == fd.name => {
+            let (decoded, errors) = fd.decoder.tree(member)
+            Slots4 { ..slots, d: decoded, ed: scan::under(fd.name, errors), found: slots.found | 8 }
+          }
+          _ => slots
+        }
+      })
+      let closed = close4(build, fa, fb, fc, fd, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (build(fa.absent, fb.absent, fc.absent, fd.absent), scan::Mismatch("Object", kind(value)))
+  }
+}
+
+/// The slots of an object of 5 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots5<A, B, C, D, E> {
+  a: A,
+  b: B,
+  c: C,
+  d: D,
+  e: E,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  ed: scan::Errors,
+  ee: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+) -> Decoder<R> {
+  let start = Slots5 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    d: fd.absent,
+    e: fe.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    ed: scan::NoErrors,
+    ee: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text5(build, fa, fb, fc, fd, fe, start, data, i) },
+    tree: fn(value) { tree5(build, fa, fb, fc, fd, fe, start, value) },
+    placeholder: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  start: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close5(build, fa, fb, fc, fd, fe, start, first + 1)
+        _ => members5(build, fa, fb, fc, fd, fe, start, data, first)
+      }
+    }
+    _ => scan::mismatch(
+      "Object",
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent),
+      data,
+      j,
+    )
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which5(data, i + 1, end, fa, fb, fc, fd, fe)
+          value5(build, fa, fb, fc, fd, fe, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named5(key.value, fa, fb, fc, fd, fe)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value5(build, fa, fb, fc, fd, fe, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault5(build, fa, fb, fc, fd, fe, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 5 for a member that no field reads.
+priv fn which5<A, B, C, D, E>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    prim::same(data, start, end, fd.key) => 3
+    prim::same(data, start, end, fe.key) => 4
+    _ => 5
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 5.
+priv fn named5<A, B, C, D, E>(
+  key: String,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    key == fd.name => 3
+    key == fe.name => 4
+    _ => 5
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault5(build, fa, fb, fc, fd, fe, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots5 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next5(build, fa, fb, fc, fd, fe, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots5 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next5(build, fa, fb, fc, fd, fe, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots5 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next5(build, fa, fb, fc, fd, fe, filled, data, got.at)
+      }
+      3 => {
+        let got = fd.decoder.text(data, at)
+        let filled = Slots5 {
+          ..slots,
+          d: got.value,
+          ed: scan::under(fd.name, got.errors),
+          found: slots.found | 8,
+        }
+        next5(build, fa, fb, fc, fd, fe, filled, data, got.at)
+      }
+      4 => {
+        let got = fe.decoder.text(data, at)
+        let filled = Slots5 {
+          ..slots,
+          e: got.value,
+          ee: scan::under(fe.name, got.errors),
+          found: slots.found | 16,
+        }
+        next5(build, fa, fb, fc, fd, fe, filled, data, got.at)
+      }
+      _ => next5(build, fa, fb, fc, fd, fe, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  slots: Slots5<A, B, C, D, E>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault5(build, fa, fb, fc, fd, fe, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members5(build, fa, fb, fc, fd, fe, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close5(build, fa, fb, fc, fd, fe, slots, k + 1)
+        _ => fault5(build, fa, fb, fc, fd, fe, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  slots: Slots5<A, B, C, D, E>,
+  at: Int,
+) -> scan::Got<R> {
+  let te = missing(fe, slots.found & 16, slots.ee)
+  let td = scan::both(missing(fd, slots.found & 8, slots.ed), te)
+  let tc = scan::both(missing(fc, slots.found & 4, slots.ec), td)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got { value: build(slots.a, slots.b, slots.c, slots.d, slots.e), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got {
+    value: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent),
+    errors: scan::NoErrors,
+    at,
+  }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree5<A, B, C, D, E, R>(
+  build: fn(A, B, C, D, E) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  start: Slots5<A, B, C, D, E>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots5 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots5 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots5 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          key == fd.name => {
+            let (decoded, errors) = fd.decoder.tree(member)
+            Slots5 { ..slots, d: decoded, ed: scan::under(fd.name, errors), found: slots.found | 8 }
+          }
+          key == fe.name => {
+            let (decoded, errors) = fe.decoder.tree(member)
+            Slots5 {
+              ..slots,
+              e: decoded,
+              ee: scan::under(fe.name, errors),
+              found: slots.found | 16,
+            }
+          }
+          _ => slots
+        }
+      })
+      let closed = close5(build, fa, fb, fc, fd, fe, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent),
+      scan::Mismatch("Object", kind(value)),
+    )
+  }
+}
+
+/// The slots of an object of 6 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots6<A, B, C, D, E, F> {
+  a: A,
+  b: B,
+  c: C,
+  d: D,
+  e: E,
+  f: F,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  ed: scan::Errors,
+  ee: scan::Errors,
+  ef: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+) -> Decoder<R> {
+  let start = Slots6 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    d: fd.absent,
+    e: fe.absent,
+    f: ff.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    ed: scan::NoErrors,
+    ee: scan::NoErrors,
+    ef: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text6(build, fa, fb, fc, fd, fe, ff, start, data, i) },
+    tree: fn(value) { tree6(build, fa, fb, fc, fd, fe, ff, start, value) },
+    placeholder: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  start: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close6(build, fa, fb, fc, fd, fe, ff, start, first + 1)
+        _ => members6(build, fa, fb, fc, fd, fe, ff, start, data, first)
+      }
+    }
+    _ => scan::mismatch(
+      "Object",
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent),
+      data,
+      j,
+    )
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which6(data, i + 1, end, fa, fb, fc, fd, fe, ff)
+          value6(build, fa, fb, fc, fd, fe, ff, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named6(key.value, fa, fb, fc, fd, fe, ff)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value6(build, fa, fb, fc, fd, fe, ff, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault6(build, fa, fb, fc, fd, fe, ff, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 6 for a member that no field reads.
+priv fn which6<A, B, C, D, E, F>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    prim::same(data, start, end, fd.key) => 3
+    prim::same(data, start, end, fe.key) => 4
+    prim::same(data, start, end, ff.key) => 5
+    _ => 6
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 6.
+priv fn named6<A, B, C, D, E, F>(
+  key: String,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    key == fd.name => 3
+    key == fe.name => 4
+    key == ff.name => 5
+    _ => 6
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault6(build, fa, fb, fc, fd, fe, ff, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      3 => {
+        let got = fd.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          d: got.value,
+          ed: scan::under(fd.name, got.errors),
+          found: slots.found | 8,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      4 => {
+        let got = fe.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          e: got.value,
+          ee: scan::under(fe.name, got.errors),
+          found: slots.found | 16,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      5 => {
+        let got = ff.decoder.text(data, at)
+        let filled = Slots6 {
+          ..slots,
+          f: got.value,
+          ef: scan::under(ff.name, got.errors),
+          found: slots.found | 32,
+        }
+        next6(build, fa, fb, fc, fd, fe, ff, filled, data, got.at)
+      }
+      _ => next6(build, fa, fb, fc, fd, fe, ff, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  slots: Slots6<A, B, C, D, E, F>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault6(build, fa, fb, fc, fd, fe, ff, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members6(build, fa, fb, fc, fd, fe, ff, slots, data, scan::space(data, k + 1))
+        Some(0x7D) => close6(build, fa, fb, fc, fd, fe, ff, slots, k + 1)
+        _ => fault6(build, fa, fb, fc, fd, fe, ff, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  slots: Slots6<A, B, C, D, E, F>,
+  at: Int,
+) -> scan::Got<R> {
+  let tf = missing(ff, slots.found & 32, slots.ef)
+  let te = scan::both(missing(fe, slots.found & 16, slots.ee), tf)
+  let td = scan::both(missing(fd, slots.found & 8, slots.ed), te)
+  let tc = scan::both(missing(fc, slots.found & 4, slots.ec), td)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got { value: build(slots.a, slots.b, slots.c, slots.d, slots.e, slots.f), errors: ta, at }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got {
+    value: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent),
+    errors: scan::NoErrors,
+    at,
+  }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree6<A, B, C, D, E, F, R>(
+  build: fn(A, B, C, D, E, F) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  start: Slots6<A, B, C, D, E, F>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots6 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots6 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots6 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          key == fd.name => {
+            let (decoded, errors) = fd.decoder.tree(member)
+            Slots6 { ..slots, d: decoded, ed: scan::under(fd.name, errors), found: slots.found | 8 }
+          }
+          key == fe.name => {
+            let (decoded, errors) = fe.decoder.tree(member)
+            Slots6 {
+              ..slots,
+              e: decoded,
+              ee: scan::under(fe.name, errors),
+              found: slots.found | 16,
+            }
+          }
+          key == ff.name => {
+            let (decoded, errors) = ff.decoder.tree(member)
+            Slots6 {
+              ..slots,
+              f: decoded,
+              ef: scan::under(ff.name, errors),
+              found: slots.found | 32,
+            }
+          }
+          _ => slots
+        }
+      })
+      let closed = close6(build, fa, fb, fc, fd, fe, ff, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent),
+      scan::Mismatch("Object", kind(value)),
+    )
+  }
+}
+
+/// The slots of an object of 7 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots7<A, B, C, D, E, F, G> {
+  a: A,
+  b: B,
+  c: C,
+  d: D,
+  e: E,
+  f: F,
+  g: G,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  ed: scan::Errors,
+  ee: scan::Errors,
+  ef: scan::Errors,
+  eg: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+) -> Decoder<R> {
+  let start = Slots7 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    d: fd.absent,
+    e: fe.absent,
+    f: ff.absent,
+    g: fg.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    ed: scan::NoErrors,
+    ee: scan::NoErrors,
+    ef: scan::NoErrors,
+    eg: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text7(build, fa, fb, fc, fd, fe, ff, fg, start, data, i) },
+    tree: fn(value) { tree7(build, fa, fb, fc, fd, fe, ff, fg, start, value) },
+    placeholder: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  start: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close7(build, fa, fb, fc, fd, fe, ff, fg, start, first + 1)
+        _ => members7(build, fa, fb, fc, fd, fe, ff, fg, start, data, first)
+      }
+    }
+    _ => scan::mismatch(
+      "Object",
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent),
+      data,
+      j,
+    )
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which7(data, i + 1, end, fa, fb, fc, fd, fe, ff, fg)
+          value7(build, fa, fb, fc, fd, fe, ff, fg, slots, data, which, scan::colon(data, end + 1))
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named7(key.value, fa, fb, fc, fd, fe, ff, fg)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value7(build, fa, fb, fc, fd, fe, ff, fg, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault7(build, fa, fb, fc, fd, fe, ff, fg, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 7 for a member that no field reads.
+priv fn which7<A, B, C, D, E, F, G>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    prim::same(data, start, end, fd.key) => 3
+    prim::same(data, start, end, fe.key) => 4
+    prim::same(data, start, end, ff.key) => 5
+    prim::same(data, start, end, fg.key) => 6
+    _ => 7
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 7.
+priv fn named7<A, B, C, D, E, F, G>(
+  key: String,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    key == fd.name => 3
+    key == fe.name => 4
+    key == ff.name => 5
+    key == fg.name => 6
+    _ => 7
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault7(build, fa, fb, fc, fd, fe, ff, fg, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      3 => {
+        let got = fd.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          d: got.value,
+          ed: scan::under(fd.name, got.errors),
+          found: slots.found | 8,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      4 => {
+        let got = fe.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          e: got.value,
+          ee: scan::under(fe.name, got.errors),
+          found: slots.found | 16,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      5 => {
+        let got = ff.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          f: got.value,
+          ef: scan::under(ff.name, got.errors),
+          found: slots.found | 32,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      6 => {
+        let got = fg.decoder.text(data, at)
+        let filled = Slots7 {
+          ..slots,
+          g: got.value,
+          eg: scan::under(fg.name, got.errors),
+          found: slots.found | 64,
+        }
+        next7(build, fa, fb, fc, fd, fe, ff, fg, filled, data, got.at)
+      }
+      _ => next7(build, fa, fb, fc, fd, fe, ff, fg, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault7(build, fa, fb, fc, fd, fe, ff, fg, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members7(
+          build,
+          fa,
+          fb,
+          fc,
+          fd,
+          fe,
+          ff,
+          fg,
+          slots,
+          data,
+          scan::space(data, k + 1),
+        )
+        Some(0x7D) => close7(build, fa, fb, fc, fd, fe, ff, fg, slots, k + 1)
+        _ => fault7(build, fa, fb, fc, fd, fe, ff, fg, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  slots: Slots7<A, B, C, D, E, F, G>,
+  at: Int,
+) -> scan::Got<R> {
+  let tg = missing(fg, slots.found & 64, slots.eg)
+  let tf = scan::both(missing(ff, slots.found & 32, slots.ef), tg)
+  let te = scan::both(missing(fe, slots.found & 16, slots.ee), tf)
+  let td = scan::both(missing(fd, slots.found & 8, slots.ed), te)
+  let tc = scan::both(missing(fc, slots.found & 4, slots.ec), td)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got {
+    value: build(slots.a, slots.b, slots.c, slots.d, slots.e, slots.f, slots.g),
+    errors: ta,
+    at,
+  }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got {
+    value: build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent),
+    errors: scan::NoErrors,
+    at,
+  }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree7<A, B, C, D, E, F, G, R>(
+  build: fn(A, B, C, D, E, F, G) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  start: Slots7<A, B, C, D, E, F, G>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots7 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots7 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots7 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          key == fd.name => {
+            let (decoded, errors) = fd.decoder.tree(member)
+            Slots7 { ..slots, d: decoded, ed: scan::under(fd.name, errors), found: slots.found | 8 }
+          }
+          key == fe.name => {
+            let (decoded, errors) = fe.decoder.tree(member)
+            Slots7 {
+              ..slots,
+              e: decoded,
+              ee: scan::under(fe.name, errors),
+              found: slots.found | 16,
+            }
+          }
+          key == ff.name => {
+            let (decoded, errors) = ff.decoder.tree(member)
+            Slots7 {
+              ..slots,
+              f: decoded,
+              ef: scan::under(ff.name, errors),
+              found: slots.found | 32,
+            }
+          }
+          key == fg.name => {
+            let (decoded, errors) = fg.decoder.tree(member)
+            Slots7 {
+              ..slots,
+              g: decoded,
+              eg: scan::under(fg.name, errors),
+              found: slots.found | 64,
+            }
+          }
+          _ => slots
+        }
+      })
+      let closed = close7(build, fa, fb, fc, fd, fe, ff, fg, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent),
+      scan::Mismatch("Object", kind(value)),
+    )
+  }
+}
+
+/// The slots of an object of 8 fields while it is read: each field's value, its
+/// errors, and one bit of `found` for each field read.
+type Slots8<A, B, C, D, E, F, G, H> {
+  a: A,
+  b: B,
+  c: C,
+  d: D,
+  e: E,
+  f: F,
+  g: G,
+  h: H,
+  ea: scan::Errors,
+  eb: scan::Errors,
+  ec: scan::Errors,
+  ed: scan::Errors,
+  ee: scan::Errors,
+  ef: scan::Errors,
+  eg: scan::Errors,
+  eh: scan::Errors,
+  found: Int,
+}
+
+/// Decodes an object with the fields given, reading each member once, and
+/// builds its value with `build`.
+pub fn object8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+) -> Decoder<R> {
+  let start = Slots8 {
+    a: fa.absent,
+    b: fb.absent,
+    c: fc.absent,
+    d: fd.absent,
+    e: fe.absent,
+    f: ff.absent,
+    g: fg.absent,
+    h: fh.absent,
+    ea: scan::NoErrors,
+    eb: scan::NoErrors,
+    ec: scan::NoErrors,
+    ed: scan::NoErrors,
+    ee: scan::NoErrors,
+    ef: scan::NoErrors,
+    eg: scan::NoErrors,
+    eh: scan::NoErrors,
+    found: 0,
+  }
+  Decoder {
+    text: fn(data, i) { text8(build, fa, fb, fc, fd, fe, ff, fg, fh, start, data, i) },
+    tree: fn(value) { tree8(build, fa, fb, fc, fd, fe, ff, fg, fh, start, value) },
+    placeholder: build(
+      fa.absent,
+      fb.absent,
+      fc.absent,
+      fd.absent,
+      fe.absent,
+      ff.absent,
+      fg.absent,
+      fh.absent,
+    ),
+  }
+}
+
+/// Reads the object at `i`, or records a mismatch.
+priv fn text8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  start: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  let j = scan::space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => {
+      let first = scan::space(data, j + 1)
+      case bytes::get(data, first) {
+        Some(0x7D) => close8(build, fa, fb, fc, fd, fe, ff, fg, fh, start, first + 1)
+        _ => members8(build, fa, fb, fc, fd, fe, ff, fg, fh, start, data, first)
+      }
+    }
+    _ => scan::mismatch(
+      "Object",
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent, fh.absent),
+      data,
+      j,
+    )
+  }
+}
+
+/// Reads the member whose key starts at `i`, and the members after it.
+priv fn members8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  i: Int,
+) -> scan::Got<R> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, i + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => {
+          let which = which8(data, i + 1, end, fa, fb, fc, fd, fe, ff, fg, fh)
+          value8(
+            build,
+            fa,
+            fb,
+            fc,
+            fd,
+            fe,
+            ff,
+            fg,
+            fh,
+            slots,
+            data,
+            which,
+            scan::colon(data, end + 1),
+          )
+        }
+        _ => {
+          let key = scan::read_string(data, i)
+          let which = named8(key.value, fa, fb, fc, fd, fe, ff, fg, fh)
+          let at = case key.at < 0 {
+            True => key.at
+            False => scan::colon(data, key.at)
+          }
+          value8(build, fa, fb, fc, fd, fe, ff, fg, fh, slots, data, which, at)
+        }
+      }
+    }
+    _ => fault8(build, fa, fb, fc, fd, fe, ff, fg, fh, scan::fault(i))
+  }
+}
+
+/// The index of the field whose name is the plain key from `start` to `end`,
+/// or 8 for a member that no field reads.
+priv fn which8<A, B, C, D, E, F, G, H>(
+  data: bytes::Bytes,
+  start: Int,
+  end: Int,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+) -> Int {
+  case {
+    prim::same(data, start, end, fa.key) => 0
+    prim::same(data, start, end, fb.key) => 1
+    prim::same(data, start, end, fc.key) => 2
+    prim::same(data, start, end, fd.key) => 3
+    prim::same(data, start, end, fe.key) => 4
+    prim::same(data, start, end, ff.key) => 5
+    prim::same(data, start, end, fg.key) => 6
+    prim::same(data, start, end, fh.key) => 7
+    _ => 8
+  }
+}
+
+/// The index of the field named `key`, a key with an escape, or 8.
+priv fn named8<A, B, C, D, E, F, G, H>(
+  key: String,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+) -> Int {
+  case {
+    key == fa.name => 0
+    key == fb.name => 1
+    key == fc.name => 2
+    key == fd.name => 3
+    key == fe.name => 4
+    key == ff.name => 5
+    key == fg.name => 6
+    key == fh.name => 7
+    _ => 8
+  }
+}
+
+/// Reads the value at `at` into the slot of field `which`.
+priv fn value8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  which: Int,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault8(build, fa, fb, fc, fd, fe, ff, fg, fh, at)
+    False => case which {
+      0 => {
+        let got = fa.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          a: got.value,
+          ea: scan::under(fa.name, got.errors),
+          found: slots.found | 1,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      1 => {
+        let got = fb.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          b: got.value,
+          eb: scan::under(fb.name, got.errors),
+          found: slots.found | 2,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      2 => {
+        let got = fc.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          c: got.value,
+          ec: scan::under(fc.name, got.errors),
+          found: slots.found | 4,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      3 => {
+        let got = fd.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          d: got.value,
+          ed: scan::under(fd.name, got.errors),
+          found: slots.found | 8,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      4 => {
+        let got = fe.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          e: got.value,
+          ee: scan::under(fe.name, got.errors),
+          found: slots.found | 16,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      5 => {
+        let got = ff.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          f: got.value,
+          ef: scan::under(ff.name, got.errors),
+          found: slots.found | 32,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      6 => {
+        let got = fg.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          g: got.value,
+          eg: scan::under(fg.name, got.errors),
+          found: slots.found | 64,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      7 => {
+        let got = fh.decoder.text(data, at)
+        let filled = Slots8 {
+          ..slots,
+          h: got.value,
+          eh: scan::under(fh.name, got.errors),
+          found: slots.found | 128,
+        }
+        next8(build, fa, fb, fc, fd, fe, ff, fg, fh, filled, data, got.at)
+      }
+      _ => next8(build, fa, fb, fc, fd, fe, ff, fg, fh, slots, data, scan::skip(data, at))
+    }
+  }
+}
+
+/// Reads the `,` or `}` after a member's value, which ends at `at`.
+priv fn next8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  data: bytes::Bytes,
+  at: Int,
+) -> scan::Got<R> {
+  case at < 0 {
+    True => fault8(build, fa, fb, fc, fd, fe, ff, fg, fh, at)
+    False => {
+      let k = scan::space(data, at)
+      case bytes::get(data, k) {
+        Some(0x2C) => members8(
+          build,
+          fa,
+          fb,
+          fc,
+          fd,
+          fe,
+          ff,
+          fg,
+          fh,
+          slots,
+          data,
+          scan::space(data, k + 1),
+        )
+        Some(0x7D) => close8(build, fa, fb, fc, fd, fe, ff, fg, fh, slots, k + 1)
+        _ => fault8(build, fa, fb, fc, fd, fe, ff, fg, fh, scan::fault(k))
+      }
+    }
+  }
+}
+
+/// Builds the value once the object's `}` is read, with an error for each
+/// required field that is missing, in the order of the fields.
+priv fn close8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  slots: Slots8<A, B, C, D, E, F, G, H>,
+  at: Int,
+) -> scan::Got<R> {
+  let th = missing(fh, slots.found & 128, slots.eh)
+  let tg = scan::both(missing(fg, slots.found & 64, slots.eg), th)
+  let tf = scan::both(missing(ff, slots.found & 32, slots.ef), tg)
+  let te = scan::both(missing(fe, slots.found & 16, slots.ee), tf)
+  let td = scan::both(missing(fd, slots.found & 8, slots.ed), te)
+  let tc = scan::both(missing(fc, slots.found & 4, slots.ec), td)
+  let tb = scan::both(missing(fb, slots.found & 2, slots.eb), tc)
+  let ta = scan::both(missing(fa, slots.found & 1, slots.ea), tb)
+  scan::Got {
+    value: build(slots.a, slots.b, slots.c, slots.d, slots.e, slots.f, slots.g, slots.h),
+    errors: ta,
+    at,
+  }
+}
+
+/// A syntax error at the `at` of `fault`.
+priv fn fault8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  at: Int,
+) -> scan::Got<R> {
+  scan::Got {
+    value: build(
+      fa.absent,
+      fb.absent,
+      fc.absent,
+      fd.absent,
+      fe.absent,
+      ff.absent,
+      fg.absent,
+      fh.absent,
+    ),
+    errors: scan::NoErrors,
+    at,
+  }
+}
+
+/// Decodes the `Value` `value` as the object.
+priv fn tree8<A, B, C, D, E, F, G, H, R>(
+  build: fn(A, B, C, D, E, F, G, H) -> R,
+  fa: Field<A>,
+  fb: Field<B>,
+  fc: Field<C>,
+  fd: Field<D>,
+  fe: Field<E>,
+  ff: Field<F>,
+  fg: Field<G>,
+  fh: Field<H>,
+  start: Slots8<A, B, C, D, E, F, G, H>,
+  value: json::Value,
+) -> (R, scan::Errors) {
+  case value {
+    json::Object(members) => {
+      let slots = lists::fold(members, start, fn(slots, (key, member)) {
+        case {
+          key == fa.name => {
+            let (decoded, errors) = fa.decoder.tree(member)
+            Slots8 { ..slots, a: decoded, ea: scan::under(fa.name, errors), found: slots.found | 1 }
+          }
+          key == fb.name => {
+            let (decoded, errors) = fb.decoder.tree(member)
+            Slots8 { ..slots, b: decoded, eb: scan::under(fb.name, errors), found: slots.found | 2 }
+          }
+          key == fc.name => {
+            let (decoded, errors) = fc.decoder.tree(member)
+            Slots8 { ..slots, c: decoded, ec: scan::under(fc.name, errors), found: slots.found | 4 }
+          }
+          key == fd.name => {
+            let (decoded, errors) = fd.decoder.tree(member)
+            Slots8 { ..slots, d: decoded, ed: scan::under(fd.name, errors), found: slots.found | 8 }
+          }
+          key == fe.name => {
+            let (decoded, errors) = fe.decoder.tree(member)
+            Slots8 {
+              ..slots,
+              e: decoded,
+              ee: scan::under(fe.name, errors),
+              found: slots.found | 16,
+            }
+          }
+          key == ff.name => {
+            let (decoded, errors) = ff.decoder.tree(member)
+            Slots8 {
+              ..slots,
+              f: decoded,
+              ef: scan::under(ff.name, errors),
+              found: slots.found | 32,
+            }
+          }
+          key == fg.name => {
+            let (decoded, errors) = fg.decoder.tree(member)
+            Slots8 {
+              ..slots,
+              g: decoded,
+              eg: scan::under(fg.name, errors),
+              found: slots.found | 64,
+            }
+          }
+          key == fh.name => {
+            let (decoded, errors) = fh.decoder.tree(member)
+            Slots8 {
+              ..slots,
+              h: decoded,
+              eh: scan::under(fh.name, errors),
+              found: slots.found | 128,
+            }
+          }
+          _ => slots
+        }
+      })
+      let closed = close8(build, fa, fb, fc, fd, fe, ff, fg, fh, slots, 0)
+      (closed.value, closed.errors)
+    }
+    _ => (
+      build(fa.absent, fb.absent, fc.absent, fd.absent, fe.absent, ff.absent, fg.absent, fh.absent),
+      scan::Mismatch("Object", kind(value)),
+    )
+  }
+}

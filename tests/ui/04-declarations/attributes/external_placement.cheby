@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-461
+// @capabilities: foreign
 //! `@external` is allowed only on functions and on types without a body.
 
 @external(native, "app_point")
@@ -15,7 +16,7 @@ pub const limit: Int = 3
 
 @external(native, "app_named")
 pub interface Named {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 @external(native, "app_test")

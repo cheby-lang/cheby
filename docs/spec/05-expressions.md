@@ -530,7 +530,7 @@ This means `Shape { ..shape, origin: Point { ..shape.origin, y: 0.0 } }`, except
 - Each record along the path keeps its variant and its type arguments. The value is checked against the type of the last field of the path (D-1639).
 - A punned path binds its last name: `Shape { ..shape, origin.y }` is short for `Shape { ..shape, origin.y: y }` (D-1640).
 - A path must not equal another listed path or start with one, so `origin: p, origin.y: 0.0` and a path listed twice are compile errors. Paths that share a beginning, as in `origin.x: 1.0, origin.y: 2.0`, update one copy of what they share (D-1641).
-- `base` is evaluated first, then the values in the order written, whatever their paths. Then each record along the paths is copied, innermost first. Reading the fields along a path has no observable effect (D-1642).
+- `base` is evaluated first, then the values in the order written, whatever their paths. Then each record along the paths is copied, innermost first. Reading the fields along a path has no observable effect (D-1642). Each copy is a construction of its type, so it checks that type's invariant, the innermost copy first ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2894).
 - As with field access, a path cannot span lines (D-1644).
 
 ```cheby
@@ -631,7 +631,7 @@ Calls to `@external` functions are not covered by the guarantee ([§12.8](12-tar
 
 Every build checks an `ensures` clause after a call returns ([§11.9](11-errors-and-panics.md#119-contracts)) (D-2531), and the guarantee holds for a function with such a clause too:
 
-- When the function calls itself in tail position, the call is a tail call, and the clause is checked once, when the outermost call returns, against that call's arguments (D-2333).
+- When the function calls itself in tail position, with any type arguments, the call is a tail call, and the clause is checked once, when the outermost call returns, against that call's arguments and with its type arguments (D-2333, D-3073).
 - When the function returns through a tail call to another function or to a function value, its `ensures` clause is not checked on that return, in any build. `cheby verify` still proves the clause there ([§13.14](13-tooling.md#1314-verification)) (D-2533).
 
 The same holds for the `ensures` clause that a refined return type adds ([§4.4.2](04-declarations.md#442-where-a-refined-alias-is-checked)) (D-2523). A `requires` clause is checked before the call, so it never stands in the way of a tail call, and the wrapper of a function value tail-calls the value ([§4.4.3](04-declarations.md#443-inside-data-and-function-types)) (D-2525).
@@ -656,7 +656,9 @@ Inside a position modulo cons, the rules of [§5.15.2](#5152-tail-position) appl
 
 A **self call** is a call, by its path and with any type arguments, of the top-level function whose body holds it, or, by its name, of the local function whose body holds it ([§5.8](#58-local-named-functions)). A call of a function value, a call through `dyn` and a call of another function are not self calls (D-2246).
 
-A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation:
+A self call in a position modulo cons is a **call modulo cons** and must not grow the stack (D-2244). Like a tail call, it is found without an annotation.
+
+A construction of a value of a type that has an invariant ([§4.3.5](04-declarations.md#435-invariants)) is one of the expressions above too. The invariant of each value that a call modulo cons builds in place is checked once the outermost call's value is complete, from the innermost value out, before that value is returned. Every self call starts before any of these values is complete, so this is the order in which the values would be built without the guarantee, and the same check fails first, with the same message (D-2717). A function with `ensures` clauses keeps its calls modulo cons, and checks the clauses once, on the value the outermost call returns, against that call's arguments and with its type arguments, as a self tail call does (D-2625, D-3073). The function values in the result are wrapped once too, before the clauses are checked ([§4.4.3](04-declarations.md#443-inside-data-and-function-types)) (D-3072).
 
 ```cheby
 type Chain {

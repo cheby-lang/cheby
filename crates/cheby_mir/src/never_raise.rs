@@ -18,6 +18,7 @@
 /// A listed kernel may wait for its case's turn, never raises (D-2042); no kernel whose wait is a
 /// cancellation point may be listed, since it can raise a cancellation (D-688).
 pub const NEVER_RAISE_KERNELS: &[&str] = &[
+    "cheby_bytes_equals_range",
     "cheby_bytes_get",
     "cheby_bytes_json_plain_end",
     "cheby_bytes_length",

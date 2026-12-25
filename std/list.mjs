@@ -1,7 +1,7 @@
 // The kernels of `std::list` (D-484). They borrow their arguments, as native's
 // do, and runtime-js/list.mjs has the lists.
 
-import { $dup, $flagged, $None, $some, $T2 } from "../runtime-js/rt.mjs";
+import { $dup, $flagged, $None, $some } from "../runtime-js/rt.mjs";
 import { $hashSet } from "../runtime-js/map.mjs";
 import {
   $lend, $listAppend, $listArray, $listGet, $listLength, $listOfBorrowed, $listPrepend, $listPush,
@@ -31,19 +31,6 @@ export const set = (xs, index, item) =>
 
 export const slice = (xs, start, end) =>
   xs.h === undefined ? $listSlice(xs, start, end) : $lend(xs, $listSliceOwned, start, end);
-
-export const take = (xs, count) => slice(xs, 0, count);
-
-export const drop = (xs, count) => slice(xs, count, xs.n);
-
-export const split_at = (xs, count) => {
-  // The front takes its counts before the cut gives up those of `xs`.
-  const front = $listSlice(xs, 0, count);
-  const back = drop(xs, count);
-  const halves = new $T2(front, back);
-  if ($flagged(front) || $flagged(back)) halves.h = 1;
-  return halves;
-};
 
 export const unique = (xs) => {
   const seen = $hashSet();

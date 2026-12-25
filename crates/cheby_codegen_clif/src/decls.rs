@@ -334,7 +334,8 @@ const fn owner_of(key: FnKey) -> Option<DefId> {
         | FnKey::Entry(_)
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
-        | FnKey::DynForward { .. } => None,
+        | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. } => None,
     }
 }
 
@@ -348,6 +349,7 @@ const fn shared_key(key: FnKey) -> bool {
         FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Trampoline(_)
     )
 }
@@ -423,12 +425,15 @@ impl Decls {
         Ok(Self {
             call_conv: isa.default_call_conv(),
             // The runtime's naked stubs exist on these targets only; the
-            // plain functions of Miri and Windows clobber what C allows.
-            saving_slow_paths: matches!(isa.name(), "aarch64" | "x64")
-                && matches!(
-                    isa.default_call_conv(),
-                    CallConv::SystemV | CallConv::AppleAarch64
-                ),
+            // plain functions of Miri clobber what C allows.
+            saving_slow_paths: matches!(
+                (isa.name(), isa.default_call_conv()),
+                ("x64", CallConv::SystemV | CallConv::WindowsFastcall)
+                    | (
+                        "aarch64",
+                        CallConv::SystemV | CallConv::AppleAarch64 | CallConv::WindowsFastcall
+                    )
+            ),
             frontend: isa.frontend_config(),
             funcs: FxHashMap::default(),
             slots: FxHashMap::default(),
@@ -575,9 +580,9 @@ impl Decls {
 
     /// Whether the entry check's slow paths
     /// ([`RuntimeFunc::preserves_all`]) are called with Cranelift's
-    /// `preserve_all` convention: on aarch64 and x86-64 outside Windows,
-    /// where the runtime's slow paths are naked stubs that save every
-    /// register generated code may use. Elsewhere they are plain C
+    /// `preserve_all` convention: on x86-64 and aarch64, where the
+    /// runtime's slow paths are naked stubs that save every register generated
+    /// code may use. Elsewhere they are plain C
     /// functions, called with the C convention.
     #[must_use]
     pub const fn saving_slow_paths(&self) -> bool {
@@ -1409,10 +1414,17 @@ impl Decls {
             FnKey::DynForward {
                 iface_fn,
                 dyn_iface,
+                tail,
             } => mangle::dyn_forward(
                 &self.def_name(unit, iface_fn)?,
                 &self.def_name(unit, dyn_iface)?,
+                tail,
             ),
+            FnKey::IfaceEntry {
+                iface_fn,
+                tail,
+                omit,
+            } => mangle::iface_entry(&self.def_name(unit, iface_fn)?, tail, omit),
         })
     }
 
@@ -1466,6 +1478,7 @@ impl Decls {
             | FnKey::Trampoline(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Continuation { .. }
             | FnKey::ModCons { .. }
             | FnKey::Specialized { .. } => Linkage::Local,

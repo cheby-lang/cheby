@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @decisions: D-1827, D-1968, D-1843, D-2216, D-2224
 // @native-only: its token replays a schedule of native (D-1835)
+// @capabilities: net-connect, net-listen
 //! Inside `with_replay`, the token of `short_read_framing_in_case`'s failure runs its one case
 //! again: the same `short read` of 4 of the 5 bytes at the server's read, and the same failure,
 //! under the replay's first line (§13.6.1).

@@ -1,0 +1,6 @@
+//! The journal, which foreign code writes.
+
+/// Writes `amount` to the journal, and returns 0 when it was written.
+@external(native, "ledger_journal_write")
+@external(js, "./journal.mjs", "write")
+pub fn write(amount: Int) -> Int

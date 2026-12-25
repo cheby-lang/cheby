@@ -1,5 +1,6 @@
 // @mode: run-pass
-// @decisions: D-1805, D-1810, D-1812, D-1969, D-1989, D-2027, D-2061
+// @decisions: D-1805, D-1810, D-1812, D-1969, D-1989, D-2027, D-2061, D-2263
+// @capabilities: file-read, file-write
 //! The panics with which `assume(False)` and a rejected draw skip a case are
 //! located at the place of the call, so a scope in the body that catches one
 //! sees the line of the body, and the case is skipped all the same (§4.8).

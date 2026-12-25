@@ -14,7 +14,7 @@ use cheby_iface::{Idx, IndexVec, Ty, sym};
 use cheby_resolve::LocalId;
 use cheby_types::thir::{self, ExprId, ExprKind, Param, ParamOrigin, Pat, PatId, PatKind, Stmt};
 
-use super::{free_locals, trampolines};
+use super::{free_locals, local_contracts, trampolines};
 use crate::golden_tests::check_golden;
 use crate::ir::{Abi, Callee, FnKey, MirModule, Rvalue, Stmt as MirStmt, Terminator, UnitKind};
 use crate::repr::Repr;
@@ -69,6 +69,7 @@ impl Thir {
             pat: self.bind(l),
             span: Self::span(),
             origin: ParamOrigin::Closure,
+            refine: None,
         }
     }
 
@@ -91,6 +92,9 @@ impl Thir {
             exprs: IndexVec::from_raw(self.exprs).unwrap(),
             value,
             ret: Ty::NIL,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }
@@ -109,7 +113,7 @@ fn closure_parts(body: &thir::Body, e: ExprId) -> (&[Param], ExprId, Option<Loca
 
 fn free(body: &thir::Body, e: ExprId) -> Vec<LocalId> {
     let (params, value, own) = closure_parts(body, e);
-    free_locals(body, params, value, own).unwrap()
+    free_locals(body, &local_contracts(body), params, value, own).unwrap()
 }
 
 /// Closures nested three deep, all reading locals of the one shared

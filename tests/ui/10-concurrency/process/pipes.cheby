@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1914, D-1915, D-1072
+// @capabilities: file-read, file-write, process
 //! A child's pipes: one fiber writes lines to `cat` while the body reads them back, `read_bytes`
 //! counts a limit below 1 as 1, `io::copy` takes a `Reader` as an `io::Source`, a write to a
 //! child that has ended is a broken pipe, and a stream that is not piped is invalid input (§10.9).

@@ -24,6 +24,16 @@
 //!   lowest page of every slot is `PROT_NONE`, unless
 //!   `CHEBY_RT_STACK_GUARD=0`. Release builds keep D-124's rule of no
 //!   guard page per slot.
+//! - **Windows** (D-3146) reserves a region without committing it, since
+//!   it charges committed memory against its limit whether it is written or
+//!   not. A fresh slot has its top `INITIAL_COMMIT` bytes committed with a guard
+//!   page below, and Windows itself commits the next page each time the
+//!   running fiber touches the guard, as it does for a thread's stack: the
+//!   switch gives the thread block the slot's bounds. A slot remembers how
+//!   low that went ([`StackSlot::committed_bottom`]). A release decommits
+//!   the pages. A slot released whole keeps those of its control block
+//!   committed, without their memory, so that I-8 holds, and gets the rest
+//!   back when it is handed out again.
 //! - **The fiber control block** lives at the top of its slot, placed
 //!   with [`StackSlot::reserve_top`]; the stack grows down from below it.
 //! - **No transparent huge pages** (D-761). On Linux every region is
@@ -103,6 +113,11 @@ pub const WARM_KEEP: usize = WARM_BYTES + STACK_HEADROOM;
 /// ROB-W3-2). Checkpoint 4a kept 64 on these numbers, with no new entry.
 pub const FREE_KEEP: usize = 64;
 
+/// What a fresh slot has committed below its top on Windows (D-3146): a
+/// fiber's control block and the frames of a small body.
+#[cfg(windows)]
+pub(crate) const INITIAL_COMMIT: usize = 16 << 10;
+
 /// The most a slot reserves at its top with [`StackSlot::reserve_top`].
 pub const MAX_RESERVE: usize = 64 << 10;
 
@@ -131,7 +146,7 @@ pub enum StackError {
         /// The requested alignment.
         align: usize,
     },
-    /// This platform has no stack regions (Windows until M6, D-714).
+    /// This platform has no stack regions (the browser).
     Unsupported,
 }
 
@@ -195,6 +210,8 @@ pub struct StackSlot {
     guard: usize,
     /// The bytes reserved at the top with [`StackSlot::reserve_top`].
     reserved: usize,
+    /// See [`StackSlot::committed_bottom`].
+    committed: usize,
     /// Whether the leak sanitizer scans the slot now
     /// ([`sanitizer::scan_as_root`]); address sanitizer builds only.
     #[cfg(cheby_sanitize = "address")]
@@ -226,6 +243,58 @@ impl StackSlot {
     #[must_use]
     pub fn usable_bottom(&self) -> usize {
         self.bottom.wrapping_add(self.guard)
+    }
+
+    /// The lowest address with memory behind it: on Windows the end of the
+    /// guard page, where the last fiber on the slot left it (D-3146), and
+    /// [`usable_bottom`](Self::usable_bottom) elsewhere.
+    #[must_use]
+    pub fn committed_bottom(&self) -> usize {
+        self.committed
+    }
+
+    /// Records how low the stack of the fiber that ran on the slot is
+    /// committed: the `StackLimit` its last switch saved (D-3146).
+    #[cfg(windows)]
+    pub(crate) fn set_committed(&mut self, limit: usize) {
+        if !(self.usable_bottom()..=self.committed).contains(&limit) {
+            fatal(format_args!(
+                "a fiber's stack limit {limit:#x} is outside its slot"
+            ));
+        }
+        self.committed = limit;
+    }
+
+    /// Commits the slot down to `low`, for a write that no fiber running on
+    /// the slot makes. Nothing to do where whole regions are writable.
+    fn commit(&mut self, low: usize) -> Result<(), StackError> {
+        let low = page_floor(low, os::page_size()).max(self.usable_bottom());
+        if low < self.committed {
+            os::commit(self.usable_bottom(), low, self.committed)?;
+            self.committed = low;
+        }
+        Ok(())
+    }
+
+    /// Releases every page below the warm top.
+    fn release_deep(&mut self, warm_top: usize) {
+        self.committed = os::release_deep(self.usable_bottom(), self.committed, warm_top);
+    }
+
+    /// Releases the whole slot. Its control block stays readable (I-8).
+    fn release_whole(&mut self) {
+        let block = page_floor(
+            self.top().wrapping_sub(self.reserved.max(1)),
+            os::page_size(),
+        );
+        self.committed = os::release_whole(self.usable_bottom(), self.committed, block, self.top());
+    }
+
+    /// Whether a fiber whose lowest soft limit was `watermark` may have left
+    /// a written page below the warm top.
+    fn went_deep(&self, watermark: usize, warm_top: usize) -> bool {
+        watermark.saturating_sub(STACK_HEADROOM) < warm_top
+            || (cfg!(windows) && self.committed < warm_top)
     }
 
     /// Whether the lowest page of the slot is a debug guard page (D-678).
@@ -271,7 +340,9 @@ impl StackSlot {
     /// # Errors
     ///
     /// [`StackError::BadReserve`] if `align` is not a power of two or the
-    /// reservations would exceed [`MAX_RESERVE`] in all.
+    /// reservations would exceed [`MAX_RESERVE`] in all;
+    /// [`StackError::OutOfMemory`] if they reach below the committed part
+    /// (Windows) and it cannot grow.
     pub fn reserve_top(&mut self, bytes: usize, align: usize) -> Result<NonNull<u8>, StackError> {
         let bad = StackError::BadReserve { bytes, align };
         if !align.is_power_of_two() {
@@ -287,6 +358,8 @@ impl StackSlot {
         if reserved > MAX_RESERVE {
             return Err(bad);
         }
+        // One page more, for the first frame.
+        self.commit(start.saturating_sub(os::page_size()))?;
         self.reserved = reserved;
         NonNull::new(std::ptr::with_exposed_provenance_mut(start)).ok_or(bad)
     }
@@ -319,6 +392,14 @@ impl StackSlot {
         let _ = self;
     }
 
+    /// The slot as a free list keeps it.
+    fn free(&self) -> Free {
+        Free {
+            bottom: self.bottom,
+            committed: self.committed,
+        }
+    }
+
     /// Releases the whole pages of `[low, high)` that lie inside the
     /// usable part of the slot: they read as zero afterwards and use no
     /// memory until touched again. For a quarantined slot, whose dead
@@ -331,7 +412,8 @@ impl StackSlot {
     /// read.
     pub unsafe fn release(&self, low: usize, high: usize) {
         let page = os::page_size();
-        let Some(low) = low.max(self.usable_bottom()).checked_next_multiple_of(page) else {
+        // Below the committed part nothing was written.
+        let Some(low) = low.max(self.committed).checked_next_multiple_of(page) else {
             return;
         };
         let high = page_floor(high.min(self.top()), page);
@@ -440,15 +522,24 @@ impl SlotCache {
     }
 }
 
+/// A free slot: what a [`StackSlot`] of its class is made from again.
+#[derive(Debug, Clone, Copy)]
+struct Free {
+    /// See [`StackSlot::bottom`].
+    bottom: usize,
+    /// See [`StackSlot::committed_bottom`].
+    committed: usize,
+}
+
 /// One class's free lists and the unused rest of its newest region.
 #[derive(Debug, Default)]
 struct ClassState {
-    /// The bottoms of the free slots whose top pages are kept, at most
-    /// [`FREE_KEEP`], reused last in, first out.
-    warm: Vec<usize>,
-    /// The bottoms of the free slots released whole, reused last in,
-    /// first out once no warm slot is free.
-    cold: Vec<usize>,
+    /// The free slots whose top pages are kept, at most [`FREE_KEEP`],
+    /// reused last in, first out.
+    warm: Vec<Free>,
+    /// The free slots released whole, reused last in, first out once no
+    /// warm slot is free.
+    cold: Vec<Free>,
     /// Slots given back as warm whose deep pages are being released
     /// outside the lock; they count against [`FREE_KEEP`].
     releasing: usize,
@@ -535,7 +626,7 @@ impl StackPool {
     ///
     /// [`StackError::TooLarge`] above 16 GiB, [`StackError::OutOfMemory`]
     /// if a new region or a guard page cannot be mapped, and
-    /// [`StackError::Unsupported`] on Windows until M6.
+    /// [`StackError::Unsupported`] where there are no regions.
     pub fn take(&self, bytes: usize) -> Result<StackSlot, StackError> {
         let too_large = StackError::TooLarge { requested: bytes };
         let size = class_size(bytes).ok_or(too_large)?;
@@ -543,20 +634,29 @@ impl StackPool {
             .and_then(|index| self.classes.get(index))
             .ok_or(too_large)?;
         let mut state = class.lock();
-        let (bottom, counter) = if let Some(bottom) = state.warm.pop() {
-            (bottom, &self.counters.taken_warm)
-        } else if let Some(bottom) = state.cold.pop() {
-            (bottom, &self.counters.taken_cold)
+        let (free, counter) = if let Some(free) = state.warm.pop() {
+            (free, &self.counters.taken_warm)
+        } else if let Some(mut free) = state.cold.pop() {
+            let usable = free.bottom.wrapping_add(self.guard());
+            match os::open(usable, free.committed, free.bottom.wrapping_add(size)) {
+                Ok(committed) => free.committed = committed,
+                Err(error) => {
+                    state.cold.push(free);
+                    return Err(error);
+                }
+            }
+            (free, &self.counters.taken_cold)
         } else {
             (self.carve(&mut state, size)?, &self.counters.carved)
         };
         drop(state);
         count(counter);
         let slot = StackSlot {
-            bottom,
+            bottom: free.bottom,
             size,
-            guard: if self.guard_pages { self.page } else { 0 },
+            guard: self.guard(),
             reserved: 0,
+            committed: free.committed,
             #[cfg(cheby_sanitize = "address")]
             scanned: std::sync::atomic::AtomicBool::new(false),
         };
@@ -564,9 +664,14 @@ impl StackPool {
         Ok(slot)
     }
 
+    /// The bytes protected at the bottom of every slot.
+    fn guard(&self) -> usize {
+        if self.guard_pages { self.page } else { 0 }
+    }
+
     /// Carves a fresh slot of `size` from the class's newest region,
     /// mapping a new region first if it is full.
-    fn carve(&self, state: &mut ClassState, size: usize) -> Result<usize, StackError> {
+    fn carve(&self, state: &mut ClassState, size: usize) -> Result<Free, StackError> {
         if state.end.wrapping_sub(state.next) < size {
             let slots = size
                 .checked_mul(REGION_SLOTS)
@@ -589,9 +694,11 @@ impl StackPool {
         if self.guard_pages && !os::protect_none(bottom, self.page) {
             return Err(StackError::OutOfMemory { bytes: self.page });
         }
-        state.next = bottom.wrapping_add(size);
+        let top = bottom.wrapping_add(size);
+        let committed = os::open(bottom.wrapping_add(self.guard()), top, top)?;
+        state.next = top;
         state.carved = state.carved.saturating_add(1);
-        Ok(bottom)
+        Ok(Free { bottom, committed })
     }
 
     /// Takes a slot back for reuse. `watermark` is the fiber's lowest soft
@@ -615,11 +722,7 @@ impl StackPool {
     /// Nothing stored in the slot may be used after this call. The slot
     /// must come from this pool; a size that is no class is a broken
     /// invariant and ends the process.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the pool takes the slot back, so the caller cannot use it again"
-    )]
-    pub fn give_back(&self, slot: StackSlot, watermark: usize) {
+    pub fn give_back(&self, mut slot: StackSlot, watermark: usize) {
         slot.stop_scanning();
         let Some(class) = class_index(slot.size).and_then(|index| self.classes.get(index)) else {
             fatal(format_args!(
@@ -627,22 +730,17 @@ impl StackPool {
                 slot.size
             ));
         };
-        let usable = slot.usable_bottom();
         let warm_top = slot.warm_top(self.page);
-        let deep = watermark.saturating_sub(STACK_HEADROOM) < warm_top;
+        let deep = slot.went_deep(watermark, warm_top);
         let mut state = class.lock();
         // Decided under the same lock as the push, counting the warm slots
         // still being released, so the class never keeps more than
         // `FREE_KEEP` warm.
         let keep_warm = state.warm.len().saturating_add(state.releasing) < FREE_KEEP;
-        let end = match (keep_warm, deep) {
-            (true, false) => {
-                state.warm.push(slot.bottom);
-                return;
-            }
-            (true, true) => warm_top,
-            (false, _) => slot.top(),
-        };
+        if keep_warm && !deep {
+            state.warm.push(slot.free());
+            return;
+        }
         if keep_warm {
             state.releasing = state.releasing.saturating_add(1);
         }
@@ -653,15 +751,17 @@ impl StackPool {
         } else {
             &self.counters.released_whole
         });
-        if end > usable {
-            os::release(usable, end.wrapping_sub(usable));
+        if keep_warm {
+            slot.release_deep(warm_top);
+        } else {
+            slot.release_whole();
         }
         let mut state = class.lock();
         if keep_warm {
             state.releasing = state.releasing.saturating_sub(1);
-            state.warm.push(slot.bottom);
+            state.warm.push(slot.free());
         } else {
-            state.cold.push(slot.bottom);
+            state.cold.push(slot.free());
         }
     }
 
@@ -700,7 +800,7 @@ impl StackPool {
     pub(crate) fn give_back_cached(
         &self,
         cache: &mut SlotCache,
-        slot: StackSlot,
+        mut slot: StackSlot,
         watermark: usize,
     ) {
         slot.stop_scanning();
@@ -714,13 +814,10 @@ impl StackPool {
                 slot.size
             ));
         }
-        let usable = slot.usable_bottom();
         let warm_top = slot.warm_top(self.page);
-        if watermark.saturating_sub(STACK_HEADROOM) < warm_top {
+        if slot.went_deep(watermark, warm_top) {
             count(&self.counters.deep_released);
-            if warm_top > usable {
-                os::release(usable, warm_top.wrapping_sub(usable));
-            }
+            slot.release_deep(warm_top);
         }
         if let Some(entry) = cache.slots.iter_mut().find(|entry| entry.is_none()) {
             *entry = Some(slot);
@@ -848,6 +945,44 @@ mod os {
         unsafe { libc::mprotect(with_exposed_provenance_mut(address), len, libc::PROT_NONE) == 0 }
     }
 
+    /// Makes a slot that is fresh or was released whole usable; returns its
+    /// lowest usable address. All of a region is, from the start.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Windows commits memory here, which can fail"
+    )]
+    pub(super) fn open(usable: usize, _committed: usize, _top: usize) -> Result<usize, StackError> {
+        Ok(usable)
+    }
+
+    /// Never reached: all of a region is writable from the start.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Windows commits memory here, which can fail"
+    )]
+    pub(super) fn commit(_usable: usize, _low: usize, _committed: usize) -> Result<(), StackError> {
+        Ok(())
+    }
+
+    /// Releases the pages of a slot from `usable` up to `warm_top`; returns
+    /// the slot's lowest usable address.
+    pub(super) fn release_deep(usable: usize, _committed: usize, warm_top: usize) -> usize {
+        if warm_top > usable {
+            release(usable, warm_top.wrapping_sub(usable));
+        }
+        usable
+    }
+
+    /// Releases every page of a slot; returns its lowest usable address.
+    pub(super) fn release_whole(
+        usable: usize,
+        committed: usize,
+        _block: usize,
+        top: usize,
+    ) -> usize {
+        release_deep(usable, committed, top)
+    }
+
     /// Gives the memory of `[address, address + len)`, page-aligned and
     /// inside a region, back to the operating system. The pages stay
     /// mapped and read as zero.
@@ -897,9 +1032,188 @@ mod os {
     }
 }
 
-/// Windows until M6 (D-714): there are no regions, and
-/// [`StackPool::take`] fails with [`StackError::Unsupported`].
-#[cfg(not(unix))]
+/// Reserving, committing and decommitting pages (D-3146).
+#[cfg(windows)]
+mod os {
+    use std::ptr::with_exposed_provenance_mut;
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::System::Memory::{
+        DiscardVirtualMemory, MEM_COMMIT, MEM_DECOMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_GUARD,
+        PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+    };
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+
+    use super::{INITIAL_COMMIT, StackError};
+
+    /// The size of a page.
+    pub(super) fn page_size() -> usize {
+        static PAGE: OnceLock<usize> = OnceLock::new();
+        *PAGE.get_or_init(|| {
+            let mut info = SYSTEM_INFO::default();
+            // SAFETY: `info` is valid for the write.
+            unsafe { GetSystemInfo(&raw mut info) };
+            usize::try_from(info.dwPageSize)
+                .ok()
+                .filter(|size| size.is_power_of_two())
+                .unwrap_or(4096)
+        })
+    }
+
+    /// Reserves a region of `len` bytes, none of them accessible, and
+    /// returns its address with its provenance exposed.
+    pub(super) fn map(len: usize) -> Result<usize, StackError> {
+        // SAFETY: a reservation at an address of the system's choice touches
+        // no existing memory.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), len, MEM_RESERVE, PAGE_READWRITE) };
+        if base.is_null() {
+            return Err(StackError::OutOfMemory { bytes: len });
+        }
+        Ok(base.expose_provenance())
+    }
+
+    /// Unmaps a region that never handed out a slot.
+    ///
+    /// # Safety
+    ///
+    /// Nothing points into `[base, base + len)`.
+    pub(super) unsafe fn unmap(base: usize, _len: usize) {
+        // SAFETY: forwarded from the caller; a release names the whole
+        // reservation by its base. A failure leaves the region reserved,
+        // which is harmless.
+        unsafe { VirtualFree(with_exposed_provenance_mut(base), 0, MEM_RELEASE) };
+    }
+
+    /// Nothing to do: a page that is only reserved is inaccessible, and a
+    /// guard page at the bottom of a slot is never committed.
+    pub(super) fn protect_none(_address: usize, _len: usize) -> bool {
+        true
+    }
+
+    /// Commits `[address, address + len)` with `protection`; false on
+    /// failure. Pages that are committed already get the protection and keep
+    /// their contents.
+    fn commit_pages(address: usize, len: usize, protection: PAGE_PROTECTION_FLAGS) -> bool {
+        // SAFETY: the callers pass page-aligned ranges of slots that no code
+        // runs on.
+        let committed = unsafe {
+            VirtualAlloc(
+                with_exposed_provenance_mut(address),
+                len,
+                MEM_COMMIT,
+                protection,
+            )
+        };
+        !committed.is_null()
+    }
+
+    /// Makes the page below `committed` the guard page that Windows grows
+    /// the stack at, unless the slot ends there; false on failure.
+    fn guard_below(usable: usize, committed: usize) -> bool {
+        let page = page_size();
+        let guard = committed.wrapping_sub(page);
+        guard < usable || commit_pages(guard, page, PAGE_READWRITE | PAGE_GUARD)
+    }
+
+    /// Commits the top [`INITIAL_COMMIT`] of a slot that is fresh or was
+    /// released whole, and its guard page; returns its lowest usable address.
+    pub(super) fn open(usable: usize, committed: usize, top: usize) -> Result<usize, StackError> {
+        let initial = top.wrapping_sub(INITIAL_COMMIT);
+        if initial >= committed {
+            // Never decommitted below it: a control block of that size.
+            return if guard_below(usable, committed) {
+                Ok(committed)
+            } else {
+                Err(StackError::OutOfMemory { bytes: page_size() })
+            };
+        }
+        commit(usable, initial, committed)?;
+        Ok(initial)
+    }
+
+    /// Commits a slot from `committed` down to `low`, page-aligned, and moves
+    /// its guard page below that.
+    pub(super) fn commit(usable: usize, low: usize, committed: usize) -> Result<(), StackError> {
+        let len = committed.wrapping_sub(low);
+        if commit_pages(low, len, PAGE_READWRITE) && guard_below(usable, low) {
+            Ok(())
+        } else {
+            Err(StackError::OutOfMemory { bytes: len })
+        }
+    }
+
+    /// Releases the pages of a slot below `warm_top`, where nothing is live,
+    /// and moves its guard page up; returns its lowest usable address.
+    pub(super) fn release_deep(usable: usize, committed: usize, warm_top: usize) -> usize {
+        if committed >= warm_top {
+            return committed;
+        }
+        decommit_below(usable, committed, warm_top);
+        if !guard_below(usable, warm_top) {
+            failed("guard", page_size());
+        }
+        warm_top
+    }
+
+    /// Releases every page of a slot, where nothing is live; returns its
+    /// lowest usable address, `block`. The pages from there up, those of the
+    /// control block, stay committed, so that a stale pointer to it reads
+    /// memory (I-8), but only their memory is given back and what they read
+    /// as is unspecified. The slot has no guard page until [`open`].
+    pub(super) fn release_whole(
+        usable: usize,
+        committed: usize,
+        block: usize,
+        top: usize,
+    ) -> usize {
+        let block = block.max(committed);
+        decommit_below(usable, committed, block);
+        // SAFETY: committed pages of a slot that hold nothing live. A
+        // failure leaves them resident, which is harmless.
+        unsafe {
+            DiscardVirtualMemory(with_exposed_provenance_mut(block), top.wrapping_sub(block))
+        };
+        block
+    }
+
+    /// Decommits a slot below `end`, its guard page included.
+    fn decommit_below(usable: usize, committed: usize, end: usize) {
+        let low = committed.wrapping_sub(page_size()).max(usable);
+        decommit(low, end.wrapping_sub(low));
+    }
+
+    /// Gives the memory of `[address, address + len)`, page-aligned and in
+    /// the committed part of a slot, back to the operating system. The pages
+    /// are committed again, and read as zero.
+    pub(super) fn release(address: usize, len: usize) {
+        decommit(address, len);
+        if !commit_pages(address, len, PAGE_READWRITE) {
+            failed("commit", len);
+        }
+    }
+
+    /// Decommits `[address, address + len)`, page-aligned.
+    fn decommit(address: usize, len: usize) {
+        // SAFETY: the callers pass page-aligned ranges of slots that hold
+        // nothing live, inside a region, which stays reserved.
+        if unsafe { VirtualFree(with_exposed_provenance_mut(address), len, MEM_DECOMMIT) } == 0 {
+            failed("release", len);
+        }
+    }
+
+    /// Ends the process: a slot without its pages or its guard page cannot
+    /// run a fiber.
+    fn failed(what: &str, len: usize) -> ! {
+        crate::panic::fatal(format_args!(
+            "cannot {what} {len} bytes of a stack region: {}",
+            std::io::Error::last_os_error()
+        ))
+    }
+}
+
+/// The browser: there are no regions, and [`StackPool::take`] fails
+/// with [`StackError::Unsupported`].
+#[cfg(not(any(unix, windows)))]
 mod os {
     use super::StackError;
 
@@ -919,6 +1233,35 @@ mod os {
     /// Never reached: no region is ever mapped.
     pub(super) fn protect_none(_address: usize, _len: usize) -> bool {
         false
+    }
+
+    /// Never reached: no region is ever mapped.
+    pub(super) fn open(
+        _usable: usize,
+        _committed: usize,
+        _top: usize,
+    ) -> Result<usize, StackError> {
+        Err(StackError::Unsupported)
+    }
+
+    /// Never reached: no region is ever mapped.
+    pub(super) fn commit(_usable: usize, _low: usize, _committed: usize) -> Result<(), StackError> {
+        Err(StackError::Unsupported)
+    }
+
+    /// Never reached: no region is ever mapped.
+    pub(super) fn release_deep(usable: usize, _committed: usize, _warm_top: usize) -> usize {
+        usable
+    }
+
+    /// Never reached: no region is ever mapped.
+    pub(super) fn release_whole(
+        usable: usize,
+        _committed: usize,
+        _block: usize,
+        _top: usize,
+    ) -> usize {
+        usable
     }
 
     /// Never reached: no region is ever mapped.

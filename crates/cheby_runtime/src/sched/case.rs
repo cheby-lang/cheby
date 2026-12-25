@@ -149,8 +149,8 @@
 //!   park then passes nothing. The worker never reads the pool's blocking
 //!   flag for this, since the pool clears it right before its wake.
 //! - **Placing a chosen member**: a held one through `Shared::place_runnable`
-//!   with `Where::Next` (a pinned one through its worker's targeted queue,
-//!   D-687); one still in flight is placed when it reaches the intercept.
+//!   with `Where::Next`, a kernel callback on its stack or not (D-2652);
+//!   one still in flight is placed when it reaches the intercept.
 //!   No member is ever in two queues.
 //! - **Dissolved**: when the finish finds that the members left cannot end,
 //!   blocked in a system call or in a wait that the case's cancellation did
@@ -387,7 +387,7 @@ pub(crate) struct CaseSched {
     /// taken after the case's or alone, and before the time's.
     net: Mutex<CaseNet>,
     /// The runtime the case runs on, for the real timer of D-2031, which
-    /// fires off every fiber ([`RealTimer`]); `None` on the thread backend.
+    /// fires off every fiber ([`RealTimer`]); `None` in an isolated entry.
     shared: Option<Weak<Shared>>,
     /// Everything else that changes. Its lock comes after the run's.
     inner: Mutex<CaseInner>,
@@ -729,8 +729,8 @@ pub(crate) enum Ending {
         report: String,
         backtrace: Option<Box<str>>,
     },
-    /// A panic of what the case does not control on the thread backend,
-    /// until M6: a spawn, a timer or a socket (D-2036, D-2215). An
+    /// A panic of what the case does not control in an isolated entry:
+    /// a spawn, a timer or a socket (D-2036, D-2215). An
     /// `Explicit` panic of unknown location, raised as well.
     Uncontrolled(Uncontrolled),
 }
@@ -2055,7 +2055,7 @@ fn closing(me: &ExecCtx, case: &CaseRef) {
     case.inner.lock().real.cancel_timer();
     net::clear(case);
     // 5.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     crate::process::registry::end_case(me, case.id);
     // 6. Below, with the group.
     // 7.
@@ -2696,7 +2696,7 @@ impl TimerTarget for RealTimer {
 /// Returns false, having changed nothing, when `to` is no longer held,
 /// `fiber` is not the acting member, or the case no longer takes turns:
 /// the worker then requeues the fiber as a plain yield, which keeps the
-/// turn (the `Requeue` arm, with its pinned-yield mark).
+/// turn (the `Requeue` arm).
 fn handed_over(shared: &Shared, fiber: FiberRef, case: &CaseRef, to: u32, index: usize) -> bool {
     let chosen = {
         let mut inner = case.inner.lock();

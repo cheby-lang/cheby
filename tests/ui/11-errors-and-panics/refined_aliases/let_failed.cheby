@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2523, D-2530, D-2554
+//! A refined alias as the type of a `let` asserts the bound value, and a
+//! failure panics at the annotation with `assertion failed` (§4.4.2, §5.2).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+fn main() {
+  let first: Port = 8080
+  io::println("{first}")
+  let second: Port = first - 8080
+  io::println("{second}")
+}

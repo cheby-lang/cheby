@@ -1,6 +1,7 @@
 // @mode: check-fail
 // @decisions: D-692, D-482
 // @milestone: M2
+// @capabilities: foreign
 //! Only the standard library may give a kernel the running fiber's
 //! context. Outside std, `@std_context` is an unknown attribute, on a
 //! function with an `@external` as on any other (§4.8).

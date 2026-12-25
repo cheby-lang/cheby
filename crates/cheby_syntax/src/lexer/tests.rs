@@ -161,13 +161,15 @@ fn identifiers_and_keywords() {
             (FN_KW, "fn"),
         ]
     );
-    let keywords = "as assert case const dyn else exposed fn guard import interface let panic \
-                    priv pub test todo type use when";
+    let keywords = "as assert case const decreases dyn else ensures exposed fn guard import \
+                    interface invariant let panic priv pub requires test todo type use when where";
     let all = kinds(keywords);
-    assert_eq!(all.len(), 20);
+    assert_eq!(all.len(), 25);
     assert!(all.iter().all(|k| k.is_keyword()));
     // Reserved words are identifiers here; validation reports them.
     assert_eq!(kinds("if match go self return"), [LOWER_IDENT; 5]);
+    // D-2338: reserved for contracts and proofs, without meaning.
+    assert_eq!(kinds("pure ghost lemma forall"), [LOWER_IDENT; 4]);
     assert_eq!(error_codes("if go myValue My_Type"), Vec::<String>::new());
 }
 

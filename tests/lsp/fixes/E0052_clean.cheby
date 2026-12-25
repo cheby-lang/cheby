@@ -2,7 +2,7 @@
 //! E0052's fix writes `dyn` before an interface named as a type.
 
 pub interface Describe {
-  fn describe(Self) -> String
+  fn describe(value: Self) -> String
 }
 
 pub fn label(item: Describe) -> String {

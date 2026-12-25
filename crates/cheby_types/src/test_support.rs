@@ -156,7 +156,7 @@ fn log_at(message: String, path: String, line: Int, column: Int) {
 
 /// What `fold` asks of its value.
 pub interface Tagged {
-  fn tag(Self) -> String
+  fn tag(value: Self) -> String
 }
 
 /// A note's tag.
@@ -206,7 +206,7 @@ fn planned() -> Vec<String> {
         })
         .filter(|n| n != "README")
         .collect();
-    names.extend(["json::decode", "json::tree"].map(str::to_owned));
+    names.extend(["json::decode", "json::scan", "json::tree"].map(str::to_owned));
     // `std::fiber`, `std::channel` and `std::duration` ship from M2's first
     // slice (D-729); their pages above still keep them planned here,
     // because this test std does not ship them.
@@ -576,7 +576,7 @@ fn build_package_with(
             real_modules: &modules,
             globals: &globals,
         };
-        let (iface, d) = build_interface(&types).unwrap();
+        let (mut iface, d) = build_interface(&types).unwrap();
         diags.extend(d);
         let (module, d) = if record {
             let (module, d, module_facts) =
@@ -587,6 +587,7 @@ fn build_package_with(
             check_bodies_with(&types, &iface, Tests::All).unwrap()
         };
         diags.extend(d);
+        diags.extend(crate::finish_interface(&types, &mut iface, &module).unwrap());
         thir.insert(id, module);
         set.insert(Arc::new(iface)).unwrap();
     }

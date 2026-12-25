@@ -1,0 +1,20 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2521, D-2884
+//! A line of `cheby.proofs` that no longer matches its function proves
+//! nothing: a run warns that the file is stale and makes the check
+//! (§13.14.6).
+
+import std::io
+
+pub fn least(n: Int) -> Int
+  ensures price => price >= n
+{
+  let price = n + 1
+  price
+}
+
+fn main() {
+  let price = least(1)
+  io::println("{price}")
+}

@@ -10,11 +10,11 @@
       "range": {
         "end": {
           "character": 16,
-          "line": 9
+          "line": 10
         },
         "start": {
           "character": 10,
-          "line": 9
+          "line": 10
         }
       },
       "relatedInformation": [
@@ -23,11 +23,11 @@
             "range": {
               "end": {
                 "character": 9,
-                "line": 6
+                "line": 7
               },
               "start": {
                 "character": 3,
-                "line": 6
+                "line": 7
               }
             },
             "uri": "src/main.cheby"
@@ -47,11 +47,11 @@
       "range": {
         "end": {
           "character": 13,
-          "line": 13
+          "line": 14
         },
         "start": {
           "character": 2,
-          "line": 13
+          "line": 14
         }
       },
       "relatedInformation": [
@@ -60,11 +60,11 @@
             "range": {
               "end": {
                 "character": 22,
-                "line": 12
+                "line": 13
               },
               "start": {
                 "character": 19,
-                "line": 12
+                "line": 13
               }
             },
             "uri": "src/main.cheby"
@@ -78,7 +78,7 @@
   ]
 }
 
-== src/main.cheby:10:11 action Add `@target(js)`
+== src/main.cheby:11:11 action Add `@target(js)`
 {
   "actions": [
     "Add `@target(js)`",
@@ -89,8 +89,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        292,
-        292
+        318,
+        318
       ],
       "uri": "src/main.cheby"
     },
@@ -104,11 +104,11 @@
         "range": {
           "end": {
             "character": 16,
-            "line": 9
+            "line": 10
           },
           "start": {
             "character": 10,
-            "line": 9
+            "line": 10
           }
         },
         "relatedInformation": [
@@ -117,11 +117,11 @@
               "range": {
                 "end": {
                   "character": 9,
-                  "line": 6
+                  "line": 7
                 },
                 "start": {
                   "character": 3,
-                  "line": 6
+                  "line": 7
                 }
               },
               "uri": "src/main.cheby"
@@ -142,11 +142,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 8
+                  "line": 9
                 },
                 "start": {
                   "character": 0,
-                  "line": 8
+                  "line": 9
                 }
               }
             }
@@ -164,7 +164,7 @@
   "showMessage": []
 }
 
-== src/main.cheby:10:11 action Add `@!target(js)`
+== src/main.cheby:11:11 action Add `@!target(js)`
 {
   "actions": [
     "Add `@target(js)`",
@@ -175,8 +175,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        292,
-        292
+        318,
+        318
       ],
       "uri": "src/main.cheby"
     },
@@ -190,11 +190,11 @@
         "range": {
           "end": {
             "character": 16,
-            "line": 9
+            "line": 10
           },
           "start": {
             "character": 10,
-            "line": 9
+            "line": 10
           }
         },
         "relatedInformation": [
@@ -203,11 +203,11 @@
               "range": {
                 "end": {
                   "character": 9,
-                  "line": 6
+                  "line": 7
                 },
                 "start": {
                   "character": 3,
-                  "line": 6
+                  "line": 7
                 }
               },
               "uri": "src/main.cheby"
@@ -228,11 +228,11 @@
               "range": {
                 "end": {
                   "character": 0,
-                  "line": 4
+                  "line": 5
                 },
                 "start": {
                   "character": 0,
-                  "line": 4
+                  "line": 5
                 }
               }
             }

@@ -13,10 +13,7 @@
 //! the same test, never as an absolute upper bound (plan §0
 //! "Determinism").
 //!
-//! Unix only: the tests use pipes and a shell, and tests run as fibers
-//! only where the runtime runs (Windows is M6, D-545, D-714).
-
-#![cfg(unix)]
+//! The shell is Git's on Windows (D-3154).
 
 use std::fmt::Write as _;
 use std::io::Read as _;
@@ -59,7 +56,7 @@ fn package(name: &str, source: &str) -> PathBuf {
     dir
 }
 
-/// Runs `cheby test` in `dir` through `/bin/sh` with `redirects` applied
+/// Runs `cheby test` in `dir` through `sh` with `redirects` applied
 /// and `CHEBY_THREADS=threads`, feeding `stdin` when given.
 #[expect(
     clippy::unwrap_used,
@@ -68,7 +65,7 @@ fn package(name: &str, source: &str) -> PathBuf {
 fn cheby_test(dir: &Path, redirects: &str, threads: &str, stdin: Option<&[u8]>) -> RunOutput {
     // A fresh build cache of this command (D-1128).
     let cache = HarnessCache::create("cli-test-parallel").unwrap();
-    let mut cmd = Command::new("/bin/sh");
+    let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(format!("exec \"$0\" --color=never test {redirects}"))
         .arg(CHEBY)
@@ -119,6 +116,7 @@ fn parallel_one_pipe_keeps_each_tests_chunk_order() {
 /// and exits with 1, while a later test still runs. Standard error is a
 /// pipe whose reading end is closed before the replay (a closed
 /// descriptor is a null device instead, D-306).
+// @decisions: D-834
 #[test]
 fn parallel_a_broken_stderr_during_replay_ends_the_run_with_one() {
     let source = format!(
@@ -173,6 +171,7 @@ fn parallel_a_broken_stderr_during_replay_ends_the_run_with_one() {
 /// D-835: tests that run at once share
 /// standard input and take its lines in an unspecified order; both
 /// finish, each with one of the lines.
+// @decisions: D-835
 #[test]
 fn parallel_two_tests_that_read_stdin_both_finish() {
     let source = format!(

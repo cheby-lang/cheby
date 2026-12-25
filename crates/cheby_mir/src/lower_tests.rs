@@ -132,6 +132,9 @@ impl BodyB {
             exprs: self.exprs,
             value,
             ret,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
+            proved: Vec::new(),
         }
     }
 }
@@ -172,6 +175,9 @@ fn fn_sig(params: &[Ty], ret: Ty) -> ItemSig {
         call_site_counts: false,
         kernel: None,
         js_kernel: None,
+        capability: None,
+        contract: None,
+        reach: None,
     })
 }
 
@@ -183,6 +189,9 @@ fn fn_def(n: u32, file: FileId, body: thir::Body) -> thir::FnDef {
         js_external: None,
         body: Some(body),
         entry: (n == MAIN).then_some(EntryInfo::Nil),
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     }
 }
 
@@ -284,6 +293,9 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     });
     // many: `let x = "r"`, `let (y, z) = ("t", "u")`, a tuple statement
     // `("v", "s")`, then `say(x)` and `say(y)`.
@@ -347,6 +359,9 @@ fn fixture() -> Fixture {
         js_external: None,
         body: None,
         entry: None,
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     });
     // shown_inner: like `shown`.
     let mut b = BodyB::new(file);
@@ -394,6 +409,7 @@ impl Fixture {
             },
             sources: &self.sources,
             target: crate::Target::Native,
+            pairs: crate::ProvedPairs::NONE,
         };
         let wanted: Vec<DefId> = wanted.iter().map(|&n| def(n)).collect();
         lower_items(&self.thir, &|d| wanted.contains(&d), &cx)
@@ -548,6 +564,9 @@ fn reachability_follows_dictionaries_constants_and_operators() {
         js_external: None,
         body: Some(b.finish(call, Ty::NIL)),
         entry: Some(EntryInfo::Nil),
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     };
     let mut module = f.thir;
     module.fns.retain(|func| func.def != def(MAIN));
@@ -587,6 +606,7 @@ fn result_mains_show_dyn_errors_through_forwarding_dictionaries() {
         },
         sources: &f.sources,
         target: crate::Target::Native,
+        pairs: crate::ProvedPairs::NONE,
     };
     let dyn_show = f.globals.types.intern(cheby_iface::TyKind::Dyn {
         iface: builtin::SHOW,

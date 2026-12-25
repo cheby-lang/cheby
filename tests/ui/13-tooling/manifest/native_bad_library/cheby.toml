@@ -1,5 +1,6 @@
 name = "app"
 version = "0.1.0"
+capabilities = ["foreign"]
 
 [native]
 libraries = ["sqlite3 m"]

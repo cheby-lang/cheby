@@ -1,0 +1,5 @@
+1000000
+invariant failed: a digit is not negative
+  left: -2
+ right: 0
+True

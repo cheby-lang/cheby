@@ -19,38 +19,18 @@
 #   runs them at `CHEBY_HARNESS_SCALE=5`, because the hosted macOS VMs
 #   stretch 10 ms waits to 30 to 90 ms, past the runtime's preemption
 #   bounds (D-872, D-892). M1 is judged on Linux and macOS (D-545).
-#   On Windows, until M6, CI runs only tests that
-#   execute no generated code. A test that builds or runs JIT code is
-#   ignored there (`#[cfg_attr(windows, ignore = …)]`), and the JIT crate's
-#   own tests are not built there at all, its memory-reservation tests
-#   included, although those run no code: the reservation path of Windows
-#   has never run, and M6 brings it up with the rest. This includes
-#   `cheby check` on a package that passes the front end, which evaluates
-#   its constants with the JIT. So the harnesses ignore the UI run tests,
-#   the UI check tests whose golden has no front-end error, every
-#   conformance trial and the REPL suite, and the `cheby run` end-to-end
-#   tests are not built there. The language server never runs generated
-#   code (D-1349), so its harness ignores only the trials that run
-#   `cheby check` on a package that may pass the front end, the
-#   `parity/examples/*` group, and the UI parity trials whose golden has no
-#   front-end error, as their check tests are.
-#   From M2 the rule extends to the runtime (D-714): `Runtime::new` returns
-#   `Unsupported` on Windows until M6, so the runtime's unit tests that
-#   switch stacks or run a `Runtime`, the blocking pool's tests and the
-#   `loom` models carry `#[cfg_attr(windows, ignore = …)]` there, and
-#   programs that start no fiber still run on the thread backend.
-#   Tests that need Unix pipes, a shell or FIFOs are not built on Windows
-#   (D-874): `cheby_cli`'s tests/blocking_io.rs,
-#   tests/closed_streams.rs, tests/repl_runtime.rs and tests/test_parallel.rs
-#   (`#![cfg(unix)]`), besides tests/run.rs (`#![cfg(not(windows))]`, D-641);
-#   and `cheby_driver`'s runner and stuck-test modules in src/test.rs and
-#   the FIFO test in src/lifecycle_tests.rs. `cheby_jit`'s
-#   src/start_root_tests.rs is built there, and its one test is ignored.
+#   Every test runs on Windows too (D-3144).
+#   A few tests pin what Windows does not have, such as FIFOs, signals and
+#   the modes of files, and are built on Unix only.
 #   The harnesses follow tests/milestone (D-288); only the job `js` sets a
 #   strict-run variable (D-544).
 #   Every job that runs tests of `cheby_js` or `cheby_cli` installs Node 24,
 #   on which those run what they generate. The `@js` trials of the harnesses
-#   are left to the job `js`.
+#   are left to the job `js`. On Linux x86-64 the job also checks the
+#   decision log and runs `cargo xtask model-guard`, which fails when a
+#   function the scheduler's TLA+ model names changed and the model did not
+#   (D-2668, D-2715). Every platform fetches the pinned Z3 before the tests,
+#   whose proofs fail without it (D-2890).
 # - `js`: the JavaScript target on Node 24 and on Bun 1.4 (D-2252, D-2286), on
 #   Linux. Older versions of Bun fail std's tests of `std::net`,
 #   `std::http` and `std::process`: a half-closed socket is closed, and a
@@ -76,6 +56,8 @@
 # - `std-tests`: checks and runs the standard library's own tests, one module
 #   at a time (D-479, D-542). Every std module builds and every test passes,
 #   so a failure fails CI. A warning in a std module fails it too (D-1955).
+#   It then proves std's own pairs and compares them with
+#   `std/cheby.proofs`, which every build relies on (D-2579, D-3043).
 # - `rc-naive`: the UI tests (under nextest's `ci` profile, D-1558, with
 #   their report rendered as `junit-rc-naive.html`, D-1559) and the
 #   standard library's tests under M1's
@@ -123,14 +105,14 @@
 #   cfg.
 # - The C compiler: `cheby_cli` links mimalloc as its global allocator
 #   (D-890), which libmimalloc-sys compiles from C during the build, as
-#   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `rc-naive`,
-#   `js`, `browsers`, `examples`, `bench`, `bench-gate` and `sanitize-cfg`) first runs
-#   `.github/actions/c-compiler`. It
+#   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `std-tests`,
+#   `rc-naive`, `js`, `browsers`, `examples`, `bench`, `bench-gate` and
+#   `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
 #   installs nothing: it names the image's compiler (gcc on Ubuntu, Xcode's
 #   clang on macOS, MSVC's `cl.exe` for the runner's architecture on
 #   Windows, found through vswhere as the `cc` crate finds it) and fails
-#   before the build when there is none. `fmt`, `cross-check` and
-#   `std-tests` build no `cheby_cli`.
+#   before the build when there is none. `fmt` and `cross-check` build no
+#   `cheby_cli`.
 
 name: CI
 
@@ -186,15 +168,81 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+      # `cheby build` links with `lld` alone on Linux and macOS when one
+      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
+      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
+      # with no C compiler and no Xcode tools (D-2762, D-2797).
+      - name: The toolchain's rust-lld as ld.lld or ld64.lld
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          name=ld.lld
+          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
+          mkdir -p "$RUNNER_TEMP/lld"
+          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
+          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
       - name: The runtime archive
         run: cargo build -p cheby_rt_exe --locked
       - run: cargo clippy --workspace --all-targets --locked
-      - name: Every test under cargo-nextest (D-1553, D-1558)
-        run: cargo xtask test --profile ci -E 'not test(/@js$/)'
+      # `cheby build` links Microsoft's libraries on Windows (D-3130). The
+      # owner of the repository accepted their terms for these jobs on
+      # 2026-12-25 (D-3165). They are downloaded in each run and never
+      # cached, since a cache would store a copy of Microsoft's files.
+      - name: Microsoft's libraries (D-2479, D-3165)
+        if: runner.os == 'Windows'
+        run: cargo xtask windows-libs --pinned
         env:
+          CHEBY_MICROSOFT_LICENSE: accept
+      # The prover's tests fail without Z3 in CI (D-2890). `cheby verify`
+      # fetches the pinned one from its mirror and checks its sum (D-2540);
+      # it is fetched here once, and not by each test.
+      - name: Cache the pinned Z3
+        uses: actions/cache@v4
+        with:
+          path: target/z3-cache
+          key: z3-${{ matrix.name }}-${{ hashFiles('crates/cheby_cli/src/verify/z3.sha256') }}
+      - name: The pinned Z3 (D-2540, D-2890)
+        shell: bash
+        run: |
+          export CHEBY_CACHE="$PWD/target/z3-cache"
+          if [ "$RUNNER_OS" = Windows ]; then
+            CHEBY_CACHE=$(cygpath -w "$CHEBY_CACHE")
+            # A restored directory inherits the drive's access list, which
+            # lets every user write it, and `cheby` refuses that (D-3171).
+            if [ -d "$CHEBY_CACHE" ]; then
+              MSYS_NO_PATHCONV=1 icacls "$CHEBY_CACHE" /inheritance:r /grant:r "$USERNAME:(OI)(CI)F"
+            fi
+          fi
+          cheby="$PWD/target/debug/cheby"
+          mkdir -p "$RUNNER_TEMP/z3/src"
+          (
+            cd "$RUNNER_TEMP/z3"
+            printf 'name = "z3"\nversion = "0.1.0"\n\n[verify]\nmodules = ["z3"]\n' > cheby.toml
+            printf 'fn main() {\n  assert 1 < 2\n}\n' > src/main.cheby
+            "$cheby" verify
+          )
+          for z3 in target/z3-cache/v1/solver/*/z3 target/z3-cache/v1/solver/*/z3.exe; do
+            if [ -f "$z3" ]; then
+              z3="$PWD/$z3"
+              if [ "$RUNNER_OS" = Windows ]; then z3=$(cygpath -w "$z3"); fi
+              echo "CHEBY_Z3=$z3" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+      # `build_dwarf_macos_*` steps through executables with `lldb` and
+      # their `.dSYM`s (D-2926). Without developer mode macOS asks for a
+      # password at a dialog before a debugger may start a program.
+      - name: Developer mode for lldb (macOS)
+        if: runner.os == 'macOS'
+        run: sudo DevToolsSecurity -enable
+      - name: Every test under cargo-nextest (D-1553, D-1558)
+        run: cargo xtask test --profile ci -E "$TESTS"
+        shell: bash
+        env:
+          TESTS: not test(/@js$/)
           CHEBY_HARNESS_SCALE: ${{ matrix.scale || 1 }}
       - name: Upload the JUnit report
         if: success() || failure()
@@ -229,6 +277,31 @@ jobs:
       - name: The decision log's form and citations, and ADR numbers (D-1942, D-1943)
         if: matrix.name == 'linux-x86_64'
         run: cargo xtask decisions lint
+      # Once: a change to a function the scheduler's TLA+ model names needs a
+      # change to the model or a recorded review (D-2668, D-2714). A push is
+      # compared with its previous head, a run started by hand with `main`
+      # (D-2715). The checkout is shallow, so the history comes first.
+      - name: The scheduler's model against its code (D-2668)
+        if: matrix.name == 'linux-x86_64'
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          main='+refs/heads/main:refs/remotes/origin/main'
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --no-tags --unshallow origin "$main"
+          else
+            git fetch --no-tags origin "$main"
+          fi
+          if [ "$EVENT" != push ]; then
+            base=origin/main
+          elif git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            base=$BEFORE
+          else
+            # A force push can leave `before` unreachable (or all zeros).
+            base=HEAD^1
+          fi
+          cargo xtask model-guard --base "$base"
       - name: The runtime archive's system libraries
         if: runner.os != 'Windows'
         run: cargo xtask check-native-libs
@@ -302,12 +375,17 @@ jobs:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
       - name: Run the standard library's tests
         run: cargo xtask test-std
       # Std's release code: inlined and optimized, its masks inferred over it
       # (design T16).
       - name: Run the standard library's tests in the release profile
         run: cargo xtask test-std --release
+      # The pairs that std ships as proved, from an empty cache and with the
+      # Z3 that `cheby verify` fetches (D-2579, D-3043).
+      - name: Prove the standard library's pairs
+        run: cargo xtask verify-std --check
 
   rc-naive:
     runs-on: ubuntu-24.04
@@ -345,12 +423,18 @@ jobs:
         run: CHEBY_RC=naive cargo xtask test-std
 
   js:
-    name: js (${{ matrix.host }})
+    name: js (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        host: [node, bun]
-    runs-on: ubuntu-24.04
+        include:
+          - { name: node, host: node, os: ubuntu-24.04 }
+          - { name: bun, host: bun, os: ubuntu-24.04 }
+          - { name: node-windows, host: node, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     env:
       CHEBY_JS_HOST: ${{ matrix.host }}
     steps:
@@ -383,17 +467,21 @@ jobs:
         if: (success() || failure()) && hashFiles('target/nextest/ci/junit.xml') != ''
         run: >
           cargo xtask junit-report
-          --title 'js, ${{ matrix.host }}'
-          --html 'target/nextest/ci/junit-js-${{ matrix.host }}.html'
+          --title 'js, ${{ matrix.name }}'
+          --html 'target/nextest/ci/junit-js-${{ matrix.name }}.html'
           --summary "$GITHUB_STEP_SUMMARY"
       - name: Upload the HTML report
         if: (success() || failure()) && steps.render.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
-          path: target/nextest/ci/junit-js-${{ matrix.host }}.html
+          path: target/nextest/ci/junit-js-${{ matrix.name }}.html
           archive: false
       - name: The standard library's tests on the host
         run: cargo xtask test-std --target js --host '${{ matrix.host }}'
+      # On Linux the job `std-tests` runs them.
+      - name: The standard library's tests on native
+        if: runner.os == 'Windows'
+        run: cargo xtask test-std
 
   browsers:
     runs-on: ubuntu-24.04
@@ -427,6 +515,19 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
+      # `cheby build` links with `lld` alone on Linux and macOS when one
+      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
+      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
+      # with no C compiler and no Xcode tools (D-2762, D-2797).
+      - name: The toolchain's rust-lld as ld.lld or ld64.lld
+        if: runner.os == 'Linux' || runner.os == 'macOS'
+        run: |
+          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
+          name=ld.lld
+          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
+          mkdir -p "$RUNNER_TEMP/lld"
+          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
+          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive

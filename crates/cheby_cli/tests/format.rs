@@ -129,6 +129,7 @@ fn main() -> Nil {
 
 /// Each diagnostic is one JSON object on standard error with the parts of
 /// the text form, and nothing is written to standard output.
+// @decisions: D-1944
 #[test]
 fn diagnostics_are_json_lines_on_standard_error() {
     let package = Package::new(HABITS);
@@ -228,10 +229,6 @@ fn fix_applies_sure_fixes_round_after_round() {
 /// Once the grammar errors are gone, one call fixes `true`, and the help
 /// that would only silence the unused binding is not applied.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "a check that passes evaluates constants with the JIT (D-545)"
-)]
 fn fix_reaches_the_later_phases_and_leaves_other_helps() {
     let source = HABITS.replace("\"{double(2)}\"", "\"no\"");
     let package = Package::new(&source);
@@ -414,11 +411,8 @@ test \"fails\" {
 
 /// A test's line has its captured output and its failure, and a summary
 /// line ends the results, all on standard output.
+// @decisions: D-1946
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn results_are_json_lines_on_standard_output() {
     let package = Package::new(TESTS);
     let out = package.cheby(&["test", "--format", "json"]);
@@ -443,10 +437,6 @@ fn results_are_json_lines_on_standard_output() {
 /// `--report-failures-only` writes no line for a passing test and drops
 /// its output, in both formats; the summary still counts it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn failures_only_leaves_passing_tests_out() {
     let package = Package::new(TESTS);
     let text = package.cheby(&["test", "--report-failures-only"]);
@@ -533,10 +523,6 @@ fn seed_of(line: &str) -> Option<i64> {
 /// D-1980, D-1981). `--prune-failures` on a single file is a tool error
 /// (D-1976).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn the_seed_note_comes_before_the_tests() {
     let package = Package::new(REPORTS);
     let text = package.cheby(&[
@@ -672,10 +658,6 @@ test \"fails\" {
 /// is in its test's `stdout`, and `--report-failures-only` drops it with
 /// the test's line (D-1825, D-1962, D-1981).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn a_property_s_report_and_table_are_in_its_json_line() {
     let package = Package::new(PROPERTIES);
     let out = package.cheby(&["test", "--no-failure-file", "--format", "json"]);
@@ -729,10 +711,6 @@ fn a_property_s_report_and_table_are_in_its_json_line() {
 /// before any test is compiled; the system's text of an unreadable one is
 /// not pinned (D-1828, D-1829, D-1975, D-1981, D-2004).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT code, which Windows cannot until M6 (D-545)"
-)]
 fn the_failure_file_s_notes_and_errors_are_json_lines() {
     let package = Package::new(WARNS);
     let failures = package.root().join("cheby.failures");

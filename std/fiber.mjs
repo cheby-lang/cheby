@@ -49,7 +49,17 @@ export const sys_raise = (text, place) => {
 
 // Interrupts (D-1073, D-2285)
 
-const SIGNALS = ["SIGINT", "SIGTERM"];
+const isWindows = !$isBrowser && globalThis.process.platform === "win32";
+
+/**
+ * The signals that ask a program to end. On Windows they are the console's
+ * events: Ctrl-C, Ctrl-Break, and its close, which the host calls SIGHUP
+ * (D-3153).
+ */
+const SIGNALS = isWindows ? ["SIGINT", "SIGBREAK", "SIGHUP"] : ["SIGINT", "SIGTERM"];
+
+/** The status of a process that Ctrl-C ended on Windows. */
+const CONTROL_C_EXIT = 0xc000013a;
 
 /** The scopes that the first signal cancels, while none has come. */
 const armed = new Set();
@@ -89,7 +99,9 @@ const settle = (succeeded) => {
   first.left--;
   if (!succeeded) first.unnoticed = false;
   if (first.left === 0 && first.unnoticed) {
-    globalThis.process.kill(globalThis.process.pid, first.signal);
+    const { process } = globalThis;
+    if (isWindows) process.exit(CONTROL_C_EXIT);
+    process.kill(process.pid, first.signal);
   }
 };
 

@@ -41,7 +41,7 @@
 {
   "contents": {
     "kind": "markdown",
-    "value": "```cheby\npub interface Shape {\n  fn area(Self) -> Float\n  fn name(Self) -> String\n}\n```\n\n---\n\nDefined in `geo`.\n\nSatisfied by 1 type of the package and 1 other."
+    "value": "```cheby\npub interface Shape {\n  fn area(shape: Self) -> Float\n  fn name(shape: Self) -> String\n}\n```\n\n---\n\nDefined in `geo`.\n\nSatisfied by 1 type of the package and 1 other."
   },
   "range": {
     "end": {

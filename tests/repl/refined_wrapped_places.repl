@@ -1,0 +1,70 @@
+// @decisions: D-2525, D-2840, D-2901, D-2902, D-2903
+// @milestone: M6
+> import std::map
+> type Port = Int where p => p > 0
+> fn double(n: Int) -> Int {
+.   n * 2
+. }
+> let handlers: map::Map<String, fn(Port) -> Int> = map::from_list([("double", double)])
+> let assert Some(handler) = map::get(handlers, "double")
+> handler(21)
+42 : Int
+> handler(0)
+panicked at <repl:4>:1:15:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+> handler(1)
+2 : Int
+> interface Serve {
+.   fn serve(server: Self, callback: fn(Port) -> Int) -> fn(Port) -> Int
+. }
+> type Fixed {
+.   Fixed(Int),
+. }
+> fn serve(server: Fixed, callback: fn(Int) -> Int) -> fn(Int) -> Int {
+.   let Fixed(port) = server
+.   let first = callback(port)
+.   fn(n) { n + first }
+. }
+> fn run<S: Serve>(server: S, port: Int) -> Int {
+.   let f = Serve::serve(server, double)
+.   f(port)
+. }
+> run(Fixed(3), 4)
+10 : Int
+> run(Fixed(-3), 4)
+panicked at <repl:9>:2:36:
+precondition failed: Port: p > 0
+  left: -3
+ right: 0
+> run(Fixed(3), -4)
+panicked at <repl:9>:2:56:
+precondition failed: Port: p > 0
+  left: -4
+ right: 0
+> type Chain<T> {
+.   End,
+.   Link(T, Chain<T>),
+. }
+> fn build(links: Int, rest: Chain<fn(Int) -> Int>) -> Chain<fn(Int) -> Int> {
+.   case links {
+.     0 => rest
+.     _ => build(links - 1, Link(double, rest))
+.   }
+. }
+> fn last(chain: Chain<fn(Int) -> Int>, port: Int) -> Int {
+.   case chain {
+.     End => 0
+.     Link(f, End) => f(port)
+.     Link(_, rest) => last(rest, port)
+.   }
+. }
+> let deep: Chain<fn(Port) -> Int> = build(1_000_000, End)
+> last(deep, 21)
+42 : Int
+> last(deep, -21)
+panicked at <repl:19>:1:11:
+precondition failed: Port: p > 0
+  left: -21
+ right: 0

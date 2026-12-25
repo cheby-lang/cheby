@@ -11,7 +11,7 @@
 //!   executable for the host (D-937, D-936), linked with `cc` against the
 //!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
 //!   builds (D-929); with `--target js` it writes a directory of ES modules
-//!   (D-2255). Windows executables come in M6 (D-935).
+//!   (D-2255).
 //! - `cheby run --target js [--host node|bun]` runs the program on a
 //!   JavaScript host from `PATH` (D-2260).
 //! - `cheby check --target native|js` checks the code as it runs on that
@@ -42,10 +42,14 @@
 //!   candidates of each Tab (D-1958, [`complete`]).
 //! - `cheby self update` replaces a released `cheby` with another release
 //!   (D-2122, [`mod@self_update`]).
+//! - `cheby verify [module_path…] [--check] [--mutate]` reads `[verify]`,
+//!   checks the package and readies Z3 from its mirror; the prover comes
+//!   later in M6 (§13.14, D-2709, [`mod@verify`]).
 //! - `cheby --version` prints the version that the build script stamped:
 //!   with the commit and its date in a release, `(dev)` otherwise
 //!   (D-2117). With the feature `bundled-runtime`, the runtime archive is
-//!   embedded and registered as the command starts (D-2115).
+//!   embedded and registered as the command starts (D-2115), and with
+//!   `bundled-linker` so is `lld` (D-2472, D-2599).
 //!
 //! Diagnostics go to stderr in the layout of D-418. Errors that are not
 //! about the program, such as a missing `cheby.toml`, are `error:` lines
@@ -66,6 +70,7 @@ mod guide;
 mod new;
 mod self_update;
 mod single;
+mod verify;
 
 use std::io::{IsTerminal as _, Write as _};
 use std::num::NonZeroUsize;
@@ -247,6 +252,10 @@ enum Command {
         /// path does not change
         #[arg(long)]
         release: bool,
+        /// For `native`: write full debug info, the inlined calls and, without `--release`, the
+        /// parameters and locals with their types; line tables are always written (D-2644)
+        #[arg(long)]
+        debug_info: bool,
     },
     /// Compile with the JIT, or for `js` start a JavaScript host, and run a module's `main` (D-137)
     Run {
@@ -361,6 +370,23 @@ enum Command {
         #[arg(long, hide = true)]
         stdio: bool,
     },
+    /// Prove the contracts of the modules that `[verify]` names, with Z3 (§13.14)
+    Verify {
+        /// Verified modules to prove, such as `my_app::billing`; all of them by default
+        #[arg(value_name = "MODULE_PATH", add = clap_complete::ArgValueCandidates::new(complete::modules))]
+        modules: Vec<String>,
+        /// Write nothing, and exit with 1 when `cheby.proofs` would change (D-2571)
+        #[arg(long)]
+        check: bool,
+        /// Look for weak contracts: change each proved body in small ways, one at a time, write
+        /// nothing, and exit with 1 when a changed body still proves (D-2672)
+        #[arg(long)]
+        mutate: bool,
+        /// Prove the pairs of the standard library that this toolchain embeds, whose
+        /// `cheby.proofs` is in DIR: `cargo xtask verify-std` runs it (D-3043)
+        #[arg(long, value_name = "DIR", hide = true, conflicts_with = "modules")]
+        std: Option<std::path::PathBuf>,
+    },
     /// Look an API up as text; without a path, write the package's HTML documentation (§13.10)
     Doc {
         /// A module, such as `std::list`, an item, such as `list::map`, or a name to search
@@ -393,6 +419,8 @@ enum Command {
     Update,
     /// Download what the lockfile names (§13.4)
     Fetch,
+    /// List what each package of the build declares, and how the grants cover it (§13.4)
+    Capabilities,
     /// Print the guide for coding agents, which `cheby new` writes as `AGENTS.md` (D-1952)
     Guide,
     /// Explain a diagnostic code such as `E0012` (D-420)
@@ -522,6 +550,11 @@ const COMMAND_STACK_SIZE: usize = 256 << 20;
 /// (D-2115), from the build script.
 const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runtime_archive.rs"));
 
+/// The `lld` embedded with the feature `bundled-linker` (D-2472, D-2599),
+/// from the build script.
+const LINKER: Option<cheby_driver::EmbeddedLinker> =
+    include!(concat!(env!("OUT_DIR"), "/linker.rs"));
+
 fn main() -> ExitCode {
     // Idle workers of the programs this process runs give memory back
     // through mimalloc's collect (D-2141).
@@ -553,6 +586,9 @@ fn run_command() -> ExitCode {
     if let Some(archive) = RUNTIME_ARCHIVE {
         cheby_driver::embed_runtime_archive(archive);
     }
+    if let Some(lld) = LINKER {
+        cheby_driver::embed_linker(lld);
+    }
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is
     // set from a scan of the raw arguments first.
@@ -581,6 +617,7 @@ fn run_command() -> ExitCode {
             | Command::Test { .. }
             | Command::Lsp { .. }
             | Command::Doc { .. }
+            | Command::Verify { .. }
             | Command::Backend(_)
     );
     if builds && let Err(e) = cheby_driver::configure_jobs(cli.jobs) {
@@ -623,6 +660,7 @@ fn run_command() -> ExitCode {
             source_maps,
             deny_warnings,
             release,
+            debug_info,
         } => build(
             out,
             BuildArgs {
@@ -636,6 +674,7 @@ fn run_command() -> ExitCode {
                 },
                 deny_warnings,
                 profile: profile(release),
+                debug_info,
             },
         ),
         Command::Run {
@@ -760,6 +799,21 @@ fn run_command() -> ExitCode {
         }
         Command::Update => dependencies(out, &cheby_pkg::commands::update),
         Command::Fetch => dependencies(out, &cheby_pkg::commands::fetch),
+        Command::Capabilities => capabilities(out),
+        Command::Verify {
+            modules,
+            check,
+            mutate,
+            std,
+        } => verify::verify(
+            out,
+            &verify::Args {
+                modules,
+                check,
+                mutate,
+                std,
+            },
+        ),
         Command::Explain { code } => explain(out, &code),
         Command::Completions { shell } => completions(out, shell),
         Command::Itself {
@@ -945,6 +999,119 @@ fn dependencies(out: Out, command: &DependencyCommand<'_>) -> ExitCode {
             code
         }
     }
+}
+
+/// `cheby capabilities` (§13.4, D-2511, D-2804): a line for each package of
+/// the build with the set its manifest declares, and for a git package, how
+/// the root's grant covers it. Text is one line per package, and JSON one
+/// `package` object per package (D-1944). It reads the manifests alone,
+/// so it needs no network and no check, and a grant that does not cover a
+/// set is listed, not an error: only a manifest that cannot be read, or a
+/// package that is not downloaded, fails it.
+fn capabilities(out: Out) -> ExitCode {
+    let root = match package_root(out) {
+        Ok(root) => root,
+        Err(code) => return code,
+    };
+    let (check, listed) = match cheby_driver::grants::list(&root) {
+        Ok(found) => found,
+        Err(e) => return out.error(e.message()),
+    };
+    if !check.diagnostics.is_empty() {
+        out.diagnostics(&check);
+    }
+    if check.has_errors() {
+        return ExitCode::FAILURE;
+    }
+    let text: String = listed
+        .iter()
+        .map(|package| match out.format {
+            Format::Text => format!("{}\n", listed_line(package)),
+            Format::Json => listed_json(package),
+        })
+        .collect();
+    match std::io::stdout().lock().write_all(text.as_bytes()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+/// The line of a listed package (D-2804): `app@0.1.0 (root): ["env"]`, or
+/// for a git package, `example.org/net@1.1.0 (git): ["net-connect"], granted`.
+fn listed_line(package: &cheby_driver::grants::Listed) -> String {
+    use cheby_driver::grants::{Coverage, ListedSource};
+    let set = package.capabilities;
+    let shown = &package.shown;
+    match &package.source {
+        ListedSource::Root => format!("{shown} (root): {set}"),
+        ListedSource::Path => format!("{shown} (path): {set}"),
+        ListedSource::Git {
+            overridden_by,
+            grant,
+            coverage,
+            ..
+        } => {
+            let source = match overridden_by {
+                Some(path) => format!("git, overridden by {path}"),
+                None => "git".to_owned(),
+            };
+            let state = match (coverage, grant) {
+                (Coverage::Covers, None) => "needs no grant".to_owned(),
+                (Coverage::Covers, Some(_)) => "granted".to_owned(),
+                (Coverage::Missing, _) => "no grant".to_owned(),
+                (Coverage::Narrow(left_out), _) => format!("the grant leaves out {left_out}"),
+                (Coverage::Wider(extra), _) => format!("the grant also has {extra}"),
+            };
+            format!("{shown} ({source}): {set}, {state}")
+        }
+    }
+}
+
+/// The JSON object of a listed package (D-1944, D-2804): `package`,
+/// `source` (`root`, `path` or `git`) and `capabilities`, and for a git
+/// package `url`, `overridden_by` when a directory stands in for it,
+/// `granted` (`null` without a grant), `grant` (`covers`, `missing`,
+/// `narrow` or `wider`) and the names a narrow grant leaves out
+/// (`left_out`) or a wider one also has (`extra`).
+fn listed_json(package: &cheby_driver::grants::Listed) -> String {
+    use cheby_diag::json_string;
+    use cheby_driver::grants::{Coverage, ListedSource};
+    let names = |set: cheby_driver::grants::Set| {
+        let names: Vec<String> = set.iter().map(|c| json_string(c.as_str())).collect();
+        format!("[{}]", names.join(","))
+    };
+    let mut fields = vec![("package", json_string(&package.shown))];
+    let source = match &package.source {
+        ListedSource::Root => "root",
+        ListedSource::Path => "path",
+        ListedSource::Git { .. } => "git",
+    };
+    fields.push(("source", json_string(source)));
+    fields.push(("capabilities", names(package.capabilities)));
+    if let ListedSource::Git {
+        url,
+        overridden_by,
+        grant,
+        coverage,
+    } = &package.source
+    {
+        fields.push(("url", json_string(url)));
+        if let Some(path) = overridden_by {
+            fields.push(("overridden_by", json_string(path)));
+        }
+        fields.push(("granted", grant.map_or_else(|| "null".to_owned(), names)));
+        let (word, names_of) = match coverage {
+            Coverage::Covers => ("covers", None),
+            Coverage::Missing => ("missing", None),
+            Coverage::Narrow(left_out) => ("narrow", Some(("left_out", *left_out))),
+            Coverage::Wider(extra) => ("wider", Some(("extra", *extra))),
+        };
+        fields.push(("grant", json_string(word)));
+        if let Some((key, set)) = names_of {
+            fields.push((key, names(set)));
+        }
+    }
+    cheby_diag::render_json_object("package", &fields)
 }
 
 /// Opens the build cache of `cheby check`, `cheby run` and `cheby test`
@@ -1661,7 +1828,7 @@ fn fmt_one(out: Out, target: &FmtTarget, check: bool) -> Result<bool, ()> {
 /// is followed: its target is rewritten and the link stays a link. A
 /// read-only file is an error and is left alone (D-1154).
 fn replace_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let path = std::fs::canonicalize(path)?;
+    let path = cheby_pkg::canonicalize(path)?;
     if std::fs::metadata(&path)?.permissions().readonly() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -1710,7 +1877,7 @@ fn package_sources(src: &std::path::Path) -> std::io::Result<Vec<std::path::Path
     let mut seen_files = std::collections::BTreeSet::new();
     let mut dirs = vec![src.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        if !seen_dirs.insert(std::fs::canonicalize(&dir)?) {
+        if !seen_dirs.insert(cheby_pkg::canonicalize(&dir)?) {
             continue;
         }
         let mut entries = Vec::new();
@@ -1732,7 +1899,7 @@ fn package_sources(src: &std::path::Path) -> std::io::Result<Vec<std::path::Path
                 inner.push(path);
             } else if meta.is_file()
                 && path.extension().is_some_and(|e| e == "cheby")
-                && seen_files.insert(std::fs::canonicalize(&path)?)
+                && seen_files.insert(cheby_pkg::canonicalize(&path)?)
             {
                 files.push(path);
             }
@@ -1770,6 +1937,8 @@ struct BuildArgs {
     js: cheby_driver::JsOutput,
     deny_warnings: bool,
     profile: cheby_driver::Profile,
+    /// `--debug-info`, for `native` only (D-2644).
+    debug_info: bool,
 }
 
 /// `cheby build [module_path] [--target native|js] [-o PATH]
@@ -1780,8 +1949,7 @@ struct BuildArgs {
 /// from the current directory. The default target is `native` when the
 /// manifest allows it; a target the manifest leaves out is `cheby check`'s
 /// tool error (D-550); `--target js` writes a directory of ES modules
-/// (D-2255) or one module with `--bundle` (D-2256), and `--target native`
-/// is "not available yet (M6)" on Windows (D-935).
+/// (D-2255) or one module with `--bundle` (D-2256).
 /// Warnings go to standard error before the link, and `--deny-warnings`
 /// stops the build after them (D-549); success prints nothing else. The
 /// build reads and writes the cache's front records (D-955) and trims the
@@ -1806,10 +1974,9 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     if let Some((flag, _)) = js_flags.iter().find(|(_, given)| *given && !is_js) {
         return out.error(&format!("`{flag}` needs `--target js`"));
     }
-    if cfg!(windows) && !is_js {
-        return out.error(
-            "`cheby build --target native` is not available yet on Windows (planned for M6)",
-        );
+    // D-2644: full debug info is DWARF, which only native code has.
+    if args.debug_info && is_js {
+        return out.error("`--debug-info` needs `--target native`");
     }
     let output = match args.output {
         Some(path) if path.is_relative() => match std::env::current_dir() {
@@ -1827,6 +1994,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
         output,
         deny_warnings: args.deny_warnings,
         profile: args.profile,
+        debug_info: args.debug_info,
     };
     // The warnings are printed once the build has passed every check, before
     // the link, which may still fail.
@@ -1933,6 +2101,7 @@ mod tests {
     }
 
     /// `cheby completions <shell>` takes one of the five shells (D-1958).
+    // @decisions: D-1958
     #[test]
     fn parses_the_completions_shell() {
         for (name, shell) in [
@@ -2068,13 +2237,14 @@ mod tests {
             source_maps,
             deny_warnings,
             release,
+            debug_info,
         } = cli.command
         else {
             panic!("not build");
         };
         assert_eq!(module_path, None);
         assert!(target.is_none() && output.is_none() && !deny_warnings && !release);
-        assert!(!bundle && !minify && !source_maps);
+        assert!(!bundle && !minify && !source_maps && !debug_info);
         let cli = Cli::try_parse_from([
             "cheby",
             "-j",
@@ -2086,6 +2256,7 @@ mod tests {
             "-o",
             "out/app",
             "--deny-warnings",
+            "--debug-info",
         ])
         .unwrap();
         assert_eq!(cli.jobs.map(std::num::NonZeroUsize::get), Some(2));
@@ -2094,6 +2265,7 @@ mod tests {
             target,
             output,
             deny_warnings,
+            debug_info,
             ..
         } = cli.command
         else {
@@ -2102,7 +2274,9 @@ mod tests {
         assert_eq!(module_path.as_deref(), Some("app::tools"));
         assert!(matches!(target, Some(Target::Native)));
         assert_eq!(output, Some(std::path::PathBuf::from("out/app")));
-        assert!(deny_warnings);
+        assert!(deny_warnings && debug_info);
+        // D-2644: `--debug-info` is a flag of `build` only.
+        assert!(Cli::try_parse_from(["cheby", "run", "--debug-info"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "build", "--target", "wasm"]).is_err());
     }
 
@@ -2332,6 +2506,7 @@ mod tests {
 
     /// `cheby fmt [--check] [PATH…]` with `-` for standard input
     /// (D-1031), the global flags, and no `--deny-warnings`.
+    // @decisions: D-079, D-1031
     #[test]
     fn parses_the_fmt_arguments() {
         let cli = Cli::try_parse_from(["cheby", "fmt"]).unwrap();
@@ -2366,5 +2541,10 @@ mod tests {
         assert!(matches!(cli.command, Command::Fmt { check: false, .. }));
         assert!(Cli::try_parse_from(["cheby", "fmt", "--deny-warnings", "-"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "fmt", "--width", "80"]).is_err());
+        // No option changes the style (D-079).
+        let command = Cli::command();
+        let fmt = command.find_subcommand("fmt").unwrap();
+        let ids: Vec<&str> = fmt.get_arguments().map(|a| a.get_id().as_str()).collect();
+        assert_eq!(ids, ["check", "paths"]);
     }
 }

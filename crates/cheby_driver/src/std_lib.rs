@@ -147,8 +147,12 @@ pub const STD_MODULES: &[StdModule] = &[
         path: "json::decode",
         source: include_str!("../../../std/json/decode.cheby"),
     },
-    // The internal module of D-361 that `json` and `json::decode` both
-    // import; its items are package-visible only (D-483).
+    // The internal modules that `json` and `json::decode` both import; their
+    // items are package-visible only (D-361, D-483, D-2906).
+    StdModule {
+        path: "json::scan",
+        source: include_str!("../../../std/json/scan.cheby"),
+    },
     StdModule {
         path: "json::tree",
         source: include_str!("../../../std/json/tree.cheby"),
@@ -627,6 +631,7 @@ mod tests {
             "io",
             "json",
             "json::decode",
+            "json::scan",
             "json::tree",
             "list",
             "map",
@@ -659,6 +664,7 @@ mod tests {
     /// (D-998), `std::file` (D-996), and `std::http`'s client with
     /// `std::url` (D-1003, D-1069), so they are no longer planned;
     /// `m3_tier3_modules_ship` checks tier 3 whole.
+    // @decisions: D-645
     #[test]
     fn m2_tier2_modules_ship() {
         // The modules of timers and selectors first, then the first slice's.
@@ -698,6 +704,7 @@ mod tests {
     /// module stays planned. Tier 4's `std::context` ships with M4's native
     /// work (D-1049, D-1563), and `std::log` ships on native before M4's JS
     /// runtime, so the planned list is empty (D-1614, D-1633).
+    // @decisions: D-1633
     #[test]
     fn m3_tier3_modules_ship() {
         for path in [
@@ -821,13 +828,14 @@ mod tests {
     }
 
     /// `std::gen` imports exactly the modules of D-1823, and through them
-    /// only `std::bigint`, which `std::int` imports (D-2106), and `std::ops`
-    /// besides. Nothing it
-    /// reaches imports `std::fiber`, `std::channel`, `std::context` or
+    /// only `std::bigint`, which `std::int` imports (D-2106), `std::ops` and
+    /// `std::order`, whose `reverse` the law of `Compare` names (D-3040),
+    /// besides. Nothing it reaches imports `std::fiber`, `std::channel`, `std::context` or
     /// `std::duration`, nor `std::gen`, an area module or `std::property`,
     /// so a program that imports it loads no more (D-1823, D-2018). And
     /// `std::random` imports neither `std::fiber` nor `std::channel`
     /// (D-1823, D-1988).
+    // @decisions: D-1988
     #[test]
     fn gen_imports_are_pinned() {
         let pinned = [
@@ -839,7 +847,11 @@ mod tests {
         direct.sort_unstable();
         assert_eq!(direct, pinned);
         let closure = std_closure("gen");
-        let mut expected: Vec<&str> = pinned.iter().chain(&["bigint", "ops"]).copied().collect();
+        let mut expected: Vec<&str> = pinned
+            .iter()
+            .chain(&["bigint", "ops", "order"])
+            .copied()
+            .collect();
         expected.sort_unstable();
         assert_eq!(closure, expected);
         for banned in ["fiber", "channel", "context", "duration", "gen", "property"] {
@@ -1009,6 +1021,7 @@ mod tests {
             "io",
             "json",
             "json::decode",
+            "json::scan",
             "json::tree",
             "list",
             "map",
@@ -1487,6 +1500,7 @@ mod tests {
     /// The pages of `docs/stdlib` declare what `cheby doc` shows of each
     /// shipped module: the same items, with the same signatures (D-220,
     /// D-349, D-2445).
+    // @decisions: D-220
     #[test]
     fn stdlib_pages_declare_what_cheby_doc_shows() {
         use cheby_iface::{DefKind, Globals};
@@ -1533,6 +1547,7 @@ mod tests {
     /// same text (D-2439). Any other is a `test` block of the same name in
     /// the page's module, or in a module that imports it, where a test that
     /// needs that module lives (D-145, D-630).
+    // @decisions: D-479, D-630
     #[test]
     fn stdlib_spec_tests_are_in_std() {
         const RENAMED: &[(&str, &str, &str)] = &[

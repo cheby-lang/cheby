@@ -1,0 +1,144 @@
+//! What the prover knows of std's functions (§13.14.5): every function here
+//! verifies, and the program then runs without its checks.
+
+import std::io
+import std::list
+import std::map
+import std::option
+import std::result
+import std::set
+
+type Port = Int where n => n >= 1 && n <= 65_535
+
+type Natural = Int where n => n >= 0
+
+fn total(ports: List<Port>) -> Int
+  ensures sum => sum >= 0
+{
+  list::fold(ports, 0, fn(sum: Natural, port: Port) { sum + port })
+}
+
+fn add_port(sum: Natural, port: Port) -> Natural {
+  sum + port
+}
+
+fn total_named(ports: List<Port>) -> Natural {
+  list::fold(ports, 0, add_port)
+}
+
+fn next(port: Port) -> Int
+  ensures r => r >= 2
+{
+  port + 1
+}
+
+fn mapped(ports: List<Port>) -> List<Natural>
+  ensures r => list::length(r) == list::length(ports)
+{
+  list::map(ports, fn(port: Port) { port - 1 })
+}
+
+fn mapped_named(ports: List<Port>) -> List<Natural> {
+  list::map(ports, next)
+}
+
+fn before(n: Int) -> Int
+  requires n >= 1
+  ensures r => r >= 0
+{
+  n - 1
+}
+
+fn mapped_requires(ports: List<Port>) -> List<Natural> {
+  list::map(ports, before)
+}
+
+fn positive(numbers: List<Int>) -> List<Natural> {
+  list::filter(numbers, fn(n) { n >= 0 })
+}
+
+fn all_positive(numbers: List<Int>) -> List<Natural>
+  requires list::all(numbers, fn(n) { n > 3 })
+{
+  numbers
+}
+
+fn guarded(numbers: List<Int>) -> List<Natural> {
+  case list::all(numbers, fn(n) { n > 3 }) {
+    True => all_positive(numbers)
+    False => []
+  }
+}
+
+fn largest(ports: List<Port>) -> Option<Port> {
+  list::max(ports)
+}
+
+fn chained(port: Option<Port>) -> Option<Natural> {
+  port
+  |> option::map(_, fn(p: Port) { p - 1 })
+}
+
+fn tried(port: Result<Port, String>) -> Result<Natural, String> {
+  port
+  |> result::try(_, fn(p: Port) { Ok(p - 1) })
+}
+
+fn known(names: map::Map<String, Port>, name: String) -> Port {
+  case map::get(names, name) {
+    Some(port) => port
+    None => 80
+  }
+}
+
+fn added(names: map::Map<String, Port>, name: String, port: Port) -> map::Map<String, Port> {
+  map::insert(names, name, port)
+}
+
+fn found(names: map::Map<String, Port>, name: String, port: Port) {
+  assert map::get(map::insert(names, name, port), name) == Some(port)
+}
+
+fn sum_ports(names: map::Map<String, Port>) -> Natural {
+  map::fold(names, 0, fn(sum: Natural, _, port: Port) { sum + port })
+}
+
+fn ports_of(ports: set::Set<Port>) -> List<Port> {
+  set::to_list(ports)
+}
+
+fn bumped(names: map::Map<String, Natural>, name: String) -> map::Map<String, Natural> {
+  map::upsert(names, name, fn(count) { option::unwrap_or(count, 0) + 1 })
+}
+
+fn main() {
+  let names = added(map::from_list([("http", 80)]), "dns", 53)
+  found(names, "ssh", 22)
+  let shown = (
+    total([80, 443]),
+    total_named([80, 443]),
+    mapped([1, 2]),
+    mapped_named([1, 2]),
+    positive([3, -1, 0]),
+    guarded([4, 5]),
+    guarded([4, 3]),
+    total([22, 80]),
+  )
+  let more = (
+    largest([22, 443, 80]),
+    chained(Some(5)),
+    tried(Ok(7)),
+    known(names, "dns"),
+    known(names, "smtp"),
+    sum_ports(names),
+    ports_of(set::from_list([9])),
+    map::get(bumped(map::new(), "a"), "a"),
+    known(added(names, "ftp", 21), "ftp"),
+    largest([1, 2]),
+    mapped([80]),
+  )
+  io::println("{shown:?}")
+  io::println("{more:?}")
+  let named = mapped_requires([1, 2])
+  io::println("{named:?}")
+}

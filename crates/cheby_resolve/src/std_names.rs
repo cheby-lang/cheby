@@ -617,7 +617,7 @@ mod tests {
                     priv fn c() -> Int {\n  3\n}\n\npub const d: Int = 4\n\n\
                     pub exposed type E {\n  F,\n  G(Int),\n}\n\npub type H {\n  H(Int),\n}\n\n\
                     pub exposed type R {\n  x: Int,\n}\n\npub type A = Int\n\n\
-                    pub interface I {\n  fn i(Self) -> Int\n}\n";
+                    pub interface I {\n  fn i(value: Self) -> Int\n}\n";
         let value = Namespace::Value;
         let ty = Namespace::Type;
         let expected = [

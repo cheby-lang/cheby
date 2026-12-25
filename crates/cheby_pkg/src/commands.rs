@@ -1,4 +1,10 @@
 //! `cheby add`, `cheby update` and `cheby fetch` (§13.4, D-1881, D-1882).
+//!
+//! `cheby add` writes a grant for each git package it brings into the
+//! build for the first time with a set of capabilities, and prints it
+//! (D-2510, D-2802). Both `cheby add` and `cheby update` print each
+//! package whose set changed, and neither changes a grant that is there
+//! (D-2510, D-2803).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -6,8 +12,8 @@ use std::rc::Rc;
 
 use cheby_diag::{Diagnostic, SourceMap, render_all};
 use cheby_package::{
-    DependencySource, GitReference, GitUrl, Kind, MANIFEST_FILE, Manifest, is_valid_name,
-    is_valid_rev, is_valid_tag,
+    Capabilities, DependencySource, GitReference, GitUrl, Kind, MANIFEST_FILE, Manifest,
+    is_valid_name, is_valid_rev, is_valid_tag,
 };
 
 use crate::git::Mirror;
@@ -75,7 +81,7 @@ impl<'a> Fetcher<'a> {
             dir
         } else {
             download(package, self.store)?;
-            self.store.tree(&package.source, &package.commit)?
+            self.store.tree(&package.source, &package.commit)
         };
         let shown = package.shown();
         let mut sources = SourceMap::new();
@@ -234,7 +240,7 @@ fn local_requirements(
     let mut queue: Vec<PathBuf> = vec![root.to_path_buf()];
     let mut is_root = true;
     while let Some(dir) = queue.pop() {
-        let dir = std::fs::canonicalize(&dir).map_err(|e| PkgError::io("read", &dir, &e))?;
+        let dir = cheby_package::canonicalize(&dir).map_err(|e| PkgError::io("read", &dir, &e))?;
         if !seen.insert(dir.clone()) {
             continue;
         }
@@ -362,9 +368,88 @@ pub fn update(root: &Path, store: &Store) -> Result<Vec<String>, PkgError> {
     let _held = store.lock()?;
     // A lockfile that cannot be read is replaced.
     let old = Lockfile::load(root).ok().flatten().unwrap_or_default();
-    let new = lock(root, None, &mut Fetcher::new(store))?;
+    let mut fetcher = Fetcher::new(store);
+    let new = lock(root, None, &mut fetcher)?;
     write_lock(root, &new)?;
-    Ok(changes(&old, &new))
+    let mut lines = changes(&old, &new);
+    lines.extend(set_changes(&mut fetcher, &old, &new, &BTreeSet::new()));
+    Ok(lines)
+}
+
+/// The capabilities that `package` declares, from its manifest in the
+/// store, else in its repository's mirror; `None` when neither can be
+/// read.
+fn declared(fetcher: &mut Fetcher<'_>, package: &LockedPackage) -> Option<Capabilities> {
+    let shown = package.shown();
+    let parse = |text: &str| {
+        let mut sources = SourceMap::new();
+        let file = sources
+            .add_file(format!("{shown}/{MANIFEST_FILE}"), text)
+            .ok()?;
+        Manifest::parse(file, text, &mut Vec::new()).map(|m| m.capabilities)
+    };
+    let in_store = fetcher.store.tree(&package.source, &package.commit);
+    if let Ok(text) = std::fs::read_to_string(in_store.join(MANIFEST_FILE)) {
+        return parse(&text);
+    }
+    let files = fetcher.tree(&package.source, &package.commit).ok()?;
+    let file = files.iter().find(|f| f.path == MANIFEST_FILE)?;
+    parse(&String::from_utf8_lossy(&file.bytes))
+}
+
+/// A line for each package of `new` whose set of capabilities differs from
+/// the one it had in `old`, with the names added and removed (D-2510,
+/// D-2803). A package is compared with its identity in `old`, or for a new
+/// major, with the last package of its URL there, which a grant of the URL
+/// covered too (D-2499). A URL new to the build has no set before, so it
+/// gets no line: `cheby add` prints its grant, and a check its missing
+/// one. Neither does a URL of `granted`, whose grant `cheby add` just
+/// wrote, nor a package whose manifest cannot be read.
+fn set_changes(
+    fetcher: &mut Fetcher<'_>,
+    old: &Lockfile,
+    new: &Lockfile,
+    granted: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for package in &new.packages {
+        let url = package.source.canonical();
+        if granted.contains(url) {
+            continue;
+        }
+        let same = |p: &&LockedPackage| p.source.canonical() == url;
+        let was = old
+            .packages
+            .iter()
+            .filter(same)
+            .find(|p| p.major() == package.major())
+            .or_else(|| old.packages.iter().rev().find(same));
+        let Some(was) = was else {
+            continue;
+        };
+        let (Some(before), Some(after)) = (declared(fetcher, was), declared(fetcher, package))
+        else {
+            continue;
+        };
+        if let Some(line) = set_change(&package.shown(), before, after) {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// The line of a package shown as `shown` whose set went from `before` to
+/// `after`: `capabilities of github.com/example/net@1.1.0: added ["env"],
+/// removed ["file-read"]`, each part only when it has a name.
+fn set_change(shown: &str, before: Capabilities, after: Capabilities) -> Option<String> {
+    let added = after.difference(before);
+    let removed = before.difference(after);
+    let parts: Vec<String> = [("added", added), ("removed", removed)]
+        .into_iter()
+        .filter(|(_, set)| !set.is_empty())
+        .map(|(word, set)| format!("{word} {set}"))
+        .collect();
+    (!parts.is_empty()).then(|| format!("capabilities of {shown}: {}", parts.join(", ")))
 }
 
 /// Downloads a locked package into the store, whatever its tags say now.
@@ -388,7 +473,7 @@ fn download(package: &LockedPackage, store: &Store) -> Result<(), PkgError> {
         .with_help("its tag may have moved; `cheby update` locks what the tags name now"));
     }
     let files = mirror.files(&package.commit)?;
-    if crate::hash::checksum(&files)? != package.checksum {
+    if crate::hash::checksum(&files) != package.checksum {
         return Err(PkgError::new(format!(
             "the files of `{}` do not match the checksum in `{LOCK_FILE}`",
             package.shown()
@@ -476,7 +561,72 @@ pub fn add(root: &Path, store: &Store, options: &AddOptions) -> Result<Vec<Strin
         fresh: Some(Requirement { url, reference }),
     };
     let new = lock(root, Some(&text), &mut fetcher)?;
+    let (text, granted) = grants(root, text, &mut fetcher, &old, &new)?;
     write_lock(root, &new)?;
     write(&path, &text)?;
-    Ok(changes(&old, &new))
+    let mut lines = changes(&old, &new);
+    let urls: BTreeSet<String> = granted.iter().map(|(url, _)| url.clone()).collect();
+    lines.extend(
+        granted
+            .into_iter()
+            .map(|(_, line)| format!("granted {line}")),
+    );
+    lines.extend(set_changes(&mut fetcher, &old, &new, &urls));
+    Ok(lines)
+}
+
+/// `text`, the root manifest that `cheby add` writes, with a grant of
+/// exactly the declared set for each URL of `new` that `old` does not
+/// have, whose packages declare a capability and which `text` does not
+/// grant already, in the order of `new` (D-2510, D-2802). The set is the
+/// union of the URL's packages, every major of it in the build, as a grant
+/// covers them all (D-2499). Each grant goes where D-2736's help puts one.
+/// Also returns each grant's canonical URL with its line.
+///
+/// # Errors
+///
+/// When the manifest has `[grants]` written inline or by dotted keys,
+/// which has no line to add to, or a manifest of `new` cannot be read;
+/// nothing is written then.
+fn grants(
+    root: &Path,
+    mut text: String,
+    fetcher: &mut Fetcher<'_>,
+    old: &Lockfile,
+    new: &Lockfile,
+) -> Result<(String, Vec<(String, String)>), PkgError> {
+    let known: BTreeSet<&str> = old.packages.iter().map(|p| p.source.canonical()).collect();
+    let mut sets: Vec<(GitUrl, Capabilities)> = Vec::new();
+    for package in &new.packages {
+        if known.contains(package.source.canonical()) {
+            continue;
+        }
+        let set = declared(fetcher, package).ok_or_else(|| {
+            PkgError::new(format!(
+                "the manifest of `{}` cannot be read",
+                package.shown()
+            ))
+        })?;
+        match sets
+            .iter_mut()
+            .find(|(url, _)| url.canonical() == package.source.canonical())
+        {
+            Some((_, union)) => *union = union.union(set),
+            None => sets.push((package.source.clone(), set)),
+        }
+    }
+    let mut granted = Vec::new();
+    for (url, set) in sets {
+        if set.is_empty() {
+            continue;
+        }
+        if let Some(edited) = manifest_edit::grant(&text, root, &url, set)? {
+            text = edited;
+            granted.push((
+                url.canonical().to_owned(),
+                format!("\"{}\" = {set}", url.source()),
+            ));
+        }
+    }
+    Ok((text, granted))
 }

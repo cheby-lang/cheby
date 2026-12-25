@@ -82,6 +82,7 @@ fn lower_uncounted(
         },
         sources,
         target: Target::Js,
+        pairs: front.pairs(module),
     };
     let unit = match part {
         Part::Code | Part::Initializers => {

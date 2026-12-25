@@ -8,15 +8,13 @@ use crate::backend::{Reading, Roots, Scope, lower_reading};
 use crate::{CheckOutput, frontend::Mode};
 
 /// Every example whose front end reports no error, checked: one with a git
-/// dependency that is not downloaded has none, and Windows reads no git
-/// dependency until M6.
+/// dependency that is not downloaded has none.
 fn examples() -> Vec<(String, Frontend, SourceMap)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
-        .filter(|path| cfg!(not(windows)) || !path.join("cheby.lock").exists())
         .collect();
     dirs.sort();
     dirs.iter()

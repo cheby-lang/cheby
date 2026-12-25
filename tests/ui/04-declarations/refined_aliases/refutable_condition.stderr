@@ -1,0 +1,9 @@
+error[E0060]: refutable pattern in the condition of a refined alias
+ --> tests/ui/04-declarations/refined_aliases/refutable_condition.cheby:7:32
+  |
+7 | type Found = Option<Int> where Some(n) => n > 0
+  |                                ^^^^^^^ `None` not covered
+  |
+  = note: this pattern must match every value of its type (§6.1)
+  = help: bind a plain name and use `case` in the condition to handle `None` as well
+

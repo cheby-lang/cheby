@@ -35,6 +35,27 @@ type Library {
   shape: Option<Shape>,
 }
 
+// generate
+type Wide {
+  a: Int,
+  b: Int,
+  c: Int,
+  d: Int,
+  e: Int,
+  f: Int,
+  g: Int,
+  h: Int,
+  i: List<Int>,
+  j: Option<Bool>,
+  k: Int,
+  l: Int,
+  m: Int,
+  n: Int,
+  o: Int,
+  p: Int,
+  q: String,
+}
+
 type Book {
   title: String,
   genre: Genre,

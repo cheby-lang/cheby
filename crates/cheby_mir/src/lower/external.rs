@@ -23,6 +23,10 @@
 //! (`crate::kernels_instr`) is that instruction, with no call. The result
 //! keeps its own representation, so a `Float` result is never boxed. The
 //! wrapper stays for function values, dictionaries and every other call.
+//! A function whose result is checked, against `ensures` clauses or a
+//! refined return type, has no kernel binding: its item is a body that
+//! makes the wrapper's foreign call ([`foreign_call`]), then checks the
+//! result (`BodyCx::run_checked_external`, D-2769, D-2772).
 //! A foreign call may raise (out of memory, a callback's panic), so it
 //! gets an unwind edge that releases the caller's live values, as a Cheby
 //! call does (D-698), unless its kernel never raises (D-767). It runs on
@@ -74,7 +78,9 @@
 //! flag set, and the helper releases the result on the fiber, an external
 //! one through its drop function (D-171).
 
-use cheby_iface::{DefId, FnSig, Ice, ItemSig, ModuleId, PackageId, Ty, TyKind, TypeDefKind};
+use cheby_iface::{
+    DefId, FnSig, Ice, ItemSig, ModuleId, ModuleInfo, PackageId, Ty, TyKind, TypeDefKind,
+};
 use cheby_types::thir;
 
 use crate::builder::FunctionBuilder;
@@ -126,13 +132,35 @@ pub(super) fn lower_wrapper(
         }
         return lower_intrinsic(intrinsic, f, sig, cx);
     }
+    let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
+    b.set_entry_loc(&cx.location(f.span)?)?;
+    let mut params = Vec::with_capacity(sig.params.len());
+    for p in &sig.params {
+        params.push(b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?);
+    }
+    let result = foreign_call(&mut b, f, ext, sig, cx, &params)?;
+    b.terminate(Terminator::Return(result))?;
+    b.finish()
+}
+
+/// The foreign call of the wrapper of `f`, whose `@external(native, …)`
+/// is `ext` and whose parameters are `params`, into `b`: the result as a
+/// uniform word (D-453). The wrapper returns it; the body of a function
+/// whose result is checked checks it first (D-2772).
+pub(super) fn foreign_call(
+    b: &mut FunctionBuilder,
+    f: &thir::FnDef,
+    ext: &thir::External,
+    sig: &FnSig,
+    cx: &LowerCx<'_>,
+    params: &[Local],
+) -> Result<Operand, Ice> {
+    let globals = cx.defs.globals;
     // C code of a package outside std (D-940): external values cross as
     // their handles and its results are checked (module documentation).
     let package = !in_std(f, cx)?;
     let ret_repr = repr_of(sig.ret, globals);
-    let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
     let location = cx.location(f.span)?;
-    b.set_entry_loc(&location)?;
     let mut fsig = foreign_sig_with_context(sig, globals, ext.context);
     let mut args = Vec::with_capacity(sig.params.len().saturating_add(1));
     if ext.context {
@@ -140,10 +168,9 @@ pub(super) fn lower_wrapper(
         // (D-692, D-745).
         args.push(Operand::Const(Const::Ctx));
     }
-    let mut params = Vec::with_capacity(sig.params.len());
-    for p in &sig.params {
-        let local = b.add_param(repr_of(p.ty, globals), Some(p.name), Some(p.ty))?;
-        params.push((local, package && external_type(p.ty, cx)?.is_some()));
+    let mut flagged = Vec::with_capacity(sig.params.len());
+    for (p, &local) in sig.params.iter().zip(params) {
+        flagged.push((local, package && external_type(p.ty, cx)?.is_some()));
     }
     if !allowed_in_constants(f, cx)? {
         let symbol = b.string(&ext.symbol)?;
@@ -153,7 +180,7 @@ pub(super) fn lower_wrapper(
         )?;
     }
     let first_param = usize::from(ext.context);
-    let kept = pass_params(&mut b, &params, &mut args, &mut fsig, first_param)?;
+    let kept = pass_params(b, &flagged, &mut args, &mut fsig, first_param)?;
     let external_ret = if package {
         external_type(sig.ret, cx)?
     } else {
@@ -173,10 +200,10 @@ pub(super) fn lower_wrapper(
     };
     let result = if let Some(type_key) = external_ret {
         let handle = b.assign(Repr::U64, call)?;
-        Operand::Local(wrap_external(&mut b, handle, type_key)?)
+        Operand::Local(wrap_external(b, handle, type_key)?)
     } else if package && fsig.ret == CType::Ptr {
         let raw = b.assign(Repr::Value, call)?;
-        check_value(&mut b, raw, &ext.symbol, &location)?;
+        check_value(b, raw, &ext.symbol, &location)?;
         Operand::Local(raw)
     } else if fsig.ret == CType::Void {
         b.push(Stmt::Eval(call))?;
@@ -205,8 +232,7 @@ pub(super) fn lower_wrapper(
     for local in kept {
         b.assign(Repr::Value, Rvalue::Use(Operand::Local(local)))?;
     }
-    b.terminate(Terminator::Return(result))?;
-    b.finish()
+    Ok(result)
 }
 
 /// Pushes the foreign call's arguments for `params` (each a parameter and
@@ -384,7 +410,8 @@ const DIRECT_MODULES: [&str; 16] = [
 /// wrapper, when `def` is bound to a plain kernel: a std function whose
 /// interface carries the binding (`FnSig::kernel`: an
 /// `@external(native, …)` without `@std_context` or `@blocking`), of
-/// one of [`DIRECT_MODULES`], whose symbol is no intrinsic (D-693) and
+/// one of [`DIRECT_MODULES`], whose symbol is no intrinsic (D-693) but
+/// `map::upsert`'s, whose steps a call makes itself (`upsert.rs`), and
 /// whose type parameters have no bounds. Every other function, a
 /// package's `@external` included (D-940), is called through its slot.
 /// Only the interface is read (D-246).
@@ -399,19 +426,23 @@ pub(super) fn direct_kernel(def: DefId, defs: &Defs<'_>) -> Result<Option<Box<st
     let ItemSig::Fn(sig) = &defs.item(def)?.sig else {
         return Ok(None);
     };
-    let Some(symbol) = sig.kernel.as_deref() else {
-        return Ok(None);
-    };
-    if Intrinsic::from_symbol(symbol).is_some()
+    Ok(kernel_called(sig, defs.modules.try_get(def.module)?).map(Into::into))
+}
+
+/// The native symbol that a call of the function `sig` of the module `info`
+/// calls, when the call names no code of that module ([`direct_kernel`]).
+#[must_use]
+pub fn kernel_called<'a>(sig: &'a FnSig, info: &ModuleInfo) -> Option<&'a str> {
+    let symbol = sig.kernel.as_deref()?;
+    if Intrinsic::from_symbol(symbol).is_some_and(|i| i != Intrinsic::MapUpsert)
         || sig.generics.params.iter().any(|p| !p.bounds.is_empty())
     {
-        return Ok(None);
+        return None;
     }
-    let info = defs.modules.try_get(def.module)?;
     let direct = info.package == PackageId::STD
         && matches!(info.path.segments(), [std, module]
             if std == "std" && DIRECT_MODULES.contains(&module.as_str()));
-    Ok(direct.then(|| symbol.into()))
+    direct.then_some(symbol)
 }
 
 impl BodyCx<'_, '_> {
@@ -565,24 +596,17 @@ impl BodyCx<'_, '_> {
 }
 
 /// The std modules whose kernels constant evaluation may run (D-360,
-/// D-537): effect-free, with the same result on every target. `option`'s
-/// one kernel, `panic_at`, only panics, so a failing `expect` in a
-/// constant is E0075 at its caller (D-1660). `bigint`'s results have one
-/// form on every target (D-2104, D-2110). `digest`'s hashes are the same
-/// bytes on every target (D-2136).
-pub const CONST_SAFE_MODULES: [&str; 19] = [
-    "list", "map", "set", "string", "bytes", "int", "float", "f32", "i8", "i16", "i32", "i64",
-    "u8", "u16", "u32", "u64", "option", "bigint", "digest",
-];
+/// D-537), which contracts may reach too (D-2534). `option`'s one kernel,
+/// `panic_at`, only panics, so a failing `expect` in a constant is E0075
+/// at its caller (D-1660). `cheby_iface` holds the list, for the checker.
+pub use cheby_iface::CONST_SAFE_MODULES;
 
 /// Whether constant evaluation may run `f`'s external: `f` is declared in
 /// one of [`CONST_SAFE_MODULES`] of the standard library, decided from the
 /// external's module path (D-537).
 fn allowed_in_constants(f: &thir::FnDef, cx: &LowerCx<'_>) -> Result<bool, Ice> {
     let info = cx.defs.modules.try_get(f.def.module)?;
-    Ok(info.package == PackageId::STD
-        && matches!(info.path.segments(), [std, module]
-            if std == "std" && CONST_SAFE_MODULES.contains(&module.as_str())))
+    Ok(info.package == PackageId::STD && cheby_iface::const_safe_module(info.path.segments()))
 }
 
 /// Whether `f` is declared in the standard library.

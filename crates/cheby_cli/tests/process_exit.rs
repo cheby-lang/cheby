@@ -66,7 +66,6 @@ fn cheby(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> RunOutput {
 /// fiber neither prints nor deadlocks, and a status outside 0 to 255 is
 /// 255 (D-1022, D-709).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_run_ends_with_its_status() {
     let tmp = FreshDir::create("process-exit-run").unwrap();
     for (status, expected) in [("0", 0), ("3", 3), ("255", 255), ("256", 255), ("-1", 255)] {
@@ -86,7 +85,6 @@ fn process_exit_run_ends_with_its_status() {
 /// An executable ends as `cheby run` does (D-1023): the same status,
 /// output and standard error.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_executable_matches_run() {
     let tmp = FreshDir::create("process-exit-exe").unwrap();
     for (status, expected) in [("7", 7), ("1000", 255)] {
@@ -111,7 +109,6 @@ fn process_exit_executable_matches_run() {
 /// `process::exit called with status N`, and the other tests run on
 /// (D-1023): the run reports one failure and one pass, and exits with 1.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_fails_only_the_calling_test() {
     let tmp = FreshDir::create("process-exit-test").unwrap();
     let root = package(
@@ -146,7 +143,6 @@ fn process_exit_fails_only_the_calling_test() {
 /// fails that test as the test's own call does, and the run continues
 /// (D-1023, D-723).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_in_a_fiber_fails_its_test() {
     let tmp = FreshDir::create("process-exit-fibers").unwrap();
     let root = package(
@@ -171,7 +167,6 @@ fn process_exit_in_a_fiber_fails_its_test() {
 /// In the REPL `process::exit` ends the session with its status (D-828,
 /// D-1023): the entries after it are not read.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_ends_the_repl_session() {
     let tmp = FreshDir::create("process-exit-repl").unwrap();
     let out = cheby(
@@ -191,7 +186,6 @@ fn process_exit_ends_the_repl_session() {
 /// `process::exit called with status 3`, the failure file gets the test's
 /// entry, and the other tests run.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn process_exit_in_a_property_fails_only_its_case() {
     let tmp = FreshDir::create("process-exit-property").unwrap();
     let root = package(
@@ -219,7 +213,6 @@ fn process_exit_in_a_property_fails_only_its_case() {
 /// property shows it once, from the run its report shows, though every
 /// run of the case, the shrinker's included, started a child.
 #[test]
-#[cfg_attr(windows, ignore = "children on Windows are M6 (D-1919)")]
 fn process_the_output_of_a_child_in_a_case_shows_once() {
     let tmp = FreshDir::create("process-child-in-case").unwrap();
     let root = package(

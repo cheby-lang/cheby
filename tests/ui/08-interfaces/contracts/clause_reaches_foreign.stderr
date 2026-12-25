@@ -1,0 +1,8 @@
+error[E0089]: `ensures` clause that can reach a foreign function
+  --> tests/ui/08-interfaces/contracts/clause_reaches_foreign.cheby:11:23
+   |
+11 |     ensures n => n >= logged(0)
+   |                       ^^^^^^^^^ `logged` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+

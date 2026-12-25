@@ -321,7 +321,15 @@ impl TyLowering<'_> {
                 );
             }
         }
-        Ok(ok.then_some(AliasDef { generics, target }))
+        // The condition and the refined aliases the definition names are
+        // the signature's to add (D-2675).
+        Ok(ok.then_some(AliasDef {
+            generics,
+            target,
+            refinement: None,
+            refined: Box::new([]),
+            shape: None,
+        }))
     }
 
     fn alias_name(&self, index: DefIndex) -> String {
@@ -661,7 +669,8 @@ impl TyLowering<'_> {
                 | DefKind::Const
                 | DefKind::InterfaceFn
                 | DefKind::Ctor
-                | DefKind::Test) => Named::Other(other.describe()),
+                | DefKind::Test
+                | DefKind::Check) => Named::Other(other.describe()),
             });
         }
         let item: &IfaceItem = self

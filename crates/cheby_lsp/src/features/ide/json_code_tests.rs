@@ -10,7 +10,7 @@ use crate::features::ide::fill_arms::tests::{Fixture, titled, titles};
 /// A module with `source` whose other module loads `std::json` and its
 /// decoders, since a fixture has no index of std.
 fn fixture(name: &str, source: &str) -> Fixture {
-    const LOADS: &str = "//! Loads std's JSON.\n\nimport std::json\n\npub fn none() -> json::Value {\n  json::Null\n}\n";
+    const LOADS: &str = "//! Loads std's JSON.\n\nimport std::json\n\npub fn none() -> json::Json {\n  json::null()\n}\n";
     Fixture::package(
         name,
         &[("main.cheby", source), ("loads.cheby", LOADS)],
@@ -41,7 +41,7 @@ fn offered_until_the_functions_exist() {
     for part in [
         "import std::json\n",
         "import std::json::decode\n",
-        "fn to_json(point: Point) -> json::Value {",
+        "fn to_json(point: Point) -> json::Json {",
         "fn decoder() -> decode::Decoder<Point> {",
     ] {
         assert!(text.contains(part), "no {part:?} in {text}");
@@ -94,6 +94,27 @@ fn deep_decoders_are_bound_first() {
     let source = "//! Nested lists.\n\ntype Grid {\n  cells: List<List<List<List<Int>>>>,\n}\n\nfn main() {\n  Nil\n}\n";
     let text = generated(&fixture("json_deep", source), "type |Grid");
     assert!(text.contains("let cells_decoder = "), "{text}");
+}
+
+/// The functions of a type with more than eight fields fit the type: the
+/// module they are in checks with no diagnostic (D-2878, D-2877).
+#[test]
+fn long_records_are_written_in_groups() {
+    for count in [8_usize, 9, 16, 17, 25] {
+        let fields: Vec<String> = (0..count)
+            .map(|at| format!("  f{at}: List<Int>,"))
+            .collect();
+        let source = format!(
+            "//! A long record.\n\npub type Long {{\n{}\n}}\n\nfn main() {{\n  Nil\n}}\n",
+            fields.join("\n")
+        );
+        let text = generated(&fixture("json_long", &source), "type |Long");
+        assert_eq!(
+            text.matches("decode::map2(").count(),
+            count.div_ceil(8).saturating_sub(1),
+            "{text}"
+        );
+    }
 }
 
 /// A comment after the type stays on its line, and an `Option` of a

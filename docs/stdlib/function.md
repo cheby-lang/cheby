@@ -8,6 +8,7 @@ The module is in tier 4. It is Cheby with no kernels, so it runs in constants an
 
 ```cheby
 pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T
+  requires n >= 0
 ```
 
 Applies `f` to `x` `n` times and returns the result, so `iterate(x, 0, f)` is `x` and `iterate(x, 2, f)` is `f(f(x))` (D-1611).

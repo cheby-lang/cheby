@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2521
+//! The pattern of a refined alias's condition is irrefutable: it binds
+//! every value of the aliased type (§4.4.1).
+
+type Found = Option<Int> where Some(n) => n > 0
+
+fn main() {
+  let found: Found = Some(1)
+  assert found == Some(1)
+}

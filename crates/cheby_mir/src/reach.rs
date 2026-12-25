@@ -399,6 +399,7 @@ fn collector() -> Walk<'static, 'static> {
         error: None,
         met: Some(Vec::new()),
         ctors: BTreeSet::new(),
+        checks: BTreeMap::new(),
     }
 }
 
@@ -594,6 +595,10 @@ struct Walk<'a, 'h> {
     met: Option<Mentions>,
     /// For a [`collector`]: the constructors met so far.
     ctors: BTreeSet<DefId>,
+    /// The check of each function's `requires` clauses and of each
+    /// constructor's invariant, which a call or a construction calls
+    /// (D-2622).
+    checks: BTreeMap<DefId, Vec<DefId>>,
 }
 
 /// The items of `program` reachable from `roots`.
@@ -653,9 +658,25 @@ fn walk<'h>(
     hooks: Option<&'h HooksOf<'h>>,
 ) -> Result<Reach, Ice> {
     let mut index = BTreeMap::new();
+    let mut checks: BTreeMap<DefId, Vec<DefId>> = BTreeMap::new();
     for module in program.values() {
         for f in &module.fns {
             index.insert(f.def, ItemRef::Fn(f));
+            match &f.check_of {
+                Some(thir::CheckOf::Requires(of) | thir::CheckOf::Checked(of)) => {
+                    checks.entry(*of).or_default().push(f.def);
+                }
+                Some(thir::CheckOf::Invariant(ctors)) => {
+                    for &ctor in ctors {
+                        checks.entry(ctor).or_default().push(f.def);
+                    }
+                }
+                // A place that checks a refined alias names its check
+                // itself (thir::Refined::checks), and a body that builds a
+                // package of an interface its interface's checks
+                // (thir::Body::iface_checks).
+                Some(thir::CheckOf::Refinement(_) | thir::CheckOf::Interface { .. }) | None => {}
+            }
         }
         for c in &module.consts {
             index.insert(c.def, ItemRef::Const(c));
@@ -670,6 +691,7 @@ fn walk<'h>(
         error: None,
         met: None,
         ctors: BTreeSet::new(),
+        checks,
     };
     for root in roots {
         walk.owner = None;
@@ -692,8 +714,15 @@ fn walk<'h>(
         walk.owner = Some(def);
         match walk.index.get(&def).copied() {
             Some(ItemRef::Fn(f)) => {
+                for check in walk.checks.get(&def).cloned().unwrap_or_default() {
+                    walk.item(check);
+                }
                 if let Some(body) = body_on(f, target) {
                     walk.body(body)?;
+                } else if let Some(checks) = f.foreign_checks.as_deref() {
+                    // The checks of an external function's result, which
+                    // the body that lowering gives it makes (D-2769).
+                    walk.body(checks)?;
                 }
             }
             Some(ItemRef::Const(c)) => {
@@ -754,6 +783,9 @@ impl Walk<'_, '_> {
     fn ctor(&mut self, ctor: DefId) {
         if ctor.module == ModuleId::BUILTIN {
             return;
+        }
+        for check in self.checks.get(&ctor).cloned().unwrap_or_default() {
+            self.item(check);
         }
         if let Some(met) = &mut self.met
             && self.ctors.insert(ctor)
@@ -819,6 +851,17 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The checks a refined alias's walk calls and the constructors it
+    /// reads (D-2718).
+    fn refined(&mut self, refined: &thir::Refined) {
+        for &check in &refined.checks {
+            self.item(check);
+        }
+        for &ctor in &refined.ctors {
+            self.ctor(ctor);
+        }
+    }
+
     fn pat(&mut self, pat: &Pat) {
         let mut ctors = Vec::new();
         pat.walk(&mut |p| {
@@ -834,6 +877,11 @@ impl Walk<'_, '_> {
     /// Every expression of `body` reachable from its value, closures and
     /// local functions included.
     fn body(&mut self, body: &thir::Body) -> Result<(), Ice> {
+        // The checks of interface functions that the entries of the
+        // packages the body builds call (D-2576, D-2861).
+        for &check in &body.iface_checks {
+            self.item(check);
+        }
         let mut stack = vec![body.value];
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {
@@ -891,13 +939,31 @@ impl Walk<'_, '_> {
                 }
             }
             ExprKind::DynCoerce { dict, .. } => self.dict(dict),
+            // The checks of refined aliases, and the constructors their
+            // walks read (D-2523, D-2718).
+            ExprKind::Refined { check, .. } => self.refined(check),
+            ExprKind::Contracted { contract, .. } => {
+                for refined in contract
+                    .params
+                    .iter()
+                    .flatten()
+                    .chain(&contract.ret)
+                    .chain(contract.fields.iter().map(|f| &f.refined))
+                {
+                    self.refined(refined);
+                }
+            }
+            ExprKind::Closure { params, .. } => {
+                for refined in params.iter().filter_map(|p| p.refine.as_deref()) {
+                    self.refined(refined);
+                }
+            }
             // The rest refer to no item; their sub-expressions are walked
             // as children. A variant added to THIR later is an internal
             // error in lowering until the back end supports it (D-554).
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Block { .. }
-            | ExprKind::Closure { .. }
             | ExprKind::LocalFn { .. }
             | ExprKind::SelfRef { .. }
             | ExprKind::Case { .. }

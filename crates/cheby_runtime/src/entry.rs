@@ -2,11 +2,10 @@
 //! own stack and reports how it ended; `run_main` adds `cheby run`'s
 //! policy (exit statuses, flushing, the debug leak check).
 //!
-//! Two backends run entries. `run_main` and the hosts of `cheby test` and
-//! `xtask test-std` run them as root fibers of a [`Runtime`] made for the
-//! run (D-690, [`crate::sched`]). Isolated entries, constant evaluation
-//! and the REPL (D-713), and every entry where fibers are not supported
-//! (Windows until M6, D-714), run on a dedicated OS thread with the
+//! `run_main` and the hosts of `cheby test`, the REPL and `xtask test-std`
+//! run entries as root fibers of a [`Runtime`] (D-690, D-3147,
+//! [`crate::sched`]). Isolated entries, those of constant evaluation
+//! (D-713), run on a dedicated OS thread with the
 //! requested stack size: [`run_entry`] and [`run_task`] (D-457). A panic
 //! unwinds the entry to its catch point by the return flag (D-733), its
 //! cleanup pads release its objects, its thread or fiber ends normally
@@ -183,7 +182,7 @@ pub struct EntryConfig {
     /// generation options.
     pub unwind_edges: bool,
     /// The test's session record (D-1830) for an isolated entry, which has
-    /// no group (the thread backend, D-714): stored in its control block
+    /// no group: stored in its control block
     /// with a property counter of its own (D-1964). A root of a runtime
     /// ignores it and reads its group's session instead
     /// ([`crate::DetachedGroup::for_test`]).
@@ -257,8 +256,7 @@ pub enum RuntimeError {
     /// without `error: `, as [`RuntimeError::InvalidThreads`]'s is D-658's;
     /// the host prints it and exits with 1.
     InvalidBacktrace(String),
-    /// This platform has no fiber switch (Windows until M6, D-714): the
-    /// host runs its entries on the thread backend instead.
+    /// This platform has no fiber switch, as the browser has none (D-3147).
     Unsupported,
     /// No stack slot could be taken for a root fiber.
     Stack(StackError),
@@ -288,7 +286,7 @@ impl fmt::Display for RuntimeError {
                 "{} must be 0 or 1, not \"{value}\"",
                 crate::backtrace::BACKTRACE_ENV
             ),
-            Self::Unsupported => f.write_str("fibers are not supported on this platform (D-714)"),
+            Self::Unsupported => f.write_str("fibers are not supported on this platform "),
             Self::Stack(error) => write!(f, "cannot take a stack for the entry: {error}"),
         }
     }
@@ -783,8 +781,6 @@ impl Default for RunConfig {
 /// (D-660). Once `main` has ended, standard output is flushed and the
 /// status fixed, then the runtime stops as `config.at_exit` asks (D-073,
 /// D-708), then the stats report, then the leak check (§10.10's note).
-/// Where fibers are not supported (Windows until M6, D-714), `main` runs
-/// on the thread backend instead.
 ///
 /// With `CHEBY_RT_STATS=1` it first prints `main`'s wall time and the
 /// domain's counters to standard error ([`stats::report`]).
@@ -808,32 +804,20 @@ impl Default for RunConfig {
 /// when the blocking pool could start no thread) is never joined and
 /// returns into the code after this has returned.
 pub unsafe fn run_main(entry: EntryFn, config: RunConfig) -> Result<i32, RuntimeError> {
-    let runtime = match Runtime::new(&RuntimeConfig {
+    let runtime = Runtime::new(&RuntimeConfig {
         threads: config.threads,
-        args: config.args.clone(),
-        program_name: config.program_name.clone(),
+        args: config.args,
+        program_name: config.program_name,
         fiber_stack: config.fiber_stack,
         // `cheby run` and executables: SIGINT and SIGTERM reach the scopes
         // of `process::until_interrupted` (D-1073); no other host's do.
         signals: true,
-    }) {
-        Ok(runtime) => Some(runtime),
-        Err(RuntimeError::Unsupported) => {
-            set_program(config.args, config.program_name);
-            None
-        }
-        Err(error) => return Err(error),
-    };
+    })?;
     // The runtime holds the code's token from now on, and keeps it if a
-    // worker is left blocked inline in a system call (D-786, I-6); on the
-    // thread backend this function holds it.
-    let code = match (&runtime, config.code) {
-        (Some(runtime), Some(code)) => {
-            runtime.attach(code);
-            None
-        }
-        (_, code) => code,
-    };
+    // worker is left blocked inline in a system call (D-786, I-6).
+    if let Some(code) = config.code {
+        runtime.attach(code);
+    }
     let domain = config.domain;
     let entry_config = EntryConfig {
         stack_size: config.root_stack_size,
@@ -845,37 +829,25 @@ pub unsafe fn run_main(entry: EntryFn, config: RunConfig) -> Result<i32, Runtime
     // `main`'s detached fibers (D-799).
     let group = DetachedGroup::new();
     let started = Instant::now();
-    let outcome = match &runtime {
-        // SAFETY: the caller guarantees `run_root`'s preconditions for
-        // `entry`: its code stays valid until this function returns, which
-        // is after the runtime stopped below.
-        Some(runtime) => unsafe { runtime.run_root_in(entry, &entry_config, &group) },
-        // SAFETY: as above, for `run_entry`.
-        None => unsafe { run_entry(entry, &entry_config) },
-    };
+    // SAFETY: the caller guarantees `run_root`'s preconditions for `entry`:
+    // its code stays valid until this function returns, which is after the
+    // runtime stopped below.
+    let outcome = unsafe { runtime.run_root_in(entry, &entry_config, &group) };
     // D-1917: `main` ended, returning, failing, panicking, deadlocked or
     // terminated: every child of this run still open is killed, without
     // waiting, before the exit sequence tears the other fibers down.
-    if let Some(runtime) = &runtime {
-        crate::process::kill_children_of(runtime);
-    }
+    crate::process::kill_children_of(&runtime);
     // A termination (D-709): the program ends with its status at once.
-    // The world is halted (the thread backend's entry thread is parked
-    // for good), nothing more is printed, and there are no stats and no
-    // leak check: frozen fibers hold objects (D-306).
+    // The world is halted, nothing more is printed, and there are no stats
+    // and no leak check: frozen fibers hold objects (D-306).
     if let Ok(EntryOutcome::Exited(status)) = outcome {
-        if let Some(runtime) = runtime {
-            runtime.halt();
-        }
-        // The thread backend's entry thread is never joined: its code is
-        // kept (leaked) for it.
-        std::mem::forget(code);
+        runtime.halt();
         return Ok(status);
     }
     // A deadlock (D-724, D-859): the detector found `main`'s domain
     // blocked and nothing unwound.
     if let Ok(EntryOutcome::Deadlocked(report)) = &outcome {
-        return Ok(deadlocked(runtime, code, report));
+        return Ok(deadlocked(runtime, report));
     }
     // The exit sequence (§10.10's note): flush standard output and fix the
     // status, then stop the runtime, then the stats report, then the leak
@@ -887,16 +859,11 @@ pub unsafe fn run_main(entry: EntryFn, config: RunConfig) -> Result<i32, Runtime
     let (outcome, status, flushed) = match fixed {
         Ok(fixed) => fixed,
         Err(error) => {
-            if let Some(runtime) = runtime {
-                runtime.shutdown();
-            }
+            runtime.shutdown();
             return Err(error);
         }
     };
-    let (status, stopped) = match runtime {
-        Some(runtime) => stop_at_exit(runtime, &group, status, config.at_exit),
-        None => (status, Stopped::Clean),
-    };
+    let (status, stopped) = stop_at_exit(runtime, &group, status, config.at_exit);
     // A termination once `main` had ended (D-785): the fixed status
     // stands, the halt has run, and nothing more is printed.
     if stopped == Stopped::Terminated {
@@ -954,20 +921,12 @@ pub unsafe fn run_main(entry: EntryFn, config: RunConfig) -> Result<i32, Runtime
 /// failure of either changes nothing (D-346, D-785); then completes the
 /// halt, which freezes the blocked fibers where they wait with nothing
 /// unwinding (D-708); and returns the status, with no `CHEBY_RT_STATS`
-/// report and no leak check, as after a termination. The thread backend
-/// never deadlocks: any wait there is a fatal error (D-692, D-714).
-fn deadlocked(runtime: Option<Runtime>, code: Option<CodeToken>, report: &str) -> i32 {
-    let status = runtime.as_ref().map_or(status::DEADLOCK, |runtime| {
-        runtime.shared_handle().fix_status(status::DEADLOCK)
-    });
+/// report and no leak check, as after a termination.
+fn deadlocked(runtime: Runtime, report: &str) -> i32 {
+    let status = runtime.shared_handle().fix_status(status::DEADLOCK);
     io::flush_stdout().ok();
     io::try_write_stderr(report).ok();
-    if let Some(runtime) = runtime {
-        runtime.halt();
-    }
-    // The runtime held the code's token and released it once its threads
-    // were joined; on the thread backend this function holds it.
-    drop(code);
+    runtime.halt();
     status
 }
 
@@ -977,8 +936,7 @@ enum Stopped {
     /// Torn down, every thread joined: the leak check may run.
     Clean,
     /// Torn down, except fibers waiting on the blocking pool or blocked
-    /// inline in a system call (D-786), or a pinned fiber the stop left
-    /// alone (D-821).
+    /// inline in a system call (D-786).
     Skipped,
     /// Frozen (D-073, D-708).
     Frozen,
@@ -1042,9 +1000,9 @@ fn stop_at_exit(
             } else {
                 runtime.shutdown();
             }
-            // A pinned fiber the stop left alone holds its objects as a
-            // skipped one does (D-821).
-            if report.skipped > 0 || shared.left_at_stop() > 0 {
+            // No fiber is pinned to a worker that ended at the stop, so
+            // only the teardown's skipped fibers hold objects (D-2652).
+            if report.skipped > 0 {
                 Stopped::Skipped
             } else {
                 Stopped::Clean
@@ -1084,7 +1042,7 @@ static PROGRAM: RwLock<Program> = RwLock::new(Program {
 
 /// Sets the arguments, without the program name, and the name (D-347)
 /// that `std::env` reads in isolated entries, which run outside any
-/// runtime: the REPL's, and every entry of the thread backend (D-714). A
+/// runtime: constant evaluation's. A
 /// runtime keeps its own (D-690, [`RuntimeConfig`]). An empty name means
 /// "not set": `env::program_name` then gives the process's first argument.
 pub fn set_program(args: Vec<String>, name: String) {
@@ -1418,7 +1376,6 @@ mod tests {
         // SAFETY: the root fiber's live control block.
         let me = unsafe { &*ctx };
         let stack = me.sched.runtime().map(|runtime| runtime.fiber_stack());
-        // Without fibers (Windows until M6) there is no runtime to read.
         u64::from(stack.is_some_and(|stack| stack != 3 << 20))
     }
 
@@ -1900,34 +1857,20 @@ mod tests {
         }
     }
 
-    /// D-821, D-786, D-710 (gate 1's
-    /// review finding ROB4-W1-1): a pinned fiber that the stop left alone
-    /// and counted makes `run_main` skip its leak check, as a fiber the
-    /// teardown skipped does; a stop that left none keeps the check.
-    /// (`thread_count_a_pinned_fiber_woken_after_its_worker_ended_at_a_stop_is_left_and_counted`
-    /// shows how a stop counts one.)
+    /// D-710, D-2652: a stop whose teardown skipped no fiber keeps
+    /// `run_main`'s leak check. No pinned fiber can be left at a stop any
+    /// more, so only the teardown's skipped fibers (D-786) turn it off.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
-    fn a_fiber_left_at_the_stop_skips_the_leak_check() {
-        let new_runtime = || {
-            Runtime::new(&RuntimeConfig {
-                threads: Some(1),
-                ..RuntimeConfig::default()
-            })
-            .unwrap()
-        };
-        let clean = new_runtime();
+    fn a_stop_that_skips_no_fiber_keeps_the_leak_check() {
+        let clean = Runtime::new(&RuntimeConfig {
+            threads: Some(1),
+            ..RuntimeConfig::default()
+        })
+        .unwrap();
         let group = DetachedGroup::new();
         assert_eq!(
             stop_at_exit(clean, &group, 0, AtExit::Teardown),
             (0, Stopped::Clean)
-        );
-        let left = new_runtime();
-        left.shared_handle().count_left_at_stop();
-        let group = DetachedGroup::new();
-        assert_eq!(
-            stop_at_exit(left, &group, 0, AtExit::Teardown),
-            (0, Stopped::Skipped)
         );
     }
 }

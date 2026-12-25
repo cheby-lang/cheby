@@ -6,11 +6,9 @@
 //! once the package checks without errors; `cheby check` compiles no C and
 //! opens no library (D-532, D-941). [`prepare`]:
 //!
-//! 1. On Windows, a table that names sources or libraries is a tool error
-//!    until M6 (D-1202, plan §7 Q6 (2)).
-//! 2. Writes `cheby.h` ([`cheby_link::cc::HEADER`], D-945) into the
+//! 1. Writes `cheby.h` ([`cheby_link::cc::HEADER`], D-945) into the
 //!    cache's include directory `v1/include/`.
-//! 3. Compiles each source once, in `sources` order ([`cheby_link::cc`],
+//! 2. Compiles each source once, in `sources` order ([`cheby_link::cc`],
 //!    D-942), through the cache: a C object is a record under a
 //!    [`KeyKind::CObj`] key of the source's package-relative path and
 //!    bytes, the compiler's identity (its resolved path and `cc
@@ -20,11 +18,11 @@
 //!    names the object's blob and every file the compile read, in D-942's
 //!    three forms, each with its hash; a hit needs every hash unchanged
 //!    (ccache's direct mode), so an edited header recompiles.
-//! 4. Refuses a C object that defines a name the runtime exports (D-944),
+//! 3. Refuses a C object that defines a name the runtime exports (D-944),
 //!    reading the object's symbol table, before anything links or loads.
-//! 5. Links the package's shared library ([`cheby_link::shlib`], D-941)
+//! 4. Links the package's shared library ([`cheby_link::shlib`], D-941)
 //!    from the forwarder, the objects and the `libraries`, stored as a
-//!    plain file `v1/lib/<key>.so` (`.dylib` on macOS) under a
+//!    plain file `v1/lib/<key>.so` (`.dylib` on macOS, `.dll` on Windows) under a
 //!    [`KeyKind::NativeLib`] key of its inputs, so changed C code gets a
 //!    new path (D-712), and opens it with `dlopen(RTLD_NOW | RTLD_LOCAL)`,
 //!    never to close it (D-1197). A package that names
@@ -38,7 +36,7 @@
 //! (D-973). The tool errors' texts are plan §7 Q6 (4)'s
 //! (D-1201).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +46,7 @@ use cheby_link::cc::{self, CcError, CompilerIdentity, Dependency, HEADER, HEADER
 use cheby_link::shlib::{self, ShlibError};
 use cheby_package::NativeTable;
 
-use crate::cache::{Hash128, Key, KeyKind, Store};
+use crate::cache::{Hash128, Key, KeyKind, Store, StoreError};
 use crate::{Cache, Error};
 
 /// The directory of packages' shared libraries under `v1/`
@@ -66,21 +64,6 @@ const COBJ_MAGIC: &[u8; 8] = b"chcobj01";
 /// resolver since D-941 and D-943.
 pub(crate) const E0053_NOTE: &str = "the symbol must be defined by the Cheby runtime, the \
      package's native code or libraries, or the running process";
-
-/// The tool error of a `[native]` table on Windows until M6
-/// (D-1202, plan §7 Q6 (2)).
-pub(crate) const WINDOWS_NOT_YET: &str =
-    "`[native]` is not available yet on Windows (planned for M6)";
-
-/// Whether this platform stops the package at `dir` with
-/// [`WINDOWS_NOT_YET`]: the tests that take every package through
-/// `Mode::Build` leave such a package out.
-#[cfg(test)]
-pub(crate) fn not_yet_here(dir: &Path) -> bool {
-    cfg!(windows)
-        && std::fs::read_to_string(dir.join("cheby.toml"))
-            .is_ok_and(|manifest| manifest.lines().any(|line| line.trim() == "[native]"))
-}
 
 /// A package's native code, ready for the commands that run or build code.
 #[derive(Debug, Default)]
@@ -142,20 +125,23 @@ pub(crate) fn check_packages<'a>(
 }
 
 /// Compiles and loads the native code of the package `package` at `root`
-/// (module documentation).
+/// (module documentation). `bound` are the names that the program's
+/// `@external`s bind: on Windows the shared library exports those that the
+/// `libraries` define ([`shlib::library_names`]).
 ///
 /// # Errors
 ///
 /// A tool error (D-464) for a missing `cc`, a failed compile or link, a C
 /// object that defines a runtime export, a library that cannot be loaded,
-/// a source or cache file that cannot be read or written, and on Windows.
+/// and a source or cache file that cannot be read or written.
 pub(crate) fn prepare(
     root: &Path,
     package: &str,
     table: &NativeTable,
+    bound: &BTreeSet<String>,
     cache: Option<&Cache>,
 ) -> Result<PackageNative, Error> {
-    Ok(prepare_unless(root, package, table, cache, None)?.unwrap_or_default())
+    Ok(prepare_unless(root, package, table, bound, cache, None)?.unwrap_or_default())
 }
 
 /// [`prepare`], unless the shared library's inputs hash to `known`: then
@@ -169,6 +155,7 @@ pub(crate) fn prepare_unless(
     root: &Path,
     package: &str,
     table: &NativeTable,
+    bound: &BTreeSet<String>,
     cache: Option<&Cache>,
     known: Option<Hash128>,
 ) -> Result<Option<PackageNative>, Error> {
@@ -178,9 +165,6 @@ pub(crate) fn prepare_unless(
             source,
             ..PackageNative::default()
         }));
-    }
-    if cfg!(windows) {
-        return Err(Error::new(WINDOWS_NOT_YET.to_owned()));
     }
     let root = std::path::absolute(root)
         .map_err(|e| Error::new(format!("cannot find `{}`: {e}", root.display())))?;
@@ -193,18 +177,18 @@ pub(crate) fn prepare_unless(
         check_exports(source, &object)?;
         objects.push((source.clone(), object));
     }
-    let inputs = library_key(
-        crate::cache::BuildId([0; 16]),
+    let names = shlib::library_names(&table.libraries, bound).map_err(shlib_error)?;
+    let job = shlib::SharedJob {
         package,
-        &objects,
-        &table.libraries,
-        &identity,
-    )
-    .hash();
+        objects: &objects,
+        libraries: &table.libraries,
+        names: &names,
+    };
+    let inputs = library_key(crate::cache::BuildId([0; 16]), &job, &identity).hash();
     if known == Some(inputs) {
         return Ok(None);
     }
-    let library = place.library(package, &objects, &table.libraries, &identity)?;
+    let library = place.library(&job, &identity)?;
     Ok(Some(PackageNative {
         objects,
         libraries: table.libraries.clone(),
@@ -260,8 +244,14 @@ fn check_exports(source: &str, object: &[u8]) -> Result<(), Error> {
     reason = "passed to `map_err`, which hands over the error"
 )]
 fn no_cc(error: CcError) -> Error {
+    let compiler = if cfg!(windows) {
+        "neither `clang-cl` nor `cl`"
+    } else {
+        "`cc`"
+    };
+    let not = if cfg!(windows) { "could" } else { "could not" };
     Error::new(format!(
-        "`[native]` needs a C compiler, but `cc` could not be run from PATH: {error}"
+        "`[native]` needs a C compiler, but {compiler} {not} be run from PATH: {error}"
     ))
 }
 
@@ -344,7 +334,7 @@ impl<'a> Place<'a> {
         }
         let compiled = compile()?;
         let record = encode_record(&cache.store, &compiled, root)?;
-        let store_error = |e: crate::cache::StoreError| Error::new(e.to_string());
+        let store_error = |e: StoreError| Error::new(e.to_string());
         cache.store.put_record(&key, &record).map_err(store_error)?;
         Ok(compiled.object)
     }
@@ -353,19 +343,11 @@ impl<'a> Place<'a> {
     /// key when there is one, else linked and stored first.
     fn library(
         &self,
-        package: &str,
-        objects: &[(String, Vec<u8>)],
-        libraries: &[String],
+        job: &shlib::SharedJob<'_>,
         identity: &CompilerIdentity,
     ) -> Result<Arc<NativeLibrary>, Error> {
-        let link = || {
-            shlib::link_shared(&shlib::SharedJob {
-                package,
-                objects,
-                libraries,
-            })
-            .map_err(shlib_error)
-        };
+        let package = job.package;
+        let link = || shlib::link_shared(job).map_err(shlib_error);
         let open = |path: &Path| {
             NativeLibrary::open(path).map(Arc::new).map_err(|e| {
                 Error::new(format!(
@@ -382,9 +364,11 @@ impl<'a> Place<'a> {
             }
             Self::Cache(cache) => {
                 let store = &cache.store;
-                let key = library_key(store.build_id(), package, objects, libraries, identity);
+                let key = library_key(store.build_id(), job, identity);
                 let dir = store.layout_dir().join(LIB_DIR);
-                let extension = if cfg!(target_os = "macos") {
+                let extension = if cfg!(windows) {
+                    "dll"
+                } else if cfg!(target_os = "macos") {
                     "dylib"
                 } else {
                     "so"
@@ -431,11 +415,15 @@ fn object_key(
 /// link (D-941, D-1197).
 fn library_key(
     build: crate::cache::BuildId,
-    package: &str,
-    objects: &[(String, Vec<u8>)],
-    libraries: &[String],
+    job: &shlib::SharedJob<'_>,
     identity: &CompilerIdentity,
 ) -> Key {
+    let shlib::SharedJob {
+        package,
+        objects,
+        libraries,
+        names,
+    } = *job;
     let mut builder = Key::builder(KeyKind::NativeLib, build)
         .str(package)
         .bytes(identity.path.as_os_str().as_encoded_bytes())
@@ -447,8 +435,8 @@ fn library_key(
         builder = builder.str(source).hash(Hash128::of(bytes));
     }
     builder = builder.u64(u64::try_from(libraries.len()).unwrap_or(u64::MAX));
-    for library in libraries {
-        builder = builder.str(library);
+    for name in libraries.iter().chain(names) {
+        builder = builder.str(name);
     }
     builder.finish()
 }
@@ -471,7 +459,7 @@ fn dependency_hash(dependency: &Dependency, root: &Path) -> Option<Hash128> {
 /// the dependencies are sorted, and no package or cache path is in it
 /// (D-942, D-972). The object goes into the store as a blob.
 fn encode_record(store: &Store, compiled: &cc::Compiled, root: &Path) -> Result<Vec<u8>, Error> {
-    let store_error = |e: crate::cache::StoreError| Error::new(e.to_string());
+    let store_error = |e: StoreError| Error::new(e.to_string());
     let blob = store.put_blob(&compiled.object).map_err(store_error)?;
     let mut out = Vec::new();
     out.extend_from_slice(COBJ_MAGIC);
@@ -551,24 +539,22 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Creates `dir` and its parents, owner-only on Unix.
+/// Creates `dir` and its missing parents, each for its owner alone.
 fn create_dir(dir: &Path) -> Result<(), Error> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
-    }
-    builder
-        .create(dir)
-        .map_err(|e| Error::new(format!("cannot create `{}`: {e}", dir.display())))
+    crate::cache::create_private_dir_all(dir).map_err(|e| match e {
+        StoreError::Io { path, error } => {
+            Error::new(format!("cannot create `{}`: {error}", path.display()))
+        }
+        e @ (StoreError::RelativeCacheVar(_) | StoreError::UnsafeRoot { .. }) => {
+            Error::new(e.to_string())
+        }
+    })
 }
 
 /// Writes `bytes` to `path` through a fresh file in `dir` renamed into
 /// place, so a reader never sees a partial file; concurrent writers write
 /// the same bytes (D-264).
-fn write_atomically(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn write_atomically(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".tmp-{}-{n}", crate::process_id()));
@@ -576,9 +562,14 @@ fn write_atomically(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), Error> 
         Error::new(format!("cannot {what} `{}`: {e}", p.display()))
     };
     std::fs::write(&tmp, bytes).map_err(|e| io("write", &tmp, e))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
+    std::fs::rename(&tmp, path).or_else(|e| {
         let _ = std::fs::remove_file(&tmp);
-        io("write", path, e)
+        // Windows replaces no DLL that a process has loaded: another command
+        // wrote the same bytes and runs them.
+        if cfg!(windows) && std::fs::read(path).is_ok_and(|there| there == bytes) {
+            return Ok(());
+        }
+        Err(io("write", path, e))
     })
 }
 
@@ -625,7 +616,7 @@ pub(crate) fn reached_drops(
     units: &[cheby_mir::MirModule],
 ) -> Vec<String> {
     use cheby_mir::{Const, Operand, Rvalue, Stmt};
-    let mut keys = std::collections::BTreeSet::new();
+    let mut keys = BTreeSet::new();
     for function in reached.iter().flat_map(|unit| &unit.functions) {
         for stmt in function.blocks.iter().flat_map(|block| &block.stmts) {
             let (Stmt::Assign {
@@ -660,8 +651,14 @@ fn touch(path: &Path) {
     }
 }
 
+/// The names of [`TempDir`]s start so, before the process and a number.
+const TEMP_PREFIX: &str = "cheby-native";
+
 /// A private temporary directory for a command without a cache, removed
-/// when dropped: a library opened from it stays mapped.
+/// when dropped: a library opened from it stays mapped. Windows deletes no
+/// file of a loaded DLL, so there the directory stays, and a later command
+/// deletes it once this process is gone, as one that a killed command left
+/// (D-3168, D-3172).
 struct TempDir {
     path: PathBuf,
 }
@@ -669,11 +666,24 @@ struct TempDir {
 impl TempDir {
     fn new() -> Result<Self, Error> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("cheby-native-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        create_dir(&path)?;
-        Ok(Self { path })
+        let parent = std::env::temp_dir();
+        cheby_link::link::sweep_dead(&parent, TEMP_PREFIX);
+        // A directory that is there already is another user's or a leftover,
+        // and no library is loaded from it.
+        loop {
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{TEMP_PREFIX}-{}-{n}", crate::process_id()));
+            match cheby_link::own_dir::create_private(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => {}
+                Err(e) => {
+                    return Err(Error::new(format!(
+                        "cannot create `{}`: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
     }
 }
 

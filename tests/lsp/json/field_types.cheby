@@ -25,13 +25,12 @@ type Person {
   name: String,
 }
 
-fn person_to_json(person: Person) -> json::Value {
-  json::String(person.name)
+fn person_to_json(person: Person) -> json::Json {
+  json::string(person.name)
 }
 
 fn person_decoder() -> decode::Decoder<Person> {
-  use name <- decode::then(decode::string())
-  decode::success(Person { name })
+  decode::map(decode::string(), fn(name) { Person { name } })
 }
 
 fn main() {

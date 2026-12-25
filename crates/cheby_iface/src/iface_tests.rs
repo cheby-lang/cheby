@@ -10,9 +10,9 @@ use crate::{
     AliasDef, ConstSig, CtorFields, CtorSig, DecodeError, DefId, DefIndex, DefKind, DepView, FnSig,
     GenericParam, Generics, Globals, IfaceItem, IndexVec, InterfaceDef, InterfaceFnSig,
     InterfaceSet, ItemSig, ModuleId, ModuleInfo, ModuleInterface, ModuleTable, PackageId, ParamIdx,
-    ParamSig, ReadLog, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans, builtin,
-    check_roundtrip, decode_interface, encode, encoded_order, hash_encoding, interface_hash,
-    read_artifact, write_artifact,
+    ParamSig, Reach, ReadLog, RefinementSig, Ty, TyKind, TypeDef, TypeDefKind, Vis, apply_spans,
+    builtin, check_roundtrip, decode_interface, encode, encoded_order, hash_encoding,
+    interface_hash, read_artifact, write_artifact,
 };
 
 /// Two modules of one package: `app::dep` and `app`, which reads it.
@@ -57,6 +57,8 @@ fn type_sig(ctors: &[u32], exposed: bool) -> ItemSig {
         exposed,
         home: None,
         hooks: None,
+        invariant: None,
+        check: None,
     })
 }
 
@@ -81,7 +83,7 @@ fn fixture() -> Fixture {
     let g = &globals;
     let float = Ty::FLOAT;
     // app::dep: `pub exposed type Shape { Circle(Float), Square { side: Float } }`
-    // and `pub interface Area { fn area(Self) -> Float }`.
+    // and `pub interface Area { fn area(shape: Self) -> Float }`.
     let dep_items = vec![
         item(g, "Shape", DefKind::Type, Vis::Pub, type_sig(&[1, 2], true)),
         child(
@@ -93,6 +95,7 @@ fn fixture() -> Fixture {
                 ty: DefIndex::from_u32(0),
                 tag: 0,
                 fields: CtorFields::Positional(Box::new([float])),
+                wraps: Box::default(),
             }),
         ),
         child(
@@ -104,6 +107,7 @@ fn fixture() -> Fixture {
                 ty: DefIndex::from_u32(0),
                 tag: 1,
                 fields: CtorFields::Named(Box::new([(g.names.intern("side"), float)])),
+                wraps: Box::default(),
             }),
         ),
         item(
@@ -122,8 +126,12 @@ fn fixture() -> Fixture {
             DefKind::InterfaceFn,
             3,
             ItemSig::InterfaceFn(InterfaceFnSig {
-                params: Box::new([g.types.param(ParamIdx::from_u32(0))]),
+                params: Box::new([ParamSig {
+                    name: g.names.intern("shape"),
+                    ty: g.types.param(ParamIdx::from_u32(0)),
+                }]),
                 ret: float,
+                contract: None,
             }),
         ),
     ];
@@ -172,6 +180,9 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: false,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
+                contract: None,
+                reach: None,
             }),
         ),
         // 1: a test, left out.
@@ -190,6 +201,7 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     (g.names.intern("x"), Ty::INT),
                     (g.names.intern("y"), Ty::INT),
                 ])),
+                wraps: Box::default(),
             }),
         ),
         // 4: `type Handle` (external, package-visible, native only).
@@ -210,10 +222,12 @@ fn rich(f: &Fixture) -> ModuleInterface {
                         hash: g.names.intern("hash_handle"),
                         debug: g.names.intern("debug_handle"),
                     }),
+                    invariant: None,
+                    check: None,
                 }),
             )
         },
-        // 5, 6: `interface Describe: dep::Area { fn describe(Self) -> String }`.
+        // 5, 6: `interface Describe: dep::Area { fn describe(value: Self) -> String }`.
         IfaceItem {
             vis: Vis::Package,
             ..item(
@@ -235,8 +249,12 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 DefKind::InterfaceFn,
                 5,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([t0]),
+                    params: Box::new([ParamSig {
+                        name: g.names.intern("value"),
+                        ty: t0,
+                    }]),
                     ret: Ty::STRING,
+                    contract: None,
                 }),
             )
         },
@@ -279,10 +297,13 @@ fn rich(f: &Fixture) -> ModuleInterface {
                     call_site_counts: false,
                     kernel: None,
                     js_kernel: None,
+                    capability: None,
+                    contract: None,
+                    reach: None,
                 }),
             )
         },
-        // 8: `pub type Pair = (Point, dep::Shape)`.
+        // 8: `pub type Pair = (Point, dep::Shape) where _ => True`.
         item(
             g,
             "Pair",
@@ -291,6 +312,19 @@ fn rich(f: &Fixture) -> ModuleInterface {
             ItemSig::Alias(AliasDef {
                 generics: Generics::empty(),
                 target: t.intern(TyKind::Tuple(Box::new([point, shape]))),
+                refinement: Some(Box::new(RefinementSig {
+                    text: "where _ => True".into(),
+                    check: g.names.intern("Pair$where"),
+                })),
+                refined: Box::new([]),
+                // A function type's shape round-trips (D-2819).
+                shape: crate::Refine::tuple(vec![
+                    None,
+                    crate::Refine::fun(vec![
+                        None,
+                        Some(crate::Refine::Param(ParamIdx::from_u32(0))),
+                    ]),
+                ]),
             }),
         ),
         // 9: `pub const ORIGIN: Point`.
@@ -329,6 +363,9 @@ fn rich(f: &Fixture) -> ModuleInterface {
                 call_site_counts: true,
                 kernel: None,
                 js_kernel: None,
+                capability: None,
+                contract: None,
+                reach: None,
             }),
         ),
         // 11: a function whose signature had an error.
@@ -401,6 +438,57 @@ fn iface_decode_roundtrips_the_builtin_module() {
     let none = [];
     let deps = DepView::new(&set, &none);
     check_roundtrip(&iface, &deps, &modules, &g).unwrap();
+}
+
+/// What a function reaches is encoded, decoded and hashed with its
+/// signature, so a change of it reaches every reader (D-2780).
+#[test]
+fn iface_reach_roundtrips_and_changes_the_hash() {
+    use crate::{Foreign, ForeignTarget};
+    let f = fixture();
+    let mut iface = rich(&f);
+    let before = iface.hash;
+    let index = iface
+        .items
+        .iter_enumerated()
+        .find(|(_, item)| matches!(item.sig, ItemSig::Fn(_)) && item.vis == Vis::Pub)
+        .map(|(index, _)| index)
+        .unwrap();
+    let reach = Reach {
+        foreign: Some(Foreign {
+            target: ForeignTarget::Function("ledger::journal::write".into()),
+            via: Some("ledger::record".into()),
+        }),
+        bounds: Box::new([0]),
+        calls: Box::new([1]),
+        checks: Box::new([]),
+    };
+    iface.set_reach(index, reach.clone()).unwrap();
+    // An empty fact is stored as none, which is what a signature starts with.
+    let allowed = [f.dep];
+    let deps = DepView::new(&f.set, &allowed);
+    iface.hash = Some(interface_hash(&iface, &deps, &f.modules, &f.globals).unwrap());
+    assert_ne!(iface.hash, before);
+    check_roundtrip(&iface, &deps, &f.modules, &f.globals).unwrap();
+    let bytes = encode(&iface, &deps, &f.modules, &f.globals).unwrap();
+    let decoded = decode_interface(
+        f.app,
+        PackageId::LOCAL,
+        &bytes,
+        &deps,
+        &f.modules,
+        &f.globals,
+    )
+    .unwrap();
+    let name = iface.items.get(index).unwrap().name;
+    let got = decoded.items.iter().find(|item| item.name == name).unwrap();
+    let ItemSig::Fn(sig) = &got.sig else {
+        panic!("not a function")
+    };
+    assert_eq!(sig.reach.as_deref(), Some(&reach));
+    iface.set_reach(index, Reach::default()).unwrap();
+    iface.hash = Some(interface_hash(&iface, &deps, &f.modules, &f.globals).unwrap());
+    assert_eq!(iface.hash, before);
 }
 
 /// A fact the encoding does not hold (here a constructor less visible

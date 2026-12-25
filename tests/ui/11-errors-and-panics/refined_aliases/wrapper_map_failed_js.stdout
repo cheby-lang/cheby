@@ -1,0 +1,23 @@
+test ui_test "a callback in a map" ... FAILED
+test ui_test "a callback in a field of a map's value" ... FAILED
+test ui_test "a map of a thousand callbacks keeps its keys, and an empty one stays empty" ... FAILED
+
+---- ui_test "a callback in a map" ----
+panicked at tests/ui/11-errors-and-panics/refined_aliases/wrapper_map_failed_js.cheby:28:20:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+---- ui_test "a callback in a field of a map's value" ----
+panicked at tests/ui/11-errors-and-panics/refined_aliases/wrapper_map_failed_js.cheby:35:14:
+precondition failed: Port: p > 0
+  left: -4
+ right: 0
+
+---- ui_test "a map of a thousand callbacks keeps its keys, and an empty one stays empty" ----
+panicked at tests/ui/11-errors-and-panics/refined_aliases/wrapper_map_failed_js.cheby:46:26:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0
+
+test result: FAILED. 0 passed; 3 failed; 0 filtered out

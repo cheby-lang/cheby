@@ -120,6 +120,8 @@ fn traps(len: usize) -> Vec<u8> {
 /// `far`, so `run`'s direct call of `far` crosses it.
 fn padded(record: &CodeRecord, path: &str, pad: usize) -> CodeRecord {
     let mut out = record.clone();
+    // It is in the order of the functions.
+    out.debug = cheby_codegen_clif::record::RecordDebug::default();
     let at_of = |item: &str| {
         let symbol = format!("cb$fn${path}${item}");
         out.functions
@@ -168,10 +170,6 @@ fn records() -> (MirModule, MirModule, CodeRecord, CodeRecord) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn record_placement_batch_beyond_the_reach_runs() {
     let (a, c, ra, rc) = records();
     let (pa, pc) = (padded(&ra, "a", PAD), padded(&rc, "c", PAD));
@@ -217,10 +215,6 @@ fn check_results(jit: &Jit) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn record_placement_spans_hold_with_data_between() {
     // Records loaded in two batches, each with its data: the second
     // batch's functions still lie in one span each.
@@ -255,10 +249,6 @@ fn record_placement_spans_hold_with_data_between() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn record_placement_record_beyond_the_reach_is_an_internal_error() {
     if load::CALL_REACH > 256 << 20 {
         // x86-64: a record beyond the arena's reach would not fit in it.

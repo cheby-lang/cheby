@@ -1,0 +1,169 @@
+//! An update of a field path builds the value of each step again, whose invariant
+//! and refined fields a broken value fails (D-2894, D-3056).
+// unproved: app::ver::path ensures #1
+// unproved: app::ver::by_requires ensures #1
+// unproved: app::ver::refined ensures #1
+// unproved: app::ver::deep ensures #1
+// unproved: app::ver::beside ensures #1
+// unproved: app::ver::in_box ensures #1
+// proved: app::ver::plain ensures #1
+// proved: app::ver::kept ensures #1
+// run: out::path(-5)
+// run: ver::by_requires(ver::outer(), -5)
+// run: ver::refined(-5)
+// run: ver::deep(-5)
+// run: ver::beside(-5)
+// run: ver::in_box(-5)
+// run: ver::plain(5) + ver::kept(5)
+
+import std::io
+
+import app::out
+import app::ver
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: kinds
+//! Types with something to check inside others.
+
+pub type Natural = Int where n => n >= 0
+
+pub exposed type Inner {
+  Inner { n: Int, free: Free },
+}
+  invariant i => i.n > 0
+
+pub exposed type Free {
+  Free { n: Int },
+}
+
+pub exposed type Two {
+  Two { v: Natural },
+}
+
+pub exposed type Box<T> {
+  Box { v: T, more: List<T> },
+}
+
+pub exposed type Outer {
+  Outer { inner: Inner, two: Two, free: Free },
+}
+
+pub exposed type Top {
+  Top { outer: Outer, name: String },
+}
+// module: base
+//! Updates that are not verified.
+
+import app::kinds::{Box, Free, Inner, Outer, Top, Two}
+
+fn outer() -> Outer {
+  let free = Free { n: 1 }
+  Outer { inner: Inner { n: 1, free }, two: Two { v: 1 }, free }
+}
+
+fn path(o: Outer, n: Int) -> Outer {
+  Outer { ..o, inner.n: n }
+}
+
+fn refined(o: Outer, n: Int) -> Outer {
+  Outer { ..o, two.v: n }
+}
+
+fn deep(t: Top, n: Int) -> Top {
+  Top { ..t, outer.inner.n: n }
+}
+
+fn beside(t: Top, n: Int) -> Top {
+  Top { ..t, name: "b", outer.free.n: n, outer.two.v: n }
+}
+
+fn in_box(b: Box<Two>, n: Int) -> Box<Two> {
+  Box { ..b, v.v: n }
+}
+
+fn plain(o: Free, n: Int) -> Free {
+  Free { ..o, n }
+}
+// module: ver (verified)
+//! Clauses that call those.
+
+import app::base
+import app::kinds::{Box, Free, Outer, Top, Two}
+
+fn outer() -> Outer {
+  base::outer()
+}
+
+/// What another function takes as proved.
+fn path(x: Int) -> Int
+  ensures _ => base::path(base::outer(), x).inner.n == x
+{
+  1
+}
+
+fn by_requires(o: Outer, x: Int) -> Int
+  requires base::path(o, x).inner.n == x
+  ensures r => r > 0
+{
+  x
+}
+
+fn refined(x: Int) -> Int
+  ensures _ => base::refined(base::outer(), x).two.v == x
+{
+  x
+}
+
+fn deep(x: Int) -> Int
+  ensures _ => {
+    let top = Top { outer: base::outer(), name: "a" }
+    base::deep(top, x).outer.inner.n == x
+  }
+{
+  x
+}
+
+fn beside(x: Int) -> Int
+  ensures _ => {
+    let top = Top { outer: base::outer(), name: "a" }
+    base::beside(top, x).outer.free.n == x
+  }
+{
+  x
+}
+
+fn in_box(x: Int) -> Int
+  ensures _ => base::in_box(Box { v: Two { v: 1 }, more: [] }, x).v.v == x
+{
+  x
+}
+
+fn plain(x: Int) -> Int
+  ensures _ => base::plain(Free { n: 1 }, x).n == x
+{
+  x
+}
+
+/// The invariant holds of what it builds.
+fn kept(x: Int) -> Int
+  requires x > 0
+  ensures r => r > 0
+{
+  let o = base::outer()
+  let changed = Outer { ..o, inner.n: x }
+  changed.inner.n
+}
+// module: out
+//! A clause that is evaluated in another check.
+
+import app::ver
+
+fn path(x: Int) -> Int
+  requires ver::by_requires(ver::outer(), x) == x
+{
+  let one = ver::path(x)
+  x * one
+}

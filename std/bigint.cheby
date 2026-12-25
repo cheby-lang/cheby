@@ -467,7 +467,9 @@ priv fn divide_ints(x: Int, y: Int, mode: Int) -> Int {
 /// Returns `a / b` toward zero, and panics on a zero divisor, like `/` on
 /// `Int`. It makes `BigInt` satisfy `Div` (D-2108). Through
 /// `@std_call_site`, the compiler calls `div_at` in its place, also for
-/// `/`, so the panic names the caller's place (D-2520).
+/// `/`, so the panic names the caller's place (D-2520). A call by name
+/// or of a function value checks the `requires` clause first, and fails it
+/// with a precondition's message; `/` keeps `division by zero` (D-2341, D-2787).
 ///
 /// ```cheby
 /// let big = bigint::pow(bigint::from_int(10), 25)
@@ -480,7 +482,9 @@ priv fn divide_ints(x: Int, y: Int, mode: Int) -> Int {
 /// assert bigint::from_int(-7) / bigint::from_int(2) == bigint::from_int(-3)
 /// ```
 @std_call_site(div_at, counts)
-pub fn div(a: BigInt, b: BigInt) -> BigInt {
+pub fn div(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
+{
   divide(a, b, 0)
 }
 
@@ -491,9 +495,12 @@ fn div_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt 
 
 /// Returns `a % b`, with the sign of `a`, and panics on a zero divisor. It
 /// makes `BigInt` satisfy `Rem` (D-2105, D-2108). The compiler calls
-/// `rem_at` in its place, also for `%` (D-2520).
+/// `rem_at` in its place, also for `%` (D-2520). Any other call checks the
+/// `requires` clause first, as `div`'s does (D-2787).
 @std_call_site(rem_at, counts)
-pub fn rem(a: BigInt, b: BigInt) -> BigInt {
+pub fn rem(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
+{
   divide(a, b, 1)
 }
 
@@ -503,7 +510,8 @@ fn rem_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt 
 }
 
 /// Returns `a / b` rounded toward negative infinity, panicking like `/`
-/// (D-1056, D-2108).
+/// (D-1056, D-2108). A call checks the `requires` clause first, as `div`'s
+/// does (D-2787).
 ///
 /// ```cheby
 /// let big = bigint::pow(bigint::from_int(10), 25)
@@ -515,7 +523,9 @@ fn rem_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> BigInt 
 /// assert bigint::floor_div(-big, seven) * seven + bigint::modulo(-big, seven) == -big
 /// ```
 @std_call_site(floor_div_at, counts)
-pub fn floor_div(a: BigInt, b: BigInt) -> BigInt {
+pub fn floor_div(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
+{
   divide(a, b, 2)
 }
 
@@ -525,9 +535,12 @@ fn floor_div_at(a: BigInt, b: BigInt, path: String, line: Int, column: Int) -> B
 }
 
 /// Returns the remainder of `floor_div`, with the sign of `b`, panicking
-/// like `%` (D-1056, D-2108).
+/// like `%` (D-1056, D-2108). A call checks the `requires` clause first, as
+/// `div`'s does (D-2787).
 @std_call_site(modulo_at, counts)
-pub fn modulo(a: BigInt, b: BigInt) -> BigInt {
+pub fn modulo(a: BigInt, b: BigInt) -> BigInt
+  requires b != from_int(0)
+{
   divide(a, b, 3)
 }
 

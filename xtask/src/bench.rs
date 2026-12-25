@@ -251,7 +251,7 @@ struct Row {
 
 /// The size of what `bench_build` built (D-718).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BuildSize {
+pub(crate) struct BuildSize {
     /// Bytes of machine code the JIT defined.
     code_bytes: u64,
     /// `dup` and `drop` statements of every MIR unit.
@@ -260,10 +260,10 @@ struct BuildSize {
 
 /// One `bench_build`: its times and what it built.
 #[derive(Clone, Copy, Debug)]
-struct BuildRun {
-    front: Duration,
-    back: Duration,
-    size: BuildSize,
+pub(crate) struct BuildRun {
+    pub front: Duration,
+    pub back: Duration,
+    pub size: BuildSize,
 }
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
@@ -453,7 +453,7 @@ fn run_oqp11(
 /// [`std_first_use`]'s): any command's std miss is std's first use
 /// (D-1266), so the cache holds every std record and none of the measured
 /// package's.
-fn std_fill_project(base: &Path) -> Result<PathBuf, String> {
+pub(crate) fn std_fill_project(base: &Path) -> Result<PathBuf, String> {
     let dir = base.join("cold-fill-small-10000-seed-2");
     cheby_bench_gen::generate(&Config {
         lines: 10_000,
@@ -605,7 +605,7 @@ fn aot_columns(
 /// Times `cheby <args>` in `dir` on the cache `cache` with `env` set; it
 /// must succeed. `CHEBY_CACHE_LOG` is never set, and `CHEBY_PHASES` only
 /// names `phases`, for a run whose time is not a reading.
-fn time_on(
+pub(crate) fn time_on(
     cheby: &Path,
     dir: &Path,
     cache: &Path,
@@ -1015,7 +1015,7 @@ fn time_cheby(
 /// The front end's and the back end's times of `xtask bench-build
 /// [--jobs N] <dir>`, which builds in a process of its own with `env`
 /// set, and the size of what it built.
-fn bench_build(
+pub(crate) fn bench_build(
     xtask: &Path,
     dir: &Path,
     jobs: Option<usize>,

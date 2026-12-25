@@ -5,8 +5,8 @@ import { test } from "node:test";
 import { $drop, $dup, $layout, $T2, $type } from "../rt.mjs";
 import { $debug, $equal, $hash } from "../generic.mjs";
 import { $HashKey, $setHashKey } from "../hash.mjs";
-import { $listOf, $listToArray } from "../list.mjs";
-import { $mapOf, $setOf } from "../map.mjs";
+import { $listOf, $listOwning, $listToArray } from "../list.mjs";
+import { $mapOf, $mapWithValues, $setOf } from "../map.mjs";
 import * as map from "../../std/map.mjs";
 import * as set from "../../std/set.mjs";
 import { finish, lend, panicOf, Probe, random, suspending } from "./support.mjs";
@@ -46,7 +46,6 @@ const check = (x, model, make, next) => {
       const i = next(400);
       const found = map.get(x, make(i));
       assert.equal(found.t === 0 ? found.f0 : undefined, model.get(i));
-      assert.equal(map.has_key(x, make(i)), model.has(i));
     }
   }
 };
@@ -107,22 +106,61 @@ for (const [name, make] of Object.entries(kinds)) {
   });
 }
 
+test("a map around new values keeps its keys and its order", () => {
+  for (const [name, make] of Object.entries(kinds)) {
+    let x = map.new();
+    for (let i = 0; i < 300; i++) x = map.insert(x, make(i), i);
+    // A past version, whose nodes a newer one has.
+    const newer = map.insert(x, make(300), 300);
+    const before = $listToArray(map.to_list(x));
+    const y = $mapWithValues(x, $listOf(before.map((p) => p.f1 * 2)));
+    const after = $listToArray(map.to_list(y));
+    assert.deepEqual(
+      after.map((p) => [$debug(p.f0), p.f1]),
+      before.map((p) => [$debug(p.f0), p.f1 * 2]),
+      name,
+    );
+    assert.equal(map.get(y, make(7)).f0, 14);
+    assert.equal(map.get(map.insert(y, make(7), 1), make(7)).f0, 1);
+    assert.equal(map.get(y, make(7)).f0, 14);
+    assert.equal(map.get(x, make(7)).f0, 7);
+    assert.equal(map.size(newer), 301);
+  }
+  assert.equal(map.size($mapWithValues(map.new(), $listOf([]))), 0);
+});
+
+test("a map around new handles owns them", () => {
+  const live = Probe.live;
+  const old = new Probe(1);
+  const x = map.insert(map.new(), 1, old);
+  $drop(old);
+  const fresh = new Probe(2);
+  const list = $listOwning([fresh]);
+  const y = $mapWithValues(x, list);
+  $drop(list);
+  assert.equal(Probe.live, live + 2);
+  $drop(x);
+  assert.equal(Probe.live, live + 1);
+  $drop(y);
+  assert.equal(Probe.live, live);
+});
+
 test("the first of equal keys stays, with the last value", () => {
   const a = new $T2(1, 2);
   const b = new $T2(1, 2);
-  const x = map.from_list($listOf([new $T2(a, "a"), new $T2(b, "b")]));
+  const x = $mapOf([[a, "a"], [b, "b"]]);
   assert.equal(map.size(x), 1);
   assert.equal($listToArray(map.keys(x))[0], a);
   assert.equal(map.get(x, b).f0, "b");
   assert.equal($listToArray(map.keys(map.insert(x, b, "c")))[0], a);
-  const s = set.from_list($listOf([a, b]));
+  const s = $setOf([a, b]);
   assert.equal(set.insert(s, b), s);
   assert.equal(set.sys_get(s, b).f0, a);
   assert.equal(set.sys_get(s, 1).t, 1);
 });
 
 test("sets", () => {
-  const s = set.from_list($listOf([3, 1, 3, 2]));
+  const s = $setOf([3, 1, 3, 2]);
   assert.equal(set.size(s), 3);
   assert.equal(set.contains(s, 3), true);
   assert.equal(set.contains(set.remove(s, 3), 3), false);
@@ -207,7 +245,7 @@ test("the update of an upsert may use maps, the same one as well", () => {
     assert.equal(map.get(x, i).f0, i + (i % 5));
   }
   assert.equal(map.size(x), 500);
-  assert.equal(map.has_key(x, 1000), false);
+  assert.equal(map.get(x, 1000).t, 1);
 });
 
 test("100,000 entries are built, updated and read in little time", () => {

@@ -1,7 +1,8 @@
 // @mode: run-fail
 // @exit: 103
-// @decisions: D-724, D-856, D-858
+// @decisions: D-724, D-856, D-858, D-2606, D-2608, D-1766, D-2271
 // @milestone: M2
+// @profiles: debug, release
 //! Two scoped fibers each wait to receive from the other before they send,
 //! and `main` waits at the end of their scope. The lines are sorted by
 //! location, whatever order the fibers were spawned and parked in: `main`'s

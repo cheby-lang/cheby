@@ -4,8 +4,8 @@
 
 use crate::ty::{read_item, write_def, write_ty};
 use crate::{
-    CtorFields, DefId, DefIndex, DisplayCx, FnSig, GenericParam, Generics, IfaceItem, IndexVec,
-    InterfaceDef, InterfaceFnSig, ItemSig, Ty, TypeDef, TypeDefKind, Vis, sym,
+    ContractSig, CtorFields, DefId, DefIndex, DisplayCx, FnSig, GenericParam, Generics, IfaceItem,
+    IndexVec, InterfaceDef, InterfaceFnSig, ItemSig, Ty, TypeDef, TypeDefKind, Vis, sym,
 };
 
 /// What a viewer of [`item_signature`]'s text may see.
@@ -22,7 +22,10 @@ pub struct SigOpts {
 ///
 /// Visibility prints as it is written, and `-> Nil` is left out (D-083).
 /// A type's body is in `cheby fmt`'s form, and `…` stands for the variants
-/// past [`SigOpts::max_variants`]. A constructor or an interface function
+/// past [`SigOpts::max_variants`]. A function's contract follows its
+/// signature, a clause to a line two spaces in, as `cheby fmt` lays it out;
+/// a type's invariant follows its body when the viewer sees the body; and a
+/// refined alias ends with its condition (D-2585, D-2630, D-2789). A constructor or an interface function
 /// has a second line that names its parent. A test, or an item whose
 /// signature had errors, is its name.
 ///
@@ -52,6 +55,10 @@ pub fn item_signature(def: DefId, item: &IfaceItem, cx: &DisplayCx<'_>, opts: Si
             write_generics(&mut out, &alias.generics, &cx);
             out.push_str(" = ");
             write_ty(&mut out, alias.target, &cx);
+            if let Some(refinement) = &alias.refinement {
+                out.push(' ');
+                out.push_str(&refinement.text);
+            }
         }
         ItemSig::Ctor(ctor) => {
             let parent = DefId::new(def.module, ctor.ty);
@@ -76,7 +83,7 @@ pub fn item_signature(def: DefId, item: &IfaceItem, cx: &DisplayCx<'_>, opts: Si
         }
         ItemSig::Interface(iface) => write_interface(&mut out, def, item, iface, cx),
         ItemSig::InterfaceFn(sig) => {
-            write_interface_fn(&mut out, item, sig, cx);
+            write_interface_fn(&mut out, item, sig, cx, "  ");
             if let Some(parent) = item.parent {
                 out.push_str("\nof interface ");
                 write_def(&mut out, DefId::new(def.module, parent), cx);
@@ -158,6 +165,26 @@ fn write_fn(out: &mut String, item: &IfaceItem, sig: &FnSig, cx: &DisplayCx<'_>)
     }
     out.push(')');
     write_ret(out, sig.ret, &cx);
+    if let Some(contract) = &sig.contract {
+        write_clauses(out, contract, "  ");
+    }
+}
+
+/// A function's clauses, each on a line of its own `indent` in: the
+/// `requires` clauses, then the `ensures` clauses, each kind in written
+/// order, then `decreases` (D-2585, D-2630, D-2789). An interface
+/// function's go two spaces further in inside its interface's body (D-2549).
+fn write_clauses(out: &mut String, contract: &ContractSig, indent: &str) {
+    let clauses = contract
+        .requires
+        .iter()
+        .chain(&contract.ensures)
+        .chain(&contract.decreases);
+    for clause in clauses {
+        out.push('\n');
+        out.push_str(indent);
+        out.push_str(clause);
+    }
 }
 
 fn write_type(
@@ -188,6 +215,10 @@ fn write_type(
         out.push_str(" {\n");
         write_type_body(out, def, item, ctors, &cx, opts);
         out.push('}');
+        if let Some(invariant) = &ty.invariant {
+            out.push_str("\n  ");
+            out.push_str(&invariant.text);
+        }
     }
 }
 
@@ -293,7 +324,7 @@ fn write_interface(
         out.push_str("  ");
         match read_item(DefId::new(def.module, *index), cx) {
             Some(function) => match &function.sig {
-                ItemSig::InterfaceFn(sig) => write_interface_fn(out, function, sig, cx),
+                ItemSig::InterfaceFn(sig) => write_interface_fn(out, function, sig, cx, "    "),
                 ItemSig::Fn(_)
                 | ItemSig::Type(_)
                 | ItemSig::Ctor(_)
@@ -310,12 +341,14 @@ fn write_interface(
     out.push('}');
 }
 
-/// `fn add(Self, Self) -> Self`. `Self` is `ParamIdx` 0.
+/// `fn add(a: Self, b: Self) -> Self`, with the interface's names (D-2572),
+/// and its clauses `indent` in (D-2789, D-2861). `Self` is `ParamIdx` 0.
 fn write_interface_fn(
     out: &mut String,
     item: &IfaceItem,
     sig: &InterfaceFnSig,
     cx: &DisplayCx<'_>,
+    indent: &str,
 ) {
     let mut params = IndexVec::new();
     // An empty vector always has room for one element.
@@ -331,14 +364,19 @@ fn write_interface_fn(
     out.push_str("fn ");
     out.push_str(name_of(item, &cx));
     out.push('(');
-    for (n, ty) in sig.params.iter().enumerate() {
+    for (n, param) in sig.params.iter().enumerate() {
         if n > 0 {
             out.push_str(", ");
         }
-        write_ty(out, *ty, &cx);
+        out.push_str(cx.globals.names.get(param.name));
+        out.push_str(": ");
+        write_ty(out, param.ty, &cx);
     }
     out.push(')');
     write_ret(out, sig.ret, &cx);
+    if let Some(contract) = &sig.contract {
+        write_clauses(out, contract, indent);
+    }
 }
 
 #[cfg(test)]
@@ -382,6 +420,9 @@ mod tests {
     const NUM: usize = 16;
     const ADDS: usize = 17;
     const BROKEN: usize = 18;
+    const CLAMP: usize = 19;
+    const RANGE: usize = 20;
+    const PORT: usize = 22;
 
     fn ix(n: usize) -> DefIndex {
         DefIndex::from_u32(u32::try_from(n).unwrap())
@@ -429,6 +470,8 @@ mod tests {
             exposed,
             home: None,
             hooks: None,
+            invariant: None,
+            check: None,
         })
     }
 
@@ -437,6 +480,7 @@ mod tests {
             ty: ix(ty),
             tag,
             fields,
+            wraps: Box::default(),
         })
     }
 
@@ -451,6 +495,9 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         })
     }
 
@@ -461,7 +508,70 @@ mod tests {
         items.extend(interface_items(g, dep));
         items.push(item(g, "adds", DefKind::Test, Vis::Package, ItemSig::Test));
         items.push(item(g, "broken", DefKind::Fn, Vis::Pub, ItemSig::Error));
+        items.extend(contract_items(g));
         items
+    }
+
+    /// A function with a contract, a type with an invariant and a refined
+    /// alias (D-2789).
+    fn contract_items(g: &Globals) -> Vec<IfaceItem> {
+        let name = |text| g.names.intern(text);
+        let int = |text| ParamSig {
+            name: name(text),
+            ty: Ty::INT,
+        };
+        let mut clamp = fn_sig(
+            Generics::empty(),
+            vec![int("value"), int("low"), int("high")],
+            Ty::INT,
+        );
+        if let ItemSig::Fn(sig) = &mut clamp {
+            sig.contract = Some(Box::new(ContractSig {
+                requires: Box::new(["requires low <= high".into()]),
+                ensures: Box::new(["ensures n => low <= n && n <= high".into()]),
+                decreases: None,
+                check: Some(name("clamp$requires")),
+                ..ContractSig::default()
+            }));
+        }
+        let mut range = adt(Generics::empty(), &[RANGE + 1], true);
+        if let ItemSig::Type(ty) = &mut range {
+            ty.invariant = Some(Box::new(crate::InvariantSig {
+                text: "invariant r => r.low <= r.high".into(),
+                check: name("Range$invariant"),
+            }));
+        }
+        vec![
+            item(g, "clamp", DefKind::Fn, Vis::Pub, clamp),
+            item(g, "Range", DefKind::Type, Vis::Pub, range),
+            child(
+                g,
+                "Range",
+                DefKind::Ctor,
+                RANGE,
+                ctor(
+                    RANGE,
+                    0,
+                    CtorFields::Named(Box::new([(name("low"), Ty::INT), (name("high"), Ty::INT)])),
+                ),
+            ),
+            item(
+                g,
+                "Port",
+                DefKind::Alias,
+                Vis::Pub,
+                ItemSig::Alias(AliasDef {
+                    generics: Generics::empty(),
+                    target: Ty::INT,
+                    refinement: Some(Box::new(crate::RefinementSig {
+                        text: "where p => p > 0".into(),
+                        check: name("Port$where"),
+                    })),
+                    refined: Box::new([]),
+                    shape: None,
+                }),
+            ),
+        ]
     }
 
     fn value_items(g: &Globals, dep: ModuleId) -> Vec<IfaceItem> {
@@ -595,6 +705,8 @@ mod tests {
                     exposed: false,
                     home: None,
                     hooks: None,
+                    invariant: None,
+                    check: None,
                 }),
             ),
         ]
@@ -612,6 +724,9 @@ mod tests {
                 ItemSig::Alias(AliasDef {
                     generics: Generics::empty(),
                     target: t.named(builtin::MAP, [Ty::STRING, Ty::INT]),
+                    refinement: None,
+                    refined: Box::new([]),
+                    shape: None,
                 }),
             ),
             item(
@@ -622,6 +737,9 @@ mod tests {
                 ItemSig::Alias(AliasDef {
                     generics: generics(g, &[("T", &[])]),
                     target: t.intern(TyKind::Tuple(Box::new([p0, p0]))),
+                    refinement: None,
+                    refined: Box::new([]),
+                    shape: None,
                 }),
             ),
         ]
@@ -647,8 +765,24 @@ mod tests {
                 DefKind::InterfaceFn,
                 NOTIFIER,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([p0, Ty::STRING]),
+                    params: Box::new([
+                        ParamSig {
+                            name: g.names.intern("notifier"),
+                            ty: p0,
+                        },
+                        ParamSig {
+                            name: g.names.intern("message"),
+                            ty: Ty::STRING,
+                        },
+                    ]),
                     ret: Ty::NIL,
+                    contract: Some(Box::new(ContractSig {
+                        requires: Box::new(["requires string::length(message) > 0".into()]),
+                        check: Some(g.names.intern("Notifier$notify$requires")),
+                        wraps: Box::new([(1, g.names.intern("Notifier$notify$wrap1"))]),
+                        result_wrap: Some(g.names.intern("Notifier$notify$wrap_result")),
+                        ..ContractSig::default()
+                    })),
                 }),
             ),
             child(
@@ -657,8 +791,18 @@ mod tests {
                 DefKind::InterfaceFn,
                 NOTIFIER,
                 ItemSig::InterfaceFn(InterfaceFnSig {
-                    params: Box::new([p0, p0]),
+                    params: Box::new([
+                        ParamSig {
+                            name: g.names.intern("a"),
+                            ty: p0,
+                        },
+                        ParamSig {
+                            name: g.names.intern("b"),
+                            ty: p0,
+                        },
+                    ]),
                     ret: p0,
+                    contract: None,
                 }),
             ),
             item(
@@ -781,6 +925,30 @@ mod tests {
         max_variants: 8,
     };
 
+    /// A contract follows its function, a clause to a line; an invariant
+    /// follows a type's body only where the body shows; a refined alias
+    /// ends with its condition (D-2789).
+    #[test]
+    fn contracts_follow_their_declarations() {
+        let f = fixture();
+        assert_eq!(
+            f.sig(CLAMP),
+            "pub fn clamp(value: Int, low: Int, high: Int) -> Int\n  \
+             requires low <= high\n  \
+             ensures n => low <= n && n <= high"
+        );
+        assert_eq!(
+            f.sig(RANGE),
+            "pub exposed type Range {\n  low: Int,\n  high: Int,\n}\n  invariant r => r.low <= r.high"
+        );
+        let opaque = SigOpts {
+            structure: false,
+            ..ALL
+        };
+        assert_eq!(f.own_sig(RANGE, None, opaque), "pub type Range");
+        assert_eq!(f.sig(PORT), "pub type Port = Int where p => p > 0");
+    }
+
     #[test]
     fn functions() {
         let f = fixture();
@@ -873,13 +1041,16 @@ mod tests {
         assert_eq!(f.builtin_sig(builtin::SOME), "Some(T)\nof type Option<T>");
     }
 
+    /// An interface function's clauses follow it, two spaces further in
+    /// inside its interface's body (D-2789, D-2861).
+    // @decisions: D-2861
     #[test]
     fn interfaces() {
         let f = fixture();
         assert_eq!(
             f.sig(NOTIFIER),
-            "pub interface Notifier: Show {\n  fn notify(Self, String)\n  fn add(Self, Self) -> \
-             Self\n}"
+            "pub interface Notifier: Show {\n  fn notify(notifier: Self, message: String)\n    \
+             requires string::length(message) > 0\n  fn add(a: Self, b: Self) -> Self\n}"
         );
         assert_eq!(f.sig(NUM), "interface Num: b::Compare + Show");
     }
@@ -889,15 +1060,16 @@ mod tests {
         let f = fixture();
         assert_eq!(
             f.sig(ADD),
-            "fn add(Self, Self) -> Self\nof interface Notifier"
+            "fn add(a: Self, b: Self) -> Self\nof interface Notifier"
         );
         assert_eq!(
             f.sig(NOTIFY),
-            "fn notify(Self, String)\nof interface Notifier"
+            "fn notify(notifier: Self, message: String)\n  requires string::length(message) > 0\nof \
+             interface Notifier"
         );
         assert_eq!(
             f.builtin_sig(builtin::SHOW_FN),
-            "fn show(Self) -> String\nof interface Show"
+            "fn show(value: Self) -> String\nof interface Show"
         );
     }
 

@@ -226,6 +226,23 @@ codes! {
     E0081 Error 81 KEY_DEFAULT_NOT_STATIC "constant that holds a key whose default value holds a function, a `dyn` value or a handle";
     // Documentation (chapter 13).
     E0082 Error 82 INVALID_EXAMPLE_TAG "example in a doc comment whose tag has an unknown word or contradicts itself";
+    // Contracts (§4.2.2, §4.3.5, D-2337, D-2340).
+    E0083 Error 83 CONTRACT_NAMES_HIDDEN_ITEM "contract that names an item less visible than its function or type";
+    E0084 Error 84 ENSURES_ON_NEVER "`ensures` clause on a function that returns `Never`";
+    E0085 Error 85 CONTRACT_ON_MAIN "contract clause on `main`";
+    // Capabilities (§7.8, D-2496, D-2507).
+    E0086 Error 86 MISSING_CAPABILITY "name of a gated standard-library function in a package that does not declare its capability";
+    E0087 Error 87 UNDECLARED_FOREIGN "foreign code in a package that does not declare `foreign`";
+    // Grants (§13.4, D-2499, D-2514).
+    E0088 Error 88 MISSING_GRANT "git package of the build whose capabilities the root package does not grant";
+    // Contracts that reach foreign code (§11.9, D-2534, D-2557).
+    E0089 Error 89 CONTRACT_REACHES_FOREIGN "contract that can reach a foreign function";
+    // `cheby verify` (§13.14, D-2354, D-2350).
+    E0090 Error 90 DISPROVED "obligation of `cheby verify` that the solver disproves";
+    E0091 Error 91 NOT_PROVED "obligation of `cheby verify` that is not proved";
+    E0092 Error 92 VERIFY_RULE "code that a verified module may not hold";
+    E0093 Error 93 CANNOT_HOLD "contract that no call or no value can meet";
+    E0094 Error 94 STILL_PROVED "proved function whose contract also holds of a changed body";
     // Warnings.
     W0001 Warning 1 TUPLE_SHAPE "tuple type that hides meaning";
     W0002 Warning 2 UNUSED_BINDING "unused local binding or parameter";
@@ -242,6 +259,10 @@ codes! {
     W0013 Warning 13 NEGATIVE_COUNT "negative integer literal passed as a standard-library count argument";
     W0014 Warning 14 IMPORT_ORDER "imports that are not in `cheby fmt`'s blocks and order";
     W0015 Warning 15 NESTED_CALLS "function calls nested more than three deep";
+    W0016 Warning 16 UNUSED_CAPABILITY "declared capability that the package never uses";
+    W0017 Warning 17 WIDE_GRANT "grant of a capability that its package does not declare";
+    W0018 Warning 18 UNUSED_GRANT "grant for a URL that no package of the build comes from";
+    W0019 Warning 19 STALE_PROOFS "line of `cheby.proofs` that does not hold for the code";
 }
 
 #[cfg(test)]
@@ -259,6 +280,7 @@ mod tests {
         }
     }
 
+    // @decisions: D-419
     #[test]
     fn codes_are_consecutive_from_one() {
         for severity in [Severity::Error, Severity::Warning] {
@@ -312,6 +334,7 @@ mod tests {
 
     /// The files in `docs/diagnostics/` and the registered codes are the
     /// same set (D-420).
+    // @decisions: D-420
     #[test]
     fn every_explanation_file_has_a_code() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/diagnostics");

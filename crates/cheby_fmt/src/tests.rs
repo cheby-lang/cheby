@@ -22,12 +22,14 @@ fn fmt_rejects_grammar_errors() {
     assert!(err.to_string().contains("syntax error"));
 }
 
+// @decisions: D-1147
 #[test]
 fn fmt_empty_file() {
     assert_eq!(fmt(""), "");
     assert_eq!(fmt("\n\n  \n"), "");
 }
 
+// @decisions: D-1030
 #[test]
 fn fmt_trivia_one_final_newline_and_lf() {
     assert_eq!(fmt("fn main() {\n}"), "fn main() {}\n");
@@ -35,6 +37,7 @@ fn fmt_trivia_one_final_newline_and_lf() {
     assert_eq!(fmt("fn main() {\r\n  x\r\n}\r\n"), "fn main() {\n  x\n}\n");
 }
 
+// @decisions: D-1030
 #[test]
 fn fmt_trivia_blank_lines_collapse() {
     let src = "\n\nimport std::io\n\n\n\nfn a() {}\n\n\n\nfn b() {\n  x\n\n\n\n  y\n}\n";
@@ -66,6 +69,7 @@ fn fmt_trivia_comment_in_header_is_laid_out() {
     assert_eq!(fmt("const   k: Int = // the answer\n      42\n"), src);
 }
 
+// @decisions: D-1030
 #[test]
 fn fmt_trivia_strings_never_change() {
     let src = "fn f() {\n  let s = \"a  \n    b  \n\n\n  c\"\n  s\n}\n";
@@ -74,6 +78,7 @@ fn fmt_trivia_strings_never_change() {
     assert_eq!(fmt(raw), raw);
 }
 
+// @decisions: D-1030
 #[test]
 fn fmt_trivia_long_string_not_split() {
     // A string that does not fit moves to the next line, whole.
@@ -90,6 +95,7 @@ fn fmt_trivia_long_string_not_split() {
     );
 }
 
+// @decisions: D-1149
 #[test]
 fn fmt_trivia_list_comments() {
     let src = "type P {\n  // first\n  x: Int, // after x\n\n  /// Doc of y.\n  y: Int // after y\n  // dangling\n}\n";
@@ -122,7 +128,7 @@ fn fmt_trivia_odd_comment_positions_are_laid_out() {
     let src = "fn f(\n  a: // the a\n    Int,\n  b: Int,\n) {}\n";
     assert_eq!(fmt(src), src);
     // A comment on the line of `{`.
-    let src = "interface I { // note\n  fn f(Self)\n}\n";
+    let src = "interface I { // note\n  fn f(value: Self)\n}\n";
     assert_eq!(fmt(src), src);
 }
 
@@ -202,6 +208,24 @@ fn fmt_items_fn_header_joins_when_it_fits() {
     );
 }
 
+/// D-1252: a line may be 100 columns wide, and one of 101 breaks.
+// @decisions: D-1030, D-1252
+#[test]
+fn fmt_width_is_100_columns() {
+    let list = |last: &str| format!("const xs: List<Int> = [{}{last}]\n", "1, ".repeat(24));
+    let fits = list("1234");
+    assert_eq!(fits.trim_end().len(), 100);
+    assert_eq!(fmt(&fits), fits);
+    let wide = list("-1234");
+    assert_eq!(wide.trim_end().len(), 101);
+    let broken = fmt(&wide);
+    assert!(
+        broken.starts_with("const xs: List<Int> = [\n  1,\n"),
+        "{broken}"
+    );
+    assert_eq!(fmt(&fits.replace(", ", ",\n  ")), fits);
+}
+
 #[test]
 fn fmt_items_fn_header_breaks_when_too_wide() {
     let src = "fn function_with_a_long_name(first_argument: Int, second_argument: String) -> Result<Int, String> {\n  todo\n}\n";
@@ -211,6 +235,7 @@ fn fmt_items_fn_header_breaks_when_too_wide() {
     );
 }
 
+// @decisions: D-1274
 #[test]
 fn fmt_items_type_bodies() {
     // D-1274: a type's own body is broken however
@@ -243,8 +268,10 @@ fn fmt_items_type_bodies() {
 #[test]
 fn fmt_items_interface_and_const() {
     assert_eq!(
-        fmt("pub interface Show :Eq { fn show(Self)->String\n\n\n  fn debug(Self) }\n"),
-        "pub interface Show: Eq {\n  fn show(Self) -> String\n\n  fn debug(Self)\n}\n"
+        fmt(
+            "pub interface Show :Eq { fn show(value: Self)->String\n\n\n  fn debug(value: Self) }\n"
+        ),
+        "pub interface Show: Eq {\n  fn show(value: Self) -> String\n\n  fn debug(value: Self)\n}\n"
     );
     assert_eq!(fmt("interface Marker {\n}\n"), "interface Marker {}\n");
     assert_eq!(fmt("const   k :Int=1 + 2\n"), "const k: Int = 1 + 2\n");

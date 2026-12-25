@@ -8,10 +8,7 @@
 //! property's report, the failure blocks and the summary, with the examples
 //! that the check alone judges among them.
 //!
-//! A machine that has no `node` skips the test with a note. Windows runs
-//! none of it until M6, as `js_test` does: there, `std::digest` ends the
-//! program that the comparison runs (D-2130).
-#![cfg(not(windows))]
+//! A machine that has no `node` skips the test with a note.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -88,7 +85,8 @@ test "in another module" {
 /// path is in `PAGE_TESTS`, so that the bundle does not take itself for
 /// the program that Node runs.
 const RUNNER: &str = r#"
-const { run } = await import(new URL(process.env.PAGE_TESTS, "file://").href);
+const { pathToFileURL } = await import("node:url");
+const { run } = await import(pathToFileURL(process.env.PAGE_TESTS).href);
 const outputs = [];
 const failures = await run({
   // Standard error is not part of the report on standard output.

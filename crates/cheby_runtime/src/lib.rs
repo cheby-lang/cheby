@@ -44,9 +44,10 @@ mod backtrace;
 mod backtrace_tests;
 mod bigint;
 mod bytes;
+#[doc(hidden)]
+pub mod c_library;
 pub mod callback;
 pub mod capture;
-#[doc(hidden)]
 pub mod consteval;
 mod context;
 #[cfg(test)]
@@ -81,7 +82,6 @@ pub mod locate;
 mod locate_tests;
 mod log;
 mod net;
-#[cfg(not(windows))]
 mod net_tls;
 mod num;
 pub mod object;
@@ -95,10 +95,9 @@ pub mod property;
 mod random;
 pub mod rc;
 pub mod reuse;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod rt_main;
 #[cfg(test)]
-#[cfg(unix)]
 mod rt_main_tests;
 mod runtime_id;
 #[cfg(test)]
@@ -108,6 +107,8 @@ pub mod sched;
 pub mod stats;
 pub mod string;
 mod symbols;
+#[cfg(test)]
+mod test_child;
 mod text;
 mod time;
 #[cfg(test)]

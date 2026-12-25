@@ -1,0 +1,8 @@
+error[E0087]: foreign function `now` needs the capability `foreign`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/external_js.cheby:10:1
+   |
+10 | @external(js, "./clock.mjs", "now")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ foreign code
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["foreign"]`
+

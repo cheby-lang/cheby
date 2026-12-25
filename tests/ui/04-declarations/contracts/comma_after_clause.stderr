@@ -1,0 +1,36 @@
+error[E0013]: a contract clause has no `,` after it
+ --> tests/ui/04-declarations/contracts/comma_after_clause.cheby:8:22
+  |
+8 |   requires n % 2 == 0,
+  |                      ^
+  |
+  = note: each clause stands on a line of its own
+  = help: remove the `,`
+
+error[E0013]: a contract clause has no `,` after it
+ --> tests/ui/04-declarations/contracts/comma_after_clause.cheby:9:36
+  |
+9 |   ensures result => result * 2 == n,
+  |                                    ^
+  |
+  = note: each clause stands on a line of its own
+  = help: remove the `,`
+
+error[E0013]: a contract clause has no `,` after it
+  --> tests/ui/04-declarations/contracts/comma_after_clause.cheby:15:22
+   |
+15 |   requires n % 4 == 0, "four parts"
+   |                      ^
+   |
+   = note: each clause stands on a line of its own
+   = help: a clause's message stands after `as`, as in `requires n > 0 as "n is positive"`
+
+error[E0013]: a contract clause has no `,` after it
+  --> tests/ui/04-declarations/contracts/comma_after_clause.cheby:21:17
+   |
+21 |   requires a > 0, b > 0
+   |                 ^
+   |
+   = note: each clause stands on a line of its own
+   = help: join two conditions with `&&`, or write a clause for each
+

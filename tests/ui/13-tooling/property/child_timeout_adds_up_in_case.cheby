@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-2069, D-2031
+// @capabilities: process
 //! The real time that a timer of a case waits beside a child adds up over the case's idles. A
 //! `fiber::timeout` of 200 ms around reading a child that writes a line every 50 ms for two
 //! seconds fires while the child still writes, although no single idle lasts 200 ms, and the

@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-056, D-207
+// @capabilities: foreign
 //! The body of a function with an `@external` for native runs only on
 //! JS, so it cannot call a function that exists only on native.
 

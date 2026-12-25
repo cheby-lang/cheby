@@ -24,6 +24,9 @@
 //!   or of `finish`'s wait, and by a `finish` whose SIGKILL the system
 //!   refused (D-1912, D-1916, D-1928). A finalizer never blocks, so it only
 //!   sends the process id (D-703).
+//! - **Systems.** `registry/unix.rs` has `kill`, `waitpid` and the reaper.
+//!   `registry/windows.rs` keeps the handle of each open child, which keeps
+//!   its id from another process, and needs no reaper (D-3152).
 //! - **Cases** (D-1971, D-2051): a child that a fiber of a case of a
 //!   property starts carries the case's id in its entry. The case's finish
 //!   kills its children that are still open and waits for them to leave
@@ -32,10 +35,7 @@
 //!   child: their handle or the reaper takes them.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 use std::sync::Arc;
-use std::sync::OnceLock;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
@@ -43,11 +43,26 @@ use parking_lot::{Condvar, Mutex};
 use crate::ctx::ExecCtx;
 use crate::sched::{AfterSwitch, TimerTarget, WaitHeader, WaitState, begin_park, park, wake};
 
+#[cfg(unix)]
+#[path = "registry/unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "registry/windows.rs"]
+mod sys;
+
+#[cfg(all(test, unix))]
+pub(super) use sys::check_sigchld_again;
+#[cfg(unix)]
+pub(super) use sys::default_ignored_sigchld;
+#[cfg(windows)]
+pub(super) use sys::{Held, adopt, held};
+pub(super) use sys::{Pid, SIGINT, SIGKILL, SIGTERM, hand_over, kill, reap, start_reaper};
+
 /// What the registry's lock guards.
 struct Registry {
     /// The open children, each with its runtime's key and the id of the
     /// case that started it, 0 for none.
-    open: BTreeMap<libc::pid_t, (u64, u64)>,
+    open: BTreeMap<Pid, (u64, u64)>,
     /// The keys of the runtimes whose run ended.
     ended: BTreeSet<u64>,
     /// How many starts each runtime has in the system call that creates a
@@ -113,7 +128,7 @@ const KILL_LOCK_WAIT: Duration = Duration::from_millis(100);
 /// runtime's run ended meanwhile, and the caller then kills the child and
 /// hands it over.
 #[must_use = "a child of an ended run is killed by its starter"]
-pub(super) fn opened(pid: libc::pid_t, owner: u64, case: u64) -> bool {
+pub(super) fn opened(pid: Pid, owner: u64, case: u64) -> bool {
     let mut registry = REGISTRY.lock();
     if registry.ended.contains(&owner) {
         return false;
@@ -129,13 +144,13 @@ pub(super) fn is_ended(owner: u64) -> bool {
 }
 
 /// Forgets a child that is about to be reaped or handed over.
-pub(super) fn closed(pid: libc::pid_t) {
+pub(super) fn closed(pid: Pid) {
     REGISTRY.lock().open.remove(&pid);
 }
 
 /// Whether `pid` is an open child (for tests).
 #[cfg(test)]
-pub(super) fn is_open(pid: libc::pid_t) -> bool {
+pub(super) fn is_open(pid: Pid) -> bool {
     REGISTRY.lock().open.contains_key(&pid)
 }
 
@@ -160,10 +175,9 @@ fn kill_where(owner: Option<u64>) {
     // A `BTreeMap`: the order is the process ids'.
     for (&pid, &(of, _)) in &registry.open {
         if owner.is_none_or(|owner| owner == of) {
-            // SAFETY: `kill` has no memory effects; `pid` is a child that
-            // was not reaped (it leaves the registry before), so it names
-            // that child, running or a zombie.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            // `pid` is a child that was not reaped (it leaves the registry
+            // before), so it names that child. A refused kill leaves it.
+            let _ = kill(pid, SIGKILL);
         }
     }
 }
@@ -186,7 +200,7 @@ const CASE_CHILDREN_WAIT: Duration = Duration::from_secs(1);
 const CASE_CHILDREN_POLL: Duration = Duration::from_millis(5);
 
 /// The open children of case `case`, in the order of their process ids.
-fn open_of_case(case: u64) -> Vec<libc::pid_t> {
+fn open_of_case(case: u64) -> Vec<Pid> {
     REGISTRY
         .lock()
         .open
@@ -260,10 +274,8 @@ fn kill_of_case(case: u64) -> bool {
     for (&pid, &(_, of)) in &registry.open {
         if of == case {
             any = true;
-            // SAFETY: `kill` has no memory effects; `pid` is a child that
-            // was not reaped (it leaves the registry before, under this
-            // lock), so it names that child, running or a zombie.
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            // As in [`kill_where`]: `pid` names a child not yet reaped.
+            let _ = kill(pid, SIGKILL);
         }
     }
     any
@@ -285,142 +297,4 @@ impl TimerTarget for Poll {
             unsafe { wake(self.header.fiber(), false) };
         }
     }
-}
-
-/// The reaper's channel, once its thread started; `None` when the thread
-/// could not start, and handed-over children then stay zombies.
-static REAPER: OnceLock<Option<Sender<libc::pid_t>>> = OnceLock::new();
-
-/// Starts the reaper's thread unless it runs: called before a child
-/// starts, so that a finalizer only ever sends to it.
-pub(super) fn start_reaper() {
-    let _ = reaper();
-}
-
-/// The reaper's channel, starting its thread the first time.
-fn reaper() -> Option<&'static Sender<libc::pid_t>> {
-    REAPER
-        .get_or_init(|| {
-            let (sender, receiver) = mpsc::channel::<libc::pid_t>();
-            std::thread::Builder::new()
-                .name("cheby-reaper".to_owned())
-                .spawn(move || reap_handed(&receiver))
-                .ok()
-                .map(|_| sender)
-        })
-        .as_ref()
-}
-
-/// The shortest sleep of the reaper while children are left.
-const REAP_FIRST: Duration = Duration::from_millis(10);
-/// The longest one.
-const REAP_LAST: Duration = Duration::from_secs(1);
-
-/// The reaper's loop (module documentation): ends when every sender is
-/// gone, which never happens in a running program.
-fn reap_handed(receiver: &Receiver<libc::pid_t>) {
-    let mut left: Vec<libc::pid_t> = Vec::new();
-    let mut pause = REAP_FIRST;
-    loop {
-        let next = if left.is_empty() {
-            receiver.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            receiver.recv_timeout(pause)
-        };
-        match next {
-            Ok(pid) => {
-                left.push(pid);
-                pause = REAP_FIRST;
-            }
-            Err(RecvTimeoutError::Timeout) => pause = pause.saturating_mul(2).min(REAP_LAST),
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
-        while let Ok(pid) = receiver.try_recv() {
-            left.push(pid);
-        }
-        left.retain(|&pid| !reaped_now(pid));
-    }
-}
-
-/// Reaps `pid` if it has exited, without waiting; true when it is gone,
-/// reaped here or elsewhere (`ECHILD`).
-fn reaped_now(pid: libc::pid_t) -> bool {
-    let mut status: libc::c_int = 0;
-    loop {
-        // SAFETY: `status` is a live `c_int` the call writes.
-        let reaped = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
-        if reaped == pid {
-            return true;
-        }
-        if reaped == 0 {
-            return false;
-        }
-        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-            return true;
-        }
-    }
-}
-
-/// Gives the child `pid`, already out of the registry, to the reaper.
-/// Never blocks (D-703).
-pub(super) fn hand_over(pid: libc::pid_t) {
-    if let Some(sender) = reaper() {
-        let _ = sender.send(pid);
-    }
-}
-
-/// Waits for the child `pid` and reaps it: its raw wait status. Called
-/// only once the child exited or was killed.
-///
-/// # Errors
-///
-/// `waitpid`'s error, `ECHILD` when the child was reaped elsewhere.
-pub(super) fn wait_blocking(pid: libc::pid_t) -> io::Result<libc::c_int> {
-    let mut status: libc::c_int = 0;
-    loop {
-        // SAFETY: `status` is a live `c_int` the call writes.
-        let reaped = unsafe { libc::waitpid(pid, &raw mut status, 0) };
-        if reaped == pid {
-            return Ok(status);
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
-/// Whether SIGCHLD's action was checked (D-1927); tests clear it.
-static SIGCHLD_CHECKED: Mutex<bool> = Mutex::new(false);
-
-/// D-1927: before the process's first child starts, sets SIGCHLD's action
-/// back to the default when the program inherited it as "ignore", so the
-/// system keeps each child until it is reaped, and children get the
-/// default action. A program that starts no child keeps what it inherited.
-pub(super) fn default_ignored_sigchld() {
-    let mut checked = SIGCHLD_CHECKED.lock();
-    if *checked {
-        return;
-    }
-    *checked = true;
-    // SAFETY: a zeroed `sigaction` is valid; the first call only reads the
-    // action into it, the second sets the default action, with no handler
-    // and no pointer kept.
-    unsafe {
-        let mut current: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(libc::SIGCHLD, std::ptr::null(), &raw mut current) == 0
-            && current.sa_sigaction == libc::SIG_IGN
-        {
-            let mut default: libc::sigaction = std::mem::zeroed();
-            default.sa_sigaction = libc::SIG_DFL;
-            libc::sigemptyset(&raw mut default.sa_mask);
-            libc::sigaction(libc::SIGCHLD, &raw const default, std::ptr::null_mut());
-        }
-    }
-}
-
-/// Lets [`default_ignored_sigchld`] check again (for tests).
-#[cfg(test)]
-pub(super) fn check_sigchld_again() {
-    *SIGCHLD_CHECKED.lock() = false;
 }

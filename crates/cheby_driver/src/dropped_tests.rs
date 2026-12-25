@@ -111,13 +111,10 @@ fn every_command_stops_without_a_cache() {
     assert_eq!(error(check(&dir)), ICE);
     assert_eq!(error(prepare_run(&dir, RunOptions::default())), ICE);
     assert_eq!(error(prepare_test(&dir, &TestOptions::default())), ICE);
-    // Windows builds no executable until M6 (D-935), and says so first.
-    if cfg!(not(windows)) {
-        assert_eq!(
-            error(build_objects(&dir, &fixture.build_options(), None)),
-            ICE
-        );
-    }
+    assert_eq!(
+        error(build_objects(&dir, &fixture.build_options(), None)),
+        ICE
+    );
 }
 
 /// A warm command must not pass after a cold internal error: no front
@@ -136,12 +133,9 @@ fn every_command_stops_again_on_a_warm_cache() {
         let cache = fixture.cache(&format!("test-{run}"));
         let prepared = prepare_test_cached(&dir, &TestOptions::default(), &cache);
         assert_eq!(error(prepared), ICE, "{run}");
-        // Windows builds no executable until M6 (D-935), and says so first.
-        if cfg!(not(windows)) {
-            let cache = fixture.cache(&format!("build-{run}"));
-            let built = build_objects(&dir, &fixture.build_options(), Some(&cache));
-            assert_eq!(error(built), ICE, "{run}");
-        }
+        let cache = fixture.cache(&format!("build-{run}"));
+        let built = build_objects(&dir, &fixture.build_options(), Some(&cache));
+        assert_eq!(error(built), ICE, "{run}");
     }
     // Nothing of the failure stays: the fixed source checks.
     fixture.write("main.cheby", KEPT);
@@ -270,10 +264,6 @@ fn value(n: u32, extra: &str) -> String {
 /// session usable: the old version runs, its type is not shown as stale,
 /// and a fixed file reloads.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_reload_stops_and_the_session_goes_on() {
     on_a_big_stack(|| {
         let fixture = Fixture::new(
@@ -320,10 +310,6 @@ fn a_reload_stops_and_the_session_goes_on() {
 
 /// An error in the reload stands, as in the front end.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn an_error_in_a_reload_stands() {
     on_a_big_stack(|| {
         let fixture = Fixture::new(
@@ -350,10 +336,6 @@ const RECHECK_ICE: &str = "internal compiler error: the check of `dropped_by_tes
 /// there `second` runs the old module (§13.5.3, D-609). The reload stays:
 /// `reloaded` is printed, and the error is returned at the end.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_reload_checks_every_definition_again_after_an_internal_error() {
     on_a_big_stack(|| {
         let fixture = Fixture::new(
@@ -388,10 +370,6 @@ fn a_reload_checks_every_definition_again_after_an_internal_error() {
 /// with `:module` stays entered, although nothing after the last of them
 /// enters it again (§13.5.3, D-624).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_reload_with_two_internal_errors_keeps_the_first_and_the_module() {
     on_a_big_stack(|| {
         let module = "pub fn value() -> Int {\n  1\n}\n\npriv fn hidden() -> Int {\n  7\n}\n";
@@ -425,10 +403,6 @@ fn a_reload_with_two_internal_errors_keeps_the_first_and_the_module() {
 
 /// The same after a redefinition with a new signature (§13.5.2, D-043).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_redefinition_checks_every_definition_again_after_an_internal_error() {
     on_a_big_stack(|| {
         let fixture = Fixture::new("recheck_redefined", &[("main.cheby", "fn main() {\n}\n")]);
@@ -456,10 +430,6 @@ fn a_redefinition_checks_every_definition_again_after_an_internal_error() {
 /// keeps the first drop whatever the modules after it hold. `second`
 /// imports `first`, so it is reloaded too, and after it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_drop_stands_when_the_next_module_of_a_reload_has_none() {
     on_a_big_stack(|| {
         let fixture = Fixture::new(
@@ -489,10 +459,6 @@ fn a_drop_stands_when_the_next_module_of_a_reload_has_none() {
 
 /// A warning explains no drop, in a reload as in the front end.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_warning_does_not_hide_a_drop_in_a_reload() {
     on_a_big_stack(|| {
         let fixture = Fixture::new(

@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
-// @decisions: D-1040, D-1647
+// @decisions: D-1040, D-1647, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, the backtrace of `expect`'s panic starts at
 //! the function that called `expect`, at that call, as the backtrace of
 //! `joined fiber failed` starts at the call of `fiber::join`: the std

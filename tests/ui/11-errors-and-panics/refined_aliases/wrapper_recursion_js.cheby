@@ -1,0 +1,28 @@
+// @mode: run-pass
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2525, D-2822
+//! On JS, in both profiles, a callback passed down a recursion is wrapped once: a value
+//! already wrapped for the same function type is not wrapped again, so each
+//! call through it runs one check, and a million levels need neither a
+//! million wrappers nor a deeper stack (§4.4.3).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The sum of `f` over the ports from `count` down to 1, added to `total`.
+fn sum_down(f: fn(Port) -> Int, count: Int, total: Int) -> Int {
+  case count {
+    0 => total
+    _ => sum_down(f, count - 1, total + f(count))
+  }
+}
+
+fn main() {
+  let double = fn(port: Int) { port * 2 }
+  let total = sum_down(double, 1_000_000, 0)
+  io::println("{total}")
+}

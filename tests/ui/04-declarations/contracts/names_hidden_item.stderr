@@ -1,0 +1,43 @@
+error[E0083]: this contract names `limit`, which is not `pub`
+  --> tests/ui/04-declarations/contracts/names_hidden_item.cheby:17:17
+   |
+16 | pub fn within(n: Int) -> Int
+   |        ------ the contract of this function is seen by every package
+17 |   requires n <= limit()
+   |                 ^^^^^ named here
+   |
+   = help: every place that sees the function sees its contract, so the contract names only what those places can see (D-2337); make the item as visible as the function, or state the condition with items that are
+
+error[E0083]: this contract names `small`, which is `priv`
+  --> tests/ui/04-declarations/contracts/names_hidden_item.cheby:18:21
+   |
+16 | pub fn within(n: Int) -> Int
+   |        ------ the contract of this function is seen by every package
+17 |   requires n <= limit()
+18 |   ensures result => small(result)
+   |                     ^^^^^ named here
+   |
+   = help: every place that sees the function sees its contract, so the contract names only what those places can see (D-2337); make the item as visible as the function, or state the condition with items that are
+
+error[E0083]: this invariant names `limit`, which is not `pub`
+  --> tests/ui/04-declarations/contracts/names_hidden_item.cheby:33:40
+   |
+30 | pub exposed type Score {
+   |                  ----- the invariant of this type is seen by every package
+...
+33 |   invariant Score(points) => points <= limit()
+   |                                        ^^^^^ named here
+   |
+   = help: every place that sees the type sees its invariant, so the invariant names only what those places can see (D-2337); make the item as visible as the type, or state the condition with items that are
+
+error[E0083]: this invariant names `small`, which is `priv`
+  --> tests/ui/04-declarations/contracts/names_hidden_item.cheby:39:25
+   |
+36 | pub type Level {
+   |          ----- the invariant of this type is seen by every module of its package
+...
+39 |   invariant Level(n) => small(n)
+   |                         ^^^^^ named here
+   |
+   = help: every place that sees the type sees its invariant, so the invariant names only what those places can see (D-2337); make the item as visible as the type, or state the condition with items that are
+

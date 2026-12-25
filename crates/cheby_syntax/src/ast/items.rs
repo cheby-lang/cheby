@@ -77,7 +77,50 @@ ast_nodes! {
     /// The `(T, U)` parameter types of a function type or interface
     /// function.
     TypeList = TYPE_LIST;
+    /// `requires expr [as message]`, a precondition of a function
+    /// (§4.2.2, D-2328).
+    RequiresClause = REQUIRES_CLAUSE;
+    /// `ensures pattern => expr [as message]`, a postcondition of a
+    /// function, whose pattern binds the result (§4.2.2, D-2328, D-2329).
+    EnsuresClause = ENSURES_CLAUSE;
+    /// `decreases expr`, the measure that `cheby verify` reads (§4.2.2,
+    /// D-2351).
+    DecreasesClause = DECREASES_CLAUSE;
+    /// `invariant pattern => expr [as message]`, what holds for every
+    /// value of a type (§4.3.5, D-2335).
+    InvariantClause = INVARIANT_CLAUSE;
+    /// `where pattern => expr [as message]`, the condition of a refined
+    /// alias, whose pattern binds a value of the aliased type (§4.4.1,
+    /// D-2521).
+    Refinement = REFINEMENT;
 }
+
+ast_enum! {
+    /// A clause of a function's contract (§4.2.2). An invariant stands here
+    /// only where the parser reported it out of place (D-2583).
+    ContractClause {
+        Requires(RequiresClause),
+        Ensures(EnsuresClause),
+        Decreases(DecreasesClause),
+        Invariant(InvariantClause),
+    }
+}
+
+/// Adds `contract` to the views of declarations that carry clauses.
+macro_rules! has_contract {
+    ($($name:ident),*) => {$(
+        impl<'t> $name<'t> {
+            /// The contract clauses after the signature, in the order
+            /// written (§4.2.2, D-2328). Empty if there are none.
+            #[must_use]
+            pub fn contract(self) -> AstChildren<'t, ContractClause<'t>> {
+                children(self.0)
+            }
+        }
+    )*};
+}
+
+has_contract!(FnDecl, InterfaceFn, TypeDecl);
 
 ast_enum! {
     /// A top-level item (App. A.2).
@@ -432,6 +475,62 @@ impl<'t> TypeDecl<'t> {
     pub fn body(self) -> Option<TypeBody<'t>> {
         child(self.0)
     }
+
+    /// The invariant after the body, if written (§4.3.5, D-2335).
+    #[must_use]
+    pub fn invariant(self) -> Option<InvariantClause<'t>> {
+        child(self.0)
+    }
+}
+
+impl<'t> RequiresClause<'t> {
+    /// The condition, a `Bool`.
+    #[must_use]
+    pub fn condition(self) -> Option<Expr<'t>> {
+        child(self.0)
+    }
+
+    /// The `as` message, if written.
+    #[must_use]
+    pub fn message(self) -> Option<super::Message<'t>> {
+        child(self.0)
+    }
+}
+
+/// The parts of the clauses that bind a value: a pattern, `=>` and a
+/// condition, then an optional message.
+macro_rules! binding_clause {
+    ($($name:ident),*) => {$(
+        impl<'t> $name<'t> {
+            /// The irrefutable pattern that binds the value (D-2329).
+            #[must_use]
+            pub fn pattern(self) -> Option<Pat<'t>> {
+                child(self.0)
+            }
+
+            /// The condition after `=>`, a `Bool`.
+            #[must_use]
+            pub fn condition(self) -> Option<Expr<'t>> {
+                super::child_after(self.0, SyntaxKind::FAT_ARROW)
+            }
+
+            /// The `as` message, if written.
+            #[must_use]
+            pub fn message(self) -> Option<super::Message<'t>> {
+                child(self.0)
+            }
+        }
+    )*};
+}
+
+binding_clause!(EnsuresClause, InvariantClause, Refinement);
+
+impl<'t> DecreasesClause<'t> {
+    /// The measure: an `Int`, or a tuple of them (D-2543).
+    #[must_use]
+    pub fn measure(self) -> Option<Expr<'t>> {
+        child(self.0)
+    }
 }
 
 ast_enum! {
@@ -459,6 +558,14 @@ impl<'t> AliasDecl<'t> {
     /// The aliased type.
     #[must_use]
     pub fn ty(self) -> Option<Type<'t>> {
+        child(self.0)
+    }
+
+    /// The `where` condition that makes it a refined alias, if written
+    /// (§4.4.1, D-2521). Only the first, where the parser reported a
+    /// second.
+    #[must_use]
+    pub fn refinement(self) -> Option<Refinement<'t>> {
         child(self.0)
     }
 }
@@ -688,10 +795,17 @@ impl<'t> InterfaceFn<'t> {
         child_token(self.0)
     }
 
-    /// The `(T, U)` parameter types.
+    /// The `(…)` parameter list.
     #[must_use]
-    pub fn param_types(self) -> Option<TypeList<'t>> {
+    pub fn param_list(self) -> Option<ParamList<'t>> {
         child(self.0)
+    }
+
+    /// The parameters, in order, each a name and a type (D-2572). Empty if
+    /// the list is missing. A parameter written without a name, an error
+    /// (D-2809), has a type and no pattern.
+    pub fn params(self) -> impl Iterator<Item = Param<'t>> + 't {
+        self.param_list().into_iter().flat_map(ParamList::params)
     }
 
     /// The `-> T` return type, if written.

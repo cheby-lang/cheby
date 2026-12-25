@@ -6,8 +6,11 @@
 //!    the symbols `cc` links against.
 //! 2. `cheby_cli` with the feature `bundled-runtime`, which embeds that
 //!    archive (D-2115), and the stamp of D-2117: the channel, `HEAD` and the
-//!    date of `HEAD` in UTC.
-//! 3. `THIRD-PARTY-LICENSES` from `cargo about` and `dist/about.toml`.
+//!    date of `HEAD` in UTC. With `--lld <file>`, the `lld` that `cargo
+//!    xtask lld` built, also with `bundled-linker`, which embeds it
+//!    (D-2472, D-2599, D-2603); the release workflow always passes it.
+//! 3. `THIRD-PARTY-LICENSES` from `cargo about` and `dist/about.toml`,
+//!    and, with `--lld`, lld's licence after them.
 //! 4. `cheby-<target>.tar.gz`, holding `cheby-<version>-<target>/` with
 //!    `bin/cheby`, the licences, the notices and the README: sorted
 //!    entries, owned by user and group 0, dated by the commit, and a gzip
@@ -56,6 +59,10 @@ pub(crate) struct Args {
     /// The channel the release is stamped with
     #[arg(long, value_enum, default_value_t = Channel::Stable)]
     channel: Channel,
+    /// The `lld` to embed, as `cargo xtask lld` writes it, with its
+    /// `LICENSE.TXT` beside it (D-2599, D-2603)
+    #[arg(long)]
+    lld: Option<PathBuf>,
 }
 
 /// What the build needs to know about the toolchain and the commit.
@@ -110,11 +117,17 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     ));
     cheby_env.push(("CHEBY_DIST_COMMIT".to_owned(), context.commit.clone()));
     cheby_env.push(("CHEBY_DIST_DATE".to_owned(), context.date.clone()));
+    let lld = bundled_lld(args, &mut cheby_env)?;
+    let features = if lld.is_some() {
+        "bundled-runtime,bundled-linker"
+    } else {
+        "bundled-runtime"
+    };
     cargo_build(
         root,
         &context,
         &cheby_env,
-        &["--package", "cheby_cli", "--features", "bundled-runtime"],
+        &["--package", "cheby_cli", "--features", features],
     )?;
     let cheby = root
         .join("target")
@@ -134,6 +147,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     // 3. The notices.
     let notices = out.join("THIRD-PARTY-LICENSES");
     third_party_notices(root, &context, &notices)?;
+    if let Some(lld) = &lld {
+        append_lld_licence(lld, &notices)?;
+    }
 
     // 4. The archive.
     let top = format!(
@@ -159,7 +175,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         0o644,
     ));
     let bytes = tarball(&top, entries, context.time)?;
-    let path = out.join(format!("cheby-{}.tar.gz", context.target));
+    let path = out.join(asset_name(&context.target));
     fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let version = out.join("version.txt");
     fs::write(&version, format!("{version_line}\n"))
@@ -170,6 +186,12 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         bytes.len()
     );
     Ok(())
+}
+
+/// The archive's name on a release, which holds no version, so that
+/// `releases/latest/download/<name>` is always the newest one (D-2114).
+fn asset_name(target: &str) -> String {
+    format!("cheby-{target}.tar.gz")
 }
 
 /// The version in `cheby <version> (<commit> <date>)`.
@@ -387,6 +409,44 @@ fn third_party_notices(root: &Path, context: &Context, path: &Path) -> Result<()
     }
 }
 
+/// The `lld` that `--lld` names, made absolute and passed to the build
+/// script in `CHEBY_BUNDLE_LLD` (D-2599, D-2603); without it, `cheby`
+/// embeds no linker.
+fn bundled_lld(args: &Args, env: &mut Vec<(String, String)>) -> Result<Option<PathBuf>, String> {
+    let Some(path) = &args.lld else {
+        eprintln!(
+            "note: no --lld, so this `cheby` embeds no linker; `cargo xtask lld` builds it (D-2603)"
+        );
+        return Ok(None);
+    };
+    let path = std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    env.push(("CHEBY_BUNDLE_LLD".to_owned(), path_text(&path)?));
+    Ok(Some(path))
+}
+
+/// Appends lld's licence, `LICENSE.TXT` beside `lld`, to the notices:
+/// `cheby` holds the executable (D-2599, D-2603).
+fn append_lld_licence(lld: &Path, notices: &Path) -> Result<(), String> {
+    let licence = lld.with_file_name("LICENSE.TXT");
+    let text = fs::read_to_string(&licence).map_err(|e| {
+        format!(
+            "{}: {e}; `cargo xtask lld` writes it beside `lld`",
+            licence.display()
+        )
+    })?;
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(notices)
+        .map_err(|e| format!("{}: {e}", notices.display()))?;
+    write!(
+        file,
+        "{rule}\nlld {version}, from LLVM {version}, embedded in `cheby` as its linker\n\n{text}\n",
+        rule = "=".repeat(80),
+        version = crate::lld::LLVM_VERSION,
+    )
+    .map_err(|e| format!("{}: {e}", notices.display()))
+}
+
 /// The first line `cheby --version` prints.
 fn version_of(cheby: &Path) -> Result<String, String> {
     let printed = output(Command::new(cheby).arg("--version"))?;
@@ -395,14 +455,14 @@ fn version_of(cheby: &Path) -> Result<String, String> {
 
 /// One file of the archive.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Entry {
+pub(crate) struct Entry {
     path: String,
     bytes: Vec<u8>,
     mode: u32,
 }
 
 impl Entry {
-    fn file(path: String, bytes: Vec<u8>, mode: u32) -> Self {
+    pub(crate) fn file(path: String, bytes: Vec<u8>, mode: u32) -> Self {
         Self { path, bytes, mode }
     }
 }
@@ -410,7 +470,7 @@ impl Entry {
 /// The gzipped tar archive of `entries` under the directory `top`, with
 /// every directory on their paths: sorted by path, owned by 0, dated
 /// `time`, with no time or name in the gzip header (D-2118).
-fn tarball(top: &str, mut entries: Vec<Entry>, time: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn tarball(top: &str, mut entries: Vec<Entry>, time: u64) -> Result<Vec<u8>, String> {
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let mut dirs = std::collections::BTreeSet::new();
     dirs.insert(format!("{top}/"));
@@ -499,6 +559,7 @@ mod tests {
         ]
     }
 
+    // @decisions: D-2118
     #[test]
     fn the_archive_is_the_same_bytes_every_time() {
         let one = tarball("top", entries(), 1_764_460_800).unwrap();
@@ -510,6 +571,7 @@ mod tests {
         assert_eq!(one.get(4..8), Some([0, 0, 0, 0].as_slice()));
     }
 
+    // @decisions: D-2118
     #[test]
     fn the_archive_lists_directories_then_files_owned_by_0() {
         let bytes = tarball("top", entries(), 1_764_460_800).unwrap();
@@ -542,6 +604,7 @@ mod tests {
         assert_eq!(seen, expected);
     }
 
+    // @decisions: D-2118
     #[test]
     fn maps_the_checkout_the_cargo_home_and_the_sources_of_rust() {
         let context = Context {
@@ -592,7 +655,7 @@ mod install_tests {
     use std::process::{Command, Output};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use super::{Entry, tarball};
+    use super::{Entry, asset_name, tarball};
 
     const LINE: &str = "cheby 0.1.0 (1a2b3c4d 2026-11-30)";
 
@@ -650,7 +713,7 @@ mod install_tests {
             0,
         )
         .unwrap();
-        let asset = format!("cheby-{}.tar.gz", target());
+        let asset = asset_name(&target());
         fs::write(out.join(&asset), bytes).unwrap();
         let sum = Command::new("shasum")
             .args(["-a", "256"])
@@ -662,11 +725,16 @@ mod install_tests {
         fs::write(out.join("SHA256SUMS"), format!("{sum}  {asset}\n")).unwrap();
     }
 
+    fn install(root: &Path, args: &[&str]) -> Output {
+        install_on(root, args, "/usr/bin:/bin:/usr/sbin:/sbin")
+    }
+
+    /// [`install`] with `PATH`.
     #[expect(
         clippy::unwrap_used,
         reason = "a test helper: a failed run fails the test"
     )]
-    fn install(root: &Path, args: &[&str]) -> Output {
+    fn install_on(root: &Path, args: &[&str], path: &str) -> Output {
         let script = cheby_test_support::repo_root().join("dist/install.sh");
         Command::new("sh")
             .arg(script)
@@ -674,7 +742,7 @@ mod install_tests {
             .env_clear()
             .env("HOME", root.join("home"))
             .env("SHELL", "/bin/zsh")
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("PATH", path)
             .env("TMPDIR", root)
             .env(
                 "CHEBY_RELEASES_URL",
@@ -692,6 +760,7 @@ mod install_tests {
         )
     }
 
+    // @decisions: D-2114
     #[test]
     fn installs_into_cheby_home_and_adds_it_to_path_once() {
         let root = TestDir::new("stable");
@@ -719,6 +788,7 @@ mod install_tests {
         assert!(!root.0.join("home/.zshrc").exists());
     }
 
+    // @decisions: D-2114
     #[test]
     fn a_version_reads_its_release() {
         let root = TestDir::new("version");
@@ -728,6 +798,7 @@ mod install_tests {
         assert!(output.status.success(), "{}", text(&output));
     }
 
+    // @decisions: D-2114
     #[test]
     fn a_wrong_sum_installs_nothing() {
         let root = TestDir::new("sum");
@@ -745,6 +816,54 @@ mod install_tests {
             text(&output)
         );
         assert!(!root.0.join("home/.cheby/bin/cheby").exists());
+    }
+
+    /// D-2767: a glibc older than 2.36 is refused before anything is
+    /// downloaded, and 2.36 is installed on. A `getconf` first on `PATH`
+    /// stands in for the system's.
+    // @decisions: D-2767
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn glibc_2_36_is_the_oldest() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = TestDir::new("glibc");
+        release(&root.0, "latest/download");
+        fs::create_dir_all(root.0.join("home")).unwrap();
+        let bin = root.0.join("tools");
+        fs::create_dir_all(&bin).unwrap();
+        let getconf = bin.join("getconf");
+        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
+        let installed = root.0.join("home/.cheby/bin/cheby");
+        for (version, refused) in [
+            ("2.35", true),
+            ("2.28", true),
+            ("2.36", false),
+            ("3.0", false),
+        ] {
+            fs::write(&getconf, format!("#!/bin/sh\necho 'glibc {version}'\n")).unwrap();
+            fs::set_permissions(&getconf, fs::Permissions::from_mode(0o755)).unwrap();
+            let output = install_on(&root.0, &["--no-modify-path"], &path);
+            if refused {
+                assert_eq!(
+                    output.status.code(),
+                    Some(1),
+                    "{version}: {}",
+                    text(&output)
+                );
+                assert_eq!(
+                    text(&output),
+                    format!(
+                        "error: this system has glibc {version}, and the release needs glibc 2.36 \
+                         or newer\n"
+                    )
+                );
+                assert!(!installed.exists(), "{version}");
+            } else {
+                assert!(output.status.success(), "{version}: {}", text(&output));
+                fs::remove_file(&installed).unwrap();
+            }
+        }
     }
 
     #[test]

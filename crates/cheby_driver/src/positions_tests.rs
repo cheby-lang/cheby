@@ -50,7 +50,6 @@ fn copy_dir(from: &Path, to: &Path) {
 /// D-915): its positions name the diagnostic path (D-421), never where
 /// the package lies, and no absolute path reaches it.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn record_positions_two_paths_identical() {
     let base = std::env::temp_dir().join(format!("cheby-n7a-positions-{}", std::process::id()));
     let a = base.join("a").join("hello_world");

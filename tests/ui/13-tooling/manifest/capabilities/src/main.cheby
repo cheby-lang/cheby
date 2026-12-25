@@ -1,0 +1,44 @@
+// @mode: check-pass
+// @decisions: D-2497, D-2499, D-2508, D-2634, D-2739
+// @milestone: M6
+//! A manifest declares any of the seven capabilities, each once, and grants
+//! git packages theirs by URL, in any of the URL forms of a dependency
+//! (§7.8, §13.3). The package names a function of each capability. No
+//! package of the build comes from the URLs, so each grant is a warning
+//! (§13.4).
+
+import std::env
+import std::io
+import std::net
+import std::process
+
+@external(native, "labs")
+pub fn labs(n: Int) -> Int
+
+pub fn read(path: String) -> Result<String, io::Error> {
+  io::read_file(path)
+}
+
+pub fn write(path: String) -> Result<Nil, io::Error> {
+  io::write_file(path, "")
+}
+
+pub fn connect(port: Int) -> Result<net::Connection, io::Error> {
+  net::connect("localhost", port)
+}
+
+pub fn listen(port: Int) -> Result<net::Listener, io::Error> {
+  net::listen("localhost", port)
+}
+
+pub fn run() -> Result<process::Status, io::Error> {
+  process::run(process::command("true", []))
+}
+
+pub fn home() -> Option<String> {
+  env::get("HOME")
+}
+
+fn main() {
+  io::println("hello")
+}

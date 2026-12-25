@@ -30,12 +30,18 @@ mod iface_tests;
 mod index;
 mod leak;
 mod name;
+mod reach;
+mod refine;
 mod roundtrip;
 mod set;
 mod sigprint;
 mod ty;
 
 pub use artifact::{Artifact, read_artifact, write_artifact};
+/// The capability of [`FnSig::capability`], and sets of them, for the
+/// crates that read interfaces without depending on `cheby_package`
+/// (D-2503, D-2686).
+pub use cheby_package::{Capabilities, Capability};
 pub use decode::{DecodeError, Placement, apply_spans, decode_interface, decode_placed};
 pub use def::{DefKind, Namespace, Vis};
 pub use hash::{InterfaceHash, encode, encoded_order, hash_encoding, interface_hash};
@@ -43,12 +49,15 @@ pub use ids::{
     BUILTIN_MODULE_NAME, DefId, DefIndex, ModuleId, ModuleInfo, ModuleTable, PackageId, ParamIdx,
 };
 pub use iface::{
-    AliasDef, BuiltinType, ConstSig, CtorFields, CtorSig, FnSig, IfaceItem, InterfaceDef,
-    InterfaceFnSig, ItemSig, JsKernel, ModuleInterface, ParamSig, TypeDef, TypeDefKind, TypeHooks,
+    AliasDef, BuiltinType, CHECKED, ConstSig, ContractSig, CtorFields, CtorSig, FnSig, IfaceItem,
+    InterfaceCheck, InterfaceDef, InterfaceFnSig, InvariantSig, ItemSig, JsKernel, ModuleInterface,
+    ParamSig, RefinementSig, TypeDef, TypeDefKind, TypeHooks, checked_fn, declared_interface_fns,
     interface_fns, structure_visible,
 };
 pub use index::{Idx, IndexVec};
 pub use name::{Interner, Name, sym};
+pub use reach::{CONST_SAFE_MODULES, Foreign, ForeignTarget, Reach, const_safe_module};
+pub use refine::{PlanCtor, PlanCtors, PlanNode, PlanPart, REBUILD_SHAPES, Refine, WalkPlan};
 pub use roundtrip::check_roundtrip;
 pub use set::{DepView, InterfaceSet, ReadLog, def_path};
 pub use sigprint::{SigOpts, item_signature};

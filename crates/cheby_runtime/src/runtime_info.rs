@@ -3,8 +3,7 @@
 //!
 //! `thread_count` and `set_thread_count` are `@std_context` kernels
 //! (architecture §5.1, §5.5): they read the running fiber's runtime from
-//! its control block. An isolated entry (the REPL, the thread backend on
-//! Windows) runs no scheduler: there `thread_count` is 1 and
+//! its control block. An isolated entry (D-713) runs no scheduler: there `thread_count` is 1 and
 //! `set_thread_count` does nothing, since both complete without waiting
 //! (D-692). `cpu_count` is ordinary: it reads the machine, not a fiber.
 //!
@@ -179,7 +178,6 @@ mod tests {
     /// sets one, and then the count just set, clamped to 1 to 1024
     /// (D-298, D-657). Each runtime has its own count.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn runtime_info_thread_count_reads_and_sets_the_runtimes_target() {
         for threads in [1_i64, 2, 4] {
             let runtime = testing::runtime(usize::try_from(threads).unwrap());

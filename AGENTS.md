@@ -15,7 +15,9 @@ Design documents:
 - `docs/plan/`: the implementation plan, milestones M0-M7. Each milestone file has a `Status` section.
 - `docs/examples/`: 37 example programs with their goldens, the conformance suite (D-275).
 - `docs/diagnostics/`: one explanation per diagnostic code, `E0001.md` and `W0001.md` onward (D-420).
+- `docs/models/`: TLA+ models of the runtime's protocols, which `cargo xtask tla` checks in the nightly workflow (D-2614, D-2616). Each model's `code.toml` lists the Rust functions its actions model, and `cargo xtask model-guard` fails CI when one changes and the model does not, unless `reviewed.toml` records a review (D-2668, D-2712 to D-2715).
 - `docs/guide/agents.md`: the guide for coding agents that `cheby guide` prints and `cheby new` writes as `AGENTS.md` (D-1952).
+- `docs/guide/trust.md`: what a verified build guarantees and what a proof of `cheby verify` rests on (D-2673, D-2968). A change to what the prover trusts changes this page.
 
 Implementation:
 
@@ -32,6 +34,7 @@ Sibling repositories, usually checked out next to this one:
 
 - `../tree-sitter-cheby`: the editor grammar and highlight queries.
 - `../zed-cheby`: the Zed extension, which copies the highlight queries and pins a grammar commit.
+- `../playground`: the playground and its learning track, which pin a commit of this repository and the grammar's (D-2460). `cargo xtask check-playground` type-checks its compiler against this checkout, as `nightly.yml` does (D-3013).
 
 ## Source of truth
 
@@ -108,7 +111,7 @@ Follow `docs/plan/`, especially `architecture.md`, `testing.md` and the file of 
 - The locality rule (D-246): type-checking a module may use only the interfaces of its dependencies, never their bodies.
 - The parser is hand-written over a lossless CST (D-272, D-280).
 - Gaps found while implementing go into the decision log and the spec before the code relies on an answer. Never resolve them with ad-hoc compiler behavior.
-- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12 is the one left, and D-2483 says how it closes.
+- Plan-level open questions in `docs/plan/README.md` need a decision before the tasks that depend on them start. OQ-P12, the last, is settled provisionally by D-2665, and the first nightly reading of D-2483 confirms it.
 
 ### Building and testing
 
@@ -119,11 +122,13 @@ cargo build --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --locked
 cargo fmt --all --check
 cargo xtask test                  # every test under cargo-nextest, the harnesses included
-cargo xtask coverage              # decisions cited in the spec that no test names
+cargo xtask coverage              # a decision cited in the spec has a test, a reason or a package to come
 cargo xtask decisions lint        # the decision log's form, every D-NNN names an entry, ADR numbers
+cargo xtask model-guard --base main   # a function the scheduler's TLA+ model names changed alone
 cargo xtask cross-check           # compiler parser against tree-sitter
 cargo xtask test-std              # std's own test blocks, one module at a time; std's warnings fail it
 cargo xtask test-std --target js  # the same tests on Node; `--host bun` on Bun
+cargo xtask verify-std --check    # std/cheby.proofs is what the prover proves; without the flag it is renewed
 cargo xtask test-browsers         # some examples in Chromium, Firefox and WebKit; needs Playwright
 node --test runtime-js/tests/*.test.mjs   # the JavaScript runtime's own tests; also `bun test`
 cargo xtask check-examples        # cheby check in every example
@@ -151,5 +156,5 @@ cargo check --manifest-path fuzz/Cargo.toml --bins --locked   # fuzz/Cargo.lock 
 - If a small rebuild takes minutes, count the entries of `target/debug/deps` before looking elsewhere. On macOS, rustc used to leave millions of stale `*.rcgu.o` files there, and every rustc lists the directory first. `.cargo/config.toml` now stops that, but a `RUSTFLAGS` variable turns its flag off. `cargo xtask doctor` counts them, and reports the tools of the list above that are missing or not at CI's version, a tree-sitter pin that the sibling checkouts do not share, worktrees whose directory is gone, and a stale runtime archive (D-1950). It changes nothing.
 - `cargo xtask bless [FILTER]` rewrites goldens from the current `cheby` (D-292). Review blessed changes like code.
 - The harnesses follow `tests/milestone` (D-288). Tests of earlier milestones must pass, those of the milestone in progress are pending, and those of later milestones must fail. `CHEBY_MILESTONE`, `CHEBY_PENDING=require` and `CHEBY_PENDING_ALLOW` make a stricter run, for example to check a milestone's exit (D-544, D-567).
-- On Windows, until M6, tests that build or run JIT code carry `#[cfg_attr(windows, ignore = …)]` (D-545, D-641). Follow that rule for new tests.
-- Compile speed is reported with `cargo xtask bench-compile [--quick]` (D-247).
+- On Windows, the tests that build executables need Microsoft's libraries. `cargo xtask windows-libs --pinned` fetches them into `target/windows-libs/` once the user has accepted Microsoft's terms, which an agent never does for them, and `cargo xtask test` finds them there (D-3165). The tests of C code use Visual Studio's compiler, which it finds too (D-3169). Every test runs there, but for a few that pin what Windows does not have, such as FIFOs, whose attribute says so (D-3144).
+- Compile speed is reported with `cargo xtask bench-compile [--quick]` (D-247), and `cargo xtask bench-budgets` reads the budgets and fails on a miss, nightly (D-2483, D-2662).

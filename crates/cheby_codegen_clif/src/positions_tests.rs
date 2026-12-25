@@ -11,9 +11,11 @@
 )]
 
 use cheby_iface::ModuleId;
-use cheby_mir::{MirModule, Pos, PosRef, Positions, UnitKind};
+use cheby_mir::{DebugVar, Local, MirModule, Pos, PosRef, Positions, UnitKind};
 
-use crate::record::{CodeRecord, RECORD_VERSION, RecordError, RecordingModule};
+use crate::record::{
+    CodeRecord, FunctionDebug, RECORD_VERSION, RecordDebug, RecordError, RecordingModule,
+};
 use crate::record_tests::{code, code_model_unit, located_unit, named, record};
 use crate::{CodegenOptions, SourceRow, UnitCx, compile_unit, isa};
 
@@ -41,7 +43,11 @@ fn with_positions(mut unit: MirModule) -> MirModule {
             column: 4,
         });
         let entry = PosRef::from_bits(table.len() as u32);
-        f.positions = Positions { table, entry };
+        f.positions = Positions {
+            table,
+            entry,
+            ..Positions::default()
+        };
     }
     unit
 }
@@ -90,6 +96,7 @@ fn defined_with(unit: &MirModule, opts: &CodegenOptions) -> Vec<crate::DefinedCo
 /// function, in increasing order; the rows stay sorted by strictly
 /// increasing offset inside the code; and no libcall appears, which the
 /// compile itself checks (`define_with_stats` refuses one).
+// @decisions: D-1769
 #[test]
 fn release_code_keeps_call_sites_and_sorted_rows() {
     let release = CodegenOptions {
@@ -154,6 +161,55 @@ fn positions_change_no_machine_code() {
             unit.path
         );
     }
+}
+
+/// D-2645: value labels change no machine code either. Every local of
+/// `unit` with positions is made a source binding, which debug code
+/// labels, and every function's bytes and relocations, every symbol and
+/// data object stay the same, while the record gains variables with
+/// places, which its encoding keeps.
+#[test]
+fn variables_change_no_machine_code() {
+    let mut located = 0;
+    for unit in units() {
+        let plain = record(&with_positions(unit.clone()));
+        let mut labeled = with_positions(unit.clone());
+        for f in &mut labeled.functions {
+            f.positions.vars = (0..f.locals.len())
+                .map(|i| DebugVar {
+                    local: Local::from_u32(i as u32),
+                    name: format!("v{i}").into(),
+                    ty: "Int".into(),
+                })
+                .collect();
+        }
+        let labeled = record(&labeled);
+        // The variables survive the encoding, and a range past the code
+        // is refused.
+        assert_eq!(labeled.check(), Ok(()));
+        assert_eq!(CodeRecord::decode(&labeled.encode()).unwrap(), labeled);
+        let mut bad = labeled.clone();
+        let debug = labeled.function_debug().unwrap();
+        let mut past = debug.clone();
+        if let Some(var) = past
+            .iter_mut()
+            .flat_map(|f| f.vars.iter_mut())
+            .find(|v| !v.ranges.is_empty())
+        {
+            var.ranges[0].end = u32::MAX;
+            bad.debug = RecordDebug::of(&past);
+            assert!(bad.function_debug().is_err(), "{}", unit.path);
+        }
+        assert_eq!(plain.symbols, labeled.symbols, "{}", unit.path);
+        assert_eq!(plain.data, labeled.data, "{}", unit.path);
+        assert_eq!(plain.functions.len(), labeled.functions.len());
+        assert_eq!(plain.functions, labeled.functions, "{}", unit.path);
+        for (a, b) in plain.function_debug().unwrap().iter().zip(&debug) {
+            assert_eq!(a.vars.len(), 0);
+            located += b.vars.iter().filter(|v| !v.ranges.is_empty()).count();
+        }
+    }
+    assert!(located > 0, "no variable has a place");
 }
 
 /// `Decls::describe` prints no source location (D-869's debug tags and
@@ -241,11 +297,13 @@ fn record_positions_same_unit_twice_same_bytes() {
 }
 
 /// A record of version 1, which had no positions, is refused like any
-/// other version, and the version is 4 (D-938; 3 since the module records
-/// name their functions, D-1041; 4 since records hold their profile).
+/// other version, and the version is 6 (D-938; 3 since the module records
+/// name their functions, D-1041; 4 since records hold their profile; 5
+/// since they hold debug info, D-2645; 6 since they hold it in one
+/// piece, D-3103).
 #[test]
 fn record_positions_old_version_refused() {
-    assert_eq!(RECORD_VERSION, 4);
+    assert_eq!(RECORD_VERSION, 6);
     let mut bytes = record(&with_positions(code_model_unit())).encode();
     bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
     assert_eq!(CodeRecord::decode(&bytes), Err(RecordError::Version(1)));
@@ -324,4 +382,43 @@ fn record_positions_checked() {
     long.extend_from_slice(&bytes[at + 3..]);
     assert_eq!(CodeRecord::decode(&bytes), Ok(one));
     assert!(CodeRecord::decode(&long).is_err());
+}
+
+/// D-3103: a record takes its debug info as bytes, which only
+/// [`CodeRecord::function_debug`] reads and refuses: cut short, with a byte
+/// more, or of another number of functions.
+#[test]
+fn debug_info_is_read_where_it_is_asked_for() {
+    let mut unit = with_positions(code_model_unit());
+    for f in &mut unit.functions {
+        f.positions.vars = vec![DebugVar {
+            local: Local::from_u32(0),
+            name: "v".into(),
+            ty: "Int".into(),
+        }];
+    }
+    let good = record(&unit);
+    let debug = good.function_debug().unwrap();
+    assert_eq!(debug.len(), good.functions.len());
+    assert!(debug.iter().any(|d| !d.is_empty()));
+    assert_eq!(RecordDebug::of(&debug), good.debug);
+    let some = debug.iter().find(|d| !d.is_empty()).unwrap();
+    for count in [debug.len() - 1, debug.len() + 1] {
+        assert!(count > 0);
+        let mut other = good.clone();
+        other.debug = RecordDebug::of(&vec![some.clone(); count]);
+        assert_eq!(CodeRecord::decode(&other.encode()), Ok(other.clone()));
+        assert!(matches!(
+            other.function_debug(),
+            Err(RecordError::Malformed(_))
+        ));
+    }
+    let mut none = good;
+    none.debug = RecordDebug::default();
+    assert!(
+        none.function_debug()
+            .unwrap()
+            .iter()
+            .all(FunctionDebug::is_empty)
+    );
 }

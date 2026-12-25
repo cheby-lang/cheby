@@ -1,0 +1,37 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2525, D-2820, D-2821, D-2823
+//! The function values inside a list are wrapped by building the list again
+//! when it crosses a written type that says so, as are those inside an
+//! `Option` (§4.4.3).
+
+import std::io
+import std::list
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// The sum of each handler's answer for `port`.
+fn answer_all(handlers: List<fn(Port) -> Int>, port: Int) -> Int {
+  list::fold(handlers, 0, fn(total, handle) { total + handle(port) })
+}
+
+/// The fallback's answer for `port`, or 0.
+fn answer_or_zero(fallback: Option<fn(Port) -> Int>, port: Int) -> Int {
+  case fallback {
+    Some(handle) => handle(port)
+    None => 0
+  }
+}
+
+fn main() {
+  let double = fn(port: Int) { port * 2 }
+  let triple = fn(port: Int) { port * 3 }
+  let good = answer_all([double, triple], 10)
+  io::println("{good}")
+  let fallback = answer_or_zero(Some(double), 4)
+  io::println("{fallback}")
+  let wrong = answer_all([double, triple], 0)
+  io::println("{wrong}")
+}

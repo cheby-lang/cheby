@@ -1,0 +1,8 @@
+error[E0086]: `env::get` needs the capability `env`, which the package does not declare
+  --> tests/ui/07-modules-and-packages/capabilities/other_target.cheby:13:3
+   |
+13 |   env::get("HOME")
+   |   ^^^^^^^^ needs `env`
+   |
+   = help: declare it in `cheby.toml`: `capabilities = ["env"]`
+

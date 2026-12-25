@@ -1,0 +1,35 @@
+//! A package whose functions ask for something.
+
+/// An amount of money.
+pub exposed type Money {
+  Money(Int),
+}
+
+pub fn cents(m: Money) -> Int {
+  let Money(n) = m
+  n
+}
+
+pub fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+/// The function itself, as a value that this package makes.
+pub fn halver() -> fn(Int) -> Int {
+  half
+}
+
+pub fn add(a: Money, b: Money) -> Money
+  requires cents(a) >= 0
+{
+  Money(cents(a) + cents(b))
+}
+
+pub fn show(m: Money) -> String
+  requires cents(m) < 100
+{
+  let Money(n) = m
+  "{n}c"
+}

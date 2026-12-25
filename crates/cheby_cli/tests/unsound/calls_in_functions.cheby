@@ -1,0 +1,141 @@
+//! A function that is passed to a call of std may not return for an element. A
+//! run past the call knows that it did for the ones that it got, and a
+//! counterexample that needs another run is none (D-3098).
+// proved: app::filters ensures #1
+// proved: app::finds ensures #1
+// proved: app::both ensures #1
+// proved: app::totals ensures #1
+// unproved: app::later ensures #1
+// unproved: app::orders ensures #1
+// unproved: app::carries ensures #1
+// unproved: app::wrong ensures #1
+// unproved: app::never_asked ensures #1
+// reported: error[E0091]: a postcondition of `later` may fail
+// reported: error[E0091]: a postcondition of `orders` may fail
+// reported: error[E0091]: a postcondition of `carries` may fail
+// reported: error[E0090]: a postcondition of `wrong` may fail
+// reported: error[E0090]: a postcondition of `never_asked` may fail
+// run: filters(1) + finds(1) + both(1) + totals([1, 2])
+// run: filters(-1)
+// run: finds(-1)
+// run: both(-1)
+// run: totals([1, -2])
+// run: later([1, -1])
+// run: later([3, -1])
+// run: orders(-1)
+// run: carries(-1)
+// run: wrong(5)
+// run: never_asked(-1)
+
+import std::int
+import std::io
+import std::list
+
+fn pos(n: Int) -> Int
+  ensures _r => n > 0
+{
+  case n > 0 {
+    True => n
+    False => panic as "not above zero"
+  }
+}
+
+fn filters(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::filter([n], fn(k) { pos(k) > 3 })
+  case n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+/// The first element is asked for, whatever is found.
+fn finds(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::find([n, 1], fn(k) { pos(k) > 3 })
+  case n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+/// Every element is asked for when none is found.
+fn both(n: Int) -> Int
+  ensures r => r == 1
+{
+  case list::any([1, n], fn(k) { pos(k) > 3 }) || n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+fn totals(xs: List<Int>) -> Int
+  ensures r => r == 1
+{
+  let _ = list::fold(xs, 0, fn(total, x) { total + pos(x) })
+  case list::all(xs, fn(x) { x > 0 }) {
+    True => 1
+    False => 2
+  }
+}
+
+/// Which elements come before the one that is found, nothing says.
+fn later(xs: List<Int>) -> Int
+  ensures r => r == 1
+{
+  let _ = list::any(xs, fn(x) { pos(x) == 3 })
+  case list::all(xs, fn(x) { x > 0 }) {
+    True => 1
+    False => 2
+  }
+}
+
+/// Nor which elements a sort compares.
+fn orders(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::sort_with([n, 1], fn(a, b) { int::compare(pos(a), pos(b)) })
+  case n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+/// Nor which accumulators a fold passes on.
+fn carries(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::fold([1], n, fn(total, x) { pos(total) + x })
+  case n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+/// This run gets past the call.
+fn wrong(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::any([n], fn(k) { pos(k) > 3 })
+  case n == 5 {
+    True => 2
+    False => 1
+  }
+}
+
+fn never_asked(n: Int) -> Int
+  ensures r => r == 1
+{
+  let _ = list::filter([], fn(_k: Int) { pos(n) > 3 })
+  case n > 0 {
+    True => 1
+    False => 2
+  }
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
+use ::object::read::{Object as _, ObjectComdat as _, ObjectSection as _, ObjectSymbol as _};
 use ::object::{RelocationTarget, SectionFlags};
 
 use cheby_codegen_clif::mangle;
@@ -61,17 +61,17 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
         assert_eq!(split.key, gc::key(&mangle::module_record(&unit.path)));
         let mut sites = 0;
         for (index, chunk) in split.chunks.iter().enumerate() {
-            let at = 112 + index * 40;
+            let at = 128 + index * 40;
             assert_eq!(chunk.entry[8..24], before[at + 8..at + 24], "{format:?}");
             assert_eq!(chunk.entry[24..32], before[at + 24..at + 32], "{format:?}");
             assert_eq!(chunk.entry[..8], [0; 8]);
             assert_eq!(chunk.entry[32..], [0; 8]);
             let n = usize::try_from(word(&chunk.entry, 24)).unwrap();
-            assert_eq!(chunk.sites.len(), n * 16, "{format:?}");
+            assert_eq!(chunk.sites.len(), n * 24, "{format:?}");
             sites += n;
         }
         let (after, after_relocs) = module_record(&split.record, &unit.path);
-        let removed = count * 40 + sites * 16;
+        let removed = count * 40 + sites * 24;
         assert_eq!(after.len() + removed, before.len(), "{format:?}");
         assert_eq!(word(&after, 80), 0, "{format:?}: an empty function table");
         assert_eq!(word(&after, 88), 0, "{format:?}");
@@ -79,11 +79,11 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
         // Every relocation outside the table and its sites stays, shifted.
         let kept = before_relocs
             .iter()
-            .filter(|&&o| o != 88 && !(112..112 + u32::try_from(removed).unwrap()).contains(&o))
+            .filter(|&&o| o != 88 && !(128..128 + u32::try_from(removed).unwrap()).contains(&o))
             .count();
         assert_eq!(after_relocs.len(), kept, "{format:?}");
         // The tail (types, constants, strings) is the same bytes.
-        assert_eq!(after[112..], before[112 + removed..], "{format:?}");
+        assert_eq!(after[128..], before[128 + removed..], "{format:?}");
         let symbol = split
             .record
             .symbols
@@ -99,7 +99,10 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
 /// whose first relocation names the function and whose `pad` word holds
 /// the record's tag; on ELF a `cbf_<key>` section of its own,
 /// `SHF_LINK_ORDER`, whose `sh_link` is its function's section, every
-/// function in a section of its own.
+/// function in a section of its own; on COFF a `.cbfns$m` section of its
+/// own, associative to its function's, with the record's tag.
+// @decisions: D-3160
+#[expect(clippy::too_many_lines, reason = "one case per object format")]
 #[test]
 fn link_gc_entries_are_tied_to_their_functions() {
     for &format in Format::ALL {
@@ -109,6 +112,7 @@ fn link_gc_entries_are_tied_to_their_functions() {
         let section_name = match format {
             Format::MachO => gc::MACHO_SECTION.to_owned(),
             Format::Elf => gc::section(&split.key),
+            Format::Coff => gc::COFF_SECTION.to_owned(),
         };
         let file = ::object::File::parse(&*bytes).unwrap();
         let entries: Vec<_> = file
@@ -152,6 +156,29 @@ fn link_gc_entries_are_tied_to_their_functions() {
                             .unwrap()
                             .to_owned(),
                     );
+                }
+            }
+            Format::Coff => {
+                assert_eq!(entries.len(), split.chunks.len());
+                let mut groups = BTreeMap::new();
+                for comdat in file.comdats() {
+                    for section in comdat.sections() {
+                        groups.insert(section.0, comdat.symbol());
+                    }
+                }
+                for section in &entries {
+                    let data = section.data().unwrap();
+                    assert_eq!(data.len(), 40);
+                    assert_eq!(data[20..24], split.tag.to_le_bytes());
+                    let (_, reloc) = section.relocations().min_by_key(|(o, _)| *o).unwrap();
+                    let RelocationTarget::Symbol(symbol) = reloc.target() else {
+                        panic!("a relocation without a symbol");
+                    };
+                    let target = file.symbol_by_index(symbol).unwrap();
+                    targets.push(target.name().unwrap().to_owned());
+                    // The function leads the group, and lies in it.
+                    assert_eq!(groups[&section.index().0], symbol);
+                    assert_eq!(groups[&target.section_index().unwrap().0], symbol);
                 }
             }
             Format::Elf => {
@@ -208,7 +235,10 @@ fn link_gc_linux_link_line_has_start_stop_gc() {
         c_objects: &[],
         libraries: &[],
         archive: Path::new("/archive/libcheby_rt_exe.a"),
+        system: &[],
         output: Path::new("/out/app"),
+        lld: None,
+        debug: None,
     };
     let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
     let cmd = command(

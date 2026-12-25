@@ -366,6 +366,11 @@ pub fn compare(a: Duration, b: Duration) -> Order {
   }
 }
 
+test "compare orders the parts of one second" {
+  assert compare(nanoseconds(1), nanoseconds(2)) == Less
+  assert compare(nanoseconds(2), nanoseconds(1)) == Greater
+}
+
 /// Returns the shorter of `a` and `b`, and `a` when they are equal.
 ///
 /// ```cheby

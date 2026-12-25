@@ -1,0 +1,282 @@
+# The Rust functions that each action of Scheduler.tla models: the checked list
+# of `cargo xtask model-guard` (D-2668, D-2712). A function is named by its file and
+# its path in that file: `name` for a free function, `Type::name` for a method,
+# `<Type as Trait>::name` for a trait's method. The guard fails when a name no
+# longer resolves, and when a listed function changed since the base commit while
+# the model's .tla and .cfg files did not, unless reviewed.toml records the review
+# (D-2713, D-2714). `cargo xtask model-guard --items FILE` prints a file's names.
+#
+# Each group names actions of the model and the code they model, with a note
+# where the code needs one. `rest` lists every other definition of
+# Scheduler.tla: helpers, the actions that only combine others, and the
+# properties. A new definition must go in one or the other.
+
+[[group]]
+actions = ["Notify"]
+code = [
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::notify_parked",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::worker_to_notify",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::notify_should_wake",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::unpark",
+  "crates/cheby_runtime/src/sched/park.rs: Parker::unpark",
+]
+
+[[group]]
+actions = ["PushTargeted"]
+code = [
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::push_targeted",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::push_targeted",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::unpark_specific",
+]
+note = "D-821: a fiber pushed to a worker that ended at a stop is left alone and counted."
+
+[[group]]
+actions = ["Place"]
+code = [
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::schedule",
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::place_runnable",
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::place",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::put_next",
+]
+
+[[group]]
+actions = ["WokenState"]
+code = ["crates/cheby_runtime/src/sched/mod.rs: wake"]
+note = "sched::wake's compare-and-swap."
+
+[[group]]
+actions = ["HandOff"]
+code = ["crates/cheby_runtime/src/sched/mod.rs: hand_off_before_blocking"]
+
+[[group]]
+actions = ["WTop", "Own", "Steal", "Resume", "GoPark", "StopEnd"]
+code = [
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::run",
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::find_runnable",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::take_next",
+  "crates/cheby_runtime/src/sched/worker.rs: retry",
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::run_fiber",
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::count_resume",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::transition_worker_to_searching",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::transition_worker_from_searching",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::transition_worker_to_parked",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::end_if_idle",
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::work_pending",
+  "crates/cheby_runtime/src/sched/blocking.rs: holds_stop",
+]
+
+[[group]]
+actions = ["WParkLoop", "WParkWait"]
+code = [
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::park",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::unpark_self",
+  "crates/cheby_runtime/src/sched/idle.rs: Idle::is_parked",
+  "crates/cheby_runtime/src/sched/park.rs: Parker::park",
+  "crates/cheby_runtime/src/sched/park.rs: Parker::take_notified",
+  "crates/cheby_runtime/src/sched/park.rs: Parker::park_condvar",
+]
+note = "The parker of the poller, Parker::park_driver, is left out with the poller."
+
+[[group]]
+actions = ["WAfter", "WAfter2"]
+code = [
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::run_fiber",
+  "crates/cheby_runtime/src/sched/fiber.rs: release",
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::retire",
+  "crates/cheby_runtime/src/sched/worker.rs: Worker::parked",
+]
+
+[[group]]
+actions = ["EntryCheck"]
+code = ["crates/cheby_runtime/src/fiber_ops/cancel.rs: check"]
+note = "D-688."
+
+[[group]]
+actions = ["ChanStart", "ChanPublish", "ChanPark", "ChanWoken", "ChanUnlink"]
+code = [
+  "crates/cheby_runtime/src/fiber_ops/channel.rs: send",
+  "crates/cheby_runtime/src/fiber_ops/channel.rs: receive",
+  "crates/cheby_runtime/src/sched/fiber.rs: begin_park",
+  "crates/cheby_runtime/src/sched/fiber.rs: cancel_park",
+  "crates/cheby_runtime/src/sched/fiber.rs: park",
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::note_wait",
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::clear_wait",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: publish",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: unpublish",
+]
+
+[[group]]
+actions = [
+  "PoolStart",
+  "PoolSubmit",
+  "PoolStartThread",
+  "PoolPark",
+  "PoolResumed",
+  "PoolInline",
+  "PoolGiven",
+]
+code = [
+  "crates/cheby_runtime/src/sched/blocking.rs: run_blocking_in",
+  "crates/cheby_runtime/src/sched/blocking.rs: wait_for_job",
+  "crates/cheby_runtime/src/sched/blocking.rs: enter",
+  "crates/cheby_runtime/src/sched/blocking.rs: on_pool",
+  "crates/cheby_runtime/src/sched/blocking.rs: inline",
+  "crates/cheby_runtime/src/sched/deadlock.rs: DomainCounts::pool_submitted",
+  "crates/cheby_runtime/src/pool/mod.rs: Pool::submit",
+  "crates/cheby_runtime/src/pool/mod.rs: Pool::start_thread",
+  "crates/cheby_runtime/src/pool/mod.rs: run_job",
+]
+note = "D-670, D-814 to D-817, D-857."
+
+[[group]]
+actions = ["InlineWait"]
+code = []
+note = "A foreign call without @blocking, or a write to a stalled standard stream: code outside the scheduler that blocks its worker with no mark and no hand-off."
+
+[[group]]
+actions = ["OpStart"]
+code = [
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::enter_callback",
+  "crates/cheby_runtime/src/sched/fiber.rs: FiberSched::leave_callback",
+]
+note = "The dispatch of a fiber's next operation, whose own code the other groups list. A kernel callback only counts its depth on the fiber's stack and pins nothing, as `Pin` and `Unpin` do with `Fix` (D-2652, D-2697)."
+
+[[group]]
+actions = ["RootClose", "RootCloseResumed", "RootEnd", "MemberLeave", "DetachedEnd"]
+code = [
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: cheby_rt_scope_close",
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: ScopeState::leave",
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: ScopeState::end_base",
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: close_root_base",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: at_close",
+  "crates/cheby_runtime/src/sched/timer.rs: TimerHandle::cancel",
+  "crates/cheby_runtime/src/sched/lifecycle.rs: DetachedGroup::leave",
+]
+
+[[group]]
+actions = ["TFire", "TLock", "TReach", "TWake", "TPush", "TDec"]
+code = [
+  "crates/cheby_runtime/src/sched/timer.rs: Timers::fire_due",
+  "crates/cheby_runtime/src/sched/timer.rs: TimerEntry::settle",
+  "crates/cheby_runtime/src/sched/timer.rs: TimerEntry::done",
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: <ScopeTimer as TimerTarget>::fire",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: cancel",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: walk",
+  "crates/cheby_runtime/src/fiber_ops/scope.rs: ScopeState::cancel_step",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: reach",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: wake_won",
+]
+note = "D-860: the count falls after the wakes."
+
+[[group]]
+actions = ["ThTake", "ThExit", "ThRun", "ThWake", "ThPush", "ThRelease"]
+code = [
+  "crates/cheby_runtime/src/pool/mod.rs: Pool::serve",
+  "crates/cheby_runtime/src/pool/mod.rs: run_job",
+  "crates/cheby_runtime/src/sched/blocking.rs: Completion::complete",
+  "crates/cheby_runtime/src/sched/blocking.rs: wakes_nothing",
+  "crates/cheby_runtime/src/sched/blocking.rs: Completion::release_pending",
+  "crates/cheby_runtime/src/sched/deadlock.rs: PoolPending::release",
+  "crates/cheby_runtime/src/sched/blocking.rs: leave",
+]
+
+[[group]]
+actions = ["Fail", "MLook", "MPass", "MCount", "MCollect"]
+code = [
+  "crates/cheby_runtime/src/sched/deadlock.rs: detect",
+  "crates/cheby_runtime/src/sched/deadlock.rs: look",
+  "crates/cheby_runtime/src/sched/deadlock.rs: survey",
+  "crates/cheby_runtime/src/sched/deadlock.rs: pass",
+  "crates/cheby_runtime/src/sched/deadlock.rs: walk",
+  "crates/cheby_runtime/src/sched/deadlock.rs: collect",
+]
+note = "The monitor's gates and backoff, and the report's text, are left out (D-858)."
+
+[[group]]
+actions = ["MRetake"]
+code = [
+  "crates/cheby_runtime/src/sched/monitor.rs: main",
+  "crates/cheby_runtime/src/sched/monitor.rs: retake",
+  "crates/cheby_runtime/src/sched/worker.rs: WorkerShared::take_next",
+]
+note = "D-2653, D-2746: the look that asks a fiber run for 10 ms with another waiting to yield, then the move by the worker's own swap and the push, under the worker's gate, so that they are one step for the worker as MRetake is one step, and the notify after the gate. The model's move at any step of the run allows the code's. The stress mode's move of the targeted queue is left out with the mode (D-2747, D-2750)."
+
+[[group]]
+actions = ["HWait", "HReach", "HWake", "HPush", "HTeardown"]
+code = [
+  "crates/cheby_runtime/src/sched/mod.rs: Runtime::finish",
+  "crates/cheby_runtime/src/sched/lifecycle.rs: Runtime::teardown",
+  "crates/cheby_runtime/src/sched/lifecycle.rs: DetachedGroup::close",
+  "crates/cheby_runtime/src/sched/lifecycle.rs: survey",
+  "crates/cheby_runtime/src/fiber_ops/cancel.rs: cancel",
+]
+note = "D-786, D-804."
+
+[[group]]
+actions = ["HStop", "HJoin"]
+code = [
+  "crates/cheby_runtime/src/sched/mod.rs: Runtime::stop",
+  "crates/cheby_runtime/src/sched/mod.rs: Shared::wake_idle",
+  "crates/cheby_runtime/src/sched/mod.rs: Runtime::join_workers",
+  "crates/cheby_runtime/src/sched/blocking.rs: poll_stop",
+]
+note = "D-815."
+
+[rest]
+definitions = [
+  "None",
+  "NoWorker",
+  "NoPoll",
+  "NW",
+  "Threads",
+  "Send",
+  "Recv",
+  "Pool",
+  "Inline",
+  "Signal",
+  "Pin",
+  "Unpin",
+  "vars",
+  "CountIn",
+  "Remove",
+  "Op",
+  "Done",
+  "Pick1",
+  "Placed",
+  "PopSettled",
+  "Present",
+  "HoldsStop",
+  "WakesNothing",
+  "WorkPending",
+  "JobReady",
+  "JobEvents",
+  "Unwound",
+  "Next1",
+  "Init",
+  "AfterPark",
+  "Switch",
+  "FiberStep",
+  "Worker",
+  "Timer",
+  "Thread",
+  "Monitor",
+  "Host",
+  "Next",
+  "Fairness",
+  "Spec",
+  "InWorker",
+  "SumW",
+  "Holds",
+  "WokenOnce",
+  "NoLostWake",
+  "CancelOnce",
+  "DeadlockedNow",
+  "ReportSound",
+  "DeadlockReported",
+  "DeadlockStable",
+  "ReportFinal",
+  "WakeRuns",
+  "CancelDelivered",
+  "Progress",
+  "StopLeavesNothing",
+]

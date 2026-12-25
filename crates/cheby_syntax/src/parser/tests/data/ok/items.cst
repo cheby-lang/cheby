@@ -1,4 +1,4 @@
-SOURCE_FILE@0..929
+SOURCE_FILE@0..946
   MODULE_DOC@0..36 "//! Every item form (App. A.1, A.2)."
   NEWLINE@36..37 "\n"
   INNER_ATTR@37..57
@@ -456,7 +456,7 @@ SOURCE_FILE@0..929
       STRING_END@739..740 "\""
   NEWLINE@740..741 "\n"
   NEWLINE@741..742 "\n"
-  INTERFACE_DECL@742..827
+  INTERFACE_DECL@742..844
     VISIBILITY@742..745
       PUB_KW@742..745 "pub"
     WHITESPACE@745..746 " "
@@ -464,117 +464,132 @@ SOURCE_FILE@0..929
     WHITESPACE@755..756 " "
     UPPER_IDENT@756..760 "Show"
     WHITESPACE@760..761 " "
-    INTERFACE_BODY@761..827
+    INTERFACE_BODY@761..844
       L_BRACE@761..762 "{"
       NEWLINE@762..763 "\n"
       WHITESPACE@763..765 "  "
-      INTERFACE_FN@765..803
+      INTERFACE_FN@765..810
         DOC_COMMENT@765..777 "/// Renders."
         NEWLINE@777..778 "\n"
         WHITESPACE@778..780 "  "
         FN_KW@780..782 "fn"
         WHITESPACE@782..783 " "
         LOWER_IDENT@783..787 "show"
-        TYPE_LIST@787..793
+        PARAM_LIST@787..800
           L_PAREN@787..788 "("
-          PATH_TYPE@788..792
-            PATH@788..792
-              UPPER_IDENT@788..792 "Self"
-          R_PAREN@792..793 ")"
-        WHITESPACE@793..794 " "
-        RET_TYPE@794..803
-          THIN_ARROW@794..796 "->"
-          WHITESPACE@796..797 " "
-          PATH_TYPE@797..803
-            PATH@797..803
-              UPPER_IDENT@797..803 "String"
-      NEWLINE@803..804 "\n"
-      WHITESPACE@804..806 "  "
-      INTERFACE_FN@806..825
-        FN_KW@806..808 "fn"
-        WHITESPACE@808..809 " "
-        LOWER_IDENT@809..814 "debug"
-        TYPE_LIST@814..825
-          L_PAREN@814..815 "("
-          PATH_TYPE@815..819
-            PATH@815..819
-              UPPER_IDENT@815..819 "Self"
-          COMMA@819..820 ","
-          WHITESPACE@820..821 " "
-          PATH_TYPE@821..824
-            PATH@821..824
-              UPPER_IDENT@821..824 "Int"
-          R_PAREN@824..825 ")"
-      NEWLINE@825..826 "\n"
-      R_BRACE@826..827 "}"
-  NEWLINE@827..828 "\n"
-  NEWLINE@828..829 "\n"
-  INTERFACE_DECL@829..858
-    INTERFACE_KW@829..838 "interface"
-    WHITESPACE@838..839 " "
-    UPPER_IDENT@839..842 "Num"
-    COLON@842..843 ":"
-    WHITESPACE@843..844 " "
-    BOUND_LIST@844..858
-      INTERFACE_REF@844..847
-        PATH@844..847
-          UPPER_IDENT@844..847 "Add"
-      WHITESPACE@847..848 " "
-      PLUS@848..849 "+"
-      WHITESPACE@849..850 " "
-      INTERFACE_REF@850..858
-        PATH@850..858
-          LOWER_IDENT@850..853 "ops"
-          COLON2@853..855 "::"
-          UPPER_IDENT@855..858 "Mul"
-  NEWLINE@858..859 "\n"
-  INTERFACE_DECL@859..877
-    INTERFACE_KW@859..868 "interface"
-    WHITESPACE@868..869 " "
-    UPPER_IDENT@869..874 "Empty"
-    WHITESPACE@874..875 " "
-    INTERFACE_BODY@875..877
-      L_BRACE@875..876 "{"
-      R_BRACE@876..877 "}"
-  NEWLINE@877..878 "\n"
-  NEWLINE@878..879 "\n"
-  TEST_DECL@879..928
-    TEST_KW@879..883 "test"
-    WHITESPACE@883..884 " "
-    STRING_LIT@884..894
-      STRING_START@884..885 "\""
-      STRING_TEXT@885..893 "it works"
-      STRING_END@893..894 "\""
-    WHITESPACE@894..895 " "
-    BLOCK@895..928
-      L_BRACE@895..896 "{"
-      NEWLINE@896..897 "\n"
-      WHITESPACE@897..899 "  "
-      ASSERT_STMT@899..926
-        ASSERT_KW@899..905 "assert"
-        WHITESPACE@905..906 " "
-        BIN_EXPR@906..916
-          BIN_EXPR@906..911
-            LITERAL@906..907
-              INT_NUMBER@906..907 "1"
-            WHITESPACE@907..908 " "
-            PLUS@908..909 "+"
-            WHITESPACE@909..910 " "
-            LITERAL@910..911
-              INT_NUMBER@910..911 "1"
-          WHITESPACE@911..912 " "
-          EQ2@912..914 "=="
-          WHITESPACE@914..915 " "
-          LITERAL@915..916
-            INT_NUMBER@915..916 "2"
-        WHITESPACE@916..917 " "
-        MESSAGE@917..926
-          AS_KW@917..919 "as"
-          WHITESPACE@919..920 " "
-          STRING_LIT@920..926
-            STRING_START@920..921 "\""
-            STRING_TEXT@921..925 "math"
-            STRING_END@925..926 "\""
-      NEWLINE@926..927 "\n"
-      R_BRACE@927..928 "}"
-  NEWLINE@928..929 "\n"
+          PARAM@788..799
+            IDENT_PAT@788..793
+              LOWER_IDENT@788..793 "value"
+            COLON@793..794 ":"
+            WHITESPACE@794..795 " "
+            PATH_TYPE@795..799
+              PATH@795..799
+                UPPER_IDENT@795..799 "Self"
+          R_PAREN@799..800 ")"
+        WHITESPACE@800..801 " "
+        RET_TYPE@801..810
+          THIN_ARROW@801..803 "->"
+          WHITESPACE@803..804 " "
+          PATH_TYPE@804..810
+            PATH@804..810
+              UPPER_IDENT@804..810 "String"
+      NEWLINE@810..811 "\n"
+      WHITESPACE@811..813 "  "
+      INTERFACE_FN@813..842
+        FN_KW@813..815 "fn"
+        WHITESPACE@815..816 " "
+        LOWER_IDENT@816..821 "debug"
+        PARAM_LIST@821..842
+          L_PAREN@821..822 "("
+          PARAM@822..833
+            IDENT_PAT@822..827
+              LOWER_IDENT@822..827 "value"
+            COLON@827..828 ":"
+            WHITESPACE@828..829 " "
+            PATH_TYPE@829..833
+              PATH@829..833
+                UPPER_IDENT@829..833 "Self"
+          COMMA@833..834 ","
+          WHITESPACE@834..835 " "
+          PARAM@835..841
+            IDENT_PAT@835..836
+              LOWER_IDENT@835..836 "n"
+            COLON@836..837 ":"
+            WHITESPACE@837..838 " "
+            PATH_TYPE@838..841
+              PATH@838..841
+                UPPER_IDENT@838..841 "Int"
+          R_PAREN@841..842 ")"
+      NEWLINE@842..843 "\n"
+      R_BRACE@843..844 "}"
+  NEWLINE@844..845 "\n"
+  NEWLINE@845..846 "\n"
+  INTERFACE_DECL@846..875
+    INTERFACE_KW@846..855 "interface"
+    WHITESPACE@855..856 " "
+    UPPER_IDENT@856..859 "Num"
+    COLON@859..860 ":"
+    WHITESPACE@860..861 " "
+    BOUND_LIST@861..875
+      INTERFACE_REF@861..864
+        PATH@861..864
+          UPPER_IDENT@861..864 "Add"
+      WHITESPACE@864..865 " "
+      PLUS@865..866 "+"
+      WHITESPACE@866..867 " "
+      INTERFACE_REF@867..875
+        PATH@867..875
+          LOWER_IDENT@867..870 "ops"
+          COLON2@870..872 "::"
+          UPPER_IDENT@872..875 "Mul"
+  NEWLINE@875..876 "\n"
+  INTERFACE_DECL@876..894
+    INTERFACE_KW@876..885 "interface"
+    WHITESPACE@885..886 " "
+    UPPER_IDENT@886..891 "Empty"
+    WHITESPACE@891..892 " "
+    INTERFACE_BODY@892..894
+      L_BRACE@892..893 "{"
+      R_BRACE@893..894 "}"
+  NEWLINE@894..895 "\n"
+  NEWLINE@895..896 "\n"
+  TEST_DECL@896..945
+    TEST_KW@896..900 "test"
+    WHITESPACE@900..901 " "
+    STRING_LIT@901..911
+      STRING_START@901..902 "\""
+      STRING_TEXT@902..910 "it works"
+      STRING_END@910..911 "\""
+    WHITESPACE@911..912 " "
+    BLOCK@912..945
+      L_BRACE@912..913 "{"
+      NEWLINE@913..914 "\n"
+      WHITESPACE@914..916 "  "
+      ASSERT_STMT@916..943
+        ASSERT_KW@916..922 "assert"
+        WHITESPACE@922..923 " "
+        BIN_EXPR@923..933
+          BIN_EXPR@923..928
+            LITERAL@923..924
+              INT_NUMBER@923..924 "1"
+            WHITESPACE@924..925 " "
+            PLUS@925..926 "+"
+            WHITESPACE@926..927 " "
+            LITERAL@927..928
+              INT_NUMBER@927..928 "1"
+          WHITESPACE@928..929 " "
+          EQ2@929..931 "=="
+          WHITESPACE@931..932 " "
+          LITERAL@932..933
+            INT_NUMBER@932..933 "2"
+        WHITESPACE@933..934 " "
+        MESSAGE@934..943
+          AS_KW@934..936 "as"
+          WHITESPACE@936..937 " "
+          STRING_LIT@937..943
+            STRING_START@937..938 "\""
+            STRING_TEXT@938..942 "math"
+            STRING_END@942..943 "\""
+      NEWLINE@943..944 "\n"
+      R_BRACE@944..945 "}"
+  NEWLINE@945..946 "\n"

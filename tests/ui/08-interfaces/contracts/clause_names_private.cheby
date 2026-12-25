@@ -1,0 +1,16 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2337, D-2574, D-2861
+//! A public interface's clause names only what every place that sees the
+//! interface sees (§8.1, §4.2.2).
+
+pub interface Sized {
+  fn size(item: Self) -> Int
+    ensures n => n >= floor()
+}
+
+fn floor() -> Int {
+  0
+}
+
+fn main() {}

@@ -1,0 +1,52 @@
+//! A refined alias of another one has the conditions of both.
+// proved: app::halves ensures #1
+// proved: app::doubles ensures #1
+// unproved: app::quarters ensures #1
+// unproved: app::negates ensures #1
+// run: kept(4)
+// run: kept(6)
+// run: quartered(8)
+// run: quartered(4)
+// run: negated(4)
+
+import std::io
+
+type Positive = Int where n => n > 0
+
+type Even = Positive where n => n % 2 == 0
+
+type Four = Even where n => n % 4 == 0
+
+fn halves(n: Four) -> Even {
+  n / 2
+}
+
+fn doubles(n: Even) -> Four {
+  n * 2
+}
+
+fn quarters(n: Four) -> Even {
+  n / 4
+}
+
+/// Only the innermost condition fails.
+fn negates(n: Four) -> Four {
+  -n
+}
+
+fn kept(n: Int) -> Int {
+  doubles(halves(n))
+}
+
+fn quartered(n: Int) -> Int {
+  quarters(n)
+}
+
+fn negated(n: Int) -> Int {
+  negates(n)
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

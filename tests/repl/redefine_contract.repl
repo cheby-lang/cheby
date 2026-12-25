@@ -1,0 +1,70 @@
+// @decisions: D-2955, D-2950
+// @milestone: M6
+> fn half(n: Int) -> Int { n / 2 }
+> fn direct(n: Int) -> Int { half(n) }
+> let before = half
+> fn half(n: Int) -> Int
+.   requires n >= 0
+. {
+.   n / 2 + 100
+. }
+> direct(-4)
+panicked at <repl:2>:1:28:
+precondition failed: n >= 0
+  left: -4
+ right: 0
+> direct(4)
+102 : Int
+> before(-4)
+-2 : Int
+> let after = half
+> after(-4)
+panicked at <repl:8>:1:13:
+precondition failed: n >= 0
+  left: -4
+ right: 0
+> fn half(n: Int) -> Int
+.   requires n >= 10
+. {
+.   n / 2 + 200
+. }
+> direct(4)
+panicked at <repl:2>:1:28:
+precondition failed: n >= 10
+  left: 4
+ right: 10
+> direct(20)
+210 : Int
+> after(4)
+102 : Int
+> fn half(n: Int) -> Int { n / 2 + 300 }
+> direct(-4)
+298 : Int
+> after(-4)
+panicked at <repl:8>:1:13:
+precondition failed: n >= 0
+  left: -4
+ right: 0
+> type Coin {
+.   cents: Int
+. }
+> fn show(coin: Coin) -> String
+.   requires coin.cents < 100
+. {
+.   "{coin.cents}c"
+. }
+> let small = Coin { cents: 5 }
+> let big = Coin { cents: 500 }
+> "{small}"
+"5c" : String
+> "{big}"
+panicked at <repl:18>:1:4:
+precondition failed: coin.cents < 100
+  left: 500
+ right: 100
+> let shown: dyn Show = big
+> Show::show(shown)
+panicked at <repl:18>:1:4:
+precondition failed: coin.cents < 100
+  left: 500
+ right: 100

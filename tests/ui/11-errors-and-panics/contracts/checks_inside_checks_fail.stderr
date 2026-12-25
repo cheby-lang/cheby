@@ -1,0 +1,4 @@
+panicked at tests/ui/11-errors-and-panics/contracts/checks_inside_checks_fail.cheby:14:12:
+precondition failed: n > 0
+  left: 0
+ right: 0

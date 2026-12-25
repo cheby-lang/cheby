@@ -1,0 +1,25 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2329, D-2339, D-2532
+//! An `ensures` clause is evaluated when the call returns, with the
+//! call's arguments and the pattern's bindings, and a failure panics at
+//! the start of the clause's condition (§11.9).
+
+import std::io
+
+fn halve(n: Int) -> (Int, Int)
+  ensures (half, rest) => half + half + rest == n
+  ensures (_, rest) => rest == 0 || rest == 1 as "the rest of {n} is out of range"
+{
+  case n % 2 {
+    0 => (n / 2, 0)
+    _ => (n / 2, 2)
+  }
+}
+
+fn main() {
+  let (half, rest) = halve(8)
+  io::println("{half} {rest}")
+  let (odd, left) = halve(7)
+  io::println("{odd} {left}")
+}

@@ -1,0 +1,24 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2525, D-2819, D-2821
+//! A wrapper wraps the function values among its arguments in turn: the
+//! callback that a function of type `fn(fn(Port) -> Int) -> Int` gets is
+//! checked when it is called with a port (§4.4.3).
+
+import std::io
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// Runs `with` on a callback that answers each port.
+fn run(with: fn(fn(Port) -> Int) -> Int) -> Int {
+  with(fn(port) { port * 10 })
+}
+
+fn main() {
+  let good = run(fn(answer) { answer(3) })
+  io::println("{good}")
+  let wrong = run(fn(answer) { answer(0) })
+  io::println("{wrong}")
+}

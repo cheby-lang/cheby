@@ -2,8 +2,8 @@
 
 /// What has an area and a name.
 pub interface Shape {
-  fn area(Self) -> Float
-  fn name(Self) -> String
+  fn area(shape: Self) -> Float
+  fn name(shape: Self) -> String
 }
 
 /// A circle.

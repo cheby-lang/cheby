@@ -181,10 +181,6 @@ fn release(domain: &Arc<Domain>, word: u64) {
 /// it and the root's time is counted there; `Entry::run_root_in` charges
 /// the JIT's domain as before.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn start_root_charges_the_callers_domain() {
     let (jit, target) = allocating_jit();
     for threads in [1, 2] {

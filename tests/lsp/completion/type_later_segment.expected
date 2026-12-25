@@ -50,14 +50,14 @@
 
 == src/main.cheby:12:18 completion Value
 {
-  "count": 4,
+  "count": 5,
   "isIncomplete": false,
   "items": [
     {
       "detail": "pub exposed type Value {\n  Null,\n  Bool(Bool),\n  Int(Int),\n  Float(Float),\n  String(String),\n  Array(List<json::Value>),\n  Object(List<(String, json::Value)>),\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "Any JSON document (D-321, ADR-0052). An `Object` keeps its members in the\norder written, repeated keys included (D-218, D-223)."
+        "value": "A JSON document of unknown shape (D-321, D-2562, ADR-0052). An `Object`\nkeeps its members in the order written, repeated keys included (D-218,\nD-223)."
       },
       "kind": 13,
       "label": "Value",

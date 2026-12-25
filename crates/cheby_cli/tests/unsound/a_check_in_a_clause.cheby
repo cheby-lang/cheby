@@ -1,0 +1,134 @@
+//! A clause that a build leaves out takes with it what its evaluation checks,
+//! so it needs a proof of that too (D-2963).
+// unproved: app::divides ensures #1
+// unproved: app::calls ensures #1
+// unproved: app::builds ensures #1
+// unproved: app::reaches ensures #1
+// unproved: app::chunks ensures #1
+// unproved: app::maps ensures #1
+// unproved: app::reaches_a_value ensures #1
+// proved: app::divides_well ensures #1
+// proved: app::calls_well ensures #1
+// proved: app::reaches_well ensures #1
+// proved: app::trims ensures #1
+// proved: app::maps_well ensures #1
+// run: divides() + calls() + builds() + reaches() + maps() + reaches_a_value()
+
+import std::io
+import std::list
+import std::option
+import std::string
+
+import app::out
+
+type T {
+  n: Int,
+}
+  invariant t => t.n >= 0
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+fn divides() -> Int
+  ensures r => 10 / r <= 10
+{
+  0
+}
+
+fn divides_well() -> Int
+  ensures r => 10 / r <= 10
+{
+  5
+}
+
+fn calls() -> Int
+  ensures r => half(r) <= r || r < 0
+{
+  -4
+}
+
+fn calls_well() -> Int
+  ensures r => half(r) <= r
+{
+  4
+}
+
+fn builds() -> Int
+  ensures r => T { n: r }.n == r
+{
+  -1
+}
+
+fn reaches() -> Int
+  ensures r => out::risky(r)
+{
+  -1
+}
+
+fn reaches_well() -> Int
+  ensures r => out::small(r)
+{
+  -1
+}
+
+fn chunks() -> Int
+  ensures r => list::chunks([1], r) == list::chunks([1], r)
+{
+  0
+}
+
+/// The value of a function checks its `requires` clause too (D-2950).
+fn maps() -> Int
+  ensures r => option::is_some(option::map(Some(r), half))
+{
+  -4
+}
+
+fn maps_well() -> Int
+  ensures r => option::is_some(option::map(Some(r), half))
+{
+  4
+}
+
+fn reaches_a_value() -> Int
+  ensures r => out::halves(r)
+{
+  -4
+}
+
+fn trims(s: String) -> String
+  ensures r => string::trim(r) == string::trim(r)
+{
+  s
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: out
+//! A module that is not verified.
+
+import std::option
+
+pub fn risky(n: Int) -> Bool {
+  assert n > 0
+  True
+}
+
+fn half(n: Int) -> Int
+  requires n >= 0
+{
+  n / 2
+}
+
+pub fn halves(n: Int) -> Bool {
+  option::is_some(option::map(Some(n), half))
+}
+
+pub fn small(n: Int) -> Bool {
+  n < 10 / 2
+}

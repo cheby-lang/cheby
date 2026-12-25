@@ -57,7 +57,9 @@ use cheby_syntax::ast::{self, AstNode, TestDecl};
 use rustc_hash::FxHashMap;
 
 use crate::thir::{self, ExprId, ExprKind, Stmt};
-use crate::{Tests, TypesInput, build_interface, check_bodies_with, dropped_body};
+use crate::{
+    Tests, TypesInput, build_interface, check_bodies_with, dropped_body, finish_interface,
+};
 
 /// The test name of an entry's body in the wrapped source.
 pub const BODY_TEST_NAME: &str = "<repl>";
@@ -539,6 +541,12 @@ impl ReplSession {
                 .into();
                 let generation = text_generations.get(&text).copied().unwrap_or(0);
                 text_generations.insert(text.clone(), generation.saturating_add(1));
+                // A forwarder calls its function by name, so its code checks
+                // the clauses: it has none itself (D-2955).
+                let sig = ItemSig::Fn(FnSig {
+                    contract: None,
+                    ..sig.clone()
+                });
                 plan.add.push(NewForwarder {
                     ty,
                     target: define.def,
@@ -550,7 +558,7 @@ impl ReplSession {
                         span: item.span,
                         targets: item.targets,
                         deprecated: None,
-                        sig: item.sig.clone(),
+                        sig,
                     },
                     text,
                     generation,
@@ -635,6 +643,7 @@ impl ReplSession {
         };
         let (mut thir, found) = check_bodies_with(&types, &iface, tests)?;
         diags.extend(found);
+        diags.extend(finish_interface(&types, &mut iface, &thir)?);
         let file = input.tree.file();
         diags.retain(|d| keep_entry_diagnostic(d, file));
         // An entry with an error is not committed, and a session import
@@ -731,8 +740,10 @@ impl ReplSession {
             let def = DefId::new(iface.module, index);
             let top = top_level(iface, index)?;
             let key = (
+                // A contract's check is keyed as an encoding files it, by
+                // its own name, which no value has (D-2622).
                 top.kind
-                    .namespace()
+                    .encoded_namespace()
                     .ok_or_else(|| Ice::new("a top-level item without a namespace"))?,
                 top.name,
             );
@@ -1192,14 +1203,19 @@ fn redefinition_kind(
         {
             RedefinitionKind::SameSignature
         }
-        DefKind::Fn | DefKind::Const | DefKind::InterfaceFn | DefKind::Ctor | DefKind::Test => {
-            RedefinitionKind::NewSignature
-        }
+        DefKind::Fn
+        | DefKind::Const
+        | DefKind::InterfaceFn
+        | DefKind::Ctor
+        | DefKind::Test
+        | DefKind::Check => RedefinitionKind::NewSignature,
     })
 }
 
 /// Whether two signatures are the same for callers: function parameters
-/// and results (not parameter names), or a constant's type. A constructor
+/// and results (not parameter names), with no `requires` clauses in either,
+/// since the callers check those of the function they were compiled against
+/// (D-2955), or a constant's type. A constructor
 /// is never the same as anything: its type changed with it.
 fn same_signature(old: &ItemSig, new: &ItemSig) -> bool {
     match (old, new) {
@@ -1219,6 +1235,19 @@ fn same_fn(a: &FnSig, b: &FnSig) -> bool {
         && a.js_kernel == b.js_kernel
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(x, y)| x.ty == y.ty)
+        // A caller and a function value check the clauses themselves, so
+        // they must not reach a function whose clauses they do not have.
+        && [a, b]
+            .into_iter()
+            .all(|sig| sig.contract.as_ref().is_none_or(|c| c.check.is_none()))
+        // What a caller's contract may call depends on what the function
+        // reaches, so a redefinition that changes it checks the callers
+        // again (D-2780).
+        && match (a.reach.as_deref(), b.reach.as_deref()) {
+            (None, None) => true,
+            (Some(x), Some(y)) => x.same_for_callers(y),
+            (Some(_), None) | (None, Some(_)) => false,
+        }
 }
 
 /// Every item that item `index`'s signature or body names.
@@ -1308,6 +1337,8 @@ fn thir_refs(thir: &thir::Module, def: DefId) -> BTreeSet<DefId> {
             | ExprKind::Not(_)
             | ExprKind::Neg { .. }
             | ExprKind::Panic { .. }
+            | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
     }
@@ -1435,8 +1466,14 @@ pub fn forwarder_fn(
             exprs,
             value: block,
             ret: sig.ret,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
+            proved: Vec::new(),
         }),
         entry: None,
+        requires_checks: Vec::new(),
+        foreign_checks: None,
+        check_of: None,
     })
 }
 
@@ -1568,6 +1605,9 @@ fn make_body(
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         }),
     )?;
     Ok(MadeBody {
@@ -1721,6 +1761,19 @@ impl Move {
                 ExprKind::Closure { params, .. } | ExprKind::LocalFn { params, .. } => {
                     for param in params.iter_mut() {
                         param.span = self.span(param.span);
+                        if let Some(refine) = &mut param.refine {
+                            refine.span = self.span(refine.span);
+                        }
+                    }
+                }
+                // Where a refined alias's check fails (D-2554).
+                ExprKind::Refined { check, .. } => check.span = self.span(check.span),
+                ExprKind::Contracted { contract, .. } => {
+                    for refined in contract.params.iter_mut().flatten() {
+                        refined.span = self.span(refined.span);
+                    }
+                    if let Some(refined) = &mut contract.ret {
+                        refined.span = self.span(refined.span);
                     }
                 }
                 ExprKind::Lit(_)
@@ -2341,6 +2394,9 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         };
         let span = Span::new(FileId::new(1), TextRange::empty(0));
         let target = show.defines[0].def;
@@ -2416,6 +2472,9 @@ mod tests {
             exprs,
             value: line,
             ret: Ty::INT,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
+            proved: Vec::new(),
         };
         mv.body(&mut body);
         assert_eq!(body.expr(line).unwrap().span, at(2, 4, 10));

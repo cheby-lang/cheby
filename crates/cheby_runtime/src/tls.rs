@@ -10,10 +10,11 @@
 //! inlined recomputes the address at every call, and pointers read from
 //! thread-locals pass through [`std::hint::black_box`].
 //!
-//! The rules for callers (D-686, D-687):
+//! The rules for callers (D-686, D-2652):
 //!
 //! - nothing derived from a thread-local (a pointer, a `RefCell` borrow)
-//!   lives across a fiber switch;
+//!   lives across a fiber switch, a kernel's call of a closure included,
+//!   since the fiber may resume on another thread there too;
 //! - the closures given to `with_*` never suspend the fiber.
 //!
 //! The thread-locals:
@@ -461,9 +462,8 @@ mod tests {
 
     /// D-686: no module but this one declares or accesses a thread-local.
     /// Test-only code is exempt (see [`is_test_file`] and
-    /// [`non_test_part`]): today `hamt/tests.rs`,
-    /// `alloc/temporaries_tests.rs` and the test modules of `consteval.rs`
-    /// and `entry.rs` declare thread-locals, and `sched/deadlock_models.rs`
+    /// [`non_test_part`]): today `alloc/temporaries_tests.rs` and the test
+    /// modules of `consteval.rs` and `entry.rs` declare thread-locals, and `sched/deadlock_models.rs`
     /// calls `loom`'s `UnsafeCell::with(|_| ())`, which the scan's text
     /// match cannot tell from a thread-local's access.
     #[test]
@@ -524,7 +524,6 @@ mod tests {
                 "alloc/temporaries_tests.rs",
                 "consteval.rs",
                 "entry.rs",
-                "hamt/tests.rs",
                 "sched/deadlock_models.rs"
             ]
         );

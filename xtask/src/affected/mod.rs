@@ -73,7 +73,16 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         }
     }
     println!();
-    let steps = plan.steps();
+    let mut steps = plan.steps();
+    // The guard compares with the commit the changes are compared with
+    // (D-2715); paths given as arguments leave it its own default.
+    if let Some(from) = &checkout.diff_from {
+        for step in &mut steps {
+            if step.check == rules::Check::ModelGuard {
+                step.args.extend(["--base".to_owned(), from.clone()]);
+            }
+        }
+    }
     if args.run {
         return run_steps(root, &steps);
     }

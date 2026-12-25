@@ -1,0 +1,138 @@
+//! The functions of `std::map` and `std::set`.
+
+import std::list
+import std::map
+import std::set
+import std::string
+
+import calls::list_cases::{ends, numbers}
+import calls::timer::{Case, constant, linear}
+
+fn entries(n: Int) -> List<(Int, Int)> {
+  list::map(numbers(n), fn(x) { (x, x + 1) })
+}
+
+fn flag(b: Bool) -> Int {
+  case b {
+    True => 1
+    False => 0
+  }
+}
+
+/// Every key of `left` popped from `m`, which nothing else holds.
+fn drain(m: map::Map<Int, Int>, left: List<Int>, sum: Int) -> Int {
+  case left {
+    [] => sum
+    [key, ..rest] => case map::pop(m, key) {
+      (Some(value), others) => drain(others, rest, (sum + value) % 9973)
+      (None, others) => drain(others, rest, sum)
+    }
+  }
+}
+
+fn bump(old: Option<Int>) -> Int {
+  case old {
+    Some(n) => n + 1
+    None => 1
+  }
+}
+
+/// The functions that update a value, in a list, so that no call of one is
+/// direct.
+fn updates() -> List<fn(map::Map<Int, Int>, Int, fn(Option<Int>) -> Int) -> map::Map<Int, Int>> {
+  [map::upsert]
+}
+
+pub fn cases() -> List<Case> {
+  [
+    linear("map::from_list", fn(n) {
+      let items = entries(n)
+      fn(_) { map::size(map::from_list(items)) }
+    }),
+    constant("map::is_empty", fn(n) {
+      let m = map::from_list(entries(n))
+      let none = map::new::<Int, Int>()
+      fn(i) {
+        case i % 2 {
+          0 => flag(map::is_empty(m))
+          _ => flag(map::is_empty(none))
+        }
+      }
+    }),
+    constant("map::has_key", fn(n) {
+      let m = map::from_list(entries(n))
+      fn(i) { flag(map::has_key(m, i)) }
+    }),
+    constant("map::pop, shared", fn(n) {
+      let m = map::from_list(entries(n))
+      fn(i) {
+        case map::pop(m, i) {
+          (Some(value), others) => map::size(others) + value
+          (None, others) => map::size(others)
+        }
+      }
+    }),
+    linear("map::pop, unique", fn(n) {
+      let items = entries(n)
+      let keys = numbers(n)
+      fn(_) { drain(map::from_list(items), keys, 0) }
+    }),
+    linear("map::upsert", fn(n) {
+      let keys = numbers(n)
+      fn(_) {
+        map::size(list::fold(keys, map::new(), fn(m, key) { map::upsert(m, key % 100, bump) }))
+      }
+    }),
+    linear("map::upsert, as a value", fn(n) {
+      let keys = numbers(n)
+      fn(_) {
+        list::fold(updates(), 0, fn(sum, upsert) {
+          sum + map::size(list::fold(keys, map::new(), fn(m, key) { upsert(m, key % 100, bump) }))
+        })
+      }
+    }),
+    constant("map::pop, long keys", fn(n) {
+      let long = string::repeat("a long key ", 20)
+      let m = map::from_list(list::map(numbers(n), fn(x) { ("{long}{x}", x) }))
+      let key = "{long}1"
+      fn(_) {
+        let (_, others) = map::pop(m, key)
+        map::size(others)
+      }
+    }),
+    linear("map::keys", fn(n) {
+      let m = map::from_list(entries(n))
+      fn(_) { list::length(map::keys(m)) }
+    }),
+    linear("map::values", fn(n) {
+      let m = map::from_list(entries(n))
+      fn(_) { list::length(map::values(m)) }
+    }),
+    linear("map::to_list", fn(n) {
+      let m = map::from_list(entries(n))
+      fn(_) { list::length(map::to_list(m)) }
+    }),
+    linear("set::from_list", fn(n) {
+      let items = numbers(n)
+      fn(_) { set::size(set::from_list(items)) }
+    }),
+    constant("set::is_empty", fn(n) {
+      let s = set::from_list(numbers(n))
+      let none = set::new::<Int>()
+      fn(i) {
+        case i % 2 {
+          0 => flag(set::is_empty(s))
+          _ => flag(set::is_empty(none))
+        }
+      }
+    }),
+    constant("set::contains", fn(n) {
+      let s = set::from_list(numbers(n))
+      fn(i) { flag(set::contains(s, i)) }
+    }),
+    linear("set::to_list", fn(n) {
+      let s = set::from_list(numbers(n))
+      fn(_) { ends(list::take(set::to_list(s), 0)) }
+    }),
+  ]
+}

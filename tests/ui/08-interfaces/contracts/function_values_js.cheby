@@ -1,0 +1,98 @@
+// @mode: run-fail
+// @exit: 1
+// @command: test
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2525, D-2526, D-2820, D-2840, D-2861, D-2903
+//! On JS, in both profiles, a function value that crosses an interface function's signature is wrapped
+//! where the interface writes a refined function type, whatever the type's own
+//! function writes: an argument before the type's function gets it, and the
+//! result after it returns, through a bound and through a `dyn` value. A
+//! failure panics at the type that the interface wrote (§8.5, §4.4.3).
+
+import std::list
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// What a server calls with a port.
+type Callback = fn(Port) -> Int
+
+/// A server.
+interface Serve {
+  /// Calls `callback` with a port of `server`.
+  fn serve(server: Self, callback: Callback) -> Int
+
+  /// Calls each of `callbacks` with `first`, for a good count.
+  fn serve_all(server: Self, first: Int, callbacks: List<fn(Port) -> Int>) -> List<Int>
+    requires list::length(callbacks) < 3
+    ensures sums => list::length(sums) == list::length(callbacks)
+
+  /// A callback that adds the port of `server`.
+  fn adder(server: Self) -> fn(Port) -> Int
+}
+
+/// A server with one port, which may be no port at all.
+type Fixed {
+  Fixed(Int),
+}
+
+fn serve(server: Fixed, callback: fn(Int) -> Int) -> Int {
+  let Fixed(port) = server
+  callback(port)
+}
+
+fn serve_all(_server: Fixed, first: Int, callbacks: List<fn(Int) -> Int>) -> List<Int> {
+  list::map(callbacks, fn(callback) { callback(first) })
+}
+
+fn adder(server: Fixed) -> fn(Int) -> Int {
+  let Fixed(port) = server
+  fn(n) { n + port }
+}
+
+/// `serve`, through a bound.
+fn run<S: Serve>(server: S) -> Int {
+  Serve::serve(server, fn(n) { n * 2 })
+}
+
+/// `serve_all` with two callbacks, through a bound.
+fn run_all<S: Serve>(server: S, first: Int) -> List<Int> {
+  Serve::serve_all(server, first, [fn(n) { n }, fn(n) { -n }])
+}
+
+/// `n` plus the port of `server`.
+fn add<S: Serve>(server: S, n: Int) -> Int {
+  let f = Serve::adder(server)
+  f(n)
+}
+
+test "an argument, through a bound" {
+  assert run(Fixed(8080)) == 16_160
+  let _ = run(Fixed(0))
+}
+
+test "an argument, through a dyn value" {
+  let good: dyn Serve = Fixed(80)
+  assert Serve::serve(good, fn(n) { n + 1 }) == 81
+  let wrong: dyn Serve = Fixed(-80)
+  let _ = Serve::serve(wrong, fn(n) { n + 1 })
+}
+
+test "the arguments in a list, of a function with clauses" {
+  assert run_all(Fixed(1), 7) == [7, -7]
+  let _ = run_all(Fixed(1), -7)
+}
+
+test "a result, through a bound" {
+  assert add(Fixed(1), 2) == 3
+  let _ = add(Fixed(1), -2)
+}
+
+test "a result, through a dyn value" {
+  let server: dyn Serve = Fixed(1)
+  let f = Serve::adder(server)
+  assert f(5) == 6
+  let _ = f(-5)
+}

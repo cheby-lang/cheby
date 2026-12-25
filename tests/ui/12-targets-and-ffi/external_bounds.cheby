@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-207, D-554
+// @capabilities: foreign
 //! The type parameters of a foreign function must not have bounds, since
 //! a bound passes a function package and a type descriptor, which have
 //! no foreign ABI (§12.5). The rule also covers a function with a body

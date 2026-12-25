@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use cheby_diag::Span;
-use cheby_package::{ModulePath, Targets};
+use cheby_package::{Capability, ModulePath, Targets};
 use rustc_hash::FxHashMap;
 
 use crate::{
@@ -73,15 +73,148 @@ pub struct FnSig {
     /// decides which of these calls it makes directly (`cheby_mir`'s
     /// `lower/external.rs`). Std is keyed by the build ID (D-957), so the
     /// binding changes only with the toolchain. Always `None` outside
-    /// `std`: a package's externals keep their wrappers (D-940).
+    /// `std`: a package's externals keep their wrappers (D-940). `None`
+    /// too for a function whose result is checked, which callers call
+    /// through the body that checks it (D-2772).
     pub kernel: Option<Box<str>>,
     /// The JS kernel of the function's `@external(js, "file", "name")` when
     /// the function is in `std`: on `js`, a caller in any module calls the
     /// kernel at the call site instead of the wrapper, as it may call
     /// [`FnSig::kernel`] on native. Always `None` outside `std`, whose
     /// wrappers convert what foreign code passes and catch what it throws
-    /// (D-2267).
+    /// (D-2267), and for a function whose result is checked (D-2772).
     pub js_kernel: Option<Box<JsKernel>>,
+    /// The capability named by the std-only attribute
+    /// `@std_capability("name")`: a name that resolves to the function
+    /// needs it in its package, and the function never counts toward an
+    /// interface (D-2503, D-2504). In the interface, so that a module that
+    /// names the function reads it there (D-246). Always `None` outside
+    /// `std`.
+    pub capability: Option<Capability>,
+    /// The function's contract (§4.2.2): part of its signature, so a
+    /// changed clause changes the interface (D-2340). `None` without
+    /// clauses.
+    pub contract: Option<Box<ContractSig>>,
+    /// What the function can reach of foreign code, which the checker
+    /// finds from the module's bodies after checking them and the
+    /// contracts of dependents read (§11.9, D-2534, D-2780). `None` when
+    /// it reaches nothing and calls through nothing it is given, and in an
+    /// interface built from signatures alone, before
+    /// [`ModuleInterface::set_reach`] records its bodies' facts.
+    pub reach: Option<Box<crate::Reach>>,
+}
+
+/// A function's contract in its interface (§4.2.2, D-2340, D-2622).
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct ContractSig {
+    /// The source text of each `requires` clause, in written order.
+    pub requires: Box<[Box<str>]>,
+    /// The source text of each `ensures` clause, in written order.
+    pub ensures: Box<[Box<str>]>,
+    /// The source text of the `decreases` clause, which only `cheby
+    /// verify` reads (D-2351).
+    pub decreases: Option<Box<str>>,
+    /// The check of the `requires` clauses, a [`crate::DefKind::Check`]
+    /// function of the same module with the function's parameters that
+    /// returns `""` when every clause holds and the message of the first
+    /// that does not otherwise. A caller calls it before the call (D-2331,
+    /// D-2622). `None` without `requires` clauses. For an interface
+    /// function, the check `<Interface>$<fn>$requires` of its `requires`
+    /// clauses and the refined aliases of its parameters, which panics
+    /// itself and which the entries of its function packages call (D-2576,
+    /// D-2861).
+    pub check: Option<Name>,
+    /// An interface function's check `<Interface>$<fn>$ensures` of its
+    /// `ensures` clauses and the refined alias of its return type, which
+    /// the entries of its function packages call after the type's function
+    /// returns (D-2576, D-2861). Always `None` for a function, which checks
+    /// its own where it returns.
+    pub ensures_check: Option<Name>,
+    /// The parameters of an interface function whose written types hold a
+    /// function type with a refined alias among its parameter types, each
+    /// with its function `<Interface>$<fn>$wrap<i>` of the parameter alone,
+    /// which returns it with its function values wrapped. The entries of the
+    /// interface's function packages call them between the check of the
+    /// arguments and the type's function (D-2903). Empty for a function,
+    /// which wraps its own where it is entered (D-2820).
+    pub wraps: Box<[(u32, Name)]>,
+    /// The function `<Interface>$<fn>$wrap_result` of an interface function's
+    /// result, for a return type of that kind (D-2903).
+    pub result_wrap: Option<Name>,
+}
+
+/// What a function that item collection made for an interface function does
+/// (D-2861, D-2903), which its name says after the last `$`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InterfaceCheck {
+    /// It checks the `requires` clauses and the refined aliases of the
+    /// parameters.
+    Requires,
+    /// It checks the `ensures` clauses and the refined aliases of the return
+    /// type.
+    Ensures,
+    /// It wraps the function values of this parameter.
+    Wrap(u32),
+    /// It wraps the function values of the result.
+    WrapResult,
+}
+
+impl InterfaceCheck {
+    /// The end of the name of its function.
+    #[must_use]
+    pub fn keyword(self) -> String {
+        match self {
+            Self::Requires => "requires".to_owned(),
+            Self::Ensures => "ensures".to_owned(),
+            Self::Wrap(param) => format!("wrap{param}"),
+            Self::WrapResult => "wrap_result".to_owned(),
+        }
+    }
+
+    /// What the function `name` does, a [`crate::DefKind::Check`]. `None` for
+    /// the check of an invariant or of a refined alias.
+    #[must_use]
+    pub fn of(name: &str) -> Option<Self> {
+        let (_, keyword) = name.rsplit_once('$')?;
+        match keyword {
+            "requires" => Some(Self::Requires),
+            "ensures" => Some(Self::Ensures),
+            "wrap_result" => Some(Self::WrapResult),
+            _ => keyword.strip_prefix("wrap")?.parse().ok().map(Self::Wrap),
+        }
+    }
+
+    /// Whether it wraps values, and so checks nothing itself.
+    #[must_use]
+    pub const fn wraps(self) -> bool {
+        matches!(self, Self::Wrap(_) | Self::WrapResult)
+    }
+}
+
+/// The end of the name of the function `<function>$checked` that item
+/// collection makes for a function with a check of its `requires` clauses
+/// (D-2952): with the function's own signature, it checks the clauses, panics
+/// at the one that fails, and tail-calls the function. The packages of
+/// interfaces hold it in the function's place.
+pub const CHECKED: &str = "checked";
+
+/// The function that `name`, the name of a [`crate::DefKind::Check`],
+/// checks and then calls, when it is one of [`CHECKED`].
+#[must_use]
+pub fn checked_fn(name: &str) -> Option<&str> {
+    name.strip_suffix(CHECKED)?.strip_suffix('$')
+}
+
+/// A type's invariant in its interface (§4.3.5, D-2340, D-2622).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct InvariantSig {
+    /// The source text of the clause.
+    pub text: Box<str>,
+    /// The check, a [`crate::DefKind::Check`] function of the same module
+    /// that takes a value of the type and returns `""` when the invariant
+    /// holds and its message otherwise. Every construction calls it
+    /// (D-2335, D-2622).
+    pub check: Name,
 }
 
 /// A std function's `@external(js, "file", "name")` ([`FnSig::js_kernel`]).
@@ -109,6 +242,13 @@ pub struct TypeDef {
     /// `@std_hooks(equal_fn, hash_fn, debug_fn)` (D-342, D-482). The
     /// front end only stores them.
     pub hooks: Option<TypeHooks>,
+    /// The type's invariant (§4.3.5), `None` without one.
+    pub invariant: Option<Box<InvariantSig>>,
+    /// The check that every construction calls, a [`crate::DefKind::Check`]
+    /// function of the same module named `<Type>$invariant`: the refined
+    /// aliases of the fields, in the order of the fields, then the
+    /// invariant (D-2523, D-2555, D-2719). `None` for a type with neither.
+    pub check: Option<Name>,
 }
 
 /// The equality, hashing and debug-printing functions of a standard-library
@@ -163,6 +303,11 @@ pub struct CtorSig {
     /// Its position among the type's constructors.
     pub tag: u32,
     pub fields: CtorFields,
+    /// The fields whose written types hold a function type with a refined
+    /// alias among its parameter types, each with what the construction
+    /// wraps in it, in field order (D-2525, D-2820). Empty for most
+    /// constructors.
+    pub wraps: Box<[(u32, crate::Refine)]>,
 }
 
 /// A constructor's fields. Field types use the type's `ParamIdx`s.
@@ -177,6 +322,38 @@ pub enum CtorFields {
 pub struct AliasDef {
     pub generics: Generics,
     pub target: Ty,
+    /// The alias's condition (§4.4.1), which makes it a refined alias:
+    /// part of its definition, so a changed condition changes the
+    /// interface (D-2528). `None` for an alias without one.
+    pub refinement: Option<Box<RefinementSig>>,
+    /// The refined aliases that the definition names, directly or through
+    /// other aliases, each once, in the order written with an alias's
+    /// own before the ones it names. A signature that names this alias
+    /// names them too, so each must be as visible as the item (D-2529,
+    /// D-2675). Empty for most aliases.
+    pub refined: Box<[DefId]>,
+    /// Where the refined aliases that the definition names stand in it,
+    /// with the alias's type parameters as [`crate::Refine::Param`]
+    /// leaves: what a place that writes the alias checks inside the value,
+    /// besides the alias's own condition (D-2524, D-2718). `None` when the
+    /// definition names no refined alias and no type parameter that a use
+    /// could fill with one.
+    pub shape: Option<crate::Refine>,
+}
+
+/// The condition of a refined alias in its interface (§4.4.1, D-2528,
+/// D-2675).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct RefinementSig {
+    /// The source text of the condition from `where`, each line trimmed
+    /// and the lines joined by one space, as a contract's (D-2630).
+    pub text: Box<str>,
+    /// The check, a [`crate::DefKind::Check`] function of the same module
+    /// named `<Alias>$where`, that takes a value of the aliased type and
+    /// returns `""` when the condition holds and its message otherwise.
+    /// It checks the alias's own condition only: those of the refined
+    /// aliases it names have checks of their own (D-2527).
+    pub check: Name,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -196,8 +373,31 @@ pub struct InterfaceDef {
 /// A function of an interface. `Self` is `ParamIdx` 0.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InterfaceFnSig {
-    pub params: Box<[Ty]>,
+    /// The parameters with the names the interface gives them (D-2572).
+    /// Satisfaction compares the types only (D-020).
+    pub params: Box<[ParamSig]>,
     pub ret: Ty,
+    /// The function's contract (§8.1, D-2573): its clauses' texts, which
+    /// documentation and hovers show, and the checks that the entries of a
+    /// function package call around the type's function (D-2576). `None`
+    /// when it has no clause and its signature names no refined alias.
+    /// Satisfaction ignores it (D-020).
+    pub contract: Option<Box<ContractSig>>,
+}
+
+impl InterfaceFnSig {
+    /// The parameters' types, in order.
+    pub fn param_tys(&self) -> impl ExactSizeIterator<Item = Ty> + '_ {
+        self.params.iter().map(|p| p.ty)
+    }
+
+    /// Whether `self` and `other` have the same types, whatever their
+    /// parameters' names: two interfaces that require one function with
+    /// different names require the same function (D-2810).
+    #[must_use]
+    pub fn same_types(&self, other: &Self) -> bool {
+        self.ret == other.ret && self.param_tys().eq(other.param_tys())
+    }
 }
 
 /// One item of a module's interface.
@@ -350,6 +550,28 @@ impl ModuleInterface {
         Ok(())
     }
 
+    /// Records what the function `index` can reach of foreign code, which
+    /// the checker finds from the module's bodies once they are checked
+    /// (D-2780). An empty fact is stored as `None`. The caller computes the
+    /// interface's hash again.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if there is no such function.
+    pub fn set_reach(&mut self, index: DefIndex, reach: crate::Reach) -> Result<(), Ice> {
+        let item = self
+            .items
+            .get_mut(index)
+            .ok_or_else(|| Ice::new("setting the reach of a missing item"))?;
+        let ItemSig::Fn(sig) = &mut item.sig else {
+            return Err(Ice::new(
+                "setting the reach of an item that is not a function",
+            ));
+        };
+        sig.reach = (!reach.is_empty()).then(|| Box::new(reach));
+        Ok(())
+    }
+
     /// Replaces the span of item `index`: the REPL moves the spans of an
     /// entry it parsed inside a wrapper to the entry's own text.
     ///
@@ -456,14 +678,39 @@ pub fn interface_fns<'a>(
     iface: DefId,
     item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
 ) -> Result<Vec<DefId>, Ice> {
+    let mut names: Vec<Name> = Vec::new();
+    let mut out = declared_interface_fns(iface, item)?;
+    out.retain(|&f| {
+        let Some(name) = item(f).map(|f| f.name) else {
+            return false;
+        };
+        let first = !names.contains(&name);
+        if first {
+            names.push(name);
+        }
+        first
+    });
+    Ok(out)
+}
+
+/// The functions of [`interface_fns`] with those that it leaves out, whose
+/// name another embedded interface required first: each has the contract of
+/// its own interface (D-3009).
+///
+/// # Errors
+///
+/// As [`interface_fns`].
+pub fn declared_interface_fns<'a>(
+    iface: DefId,
+    item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
+) -> Result<Vec<DefId>, Ice> {
     let root = item(iface).ok_or_else(|| Ice::new(format!("interface {iface:?} unreadable")))?;
     if root.kind != DefKind::Interface {
         return Err(Ice::new(format!("{iface:?} is not an interface")));
     }
     let mut out = Vec::new();
-    let mut names: Vec<Name> = Vec::new();
     let mut visited: Vec<DefId> = Vec::new();
-    collect_interface_fns(iface, item, &mut visited, &mut names, &mut out)?;
+    collect_interface_fns(iface, item, &mut visited, &mut out)?;
     Ok(out)
 }
 
@@ -471,7 +718,6 @@ fn collect_interface_fns<'a>(
     iface: DefId,
     item: &dyn Fn(DefId) -> Option<&'a IfaceItem>,
     visited: &mut Vec<DefId>,
-    names: &mut Vec<Name>,
     out: &mut Vec<DefId>,
 ) -> Result<(), Ice> {
     if visited.contains(&iface) {
@@ -485,16 +731,14 @@ fn collect_interface_fns<'a>(
         return Ok(());
     };
     for &embed in &def.embeds {
-        collect_interface_fns(embed, item, visited, names, out)?;
+        collect_interface_fns(embed, item, visited, out)?;
     }
     for &index in &def.fns {
         let f = DefId::new(iface.module, index);
-        let f_item =
-            item(f).ok_or_else(|| Ice::new(format!("interface function {f:?} unreadable")))?;
-        if !names.contains(&f_item.name) {
-            names.push(f_item.name);
-            out.push(f);
+        if item(f).is_none() {
+            return Err(Ice::new(format!("interface function {f:?} unreadable")));
         }
+        out.push(f);
     }
     Ok(())
 }
@@ -594,6 +838,10 @@ mod tests {
             interface_fns(d(7), &read).unwrap(),
             [d(1), d(3), d(5), d(8)]
         );
+        assert_eq!(
+            declared_interface_fns(d(7), &read).unwrap(),
+            [d(1), d(3), d(5), d(6), d(8), d(9)]
+        );
         assert_eq!(interface_fns(d(4), &read).unwrap(), [d(1), d(5), d(6)]);
         assert_eq!(interface_fns(d(0), &read).unwrap(), [d(1)]);
         assert_eq!(interface_fns(d(10), &read).unwrap(), []);
@@ -621,6 +869,8 @@ mod tests {
                 exposed,
                 home: None,
                 hooks: None,
+                invariant: None,
+                check: None,
             }),
             ..item(&g, "T", DefKind::Type, vis, None)
         };

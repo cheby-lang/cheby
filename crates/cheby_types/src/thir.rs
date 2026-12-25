@@ -33,7 +33,7 @@
 //!   [`Lit`]) are `#[non_exhaustive]`, so other crates must have one.
 
 use cheby_diag::Span;
-use cheby_iface::{DefId, IndexVec, ModuleId, Name, ParamIdx, Ty};
+use cheby_iface::{DefId, IndexVec, InterfaceCheck, ModuleId, Name, ParamIdx, Refine, Ty};
 use cheby_resolve::LocalId;
 
 cheby_iface::newtype_index! {
@@ -88,6 +88,56 @@ pub struct FnDef {
     /// entry, D-137, D-448): what the entry thunk needs that only the
     /// checker can resolve.
     pub entry: Option<EntryInfo>,
+    /// The functions made for the function's `requires` clauses: their check
+    /// (D-2622), and the function that checks them and calls it (D-2952).
+    /// [`crate::check_bodies`] moves them into [`Module::fns`]: always
+    /// empty there.
+    pub requires_checks: Vec<FnDef>,
+    /// For a function with an `@external`, its `ensures` clauses, the
+    /// refined aliases of its return type and the function types with refined
+    /// aliases of its parameters: a body whose value is an
+    /// [`ExprKind::Contracted`] that holds only them, around a placeholder.
+    /// On a target whose `@external` replaces the body, lowering gives the
+    /// function a body that wraps the function values of the arguments
+    /// (D-2899), calls the foreign code, then checks its result against the
+    /// others (D-2769). `None` when it has none of them. No proof leaves any
+    /// of it out, since foreign code is not proved (D-2904).
+    pub foreign_checks: Option<Box<Body>>,
+    /// For the check of a contract or an invariant, what it checks, so
+    /// reachability follows the calls and constructions that call it.
+    pub check_of: Option<CheckOf>,
+}
+
+/// What a contract's check checks (D-2622).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckOf {
+    /// The `requires` clauses of this function, which its callers call.
+    Requires(DefId),
+    /// The same clauses, before a call of this function, which the packages
+    /// of interfaces hold in its place (D-2952): a function with the
+    /// function's own signature that panics at the clause that fails, and
+    /// else tail-calls the function. Its body is that of the check.
+    Checked(DefId),
+    /// The invariant of the type of these constructors, which each
+    /// construction calls.
+    Invariant(Box<[DefId]>),
+    /// The condition of this refined alias (D-2675), which the places
+    /// that check the alias call (D-2523).
+    Refinement(DefId),
+    /// The `requires` clauses and the refined aliases of the parameters of
+    /// this interface function, or with `ensures` its `ensures` clauses
+    /// and the refined alias of its return type, which the entries of the
+    /// function packages built where a type meets the interface call
+    /// (D-2576, D-2861). Its body's parameters are the function's, then
+    /// with `ensures` the result, then whether to leave out the clauses
+    /// that call through `Self`'s dictionary (D-2864). A function that wraps
+    /// the function values of a parameter or of the result is one too: its
+    /// body is that value, its only parameter, and its contract holds what
+    /// the written type wraps (D-2903).
+    Interface {
+        iface_fn: DefId,
+        check: InterfaceCheck,
+    },
 }
 
 /// A module constant (C13).
@@ -176,6 +226,82 @@ pub struct Body {
     pub value: ExprId,
     /// The declared result type.
     pub ret: Ty,
+    /// The calls of functions that carry `@std_call_site` and have
+    /// `requires` clauses, now calls of their constructors (D-1628): each
+    /// still checks the clauses of the function it names (D-2787).
+    pub call_sites: Vec<CallSiteCall>,
+    /// The checks of interface functions that the entries of the function
+    /// packages this body builds call (D-2576, D-2861), sorted, so the walk
+    /// of reachability reaches them with the body: a package of an
+    /// interface reaches the checks of every function of it, those of the
+    /// interfaces it embeds included.
+    pub iface_checks: Vec<DefId>,
+    /// The checks of this body that a line of `cheby.proofs` proves, sorted,
+    /// which MIR lowering leaves out (D-2536, D-2883). The type checker
+    /// leaves it empty: the driver fills it for a build.
+    pub proved: Vec<Check>,
+}
+
+/// A check that a body makes when it runs, or an `assert` it holds: what one
+/// line of `cheby.proofs` stands for (D-2880). [`crate::checks::checks`]
+/// lists a body's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Check {
+    /// The `requires` clauses and the refined parameters of the function
+    /// that the call, or the operator, names, or the refined parameters of
+    /// the function type of the value it calls (D-2331, D-2546).
+    Requires(ExprId),
+    /// The refined fields and the invariant of the value that the expression
+    /// builds, a record update's inner values included (D-2335, D-2555).
+    Construction(ExprId),
+    /// Clause `clause` of the [`ExprKind::Contracted`] `at`: 0 is the
+    /// refined return type, and the `ensures` clauses follow from 1.
+    Ensures { at: ExprId, clause: u32 },
+    /// The refined aliases of an [`ExprKind::Refined`].
+    Refined(ExprId),
+    /// The refined aliases of parameter `index` of a closure (D-2556).
+    Param { closure: ExprId, index: u32 },
+    /// The `assert` or the `let assert` that is statement `index` of a
+    /// block. Builds keep it: only contracts, refined aliases and wrappers
+    /// are left out (D-2536).
+    Assert { block: ExprId, index: u32 },
+    /// The pattern of the `let assert` that is statement `index` of a block.
+    Pattern { block: ExprId, index: u32 },
+    /// The wrapper of parameter `index` of the [`ExprKind::Contracted`]
+    /// `at`, whose written type is a function type with refined parameters
+    /// (D-2525).
+    WrapParam { at: ExprId, index: u32 },
+    /// The wrapper of the function value that an [`ExprKind::Refined`]
+    /// binds with `let`.
+    WrapLet(ExprId),
+}
+
+impl Check {
+    /// The word of a place in `cheby.proofs` (D-2537).
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Requires(_) => "requires",
+            Self::Construction(_) => "invariant",
+            Self::Ensures { .. } => "ensures",
+            Self::Refined(_) | Self::Param { .. } | Self::Assert { .. } => "assert",
+            Self::Pattern { .. } => "let-assert",
+            Self::WrapParam { .. } | Self::WrapLet(_) => "wrapper",
+        }
+    }
+}
+
+/// A call of a function with `@std_call_site` and `requires` clauses,
+/// which calls the function's constructor in its place (D-1628). The call
+/// checks the written function's clauses on the arguments written, before
+/// the three parts of the call site, and a failure is located at the call
+/// site, the start of the path that names the function (D-1629, D-2787).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallSiteCall {
+    /// The call, an [`ExprKind::Call`] of the constructor.
+    pub call: ExprId,
+    /// The function the call names.
+    pub written: DefId,
 }
 
 impl Body {
@@ -183,6 +309,12 @@ impl Body {
     #[must_use]
     pub fn expr(&self, id: ExprId) -> Option<&Expr> {
         self.exprs.get(id)
+    }
+
+    /// Whether a proof leaves out `check` ([`Body::proved`]).
+    #[must_use]
+    pub fn is_proved(&self, check: Check) -> bool {
+        self.proved.binary_search(&check).is_ok()
     }
 
     /// The local `id`.
@@ -334,6 +466,22 @@ pub enum ExprKind {
         iface: DefId,
         dict: Dict,
     },
+    /// A body with its contract (§4.2.2, §4.3.5, D-2622): the value of a
+    /// top-level or local function's body that has `requires` or
+    /// `ensures` clauses, or of the check of a type's invariant, whose
+    /// clause is its one `ensures` clause. Its value and type are
+    /// `body`'s; MIR lowering checks the clauses where the function is
+    /// called and where it returns (§11.9).
+    Contracted {
+        body: ExprId,
+        contract: Box<Contract>,
+    },
+    /// `value`, checked against the refined aliases of the type written
+    /// for it, then its value (D-2523, D-2556): the initializer of a
+    /// `let`, a `let assert` or a `let guard` with a type annotation, or
+    /// of a constant. A failure panics with `assertion failed` at the
+    /// annotation.
+    Refined { value: ExprId, check: Box<Refined> },
     /// One part of the place of a call site, the start of the
     /// expression's span: the path as a `String`, or the line or the
     /// column as an `Int`, the values a panic report at that place writes
@@ -356,6 +504,58 @@ pub enum CallSitePart {
     Line,
     /// The column, 1-based and in code points, an `Int`.
     Column,
+}
+
+/// The dictionaries the expression `kind` holds directly: those of its
+/// callee or its operator, its function reference's, its conversion's.
+#[must_use]
+pub fn held_dicts(kind: &ExprKind) -> Vec<&Dict> {
+    fn callee<'a>(callee: &'a Callee, out: &mut Vec<&'a Dict>) {
+        match callee {
+            Callee::Fn { dicts, .. } => out.extend(dicts.iter()),
+            Callee::Iface { dict, .. } => out.push(dict),
+            Callee::Ctor { .. } | Callee::Dyn { .. } | Callee::Value(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    match kind {
+        ExprKind::Call { callee: c, .. } => callee(c, &mut out),
+        ExprKind::FnRef { dicts, .. } => out.extend(dicts.iter()),
+        ExprKind::Binary { imp, .. } | ExprKind::Neg { imp, .. } => {
+            if let OpImpl::Call(c) = imp {
+                callee(c, &mut out);
+            }
+        }
+        ExprKind::Interpolate { parts } => {
+            for part in parts {
+                if let InterpPart::Value { show: Some(c), .. } = part {
+                    callee(c, &mut out);
+                }
+            }
+        }
+        ExprKind::DynCoerce { dict, .. } => out.push(dict),
+        ExprKind::Lit(_)
+        | ExprKind::Local(_)
+        | ExprKind::Ctor { .. }
+        | ExprKind::Block { .. }
+        | ExprKind::ConstRef { .. }
+        | ExprKind::Closure { .. }
+        | ExprKind::LocalFn { .. }
+        | ExprKind::SelfRef { .. }
+        | ExprKind::Case { .. }
+        | ExprKind::Field { .. }
+        | ExprKind::Record { .. }
+        | ExprKind::RecordUpdate { .. }
+        | ExprKind::Tuple(_)
+        | ExprKind::List { .. }
+        | ExprKind::Not(_)
+        | ExprKind::Panic { .. }
+        | ExprKind::Contracted { .. }
+        | ExprKind::Refined { .. }
+        | ExprKind::CallSite(_)
+        | ExprKind::Error => {}
+    }
+    out
 }
 
 impl ExprKind {
@@ -395,7 +595,21 @@ impl ExprKind {
                 }
                 out.extend(*tail);
             }
-            Self::Closure { body, .. } | Self::LocalFn { body, .. } => out.push(*body),
+            Self::Closure { body, .. }
+            | Self::LocalFn { body, .. }
+            | Self::Refined { value: body, .. } => out.push(*body),
+            Self::Contracted { body, contract } => {
+                for clause in &contract.requires {
+                    out.push(clause.cond);
+                    out.extend(clause.message);
+                }
+                out.extend(contract.decreases);
+                out.push(*body);
+                for clause in &contract.ensures {
+                    out.push(clause.cond);
+                    out.extend(clause.message);
+                }
+            }
             Self::Case { subjects, arms, .. } => {
                 out.extend(subjects.iter().copied());
                 for arm in arms {
@@ -452,6 +666,11 @@ impl ExprKind {
                 .iter()
                 .map(|param| (PatOrigin::Param(param.origin), &param.pat))
                 .collect(),
+            Self::Contracted { contract, .. } => contract
+                .ensures
+                .iter()
+                .map(|clause| (PatOrigin::Clause, &clause.pat))
+                .collect(),
             Self::Lit(_)
             | Self::Local(_)
             | Self::Ctor { .. }
@@ -471,6 +690,7 @@ impl ExprKind {
             | Self::Panic { .. }
             | Self::DynCoerce { .. }
             | Self::CallSite(_)
+            | Self::Refined { .. }
             | Self::Error => Vec::new(),
         }
     }
@@ -494,6 +714,11 @@ impl ExprKind {
                 .iter_mut()
                 .map(|param| (PatOrigin::Param(param.origin), &mut param.pat))
                 .collect(),
+            Self::Contracted { contract, .. } => contract
+                .ensures
+                .iter_mut()
+                .map(|clause| (PatOrigin::Clause, &mut clause.pat))
+                .collect(),
             Self::Lit(_)
             | Self::Local(_)
             | Self::Ctor { .. }
@@ -513,6 +738,7 @@ impl ExprKind {
             | Self::Panic { .. }
             | Self::DynCoerce { .. }
             | Self::CallSite(_)
+            | Self::Refined { .. }
             | Self::Error => Vec::new(),
         }
     }
@@ -530,6 +756,83 @@ pub enum PatOrigin {
     /// A closure, local-function, `use`, capture or pipe parameter: must be
     /// irrefutable (D-242).
     Param(ParamOrigin),
+    /// The pattern of an `ensures` clause or an invariant: must be
+    /// irrefutable (D-2329, D-2335).
+    Clause,
+}
+
+/// The clauses of a function's contract, or the invariant of a type as the
+/// one `ensures` clause of its check ([`ExprKind::Contracted`]), with the
+/// refined aliases of the signature or of the fields (D-2523).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Contract {
+    /// The `requires` clauses, in written order (D-2328).
+    pub requires: Box<[Clause]>,
+    /// The `ensures` clauses, in written order (D-2329).
+    pub ensures: Box<[Ensures]>,
+    /// The measure of a `decreases` clause, which only `cheby verify`
+    /// reads (D-2351): checked, never evaluated.
+    pub decreases: Option<ExprId>,
+    /// The refined aliases of the parameters, one entry per parameter,
+    /// checked in order before the `requires` clauses (D-2555). Empty when
+    /// no parameter names one.
+    pub params: Box<[Option<Refined>]>,
+    /// The refined aliases of the return type, checked before the
+    /// `ensures` clauses (D-2555).
+    pub ret: Option<Refined>,
+    /// In the check of a type's constructions, the refined aliases of the
+    /// fields of each constructor, in the order of the fields, checked
+    /// before the invariant (D-2555, D-2719).
+    pub fields: Box<[FieldRefined]>,
+}
+
+/// The checks of a value against the refined aliases of the type written
+/// for it (D-2523, D-2524, D-2718).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refined {
+    /// What to check, and where inside the value. The value's type is
+    /// that of the place: the parameter, the result, the field or the
+    /// expression.
+    pub shape: Refine,
+    /// The written type: where a failed check of a return type, a binding
+    /// or a closure's parameter is located (D-2554).
+    pub span: Span,
+    /// What the path to a value that fails inside the checked value ends
+    /// with (D-2530, D-2721): the parameter's, the binding's, the field's
+    /// or the constant's name, or `the result`.
+    pub root: Box<str>,
+    /// The checks of the refined aliases that the shape names, the
+    /// `<Alias>$where` items, which reachability follows (D-2675).
+    pub checks: Box<[DefId]>,
+    /// The constructors of the named types that its walk reads, whose
+    /// modules' layouts the walk needs (D-2718).
+    pub ctors: Box<[DefId]>,
+}
+
+/// The refined aliases of field `index` of the constructor `ctor`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldRefined {
+    pub ctor: DefId,
+    pub index: u32,
+    pub refined: Refined,
+}
+
+/// A `requires` clause: a `Bool` condition and an optional `String`
+/// message (§4.2.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clause {
+    pub cond: ExprId,
+    pub message: Option<ExprId>,
+}
+
+/// An `ensures` clause or an invariant: an irrefutable pattern that binds
+/// the value, a `Bool` condition and an optional `String` message
+/// (§4.2.2, §4.3.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ensures {
+    pub pat: Pat,
+    pub cond: ExprId,
+    pub message: Option<ExprId>,
 }
 
 /// A field's index in every constructor of its type (D-071).
@@ -799,6 +1102,10 @@ pub struct Param {
     pub span: Span,
     /// What the parameter was written as.
     pub origin: ParamOrigin,
+    /// The refined aliases of a closure's or a `use` binder's written
+    /// type, checked when the closure is entered (D-2523, D-2556). A local
+    /// function's are its contract's ([`Contract::params`]).
+    pub refine: Option<Box<Refined>>,
 }
 
 /// Where a parameter comes from: written, or made by desugaring (C7).
@@ -1007,6 +1314,7 @@ mod tests {
                         pat: pat(0, PatKind::Bind(l(5))),
                         span: span(0),
                         origin: ParamOrigin::Closure,
+                        refine: None,
                     },
                     Param {
                         pat: pat(
@@ -1018,6 +1326,7 @@ mod tests {
                         ),
                         span: span(1),
                         origin: ParamOrigin::Use,
+                        refine: None,
                     },
                 ]),
                 body: e(5),
@@ -1032,11 +1341,14 @@ mod tests {
             })
             .collect();
         Body {
+            proved: Vec::new(),
             params: Vec::new(),
             locals: IndexVec::from_raw(locals).unwrap(),
             exprs: IndexVec::from_raw(exprs).unwrap(),
             value: e(6),
             ret: Ty::NIL,
+            call_sites: Vec::new(),
+            iface_checks: Vec::new(),
         }
     }
 

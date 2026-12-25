@@ -545,6 +545,9 @@ test "compare follows the bytes" {
   assert compare(small, large) == Less
   assert compare(large, small) == Greater
   assert compare(small, small) == Equal
+  let next = Uuid { high: 2, low: 1 }
+  assert compare(large, next) == Less
+  assert compare(next, large) == Greater
   assert list::sort([max_value, example_v7, nil]) == [nil, example_v7, max_value]
 }
 
@@ -558,8 +561,8 @@ test "a UUID debug-prints as its text" {
 
 /// Returns the UUID as a JSON string of its `show` text. It makes `Uuid`
 /// satisfy `json::ToJson` (D-2129).
-pub fn to_json(id: Uuid) -> json::Value {
-  json::String(show(id))
+pub fn to_json(id: Uuid) -> json::Json {
+  json::string(show(id))
 }
 
 /// A decoder of a JSON string that `parse` reads. Any other value fails

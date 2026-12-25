@@ -31,7 +31,7 @@ use cheby_iface::{
     CtorFields, DefId, DefKind, DepView, DisplayCx, Globals, Ice, IfaceItem, ItemSig, ModuleId,
     ModuleInterface, PackageId, SigOpts, Ty, TyKind, builtin, item_signature, structure_visible,
 };
-use cheby_package::{Manifest, ModulePath, Targets};
+use cheby_package::{Capability, Manifest, ModulePath, Targets};
 use cheby_resolve::{ItemDef, field_docs, item_docs};
 use cheby_syntax::SyntaxTree;
 use cheby_syntax::ast::{AstNode, AstToken as _, ConstDecl, SourceFile, module_doc_text};
@@ -191,6 +191,9 @@ pub struct StdItem {
     pub deprecated: Option<String>,
     /// The targets it exists on.
     pub targets: Targets,
+    /// The capability that a gated function needs, from its
+    /// `@std_capability` (D-2503).
+    pub capability: Option<Capability>,
     /// The display path of [`StdItem::module`]'s file, such as
     /// `std/list.cheby`.
     pub file: String,
@@ -494,7 +497,8 @@ impl Reader<'_> {
             | DefKind::Interface
             | DefKind::InterfaceFn
             | DefKind::Ctor
-            | DefKind::Test => Vec::new(),
+            | DefKind::Test
+            | DefKind::Check => Vec::new(),
         };
         let initializer = match (item.kind, source) {
             (DefKind::Const, Some((tree, item_def))) => initializer(tree, item_def),
@@ -513,6 +517,17 @@ impl Reader<'_> {
             doc: source.and_then(|(tree, item_def)| item_docs(tree, item_def)),
             deprecated: item.deprecated.as_deref().map(str::to_owned),
             targets: item.targets,
+            capability: match &item.sig {
+                ItemSig::Fn(sig) => sig.capability,
+                ItemSig::Type(_)
+                | ItemSig::Ctor(_)
+                | ItemSig::Alias(_)
+                | ItemSig::Const(_)
+                | ItemSig::Interface(_)
+                | ItemSig::InterfaceFn(_)
+                | ItemSig::Test
+                | ItemSig::Error => None,
+            },
             file: home.file.clone(),
             name_range,
             params,
@@ -546,10 +561,7 @@ impl Reader<'_> {
                 sig.params.iter().map(|p| head(p.ty)).collect(),
                 head(sig.ret),
             ),
-            ItemSig::InterfaceFn(sig) => (
-                sig.params.iter().copied().map(head).collect(),
-                head(sig.ret),
-            ),
+            ItemSig::InterfaceFn(sig) => (sig.param_tys().map(head).collect(), head(sig.ret)),
             ItemSig::Const(sig) => (Vec::new(), head(sig.ty)),
             ItemSig::Ctor(ctor) => {
                 let params = match &ctor.fields {
@@ -729,6 +741,7 @@ fn base_package(
             hashes,
             parsed: true,
             syntax_diagnostics: Vec::new(),
+            example: false,
         }],
     })
 }

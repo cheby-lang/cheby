@@ -105,6 +105,17 @@ fn pc_relative(flags: RelocationFlags) -> bool {
             r_type,
             macho::ARM64_RELOC_PAGE21 | macho::ARM64_RELOC_PAGEOFF12 | macho::ARM64_RELOC_BRANCH26
         ),
+        // The two machines number their types alike, so the host's count.
+        RelocationFlags::Coff { typ } if cfg!(target_arch = "x86_64") => {
+            typ == ::object::pe::IMAGE_REL_AMD64_REL32
+        }
+        RelocationFlags::Coff { typ } => matches!(
+            typ,
+            ::object::pe::IMAGE_REL_ARM64_BRANCH26
+                | ::object::pe::IMAGE_REL_ARM64_PAGEBASE_REL21
+                | ::object::pe::IMAGE_REL_ARM64_PAGEOFFSET_12A
+                | ::object::pe::IMAGE_REL_ARM64_PAGEOFFSET_12L
+        ),
         _ => false,
     }
 }
@@ -122,8 +133,8 @@ fn pc_relative(flags: RelocationFlags) -> bool {
 /// exports `main` only, defines `cb$image` local and imports every module
 /// record and the runtime ID's symbol; text holds only PC-relative
 /// relocations.
+// @decisions: D-915
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_001_objects() {
     let objects = objects_of_001();
     let names: Vec<&str> = objects.iter().map(|(name, _)| name.as_str()).collect();
@@ -235,7 +246,6 @@ fn aot_001_objects() {
 /// unit alone keeps every runtime import word, as the JIT's first batch
 /// declares them.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_001_record_sizes() {
     let mut out = CheckOutput::default();
     let (front, package) = front_end(&example("001_hello_world"), frontend::Mode::Build, &mut out)
@@ -303,7 +313,7 @@ fn lowered_and_compiled(root: &Path) -> (Vec<MirModule>, Vec<(String, CodeRecord
 /// A unit that defines no user layout or external type writes the module
 /// record it wrote before the records carried types (d13dbbf): 001's
 /// `hello_world` code record, encoded, is pinned on macOS arm64 by its
-/// size and digest (4436 bytes since `main`'s tail call of `io::println`
+/// size and digest (4460 bytes since the table of inlined scopes, D-2607; 4436 since `main`'s tail call of `io::println`
 /// became a call and a return, D-2081; 4382 at version 4 since the releasing
 /// slow path takes no count; 4390 since it is called with `preserve_all` and tested
 /// through the flag; 4398 before, at version 4 with the profile byte; 4397
@@ -312,7 +322,6 @@ fn lowered_and_compiled(root: &Path) -> (Vec<MirModule>, Vec<(String, CodeRecord
 /// type, external type, hook or free shape. `std::io`'s record grows by its types' tables; both sizes are
 /// printed for the report (`--nocapture`).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_001_hello_world_record_unchanged() {
     let (_, records) = lowered_and_compiled(&example("001_hello_world"));
     let mut sizes = BTreeMap::new();
@@ -335,7 +344,12 @@ fn aot_001_hello_world_record_unchanged() {
         // and the releasing slow path lost its count, 8 bytes more.
         // A tail call to a print keeps the caller's frame (D-2081), so
         // `main` calls `io::println` and returns: 54 bytes more.
-        assert_eq!(sizes["hello_world"], (4436, 0xeb1f_a203_e1f6_58e6));
+        // The table of inlined scopes made the header 128 bytes and each
+        // call-site entry 24 (D-2607): 24 bytes more.
+        // Version 5 keeps each function's debug info (D-2645): 12 bytes more.
+        // Version 6 keeps the debug info of all functions as one run of
+        // bytes (D-3103): 8 bytes less.
+        assert_eq!(sizes["hello_world"], (4464, 0xa845_cd02_ebb0_4917));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");
@@ -586,16 +600,16 @@ fn decode_record(bytes: &[u8], record: &str) -> DecodedRecord {
 
 /// The call-site count of each `FunctionEntry` of the record `record` in
 /// the entries' sections of `file` (`cheby_link::gc`, D-1253): on Mach-O
-/// the shared section's entries that carry the record's tag in their
-/// `pad`, on ELF the record's own sections, one per entry; 40 bytes per
+/// and COFF the entries of the one section name that carry the record's tag
+/// in their `pad`, on ELF the record's own sections, one per entry; 40 bytes per
 /// entry with the count at 24.
 fn linked_entries(file: &::object::File<'_>, record: &str) -> Vec<u64> {
     use ::object::read::{Object as _, ObjectSection as _};
     let format = file.format();
-    let name = if format == ::object::BinaryFormat::MachO {
-        cheby_link::gc::MACHO_SECTION.to_owned()
-    } else {
-        cheby_link::gc::section(&cheby_link::gc::key(record))
+    let name = match format {
+        ::object::BinaryFormat::MachO => cheby_link::gc::MACHO_SECTION.to_owned(),
+        ::object::BinaryFormat::Coff => cheby_link::gc::COFF_SECTION.to_owned(),
+        _ => cheby_link::gc::section(&cheby_link::gc::key(record)),
     };
     let tag = cheby_link::gc::image_tag(format, record);
     let mut out = Vec::new();
@@ -905,7 +919,7 @@ fn facts_package(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(root.join("src")).unwrap();
     std::fs::write(
         root.join("cheby.toml"),
-        "name = \"facts\"\nversion = \"0.1.0\"\n",
+        "name = \"facts\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
     )
     .unwrap();
     std::fs::write(
@@ -986,7 +1000,6 @@ fn check_jit_records(units: &[MirModule], decoded: &[(String, DecodedRecord)]) {
 /// nullary one, a generic type, a constructor with 255 value fields), an
 /// external type and `std::io::Error` reached; and 001.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_records_match_the_jit() {
     let dir = std::env::temp_dir().join(format!("cheby-aot-facts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -1087,7 +1100,6 @@ fn aot_records_match_the_jit() {
 /// cache are the same, and the warm front end checks no module twice
 /// (K3b's count, `Cache::checked_modules`).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn aot_warm_build_checks_each_module_once() {
     let dir = std::env::temp_dir().join(format!("cheby-aot-warm-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

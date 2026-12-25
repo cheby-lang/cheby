@@ -35,8 +35,8 @@
 use cheby_driver::analysis::codes::{self, Code};
 use cheby_driver::analysis::{DefKind, PlainDiagnostic, PlainEdit, PlainHelp, TextRange};
 
-use super::offers_fix;
 use super::{Action, ActionId, ActionKind, DiagRef, FixCx};
+use super::{offers_declare, offers_fix};
 use crate::features::ide::rename::{self, RenameError};
 use crate::features::ide::{Refusal, field_path, nav};
 use crate::features::index::Meaning;
@@ -105,6 +105,78 @@ pub(crate) fn provide(
                 })
         })
         .collect()
+}
+
+/// E0086's and E0087's fix, which writes the help's line of the package's
+/// capabilities into the root manifest (D-2805, D-2807), for each such
+/// diagnostic among `diagnostics`, the report's that overlap the range.
+/// It edits another file, so it is offered only to a client that resolves
+/// an action's `edit` ([`offers_declare`]), computed on resolve, and
+/// checked there through `verify` (D-1684). It is not preferred: the help
+/// is a suggestion, which `cheby check --fix` never applies (D-2805).
+pub(crate) fn declare(
+    cx: &FixCx<'_>,
+    _range: TextRange,
+    diagnostics: &[(usize, &PlainDiagnostic)],
+) -> Vec<Action> {
+    let snapshot = &*cx.analyzed.snapshot;
+    diagnostics
+        .iter()
+        .filter_map(|&(index, diagnostic)| {
+            let help = diagnostic
+                .helps
+                .iter()
+                .find(|help| offers_declare(snapshot, diagnostic.code, help, cx.resolve_edits))?;
+            Some(Action {
+                title: help.message.clone(),
+                kind: ActionKind::QuickFix,
+                diagnostic: Some(DiagRef::Report(index)),
+                preferred: false,
+                removes: false,
+                edit: None,
+                data: Some(ActionId::Declare {
+                    code: diagnostic.code,
+                }),
+                disabled: None,
+                command: None,
+            })
+        })
+        .collect()
+}
+
+/// The resolve of [`declare`]'s action: the edits of the help of the
+/// report's first diagnostic of the action's code that overlaps `range`.
+/// Every site's help writes the same line, the package's whole set.
+///
+/// # Errors
+///
+/// A refusal when the report holds no such diagnostic any more.
+pub(crate) fn resolve_declare(
+    cx: &FixCx<'_>,
+    range: TextRange,
+    id: &ActionId,
+) -> Result<Vec<PlainEdit>, Refusal> {
+    let gone = || Refusal("the capability no longer needs declaring here".to_owned());
+    let ActionId::Declare { code } = id else {
+        return Err(gone());
+    };
+    let report = cx.report.ok_or_else(gone)?;
+    let snapshot = &*cx.analyzed.snapshot;
+    report
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == *code)
+        .filter(|d| {
+            d.range
+                .is_some_and(|at| at.start() <= range.end() && range.start() <= at.end())
+        })
+        .find_map(|d| {
+            d.helps
+                .iter()
+                .find(|help| offers_declare(snapshot, d.code, help, true))
+        })
+        .map(|help| help.edits.clone())
+        .ok_or_else(gone)
 }
 
 /// The title of [`fix_all`] (D-2397).
@@ -477,7 +549,7 @@ mod tests {
     #[test]
     fn a_name_declared_twice_is_renamed_at_both() {
         const OR: &str = "//! Shapes.\n\ntype Shape {\n  Circle(Int),\n  Square(Int),\n}\n\nfn area(s: Shape) -> Int {\n  case s {\n    Circle(sideLen) | Square(sideLen) => sideLen * sideLen\n  }\n}\n\nfn main() {\n  assert area(Circle(2)) == 4\n}\n";
-        const IFACE: &str = "//! Shapes.\n\ninterface Shape {\n  fn areaOf(Self) -> Int\n}\n\ntype Sq {\n  Sq(Int),\n}\n\nfn areaOf(s: Sq) -> Int {\n  case s {\n    Sq(n) => n * n\n  }\n}\n\nfn total<S: Shape>(s: S) -> Int {\n  Shape::areaOf(s)\n}\n\nfn main() {\n  assert total(Sq(2)) == 4\n}\n";
+        const IFACE: &str = "//! Shapes.\n\ninterface Shape {\n  fn areaOf(shape: Self) -> Int\n}\n\ntype Sq {\n  Sq(Int),\n}\n\nfn areaOf(s: Sq) -> Int {\n  case s {\n    Sq(n) => n * n\n  }\n}\n\nfn total<S: Shape>(s: S) -> Int {\n  Shape::areaOf(s)\n}\n\nfn main() {\n  assert total(Sq(2)) == 4\n}\n";
         let resolved = |fixture: &Fixture, needle: &str, new: &str| {
             let offered = fixture.offered("main.cheby", needle, super::provide);
             let title = format!("write `{new}`");
@@ -503,7 +575,7 @@ mod tests {
         let fixture =
             Fixture::package("e6_iface", &[("main.cheby", IFACE)], &["main.cheby"]).with_phase_a();
         // At the interface's function: the satisfying function follows.
-        let edits = resolved(&fixture, "fn |areaOf(Self)", "area_of").unwrap();
+        let edits = resolved(&fixture, "fn |areaOf(shape: Self)", "area_of").unwrap();
         assert_eq!(
             fixture.applied("main.cheby", &edits),
             IFACE.replace("areaOf", "area_of")

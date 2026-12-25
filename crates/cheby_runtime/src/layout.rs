@@ -673,6 +673,10 @@ fn builtins() -> &'static [Option<LayoutInfo>] {
             LayoutInfo::shaped("closure", LayoutKind::Closure, 0, 0),
         );
         set(
+            layout::WRAPPER,
+            LayoutInfo::shaped("closure", LayoutKind::Closure, 0, 0),
+        );
+        set(
             layout::TUPLE,
             LayoutInfo::shaped("tuple", LayoutKind::Tuple, 0, 0),
         );
@@ -1172,7 +1176,11 @@ mod tests {
             get(layout::DESC).map(|info| info.kind),
             Some(LayoutKind::Desc)
         );
-        assert!(get(13).is_none());
+        assert_eq!(
+            get(layout::WRAPPER).map(|info| info.kind),
+            Some(LayoutKind::Closure)
+        );
+        assert!(get(14).is_none());
         assert!(get(layout::RUNTIME_RESERVED_END).is_none());
         let some = get(layout::SOME);
         assert_eq!(
@@ -1205,6 +1213,7 @@ mod tests {
         );
     }
 
+    // @decisions: D-559
     #[test]
     fn type_keys_match_mirs_encoding() {
         let mut h = SipHasher13::new_with_keys(0, 0);

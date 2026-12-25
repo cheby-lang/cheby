@@ -1,0 +1,16 @@
+error[E0013]: expected a line break after the item, found `where`
+ --> tests/ui/04-declarations/refined_aliases/where_keyword.cheby:7:27
+  |
+7 | fn show<T>(value: T) -> T where T: Show {
+  |                           ^^^^^
+  |
+  = help: Cheby has no `where` clause for bounds; write them on the type parameters, as in `fn show<T: Show>(value: T)`
+
+error[E0013]: expected a pattern, found `where`
+  --> tests/ui/04-declarations/refined_aliases/where_keyword.cheby:12:7
+   |
+12 |   let where = 1
+   |       ^^^^^
+   |
+   = help: `where` is a keyword of refined aliases and cannot be a name; choose another name
+

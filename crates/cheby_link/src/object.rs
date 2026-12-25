@@ -15,6 +15,9 @@
 //! never clash there. In objects local names cannot clash, and they keep
 //! code readable in a debugger and in `nm`.
 //!
+//! A record for Windows does not go through `cranelift-object`:
+//! `crate::coff` writes it (D-3160).
+//!
 //! Replay never compiles and never panics on a record: the record is
 //! checked first ([`CodeRecord::check`]) and against the target, since
 //! `cranelift-object` panics on a relocation kind the format or the
@@ -23,7 +26,8 @@
 //! A record with positions (D-938) also gets its DWARF line tables,
 //! `.debug_line` and a minimal `.debug_info` with their sections
 //! (`crate::dwarf`); a record without them and the program object get
-//! none.
+//! none. [`replay_with`] at [`DebugInfo::Full`] adds full debug info, the
+//! inlined calls and the variables the record keeps (D-2645).
 //!
 //! D-1253: replay moves the module record's function table out of the
 //! record, each entry into a part of the object tied to its function, so
@@ -40,9 +44,10 @@ use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{CodeRecord, RecordContents, RecordError, SymbolKind};
 
 use crate::LinkError;
+pub use crate::dwarf::DebugInfo;
 
 /// Replays `record` into one relocatable object for `isa`'s format (ELF
-/// on Linux targets, Mach-O on macOS), every symbol with its recorded name
+/// on Linux targets, Mach-O on macOS, COFF on Windows), every symbol with its recorded name
 /// and linkage (D-915). `name` is the module path, never a file path: it
 /// becomes the object's file symbol, so it must not depend on where the
 /// build runs (D-264).
@@ -55,13 +60,36 @@ use crate::LinkError;
 ///
 /// [`LinkError::Record`] if the record is malformed or holds a relocation
 /// `isa`'s architecture does not have, and [`LinkError::Object`] if the
-/// target's format is neither ELF nor Mach-O or `cranelift-object`
+/// target's format is none of ELF, Mach-O and COFF or `cranelift-object`
 /// refuses a declaration, a definition or the emission.
 pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Vec<u8>, LinkError> {
+    replay_with(record, isa, name, DebugInfo::Lines)
+}
+
+/// [`replay`], with the DWARF that `debug` asks for: line tables, or
+/// full debug info, which adds the inlined calls of release code and the
+/// variables of debug code with their types and locations (D-2481,
+/// D-2645, D-2646).
+///
+/// # Errors
+///
+/// As [`replay`].
+pub fn replay_with(
+    record: &CodeRecord,
+    isa: OwnedTargetIsa,
+    name: &str,
+    debug: DebugInfo,
+) -> Result<Vec<u8>, LinkError> {
     check_record(record, &isa)?;
     // D-1253: the module record's function table leaves the record for
     // sections the linker drops with their functions (`crate::gc`).
-    let Some(split) = crate::gc::split(record, name)? else {
+    let split = crate::gc::split(record, name)?;
+    if let Some(arch) = coff_arch(&isa) {
+        // D-2480: no DWARF, whatever `debug` asks for.
+        let record = split.as_ref().map_or(record, |split| &split.record);
+        return crate::coff::module(record, split.as_ref(), arch, name);
+    }
+    let Some(split) = split else {
         let mut module = new_module(isa, name)?;
         replay_into(&mut module, record)?;
         // D-938: a record with positions gets its line tables.
@@ -70,7 +98,7 @@ pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Ve
         }
         let funcs = function_ids(&module, record)?;
         let mut product = module.finish();
-        crate::dwarf::write(&mut product, record, &funcs)?;
+        crate::dwarf::write(&mut product, record, &funcs, debug)?;
         return product.emit().map_err(|e| LinkError::Object(e.to_string()));
     };
     let elf = isa.triple().binary_format.to_string() == "elf";
@@ -102,7 +130,7 @@ pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Ve
     // D-938: a record with positions gets its line tables; the split moved
     // no function.
     if record.source.is_some() {
-        crate::dwarf::write(&mut product, record, &funcs)?;
+        crate::dwarf::write(&mut product, record, &funcs, debug)?;
     }
     let mut bytes = product
         .emit()
@@ -111,6 +139,20 @@ pub fn replay(record: &CodeRecord, isa: OwnedTargetIsa, name: &str) -> Result<Ve
         crate::gc::patch_link_order(&mut bytes)?;
     }
     Ok(bytes)
+}
+
+/// The architecture of a target whose objects are COFF, and `None` for
+/// another format.
+pub(crate) fn coff_arch(isa: &OwnedTargetIsa) -> Option<object::Architecture> {
+    let triple = isa.triple();
+    if triple.binary_format.to_string() != "coff" {
+        return None;
+    }
+    Some(if triple.architecture.to_string() == "aarch64" {
+        object::Architecture::Aarch64
+    } else {
+        object::Architecture::X86_64
+    })
 }
 
 /// The id of each function of `record`, in its order, in `module`, which
@@ -158,7 +200,7 @@ pub(crate) fn emit(module: ObjectModule) -> Result<Vec<u8>, LinkError> {
 
 /// Declares and defines every symbol of `record`, checked with
 /// [`check_record`], in `module`, in record order.
-pub(crate) fn replay_into(module: &mut ObjectModule, record: &CodeRecord) -> Result<(), LinkError> {
+pub(crate) fn replay_into(module: &mut impl Module, record: &CodeRecord) -> Result<(), LinkError> {
     // A declaration's signature reaches no object; one with the target's
     // default convention serves every function.
     let signature = module.make_signature();
@@ -236,14 +278,13 @@ pub(crate) fn replay_into(module: &mut ObjectModule, record: &CodeRecord) -> Res
 /// The relocation kinds `isa`'s architecture has in a record's text: the
 /// PC-relative kinds D-913 leaves there (data relocations are 64-bit
 /// absolute words, by construction). `None` for a target replay does not
-/// write: an object format other than ELF or Mach-O (COFF is M6's, D-935),
-/// or an architecture other than x86-64 and aarch64.
+/// write: an object format other than ELF, Mach-O and COFF, or an architecture other than x86-64 and aarch64.
 fn text_relocs(isa: &OwnedTargetIsa) -> Option<&'static [Reloc]> {
     // `target-lexicon` is not a dependency: its names print as the
     // triple spells them.
     let triple = isa.triple();
     let format = triple.binary_format.to_string();
-    if !matches!(format.as_str(), "elf" | "macho") || isa.pointer_bytes() != 8 {
+    if !matches!(format.as_str(), "elf" | "macho" | "coff") || isa.pointer_bytes() != 8 {
         return None;
     }
     match triple.architecture.to_string().as_str() {
@@ -264,7 +305,7 @@ fn text_relocs(isa: &OwnedTargetIsa) -> Option<&'static [Reloc]> {
 fn check_target(record: &CodeRecord, isa: &OwnedTargetIsa) -> Result<(), LinkError> {
     let Some(kinds) = text_relocs(isa) else {
         return Err(LinkError::Object(format!(
-            "objects for `{}` are not written in M3 (D-935, D-936)",
+            "objects for `{}` are not written (D-935)",
             isa.triple()
         )));
     };

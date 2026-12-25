@@ -5,7 +5,8 @@
 //!
 //! The order is D-941's: the runtime's symbols (`cheby_runtime::symbols()`)
 //! first, then the package libraries in the order they were added (build
-//! order), then the process (`dlsym(RTLD_DEFAULT)`). `RTLD_LOCAL` keeps a
+//! order), then the process: `dlsym(RTLD_DEFAULT)`, and on Windows a fixed
+//! list of the system's libraries (D-3142). `RTLD_LOCAL` keeps a
 //! library's names out of the process's table, so the third step never
 //! finds them by accident and two packages' libraries do not meet.
 //!
@@ -15,6 +16,9 @@
 //! fills it with the runtime's `cheby_ffi_` functions (D-941, D-945).
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use rustc_hash::FxHashMap;
 
 /// A package's shared library, opened with `dlopen(RTLD_NOW |
 /// RTLD_LOCAL)` and never closed (D-941).
@@ -34,8 +38,7 @@ impl NativeLibrary {
     ///
     /// # Errors
     ///
-    /// The loader's message when the library cannot be opened; on Windows
-    /// always, since native code there is M6's (D-935).
+    /// The loader's message when the library cannot be opened.
     pub fn open(path: &Path) -> Result<Self, String> {
         let handle = loader::open(path)?;
         let library = Self {
@@ -119,23 +122,43 @@ pub fn split_generation(name: &str) -> (&str, u32) {
         .unwrap_or((name, 0))
 }
 
+/// The address of the runtime's symbol `name` (`cheby_runtime::symbols()`).
+/// The table by name is made once per process: loading a program asks for a
+/// name per record and symbol (D-3104).
+pub(crate) fn runtime_symbol(name: &str) -> Option<*const u8> {
+    static BY_NAME: OnceLock<FxHashMap<&'static str, usize>> = OnceLock::new();
+    BY_NAME
+        .get_or_init(|| {
+            cheby_runtime::symbols()
+                .into_iter()
+                .map(|(name, address)| (name, address.expose_provenance()))
+                .collect()
+        })
+        .get(name)
+        .map(|&address| std::ptr::with_exposed_provenance(address))
+}
+
 /// D-941's resolver: the address `symbol` resolves to in the runtime's
-/// symbols, then in `libraries` in order, then in the process; `None`
-/// when nothing defines it. The JIT binds a native symbol to the same
+/// symbols, then in `libraries` in order, then in the process, then among
+/// the C functions the runtime supplies (D-3158); `None` when nothing
+/// defines it. The JIT binds a native symbol to the same
 /// address, and the driver decides E0053 with it before anything runs
 /// (D-943).
 #[must_use]
 pub fn resolve(symbol: &str, libraries: &[std::sync::Arc<NativeLibrary>]) -> Option<*const u8> {
-    if let Some(&(_, address)) = cheby_runtime::symbols()
-        .iter()
-        .find(|(name, _)| *name == symbol)
-    {
+    if let Some(address) = runtime_symbol(symbol) {
         return Some(address);
     }
     libraries
         .iter()
         .find_map(|library| library.lookup(symbol))
-        .or_else(|| loader::lookup_process(symbol))
+        .or_else(|| process_symbol(symbol))
+}
+
+/// The address of `symbol` in the process, or that of the runtime's own
+/// function for a C library that lacks it (D-3158).
+pub(crate) fn process_symbol(symbol: &str) -> Option<*const u8> {
+    loader::lookup_process(symbol).or_else(|| cheby_runtime::c_library::supplied(symbol))
 }
 
 #[cfg(unix)]
@@ -187,13 +210,137 @@ mod loader {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod loader {
+    use std::ffi::{CStr, CString};
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::path::Path;
+    use std::sync::OnceLock;
+
+    use windows_sys::Win32::Foundation::HMODULE;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_WITH_ALTERED_SEARCH_PATH,
+        LoadLibraryExA, LoadLibraryExW,
+    };
+
+    /// The system's libraries that stand for the process (D-3142): those
+    /// behind the libraries of Microsoft that an executable links (D-3130,
+    /// D-3162).
+    /// The C runtime is first, since `ntdll.dll` exports some of its names.
+    const SYSTEM: [&CStr; 6] = [
+        c"ucrtbase.dll",
+        c"kernel32.dll",
+        c"ntdll.dll",
+        c"advapi32.dll",
+        c"userenv.dll",
+        c"bcrypt.dll",
+    ];
+
+    /// Loads the library at `path`, an absolute path. The DLLs behind it are
+    /// found as an executable's are: in the system's directory and in `PATH`.
+    pub(super) fn open(path: &Path) -> Result<usize, String> {
+        let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `name` is NUL-terminated and outlives the call, and the
+        // reserved file handle is null. The library is the package's own
+        // native code, which the program asked for (D-941); running its
+        // initializers is what loading it means, as for a linked executable.
+        let module = unsafe {
+            LoadLibraryExW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                LOAD_WITH_ALTERED_SEARCH_PATH,
+            )
+        };
+        if module.is_null() {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(module.expose_provenance())
+    }
+
+    pub(super) fn lookup(handle: usize, symbol: &str) -> Option<*const u8> {
+        let name = CString::new(symbol).ok()?;
+        let module: HMODULE = std::ptr::with_exposed_provenance_mut(handle);
+        // SAFETY: `module` came from a successful `LoadLibraryExA` and is
+        // never freed, so it stays valid; `name` is a valid NUL-terminated
+        // string; `GetProcAddress` only looks the name up.
+        let address = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+        #[expect(clippy::as_conversions, reason = "a function's address")]
+        address.map(|function| function as *const u8)
+    }
+
+    /// Windows has no `RTLD_DEFAULT`: the name is looked up in [`SYSTEM`],
+    /// in order.
+    pub(super) fn lookup_process(symbol: &str) -> Option<*const u8> {
+        static MODULES: OnceLock<Vec<usize>> = OnceLock::new();
+        MODULES
+            .get_or_init(|| SYSTEM.iter().filter_map(|name| load(name)).collect())
+            .iter()
+            .find_map(|&module| lookup(module, symbol))
+    }
+
+    /// The handle of the system's library `name`.
+    fn load(name: &CStr) -> Option<usize> {
+        // SAFETY: `name` is NUL-terminated and the reserved file handle is
+        // null. Only the system's directory is searched, and its libraries
+        // may be loaded by any program at any time.
+        let module = unsafe {
+            LoadLibraryExA(
+                name.as_ptr().cast(),
+                std::ptr::null_mut(),
+                LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        (!module.is_null()).then(|| module.expose_provenance())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{SYSTEM, load, lookup, lookup_process};
+
+        /// D-3142: every library of the list exists, C functions and system
+        /// functions are found, and a name in two libraries is the C
+        /// runtime's.
+        // @decisions: D-3142
+        #[test]
+        fn the_process_is_a_list_of_system_libraries() {
+            assert!(SYSTEM.iter().all(|name| load(name).is_some()));
+            for name in [
+                "labs",
+                "strlen",
+                "GetTickCount64",
+                "RtlGetVersion",
+                "BCryptGenRandom",
+            ] {
+                assert!(lookup_process(name).is_some(), "{name}");
+            }
+            let runtime = load(SYSTEM[0]).unwrap();
+            assert_eq!(lookup_process("labs"), lookup(runtime, "labs"));
+        }
+
+        /// A library that is loaded but not in the list answers for
+        /// nothing, and neither does a name that no C function can have.
+        #[test]
+        fn no_other_library_answers() {
+            let sockets = load(c"ws2_32.dll").unwrap();
+            assert!(lookup(sockets, "WSAStartup").is_some());
+            for name in ["WSAStartup", "no_such_symbol_anywhere", "a\0b"] {
+                assert_eq!(lookup_process(name), None, "{name}");
+            }
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod loader {
     use std::path::Path;
 
     pub(super) fn open(path: &Path) -> Result<usize, String> {
         Err(format!(
-            "{}: native code on Windows is M6 (D-935)",
+            "{}: this platform loads no native code",
             path.display()
         ))
     }
@@ -202,7 +349,7 @@ mod loader {
         None
     }
 
-    /// Only the runtime's symbols are known off Unix, as in the JIT.
+    /// Only the runtime's symbols are known here.
     pub(super) fn lookup_process(_symbol: &str) -> Option<*const u8> {
         None
     }

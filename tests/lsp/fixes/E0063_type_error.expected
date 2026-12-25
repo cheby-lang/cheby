@@ -66,8 +66,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -124,8 +124,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -155,7 +155,7 @@
         {
           "edits": [
             {
-              "newText": "\n\nfn scale(square: Square, float_value: Float) -> Square {\n  todo\n}",
+              "newText": "\n\nfn scale(square: Square, factor: Float) -> Square {\n  todo\n}",
               "range": {
                 "end": {
                   "character": 1,
@@ -182,8 +182,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -213,7 +213,7 @@
         {
           "edits": [
             {
-              "newText": "\n\nfn area(square: Square) -> Float {\n  todo\n}\n\nfn scale(square: Square, float_value: Float) -> Square {\n  todo\n}",
+              "newText": "\n\nfn area(square: Square) -> Float {\n  todo\n}\n\nfn scale(square: Square, factor: Float) -> Square {\n  todo\n}",
               "range": {
                 "end": {
                   "character": 1,
@@ -240,15 +240,15 @@
     "data": {
       "hash": "<hash>",
       "id": {
-        "at": 282,
+        "at": 304,
         "kind": "refactor",
         "op": {
           "kind": "inlineLet"
         }
       },
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -259,7 +259,7 @@
     "data": {
       "hash": "<hash>",
       "id": {
-        "at": 325,
+        "at": 347,
         "kind": "refactor",
         "op": {
           "arg": 0,
@@ -267,8 +267,8 @@
         }
       },
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -286,8 +286,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -331,8 +331,8 @@
     "data": {
       "hash": "<hash>",
       "range": [
-        333,
-        333
+        355,
+        355
       ],
       "uri": "src/main.cheby"
     },
@@ -362,7 +362,7 @@
         {
           "edits": [
             {
-              "newText": "\n\nfn area(square: Square) -> Float {\n  todo\n}\n\nfn scale(square: Square, float_value: Float) -> Square {\n  todo\n}",
+              "newText": "\n\nfn area(square: Square) -> Float {\n  todo\n}\n\nfn scale(square: Square, factor: Float) -> Square {\n  todo\n}",
               "range": {
                 "end": {
                   "character": 1,

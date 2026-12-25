@@ -1,0 +1,9 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2340
+//! Any clause on `main` is an error, since nothing calls it (§4.2.2).
+
+fn main()
+  requires 1 > 0
+  ensures _ => True
+{}

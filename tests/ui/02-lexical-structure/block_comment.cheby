@@ -1,5 +1,5 @@
 // @mode: parse-fail
-// @decisions: D-078
+// @decisions: D-078, D-442
 //! There are no block comments, so `/*` is a syntax error.
 
 /* a block comment */

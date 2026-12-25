@@ -197,6 +197,30 @@ pub(crate) unsafe extern "C" fn cheby_bytes_json_plain_end(data: Word, from: i64
     i64::try_from(start.saturating_add(found)).unwrap_or(i64::MAX)
 }
 
+/// `bytes::equals_range`, package-visible for `std::json`'s object decoders
+/// (D-2875, D-2905): whether the bytes of `data` from `start` up to but not
+/// including `end` are `other`. A range outside `data` is no bytes of it,
+/// so the answer is `false`. O(n) in the length of `other`; it allocates
+/// nothing and never raises.
+///
+/// # Safety
+///
+/// `data` and `other` are live `Bytes`, both borrowed.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_bytes_equals_range(
+    data: Word,
+    start: i64,
+    end: i64,
+    other: Word,
+) -> bool {
+    // SAFETY: forwarded from the caller.
+    let (data, other) = unsafe { (arg(data), arg(other)) };
+    let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
+        return false;
+    };
+    data.get(start..end) == Some(other)
+}
+
 /// The position of the first occurrence of `part` in `data` at or after
 /// `from`, clamped to `0..=length` (D-298, D-334), or `None`. An empty
 /// `part` is found at the clamped `from`. O(n + m) with `memchr`'s
@@ -526,7 +550,7 @@ pub(super) fn all() -> Vec<Entry> {
             ]
         };
     }
-    let fixed: [Entry; 14] = [
+    let fixed: [Entry; 15] = [
         ("cheby_bytes_new", cheby_bytes_new as *const u8, &[], W),
         (
             "cheby_bytes_from_list",
@@ -547,6 +571,12 @@ pub(super) fn all() -> Vec<Entry> {
             I,
         ),
         ("cheby_bytes_get", cheby_bytes_get as *const u8, &[W, I], W),
+        (
+            "cheby_bytes_equals_range",
+            cheby_bytes_equals_range as *const u8,
+            &[W, I, I, W],
+            "bool",
+        ),
         (
             "cheby_bytes_json_plain_end",
             cheby_bytes_json_plain_end as *const u8,

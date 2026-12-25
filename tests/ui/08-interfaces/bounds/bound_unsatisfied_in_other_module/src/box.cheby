@@ -10,6 +10,6 @@ pub fn of<T>(value: T) -> Box<T> {
   Box { value }
 }
 
-pub fn to_json<T: json::ToJson>(box: Box<T>) -> json::Value {
+pub fn to_json<T: json::ToJson>(box: Box<T>) -> json::Json {
   json::ToJson::to_json(box.value)
 }

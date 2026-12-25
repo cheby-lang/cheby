@@ -1,7 +1,7 @@
-panicked at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:20:3:
+panicked at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:21:3:
 property failed on its replay token
-  switch at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:26:17 in process::run: fiber 3 acts (spawned at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:26:17)
-panicked at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:31:12:
+  switch at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:27:17 in process::run: fiber 3 acts (spawned at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:27:17)
+panicked at tests/ui/10-concurrency/property/process_run_names_its_fibers_in_case.cheby:32:12:
 assertion failed: reads != Ok((None, Some(Ok(2))))
   left: Ok((None, Some(Ok(2))))
  right: Ok((None, Some(Ok(2))))

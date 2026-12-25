@@ -1,0 +1,30 @@
+error[E0083]: this condition names `limit`, which is not `pub`
+  --> tests/ui/04-declarations/refined_aliases/condition_names_hidden_item.cheby:21:45
+   |
+21 | pub type Port = Int where p => p > 0 && p < limit()
+   |          ----                               ^^^^^ named here
+   |          |
+   |          the condition of this alias is seen by every package
+   |
+   = help: every place that sees the alias sees its condition, so the condition names only what those places can see (D-2529); make the item as visible as the alias, or state the condition with items that are
+
+error[E0083]: this condition names `small`, which is `priv`
+  --> tests/ui/04-declarations/refined_aliases/condition_names_hidden_item.cheby:23:29
+   |
+23 | type Level = Int where n => small(n)
+   |      -----                  ^^^^^ named here
+   |      |
+   |      the condition of this alias is seen by every module of its package
+   |
+   = help: every place that sees the alias sees its condition, so the condition names only what those places can see (D-2529); make the item as visible as the alias, or state the condition with items that are
+
+error[E0083]: this condition names the constructors and fields of `Hidden`, which are not visible outside its package
+  --> tests/ui/04-declarations/refined_aliases/condition_names_hidden_item.cheby:25:33
+   |
+25 | pub type Wrapped = Hidden where Hidden(n) => n > 0
+   |          -------                ^^^^^^ named here
+   |          |
+   |          the condition of this alias is seen by every package
+   |
+   = help: every place that sees the alias sees its condition, so the condition names only what those places can see (D-2529); make the item as visible as the alias, or state the condition with items that are
+

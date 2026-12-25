@@ -333,6 +333,7 @@ fn refuse_on_the_inline_path(twice: bool) -> (EntryOutcome, Arc<Domain>, bool, (
 /// D-907: a refusal on the inline path that the general path's second
 /// request does not repeat raises nothing and leaves the domain unmarked,
 /// and the block is charged once, at its size class.
+// @decisions: D-907
 #[test]
 #[cfg_attr(miri, ignore = "runs an entry thread")]
 fn a_refusal_the_retry_serves_raises_nothing() {

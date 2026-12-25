@@ -67,7 +67,7 @@ fn param(b: &Build, n: u32) -> Ty {
 #[test]
 fn functions_with_generics_bounds_and_omitted_results() {
     let b = one(
-        "pub interface Describe {\n  fn describe(Self) -> String\n}\n\n\
+        "pub interface Describe {\n  fn describe(value: Self) -> String\n}\n\n\
          pub fn pick<T: Describe, U>(first: T, second: U) -> T {\n  first\n}\n\n\
          pub fn nothing(text: String) {\n  Nil\n}\n",
     );
@@ -212,9 +212,11 @@ fn constants_and_tests() {
 
 #[test]
 fn interfaces_embeds_and_self() {
-    let b = one("pub interface Named {\n  fn name(Self) -> String\n}\n\n\
-         pub interface Shape: Named {\n  fn area(Self) -> Float\n  fn scale(Self, Float) -> Self\n  fn touch(Self)\n  fn pair(Self, List<Self>) -> fn(Self) -> Bool\n}\n\n\
-         pub interface Any\n");
+    let b = one(
+        "pub interface Named {\n  fn name(value: Self) -> String\n}\n\n\
+         pub interface Shape: Named {\n  fn area(shape: Self) -> Float\n  fn scale(shape: Self, factor: Float) -> Self\n  fn touch(shape: Self)\n  fn pair(shape: Self, others: List<Self>) -> fn(Self) -> Bool\n}\n\n\
+         pub interface Any\n",
+    );
     assert_eq!(errors(&b), Vec::<String>::new(), "{:?}", b.messages());
     let (named_iface, _) = ty_item(&b, "Named");
     let ItemSig::Interface(shape) = &ty_item(&b, "Shape").1.sig else {
@@ -226,7 +228,7 @@ fn interfaces_embeds_and_self() {
         .fns
         .iter()
         .map(|&f| match &b.iface("app").item(f).unwrap().sig {
-            ItemSig::InterfaceFn(sig) => (sig.params.to_vec(), sig.ret),
+            ItemSig::InterfaceFn(sig) => (sig.param_tys().collect(), sig.ret),
             other => panic!("not an interface function: {other:?}"),
         })
         .collect();
@@ -330,12 +332,14 @@ fn alias_parameters_must_be_used() {
 
 #[test]
 fn written_types_need_the_right_arguments_and_kinds() {
-    let b = one("pub interface Shape {\n  fn area(Self) -> Float\n}\n\n\
+    let b = one(
+        "pub interface Shape {\n  fn area(shape: Self) -> Float\n}\n\n\
          pub type Box<T> { Box(T) }\n\n\
          pub fn a(x: List) -> Box<Int, Int> {\n  todo\n}\n\n\
          pub fn b<T>(x: T<Int>) -> Int {\n  todo\n}\n\n\
          pub fn c(x: Shape) -> Int {\n  todo\n}\n\n\
-         pub fn d<T: Box>(x: T) -> dyn Box {\n  todo\n}\n");
+         pub fn d<T: Box>(x: T) -> dyn Box {\n  todo\n}\n",
+    );
     let e0051 = messages(&b, "E0051");
     assert_eq!(e0051.len(), 3, "{:?}", b.messages());
     assert!(
@@ -582,6 +586,7 @@ fn std_initializer_constructors_need_their_shapes() {
 /// type argument, whose text its constructor receives (D-1601): E0045 at
 /// the attribute for `-> Int`, `-> Tag` and `-> Pair<A, B>`, even when the
 /// constructor fits, and the function records no constructor.
+// @decisions: D-1601
 #[test]
 fn std_initializer_results_need_one_type_argument() {
     let lib = "//! A fake std module.\n\n\
@@ -700,13 +705,14 @@ fn std_call_site_constructors_need_their_shapes() {
 
 /// Editing bodies, initializers and tests never changes the interface or
 /// its hash (B8, D-460); editing a signature does.
+// @decisions: D-265, D-460
 #[test]
 fn interface_hashes_ignore_bodies() {
     let src = |body: &str, init: &str, check: &str, ret: &str| {
         module(&format!(
             "pub type Shape {{\n  Circle {{ radius: Float }},\n  Dot,\n}}\n\n\
              pub type Area = Float\n\n\
-             pub interface Measure {{\n  fn measure(Self) -> Float\n}}\n\n\
+             pub interface Measure {{\n  fn measure(shape: Self) -> Float\n}}\n\n\
              pub const zero: Float = {init}\n\n\
              pub fn area(shape: Shape) -> {ret} {{\n{body}\n}}\n\n\
              test \"zero\" {{\n{check}\n}}\n"
@@ -800,13 +806,13 @@ fn signatures_mention_only_visible_enough_types() {
     // count; constants, aliases and interface functions too.
     let b = one(
         "type Id = Int\n\ntype Token { Token(String) }\n\ntype Wrapped = List<Token>\n\n\
-         interface Local {\n  fn local(Self) -> Int\n}\n\n\
+         interface Local {\n  fn local(value: Self) -> Int\n}\n\n\
          pub fn by_id(id: Id) -> Id {\n  id\n}\n\n\
          pub fn wrapped(w: Wrapped) -> Int {\n  todo\n}\n\n\
          pub fn bounded<T: Local>(x: T) -> T {\n  x\n}\n\n\
          pub const tokens: List<Token> = []\n\n\
          pub type Tokens = List<Token>\n\n\
-         pub interface Public: Local {\n  fn token(Self) -> Token\n}\n",
+         pub interface Public: Local {\n  fn token(value: Self) -> Token\n}\n",
     );
     let found = messages(&b, "E0074");
     assert_eq!(found.len(), 6, "{:?}", b.messages());
@@ -835,7 +841,7 @@ fn signatures_mention_only_visible_enough_types() {
 #[test]
 fn interface_function_errors_keep_the_shape() {
     let b = one(
-        "pub interface Shape {\n  fn area(Self) -> Missing\n  fn scale(Self, Float) -> Self\n}\n",
+        "pub interface Shape {\n  fn area(shape: Self) -> Missing\n  fn scale(shape: Self, factor: Float) -> Self\n}\n",
     );
     assert_eq!(errors(&b), ["E0042"], "{:?}", b.messages());
     let ItemSig::Interface(shape) = &ty_item(&b, "Shape").1.sig else {
@@ -850,8 +856,8 @@ fn interface_function_errors_keep_the_shape() {
 #[test]
 fn dyn_types_in_signatures_are_checked_once() {
     let b = one(
-        "pub interface Shape {\n  fn area(Self) -> Float\n  fn scale(Self, Float) -> Self\n}\n\n\
-         pub interface Show2 {\n  fn show2(Self) -> String\n}\n\n\
+        "pub interface Shape {\n  fn area(shape: Self) -> Float\n  fn scale(shape: Self, factor: Float) -> Self\n}\n\n\
+         pub interface Show2 {\n  fn show2(value: Self) -> String\n}\n\n\
          pub type Shapes = List<dyn Shape>\n\n\
          pub fn total(shapes: Shapes, one: dyn Shape) -> Float {\n  todo\n}\n\n\
          pub fn fine(x: dyn Show2) -> dyn Show2 {\n  x\n}\n",

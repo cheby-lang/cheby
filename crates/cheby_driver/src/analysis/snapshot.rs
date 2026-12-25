@@ -601,6 +601,8 @@ impl Snapshot {
                 Symbol::item(module, SymbolNs::Type, name)
             }
             DefKind::Test => Symbol::item(module, SymbolNs::Test, name),
+            // A contract's check has no name in the source (D-2622).
+            DefKind::Check => return None,
             DefKind::InterfaceFn => {
                 let parent = iface.item(item.parent?)?;
                 Symbol::interface_fn(module, names.get(parent.name), name)
@@ -630,7 +632,18 @@ impl Snapshot {
         let iface = self.front.set.get(module)?;
         let index = match symbol.ns {
             SymbolNs::Type => iface.lookup(Namespace::Type, names.lookup(&symbol.name)?)?,
-            SymbolNs::Value => iface.lookup(Namespace::Value, names.lookup(&symbol.name)?)?,
+            SymbolNs::Value => {
+                let name = names.lookup(&symbol.name)?;
+                match iface.lookup(Namespace::Value, name) {
+                    Some(index) => index,
+                    // The locals of an interface's clause belong to its check,
+                    // whose name no source can write (D-2573).
+                    None => scan(iface, |index, item| {
+                        let is_check = item.kind == DefKind::Check && item.name == name;
+                        is_check && iface.is_current(index)
+                    })?,
+                }
+            }
             SymbolNs::Test => {
                 let name = names.lookup(&symbol.name)?;
                 scan(iface, |index, item| {

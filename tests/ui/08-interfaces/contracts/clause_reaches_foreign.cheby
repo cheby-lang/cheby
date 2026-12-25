@@ -1,0 +1,19 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2534, D-2574, D-2861
+//! An interface's clause must not reach a foreign function other than
+//! through `Self`, as a function's must not (§8.1, §11.9).
+
+import std::io
+
+pub interface Logged {
+  fn value(item: Self) -> Int
+    ensures n => n >= logged(0)
+}
+
+pub fn logged(n: Int) -> Int {
+  io::println("checked")
+  n
+}
+
+fn main() {}

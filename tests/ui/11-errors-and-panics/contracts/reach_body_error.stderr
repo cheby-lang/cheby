@@ -1,0 +1,8 @@
+error[E0047]: mismatched types
+  --> tests/ui/11-errors-and-panics/contracts/reach_body_error.cheby:11:23
+   |
+11 |   let label: String = n
+   |              ------   ^ expected `String`, found `Int`
+   |              |
+   |              expected because of this annotation
+

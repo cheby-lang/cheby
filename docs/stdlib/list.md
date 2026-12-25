@@ -6,7 +6,7 @@ Functions for the built-in `List<T>` (§3.8). `List` is in the prelude (§3.2), 
 pub type List<T>
 ```
 
-A `List` is a persistent, immutable RRB-tree vector, not a linked list (D-039, ADR-0018). Reading or updating at an index, adding at either end, concatenating and slicing all take O(log n) at most (§3.8). The kernels, the functions that build, read or cut the tree, are implemented in the runtime, and the other functions are written in Cheby over them (D-274). The kernels are `length`, `get`, `append`, `set`, `slice`, `take`, `drop`, `split_at` and `unique` (D-484). `push` and `prepend` are compiler intrinsics over the runtime's helpers, with no kernel between (D-1758). The costs of the kernels and of these two are required and the others' informative (D-300).
+A `List` is a persistent, immutable RRB-tree vector, not a linked list (D-039, ADR-0018). Reading or updating at an index, adding at either end, concatenating and slicing all take O(log n) at most (§3.8). The kernels, the functions that build, read or cut the tree, are implemented in the runtime, and the other functions are written in Cheby over them (D-274). The kernels are `length`, `get`, `append`, `set`, `slice` and `unique` (D-484), and `take`, `drop` and `split_at` are `slice`s (D-3116). `push` and `prepend` are compiler intrinsics over the runtime's helpers, with no kernel between (D-1758). The costs of the kernels, of the three over `slice` and of these two are required and the others' informative (D-300).
 
 The kernels have no effects, so compile-time evaluation runs them, and they may be called while a constant is computed (D-360, §4.5).
 
@@ -284,12 +284,12 @@ test "slice cuts out a range" {
 ### `take`
 
 ```cheby
-pub fn take<T>(xs: List<T>, count: Int) -> List<T>
+pub fn take<T>(xs: List<T>, amount: Int) -> List<T>
 ```
 
-Returns the first `count` elements of `xs`.
+Returns the first `amount` elements of `xs`.
 
-- **Clamps:** `count` to `0` to `length`, so a negative count gives `[]` and a count past the end gives `xs` (D-298).
+- **Clamps:** `amount` to `0` to `length`, so a negative count gives `[]` and a count past the end gives `xs` (D-298).
 - **Cost:** O(log n), required (D-300).
 
 ```cheby
@@ -304,12 +304,12 @@ test "take keeps a prefix" {
 ### `drop`
 
 ```cheby
-pub fn drop<T>(xs: List<T>, count: Int) -> List<T>
+pub fn drop<T>(xs: List<T>, amount: Int) -> List<T>
 ```
 
-Returns `xs` without its first `count` elements.
+Returns `xs` without its first `amount` elements.
 
-- **Clamps:** `count` to `0` to `length`, so a negative count gives `xs` and a count past the end gives `[]` (D-298).
+- **Clamps:** `amount` to `0` to `length`, so a negative count gives `xs` and a count past the end gives `[]` (D-298).
 - **Cost:** O(log n), required (D-300).
 
 ```cheby
@@ -368,12 +368,12 @@ test "drop_last removes a suffix" {
 ### `split_at`
 
 ```cheby
-pub fn split_at<T>(xs: List<T>, count: Int) -> (List<T>, List<T>)
+pub fn split_at<T>(xs: List<T>, amount: Int) -> (List<T>, List<T>)
 ```
 
-Splits `xs` after its first `count` elements, the same as `(take(xs, count), drop(xs, count))`.
+Splits `xs` after its first `amount` elements, the same as `(take(xs, amount), drop(xs, amount))`.
 
-- **Clamps:** `count` to `0` to `length` (D-298).
+- **Clamps:** `amount` to `0` to `length` (D-298).
 - **Cost:** O(log n), required (D-300).
 
 ```cheby
@@ -1151,6 +1151,7 @@ test "each visits every element" {
 
 ```cheby
 pub fn windows<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
 ```
 
 Returns every run of `n` adjacent elements of `xs`, in order, and `[]` when `n` exceeds the length of `xs` (D-1607).
@@ -1172,6 +1173,7 @@ test "windows slides over adjacent elements" {
 
 ```cheby
 pub fn chunks<T>(xs: List<T>, n: Int) -> List<List<T>>
+  requires n >= 1
 ```
 
 Returns `xs` cut into runs of `n` elements from the front. The last run holds what is left, so it may be shorter, and `chunks([], n)` is `[]` (D-1607).
@@ -1232,6 +1234,7 @@ test "pairs lists every pair once" {
 
 ```cheby
 pub fn combinations<T>(xs: List<T>, k: Int) -> List<List<T>>
+  requires k >= 0
 ```
 
 Returns every choice of `k` elements of `xs`, each keeping the order of `xs`, in lexicographic order of the chosen positions, as Python's `itertools.combinations` does. Equal elements are not merged. `combinations(xs, 0)` is `[[]]`, and a `k` beyond the length of `xs` gives `[]` (D-1609).

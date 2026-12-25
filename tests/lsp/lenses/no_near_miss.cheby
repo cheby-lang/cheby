@@ -5,9 +5,9 @@
 //! only.
 
 pub interface Solid {
-  fn volume(Self) -> Int
-  fn mass(Self) -> Int
-  fn density(Self) -> Int
+  fn volume(solid: Self) -> Int
+  fn mass(solid: Self) -> Int
+  fn density(solid: Self) -> Int
 }
 
 type Item {

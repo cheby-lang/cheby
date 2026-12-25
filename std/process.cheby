@@ -270,11 +270,15 @@ pub fn without_env(spec: Command, name: String) -> Command {
 ///
 /// ```cheby
 /// import std::bytes
+/// import std::env
+/// import std::option
 /// import std::result
 ///
-/// let spec = process::command("/bin/sh", ["-c", "printf %s \"$CHEBY_KEPT|$CHEBY_GONE\""])
+/// let path = option::unwrap_or(env::get("PATH"), "/usr/bin:/bin")
+/// let spec = process::command("sh", ["-c", "printf %s \"$CHEBY_KEPT|$CHEBY_GONE\""])
 ///   |> process::with_env(_, "CHEBY_GONE", "before")
 ///   |> process::with_empty_env
+///   |> process::with_env(_, "PATH", path)
 ///   |> process::with_env(_, "CHEBY_KEPT", "after")
 /// use captured <- result::try(process::output(spec))
 /// assert captured.stdout == bytes::from_string("after|")
@@ -533,8 +537,8 @@ pub fn to_file(handle: file::File) -> Stream {
 
 // Running
 
-/// How a child ended: an exit status from 0 to 255, or the number of the signal that ended it
-/// (D-1910, ADR-0051).
+/// How a child ended: an exit status from 0 to 255, or a larger one on Windows, or the number of
+/// the signal that ended it (D-1910, D-3152, ADR-0051).
 pub exposed type Status {
   Exited(Int),
   Signaled(Int),
@@ -579,11 +583,7 @@ type Plan {
 /// assert process::run(process::command("false", [])) == Ok(process::Exited(1))
 /// assert process::run(process::command("sh", ["-c", "exit 3"])) == Ok(process::Exited(3))
 /// ```
-///
-/// ```cheby
-/// let spec = process::command("sh", ["-c", "kill -9 $$"])
-/// assert process::run(spec) == Ok(process::Signaled(9))
-/// ```
+@std_capability("process")
 pub fn run(spec: Command) -> Result<Status, io::Error> {
   use plan <- result::try(plan_of_run(spec))
   use child <- result::try(start(spec, plan, in_run))
@@ -629,6 +629,7 @@ fn plan_of_run(spec: Command) -> Result<Plan, io::Error> {
 /// assert !process::is_success(captured.status)
 /// Ok(Nil)
 /// ```
+@std_capability("process")
 pub fn output(spec: Command) -> Result<Output, io::Error> {
   use plan <- result::try(plan_of_output(spec))
   use child <- result::try(start(spec, plan, in_output))
@@ -701,6 +702,7 @@ fn plan_of_output(spec: Command) -> Result<Plan, io::Error> {
 /// let assert Err(reason) = process::with_child(spec, fn(_) { Ok(Nil) })
 /// assert io::is_invalid_input(reason)
 /// ```
+@std_capability("process")
 pub fn with_child<T>(
   spec: Command,
   body: fn(Child) -> Result<T, io::Error>,
@@ -1060,7 +1062,7 @@ pub fn read_bytes(reader: Reader, limit: Int) -> Result<Option<bytes::Bytes>, io
   // taken from the reader's buffer (D-1065).
   case sys_read_bytes(reader, limit) {
     Ok(read) => Ok(read)
-    Err(failure) => io::lift(Err(failure))
+    Err((code, message)) => Err(io::from_os(code, message))
   }
 }
 
@@ -1216,11 +1218,20 @@ priv fn sys_stdin(child: Child) -> Writer
 priv fn sys_output(child: Child, which: Int) -> Reader
 
 /// Waits for data and reads at most `limit` bytes of it.
+/// A block has 1 byte at least and `limit` at most, where a limit below 1 counts as 1: what
+/// `io::Source` asks of `read_bytes` is proved from this clause (D-3045).
 @std_context
 @external(native, "cheby_process_sys_read_bytes")
 @external(js, "./process.mjs", "sys_read_bytes")
 @async
 priv fn sys_read_bytes(reader: Reader, limit: Int) -> Result<Option<bytes::Bytes>, (Int, String)>
+  ensures read => case read {
+    Ok(Some(block)) => {
+      let held = bytes::length(block)
+      held == 1 || held > 1 && held <= limit
+    }
+    _ => True
+  }
 
 /// Reads the next line without its ending.
 @std_context

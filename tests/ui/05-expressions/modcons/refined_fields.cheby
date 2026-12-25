@@ -1,0 +1,76 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2244, D-2717, D-2719, D-2730
+//! A construction of a type whose field is a refined alias is a container
+//! of a call modulo cons, as one of a type with an invariant is. A million
+//! levels deep it runs in constant stack, and the fields are checked once
+//! the value is complete, from the innermost value out, so a failure is the
+//! one the same function gives without the guarantee (§4.4.2, §5.15.4).
+
+import std::fiber
+import std::io
+
+/// A digit of a number, never negative.
+type Digit = Int where d => d >= 0 as "a digit is not negative"
+
+/// A list of digits.
+type Digits {
+  More(Digit, Digits),
+  Done,
+}
+
+fn count(ds: Digits, acc: Int) -> Int {
+  case ds {
+    More(_, rest) => count(rest, acc + 1)
+    Done => acc
+  }
+}
+
+fn counting(n: Int) -> Digits {
+  case n {
+    0 => Done
+    _ => More(n % 10, counting(n - 1))
+  }
+}
+
+/// Digits from `n - 3` down, which go below zero at the bottom.
+fn sinking(n: Int) -> Digits {
+  case n {
+    0 => Done
+    _ => More(n - 3, sinking(n - 1))
+  }
+}
+
+/// The same digits as `sinking`'s, built by calls that grow the stack.
+fn sinking_on_stack(n: Int) -> Digits {
+  case n {
+    0 => Done
+    _ => {
+      let rest = sinking_on_stack(n - 1)
+      More(n - 3, rest)
+    }
+  }
+}
+
+fn failure(r: Result<Digits, fiber::Panic>) -> String {
+  case r {
+    Ok(_) => "no failure"
+    Err(p) => fiber::message(p)
+  }
+}
+
+fn main() {
+  // A stack of 1 MiB, the least a fiber has, holds no million frames.
+  let outcome = {
+    use owner <- fiber::scope()
+    fiber::join(fiber::spawn_with_stack(owner, 1_048_576, fn() { count(counting(1_000_000), 0) }))
+  }
+  let assert Ok(n) = outcome
+  io::println("{n}")
+  let deep = failure(fiber::scope(fn(_) { sinking(8) }))
+  let flat = failure(fiber::scope(fn(_) { sinking_on_stack(8) }))
+  io::println(deep)
+  let same = deep == flat
+  io::println("{same}")
+}

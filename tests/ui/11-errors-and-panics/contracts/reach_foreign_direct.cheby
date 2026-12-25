@@ -1,0 +1,41 @@
+// @mode: check-fail
+// @milestone: M6
+// @decisions: D-2534, D-2782, D-2783, D-2839
+//! A contract, an invariant and the condition of a refined alias must not
+//! reach a foreign function other than those a constant may use. A call
+//! of one is E0089, and so is a call of a function whose body can reach
+//! one, in a condition. A message after `as` runs only once its check has
+//! failed, so it may call any function (§4.2.2, §11.9).
+
+import std::io
+
+fn audit(n: Int) -> Bool {
+  io::println("checked {n}")
+  n > 0
+}
+
+fn noisy(n: Int) -> String {
+  io::println("failed {n}")
+  "too large"
+}
+
+fn scale(n: Int) -> Int
+  requires audit(n)
+  requires n < 100 as noisy(n)
+  ensures result => io::println("{result}") == Nil
+{
+  n * 2
+}
+
+type Account {
+  Account(Int),
+}
+  invariant Account(balance) => audit(balance)
+
+type Port = Int where p => audit(p)
+
+fn main() {
+  let port: Port = scale(2)
+  let Account(n) = Account(port)
+  io::println("{n}")
+}

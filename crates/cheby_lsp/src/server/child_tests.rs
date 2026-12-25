@@ -1295,7 +1295,6 @@ mod processes {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn child_output_is_read_and_kept() {
         let root = package("proc_output");
         let fixture = root.join("document.json");
@@ -1375,7 +1374,6 @@ mod processes {
     /// `analysis.target` reaches the child as `--target`, so it checks
     /// what `cheby check --target` checks (D-1489).
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn target_setting_reaches_the_child() {
         let root = package("proc_target");
         let fixture = root.join("document.json");
@@ -1418,7 +1416,6 @@ mod processes {
     /// save, leaves the running child; one that changes the text on disk
     /// kills it (D-1411, D-1494).
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn new_save_kills_the_running_child() {
         let root = package("proc_save");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1477,7 +1474,6 @@ mod processes {
     /// text is not the last run's. Saving that text again after a broken
     /// save killed the run makes a run due.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn saving_a_killed_runs_text_again_reruns() {
         let root = package("proc_killed_key");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1528,7 +1524,6 @@ mod processes {
     /// broken disk starts no run. Saving the killed run's text again makes
     /// a run due.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn saving_the_text_of_a_run_killed_by_a_target_change_reruns() {
         let root = package("proc_retarget_key");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1582,7 +1577,6 @@ mod processes {
     /// short, although the text on disk has not changed since, which
     /// keeps a save of that text from rerunning it (D-1493, D-1498).
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn a_target_change_reruns_a_cut_run_over_unchanged_text() {
         let root = package("proc_retarget_cut");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1628,7 +1622,6 @@ mod processes {
     /// D-1494: an unsaved new buffer is not on disk, so the child does not
     /// read it, and an echo of an unchanged file leaves the running child.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn an_unsaved_new_buffer_keeps_the_running_child() {
         let root = package("proc_new_buffer");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1661,7 +1654,6 @@ mod processes {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn time_limit_cuts_short_and_shows_once() {
         let root = package("proc_timeout");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1727,7 +1719,6 @@ mod processes {
     /// the editor's buffers: a run that starts after an unsaved edit, and
     /// is cut short, runs again when that edit is saved (D-1412, D-1493).
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn cut_run_reruns_when_an_unsaved_edit_is_saved() {
         let root = package("proc_cut_key");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1785,7 +1776,6 @@ mod processes {
     /// saved files that check has started, while its child runs, it reads
     /// as not yet.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn a_fixing_save_clears_the_mark_when_its_run_starts() {
         let root = package("proc_unstarted_fix");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -1870,7 +1860,6 @@ mod processes {
     /// runs: a due run's start sets or clears it, and a save that changes
     /// the text kills the child first. So the test sets it by hand.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn a_run_that_ends_clears_the_mark() {
         let root = package("proc_unstarted_end");
         let fixture = root.join("document.json");
@@ -1959,7 +1948,6 @@ mod processes {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn output_past_the_cap_is_cut_short() {
         let root = package("proc_cap");
         let exe = fake_cheby(&root, "head -c 67108900 /dev/zero; exec sleep 600");
@@ -1999,7 +1987,6 @@ mod processes {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn evaluate_off_and_session_end_kill_and_end_progress() {
         let root = package("proc_off");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -2042,7 +2029,6 @@ mod processes {
     }
 
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn no_child_outlives_the_server() {
         let root = package("proc_drop");
         let exe = fake_cheby(&root, "exec sleep 600");
@@ -2066,7 +2052,6 @@ mod processes {
     /// save that kills it and makes a new run due, and goes when a run
     /// is cut short by its time limit.
     #[test]
-    #[cfg_attr(windows, ignore = "runs processes (D-545)")]
     fn evaluating_holds_while_a_child_runs() {
         let root = package("proc_evaluating");
         let exe = fake_cheby(&root, "exec sleep 600");

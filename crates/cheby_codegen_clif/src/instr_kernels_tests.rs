@@ -443,10 +443,6 @@ fn masked(x: u64, repr: Repr) -> u64 {
 /// libcall (its code has no relocation). With literal arguments, where
 /// the optimizer folds the instruction, the bits are the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn every_instruction_kernel_computes_its_kernels_bits() {
     let symbols = cheby_runtime::symbols();
     let mut rng = SplitMix(0x5eed_cafe_f00d_1234);

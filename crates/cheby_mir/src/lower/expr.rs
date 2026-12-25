@@ -32,7 +32,7 @@ impl<'a> BodyCx<'a, '_> {
             // A container on a path to a call modulo cons (D-2248).
             self.mod_cons_container(id, e, e.span)
         } else {
-            self.expr_kind(e, tail)
+            self.expr_kind(id, e, tail)
         };
         self.site = outer;
         self.leave_position(outer_pos)?;
@@ -40,15 +40,20 @@ impl<'a> BodyCx<'a, '_> {
     }
 
     /// [`BodyCx::expr`] by the kind of `e`.
-    fn expr_kind(&mut self, e: &'a thir::Expr, tail: bool) -> Result<Option<Operand>, Ice> {
+    fn expr_kind(
+        &mut self,
+        id: ExprId,
+        e: &'a thir::Expr,
+        tail: bool,
+    ) -> Result<Option<Operand>, Ice> {
         let (ty, span) = (e.ty, e.span);
         match &e.kind {
             ExprKind::Lit(lit) => self.lit(lit, ty, span),
-            ExprKind::Local(l) => self.lookup(*l).map(Some),
-            ExprKind::Ctor { ctor, .. } => self.unit_ctor(*ctor, ty, span),
-            ExprKind::Call { callee, args } => self.call(callee, args, ty, span, tail),
+            ExprKind::Local(l) => self.local_value(id, *l, span),
+            ExprKind::Ctor { ctor, .. } => self.unit_ctor(*ctor, id, ty, span),
+            ExprKind::Call { callee, args } => self.call(id, callee, args, ty, span, tail),
             ExprKind::Block { stmts, tail: value } => self.block(stmts, *value, span, tail),
-            ExprKind::FnRef { def, dicts, .. } => self.fn_ref(*def, dicts, span),
+            ExprKind::FnRef { def, dicts, .. } => self.fn_ref(id, *def, dicts, span),
             ExprKind::ConstRef { def } => self.const_ref(*def, ty, span),
             ExprKind::Closure { params, body } => self.closure(params, *body, ty, span),
             ExprKind::LocalFn {
@@ -56,7 +61,7 @@ impl<'a> BodyCx<'a, '_> {
                 params,
                 body,
             } => self.local_fn(*local, params, *body, span),
-            ExprKind::SelfRef { local } => self.self_ref(*local),
+            ExprKind::SelfRef { local } => self.local_value(id, *local, span),
             ExprKind::Case { subjects, arms, .. } => self.case(subjects, arms, ty, span, tail),
             ExprKind::Field {
                 base,
@@ -67,21 +72,25 @@ impl<'a> BodyCx<'a, '_> {
                 ctor,
                 ty_args,
                 fields,
-            } => self.record(*ctor, ty_args, fields, ty, span),
-            ExprKind::RecordUpdate { base, fields } => self.record_update(*base, fields, ty, span),
+            } => self.record(*ctor, id, ty_args, fields, ty, span),
+            ExprKind::RecordUpdate { base, fields } => {
+                self.record_update(id, *base, fields, ty, span)
+            }
             ExprKind::Tuple(elems) => self.tuple(elems, ty, span),
             ExprKind::List { items } => self.list(items, ty, span),
             ExprKind::Binary { op, lhs, rhs, imp } => {
-                self.binary(*op, *lhs, *rhs, imp, ty, span, tail)
+                self.binary(*op, *lhs, *rhs, imp, ty, id, tail)
             }
             ExprKind::Not(operand) => self.not(*operand, ty, span),
-            ExprKind::Neg { operand, imp } => self.neg(*operand, imp, ty, span, tail),
+            ExprKind::Neg { operand, imp } => self.neg(*operand, imp, ty, id, tail),
             ExprKind::Interpolate { parts } => self.interpolate(parts, ty, span),
             ExprKind::Panic { kind, message } => self.panic_expr(*kind, *message, ty, span),
             ExprKind::DynCoerce { value, iface, dict } => {
                 self.dyn_coerce(*value, *iface, dict, span)
             }
             ExprKind::CallSite(part) => self.call_site(*part, ty, span),
+            ExprKind::Contracted { body, contract } => self.contracted(*body, contract, tail),
+            ExprKind::Refined { value, check } => self.refined_expr(*value, check),
             ExprKind::Error => Err(Ice::new(format!(
                 "an expression with an error reached MIR lowering at {span:?}"
             ))),
@@ -103,9 +112,10 @@ impl<'a> BodyCx<'a, '_> {
         self.to_repr(op, self.repr_of(ty), repr, ty).map(Some)
     }
 
-    /// A call, by what it calls.
+    /// A call, `id`, by what it calls.
     fn call(
         &mut self,
+        id: ExprId,
         callee: &ThirCallee,
         args: &[ExprId],
         ty: cheby_iface::Ty,
@@ -145,6 +155,27 @@ impl<'a> BodyCx<'a, '_> {
                     };
                     ops.push(op);
                 }
+                // The callee's `requires` clauses, at the call (D-2331), or
+                // those of the function a call-site call names (D-2787),
+                // unless they are proved (D-2536).
+                match self.call_site_written(id) {
+                    _ if self.proves_call(id) => {}
+                    Some(written) => {
+                        let site = self.call_site_place(args)?;
+                        let named = ops
+                            .len()
+                            .checked_sub(3)
+                            .and_then(|n| ops.get(..n))
+                            .ok_or_else(|| Ice::new("a call-site call without its three parts"))?;
+                        self.check_requires(written, &dict_ops, named, site)?;
+                    }
+                    None => self.check_requires(*def, &dict_ops, &ops, span)?,
+                }
+                if self.is_self_jump(callee, tail)? {
+                    // A self tail call of a function with `ensures`
+                    // clauses (D-2333).
+                    return self.self_jump(ops, dict_ops);
+                }
                 if self.mod_cons_item_call(*def, tail) {
                     // A self call modulo cons, or a self jump in the clone
                     // (D-2248).
@@ -154,12 +185,14 @@ impl<'a> BodyCx<'a, '_> {
                 }
                 self.call_fn(*def, dict_ops, ops, ty, tail)
             }
-            ThirCallee::Ctor { ctor, ty_args } => self.ctor_call(*ctor, ty_args, args, ty, span),
+            ThirCallee::Ctor { ctor, ty_args } => {
+                self.ctor_call(*ctor, id, ty_args, args, ty, span)
+            }
             ThirCallee::Iface { iface_fn, dict } => {
                 self.call_iface(*iface_fn, dict, args, ty, span, tail)
             }
             ThirCallee::Dyn { iface_fn } => self.call_dyn(*iface_fn, args, ty, span, tail),
-            ThirCallee::Value(callee) => self.call_value(*callee, args, ty, span, tail),
+            ThirCallee::Value(callee) => self.call_value(id, *callee, args, ty, span, tail),
             // THIR's `Callee` is `#[non_exhaustive]` (as above).
             _ => Err(Ice::new(format!(
                 "a kind of call MIR does not lower reached it at {span:?}"

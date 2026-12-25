@@ -14,22 +14,26 @@
 //! directory that cannot be read, are [`PackageError`]s, which the
 //! command line prints as plain `error:` lines without a code (D-442).
 
+mod capability;
 mod discover;
 pub mod graph;
 mod manifest;
 mod names;
+mod paths;
 mod url;
 
 use std::fmt;
 
+pub use capability::{Capabilities, Capability};
 pub use discover::{
     EXTENSION, ModuleFile, ModulePath, ROOT_FILE, SOURCE_DIR, discover, module_file,
 };
 pub use manifest::{
-    Dependency, DependencySource, GitReference, Kind, MANIFEST_FILE, Manifest, NativeTable,
-    Override, Target, Targets, Version,
+    Dependency, DependencySource, GitReference, Grant, Kind, MANIFEST_FILE, Manifest, NativeTable,
+    NewGrant, Override, Target, Targets, VerifyLevel, VerifyTable, Version,
 };
 pub use names::{is_keyword_or_reserved, is_valid_name, suggest_name};
+pub use paths::canonicalize;
 pub use url::{GitUrl, is_valid_rev, is_valid_tag};
 
 /// A failure to read the package that is not a diagnostic: an I/O error

@@ -1,0 +1,4 @@
+panicked at tests/ui/12-targets-and-ffi/js/callback_with_requires/src/main.cheby:35:23:
+precondition failed: port > 0
+  left: -1
+ right: 0

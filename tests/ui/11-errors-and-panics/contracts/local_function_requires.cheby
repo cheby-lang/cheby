@@ -1,0 +1,26 @@
+// @mode: run-fail
+// @milestone: M6
+// @decisions: D-2331, D-2336
+//! A local named function's `requires` clauses are checked at each call
+//! that names it, its own calls included (§11.9).
+
+import std::io
+
+fn countdown(from: Int) -> Int {
+  fn step(i: Int, total: Int) -> Int
+    requires i != 2 as "step {i} reached"
+  {
+    case i {
+      0 => total
+      _ => step(i - 1, total + i)
+    }
+  }
+  step(from, 0)
+}
+
+fn main() {
+  let one = countdown(1)
+  io::println("{one}")
+  let three = countdown(3)
+  io::println("{three}")
+}

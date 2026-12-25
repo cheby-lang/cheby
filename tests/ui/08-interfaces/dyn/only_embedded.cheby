@@ -4,7 +4,7 @@
 //! when the value inside satisfies them (§8.6).
 
 interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle { radius: Float }

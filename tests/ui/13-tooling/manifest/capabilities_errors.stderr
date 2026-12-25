@@ -1,0 +1,44 @@
+error[E0036]: unknown capability `net`
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:17
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                 ^^^^^
+  |
+  = help: the network is split by direction: `"net-connect"` and `"net-listen"`
+
+error[E0036]: unknown capability `File_Read`
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:24
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                        ^^^^^^^^^^^
+  |
+  = help: write `"file-read"`
+
+error[E0036]: unknown capability `files`
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:37
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                                     ^^^^^^^
+  |
+  = help: files are split by direction: `"file-read"` and `"file-write"`
+
+error[E0036]: capability `env` is listed twice in `capabilities`
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:53
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                                                     ^^^^^
+
+error[E0036]: a capability must be a string
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:60
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                                                            ^ this is an integer
+
+error[E0036]: unknown capability `clock`
+ --> tests/ui/13-tooling/manifest/capabilities_errors/cheby.toml:3:63
+  |
+3 | capabilities = ["net", "File_Read", "files", "env", "env", 3, "clock"]
+  |                                                               ^^^^^^^
+  |
+  = help: the capabilities are `"net-connect"`, `"net-listen"`, `"file-read"`, `"file-write"`, `"process"`, `"env"` and `"foreign"`
+

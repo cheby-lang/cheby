@@ -2,7 +2,8 @@
 //! against its header and goldens (D-275, docs/plan/testing.md §2).
 //!
 //! A single-file test is copied into a temporary package as
-//! `src/main.cheby`, with a generated `cheby.toml`. A package test, a
+//! `src/main.cheby`, with a generated `cheby.toml` that declares the
+//! capabilities of its `@capabilities` (D-2637). A package test, a
 //! directory with its own `cheby.toml`, is copied as it is. Either way the
 //! real `cheby check` and `cheby run` are exercised. Paths in the output
 //! are rewritten to the test's own files, so goldens show
@@ -41,7 +42,7 @@
 //! itself, so a test can pin what `cheby build` reports (E0053 at build
 //! time, `13-tooling/build/missing_symbol`, D-943). Such a test is never
 //! blessed: `CHEBY_BLESS=1` ignores it, and its goldens are written by
-//! hand. It is ignored on Windows until M6 (D-935). `cheby build` needs
+//! hand. `cheby build` needs
 //! the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`,
 //! which nextest does not run); a missing or stale archive fails the
 //! test with the build's tool error and never skips it (D-929, D-930).
@@ -53,6 +54,13 @@
 //! flag `--reuse-report` has none, and a test whose flags hold `--target js`
 //! has no other trial. The trials are never blessed, and they are
 //! ignored where the host is missing.
+//!
+//! A run test with `// @profiles: debug, release` is also a trial
+//! `<name>@release` that adds `--release` after its flags, for `cheby run`,
+//! `cheby test` or `cheby build` alike, and compares the same goldens
+//! (D-2608): what the test pins, such as a backtrace (D-2606), is the same
+//! in both profiles. Its milestone is the test's or M6, whichever is
+//! later. The trials are never blessed.
 //!
 //! Every child, `cheby` or an executable, gets `CHEBY_CACHE` set to one
 //! fresh owner-only directory in the system's temporary directory that
@@ -76,13 +84,6 @@
 //! with `CHEBY_RT_POISON=1` (see `cheby_test_support::milestone`).
 //! `CHEBY_HARNESS_SCALE` multiplies the timeout (D-722,
 //! `cheby_test_support::process`).
-//!
-//! On Windows, the tests that run JIT-compiled code are ignored until M6
-//! (D-545, `cheby_test_support::platform`): `run-pass` and `run-fail`
-//! tests, and the check tests whose `.stderr` golden holds no front-end
-//! error, since `cheby check` evaluates the package's constants with the
-//! JIT once the front end reports no error. The other check tests still
-//! run.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -94,7 +95,7 @@ use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, POISON_ENV, Setting, Verdicts};
 use cheby_test_support::threads::RC_ENV;
 use cheby_test_support::ui::{self, Layout, Mode, REUSE_REPORT_FLAG, RunCommand, RunInput, UiTest};
-use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root};
+use cheby_test_support::{aot, bless_enabled, golden, process, repo_root};
 use libtest_mimic::{Arguments, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -134,26 +135,26 @@ fn main() -> ExitCode {
     };
     let bless = bless_enabled();
     eprintln!("UI harness: {}", cache.describe());
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!(
-            "UI harness: run tests, and check tests without a front-end error, are ignored: {reason}"
-        );
-    }
-    if let Some(reason) = platform::executable_skip_reason() {
-        eprintln!("UI harness: tests with `// @command: build` are ignored: {reason}");
-    }
 
     if let Err(reason) = &js {
         eprintln!("UI harness: the `@js` trials are ignored: {reason}");
     }
 
+    let release_trials: Vec<Trial> = tests
+        .iter()
+        .filter(|test| test.header.release)
+        .map(|test| {
+            release_trial(test.clone(), current, &verdicts, &cache, timeout)
+                .with_ignored_flag(bless)
+        })
+        .collect();
     let js_trials: Vec<Trial> = tests
         .iter()
         .filter(|test| test.runs_on_js())
         .map(|test| {
             let host = js.as_ref().ok().copied();
             js_trial(test.clone(), host, current, &verdicts, &cache, timeout)
-                .with_ignored_flag(bless || host.is_none() || platform::runs_skipped())
+                .with_ignored_flag(bless || host.is_none())
         })
         .collect();
     let trials = tests
@@ -167,8 +168,7 @@ fn main() -> ExitCode {
             // D-1141: a build test is never blessed, so `cargo
             // xtask bless` ignores it, as it ignores the `@aot` trials
             // (D-853, D-1025), and its goldens are written by hand.
-            let skipped = (platform::runs_skipped() && test.builds_a_jit())
-                || (test.builds_an_executable() && (bless || platform::executables_skipped()));
+            let skipped = test.builds_an_executable() && bless;
             Trial::test(name.clone(), move || {
                 let bless = bless && expectation != Expectation::Fail;
                 let result = run_test(&test, None, bless, &cache, timeout);
@@ -178,6 +178,7 @@ fn main() -> ExitCode {
             .with_kind(expectation.kind())
             .with_ignored_flag(skipped)
         })
+        .chain(release_trials)
         .chain(js_trials)
         .collect();
 
@@ -186,6 +187,30 @@ fn main() -> ExitCode {
     let _ = std::fs::remove_dir(packages_dir());
     verdicts.report("UI tests");
     conclusion.exit_code()
+}
+
+/// The trial `<name>@release` (D-2608): `test` with `--release` after its
+/// flags, against its goldens, in a package of its own.
+fn release_trial(
+    test: UiTest,
+    current: Setting,
+    verdicts: &Verdicts,
+    cache: &Arc<HarnessCache>,
+    timeout: Duration,
+) -> Trial {
+    let milestone = test.header.milestone.max(ui::RELEASE_MILESTONE);
+    let expectation = current.expectation(milestone);
+    let name = ui::release_trial_name(&test.name);
+    let mut release = test;
+    release.header.flags.push(ui::RELEASE_FLAG.to_owned());
+    let verdicts = verdicts.clone();
+    let cache = Arc::clone(cache);
+    Trial::test(name.clone(), move || {
+        let result = run_test(&release, None, false, &cache, timeout);
+        verdicts.judge(&name, milestone, expectation, result)?;
+        Ok(())
+    })
+    .with_kind(expectation.kind())
 }
 
 /// The trial `<name>@js` (D-2286), on `host` when the machine has it.
@@ -427,8 +452,20 @@ type ShownFile = (String, String);
 /// Writes the test's package into a fresh temporary directory and returns
 /// the directory, with the files whose paths are rewritten in the output.
 fn make_package(test: &UiTest, js: Option<JsHost>) -> Result<(PathBuf, Vec<ShownFile>), String> {
-    // A test and its `@js` trial may run at once.
-    let suffix = js.map_or("", |_| js::SUFFIX);
+    // A test and its `@js` and `@release` trials may run at once. A test
+    // with `@profiles: debug, release` has `--release` in its flags only in
+    // its `@release` trial, since the header refuses the flag beside it.
+    let release = test.header.release
+        && test
+            .header
+            .flags
+            .iter()
+            .any(|flag| flag == ui::RELEASE_FLAG);
+    let suffix = match (js, release) {
+        (Some(_), _) => js::SUFFIX,
+        (None, true) => "@release",
+        (None, false) => "",
+    };
     let dir = packages_dir().join(format!("{}{suffix}", test.name.replace('/', "__")));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -437,11 +474,8 @@ fn make_package(test: &UiTest, js: Option<JsHost>) -> Result<(PathBuf, Vec<Shown
         Layout::File => {
             let src = dir.join("src");
             std::fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", src.display()))?;
-            std::fs::write(
-                dir.join("cheby.toml"),
-                "name = \"ui_test\"\nversion = \"0.0.0\"\n",
-            )
-            .map_err(|e| e.to_string())?;
+            std::fs::write(dir.join("cheby.toml"), test.header.manifest())
+                .map_err(|e| e.to_string())?;
             std::fs::copy(&test.path, src.join("main.cheby"))
                 .map_err(|e| format!("{}: {e}", test.path.display()))?;
             vec![(

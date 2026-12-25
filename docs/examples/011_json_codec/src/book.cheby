@@ -36,31 +36,36 @@ pub type Book {
 /// It has the signature that `json::ToJson` requires, and it is `pub`,
 /// as visible as `Book`, so `Book` satisfies `json::ToJson`. For a `pub`
 /// type, a less visible function would not count.
-pub fn to_json(book: Book) -> json::Value {
-  json::Object([
-    ("title", json::String(book.title)),
+pub fn to_json(book: Book) -> json::Json {
+  json::object([
+    ("title", json::string(book.title)),
     ("author", author::to_json(book.author)),
     // Edited by hand: the generator wrote "published", but the files
     // this program reads call the year of publication "year".
-    ("year", json::Int(book.published)),
+    ("year", json::int(book.published)),
     ("format", format::to_json(book.format)),
-    ("tags", json::array(book.tags, json::String)),
+    ("tags", json::array(book.tags, json::string)),
   ])
 }
 
 /// Decodes an object with the keys that `to_json` writes. `tags` may be
 /// left out, and then it is empty.
 pub fn decoder() -> decode::Decoder<Book> {
-  // Each `use` decodes one key and binds its value for the lines after
-  // it. `author` and `format` are the names of imported modules, and
-  // Cheby has no shadowing, so those two values need other names.
-  use title <- decode::field("title", decode::string())
-  use writer <- decode::field("author", author::decoder())
-  // Edited by hand, to match the "year" key in `to_json`.
-  use published <- decode::field("year", decode::int())
-  use edition <- decode::field("format", format::decoder())
-  use tags <- decode::optional_field("tags", [], decode::list(decode::string()))
-  decode::success(Book { title, author: writer, published, format: edition, tags })
+  let tags_decoder = decode::list(decode::string())
+  // Each `field` decodes one key, and the function gets the values in the
+  // same order. `author` and `format` are the names of imported modules,
+  // and Cheby has no shadowing, so those two values need other names.
+  decode::object5(
+    fn(title, writer, published, edition, tags) {
+      Book { title, author: writer, published, format: edition, tags }
+    },
+    decode::field("title", decode::string()),
+    decode::field("author", author::decoder()),
+    // Edited by hand, to match the "year" key in `to_json`.
+    decode::field("year", decode::int()),
+    decode::field("format", format::decoder()),
+    decode::optional_field("tags", [], tags_decoder),
+  )
 }
 
 test "a book encodes as compact JSON and decodes back" {

@@ -1,6 +1,7 @@
 // @mode: run-fail
 // @milestone: M3
-// @decisions: D-1038, D-1039, D-1040, D-1041, D-1042, D-1043
+// @decisions: D-1038, D-1039, D-1040, D-1041, D-1042, D-1043, D-2606, D-2608, D-939, D-2280
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic's report is followed by its
 //! backtrace: the panicking function at the report's location, a closure
 //! under its owner's name, a std function without a position, no line for

@@ -36,7 +36,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cheby_iface::{DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId};
+use cheby_iface::{CHECKED, DefId, DefIndex, DefKind, Ice, ItemSig, ModuleId, PackageId};
 use cheby_mir::reach::{Mention, Reach, body_mentions, entry_mentions};
 use cheby_types::thir;
 use rustc_hash::FxHashMap;
@@ -114,7 +114,12 @@ impl<'f> Summaries<'f> {
             let mut by_name = FxHashMap::default();
             if let Some(iface) = front.set.get(id) {
                 for (index, it) in iface.items.iter_enumerated() {
-                    if matches!(it.kind, DefKind::Fn | DefKind::Const | DefKind::Ctor) {
+                    // A check is named by the places that check a refined
+                    // alias (D-2523, D-2718).
+                    if matches!(
+                        it.kind,
+                        DefKind::Fn | DefKind::Const | DefKind::Ctor | DefKind::Check
+                    ) {
                         by_name.insert(item_name(front, iface, it), index);
                     }
                 }
@@ -129,7 +134,8 @@ impl<'f> Summaries<'f> {
         })
     }
 
-    /// The id an [`ItemRef`] names: a function, constant or constructor.
+    /// The id an [`ItemRef`] names: a function, constant, constructor or
+    /// check.
     fn resolve(&self, item: &ItemRef) -> Result<DefId, Ice> {
         let module = *self
             .paths
@@ -142,6 +148,51 @@ impl<'f> Summaries<'f> {
             .copied()
             .ok_or_else(|| Ice::new(format!("no item `{}::{}`", item.module, item.item)))?;
         Ok(DefId::new(module, index))
+    }
+
+    /// The check `def` calls before it runs: a function's check of its
+    /// `requires` clauses, or the check every construction by a
+    /// constructor calls, its type's (D-2622). Reach's walk reaches it with
+    /// the function or the constructor.
+    fn check_of(&self, def: DefId) -> Option<DefId> {
+        let iface = self.front.set.get(def.module)?;
+        let item = iface.item(def.index)?;
+        let check = match &item.sig {
+            ItemSig::Fn(sig) => sig.contract.as_ref()?.check?,
+            ItemSig::Ctor(_) => match &iface.item(item.parent?)?.sig {
+                ItemSig::Type(ty) => ty.check?,
+                ItemSig::Fn(_)
+                | ItemSig::Ctor(_)
+                | ItemSig::Alias(_)
+                | ItemSig::Const(_)
+                | ItemSig::Interface(_)
+                | ItemSig::InterfaceFn(_)
+                | ItemSig::Test
+                | ItemSig::Error => return None,
+            },
+            ItemSig::Type(_)
+            | ItemSig::Alias(_)
+            | ItemSig::Const(_)
+            | ItemSig::Interface(_)
+            | ItemSig::InterfaceFn(_)
+            | ItemSig::Test
+            | ItemSig::Error => return None,
+        };
+        let index = self
+            .names
+            .get(&def.module)?
+            .get(self.front.globals.names.get(check))?;
+        Some(DefId::new(def.module, *index))
+    }
+
+    /// The function that a package of an interface holds in place of the
+    /// function `def` with a check (D-2952), which Reach's walk reaches with
+    /// the check.
+    fn checked_of(&self, def: DefId) -> Option<DefId> {
+        let item = self.front.set.get(def.module)?.item(def.index)?;
+        let name = format!("{}${CHECKED}", self.front.globals.names.get(item.name));
+        let index = self.names.get(&def.module)?.get(name.as_str())?;
+        Some(DefId::new(def.module, *index))
     }
 
     /// Whether `def` is a constructor.
@@ -161,8 +212,9 @@ impl<'f> Summaries<'f> {
         let iface = self.front.set.get(def.module)?;
         let item = iface.item(def.index)?;
         let name = item_name(self.front, iface, item);
+        // A check's summary is a function's, as THIR has it (D-2622).
         let kind = match item.kind {
-            DefKind::Fn => MentionerKind::Function,
+            DefKind::Fn | DefKind::Check => MentionerKind::Function,
             DefKind::Const => MentionerKind::Constant,
             DefKind::Type
             | DefKind::Alias
@@ -240,6 +292,11 @@ impl<'f> Summaries<'f> {
             let mentions = summary.mentions.clone();
             if is_const {
                 walk.reach.insert_item(def, true);
+            } else if let Some(check) = self.check_of(def) {
+                walk.item(self, check, Some(def))?;
+                if let Some(checked) = self.checked_of(def) {
+                    walk.item(self, checked, Some(def))?;
+                }
             }
             for item in &mentions {
                 walk.mention(self, item, Some(def))?;
@@ -306,11 +363,44 @@ impl<'f> Summaries<'f> {
             if entry.kind == MentionerKind::Test && !tests {
                 continue;
             }
+            let is_check = self.is_std_check(module, &entry.item);
             for item in &entry.mentions {
-                out.insert(self.resolve(item)?.module);
+                let def = self.resolve(item)?;
+                if !(is_check && self.is_kernel(def)) {
+                    out.insert(def.module);
+                }
             }
         }
         Ok(out)
+    }
+
+    /// Whether `name` is a check of a std module. Such a check only calls the
+    /// kernels that it names, and a direct call of a kernel names no code of
+    /// its module (D-976). So the clause of `io::Source`, which calls
+    /// `bytes::length`, does not make every program with `std::io` load
+    /// `std::bytes` (D-1297, D-3048).
+    fn is_std_check(&self, module: ModuleId, name: &str) -> bool {
+        let info = self.front.modules.get(module);
+        info.is_some_and(|info| info.package == PackageId::STD)
+            && self
+                .names
+                .get(&module)
+                .and_then(|names| names.get(name))
+                .and_then(|&index| self.front.set.get(module)?.item(index))
+                .is_some_and(|item| item.kind == DefKind::Check)
+    }
+
+    /// Whether a call of `def` is one of its kernel, in native code.
+    fn is_kernel(&self, def: DefId) -> bool {
+        let item = self
+            .front
+            .set
+            .get(def.module)
+            .and_then(|m| m.item(def.index));
+        let (Some(item), Some(info)) = (item, self.front.modules.get(def.module)) else {
+            return false;
+        };
+        matches!(&item.sig, ItemSig::Fn(sig) if cheby_mir::kernel_called(sig, info).is_some())
     }
 }
 
@@ -382,6 +472,9 @@ impl Walk {
         if ctor.module == ModuleId::BUILTIN {
             return Ok(());
         }
+        if let Some(check) = summaries.check_of(ctor) {
+            self.item(summaries, check, owner)?;
+        }
         self.module(summaries, ctor.module, owner)?;
         if let Some(owner) = owner {
             self.reach.insert_ctor_module(owner, ctor.module);
@@ -450,9 +543,14 @@ pub(crate) fn summarize(front: &Frontend, module: ModuleId) -> Result<Vec<Refere
     };
     let mut items: Vec<(DefIndex, ReferenceSummary)> = Vec::new();
     for f in &thir.fns {
-        // On native, a native external replaces the body (D-207, D-510).
-        let mentions = match (&f.native_external, &f.body) {
-            (None, Some(body)) => refs(body_mentions(body)?)?,
+        // On native, a native external replaces the body (D-207, D-510),
+        // and the body that checks its result has only its checks (D-2769).
+        let mentions = match (
+            &f.native_external,
+            f.body.as_ref(),
+            f.foreign_checks.as_deref(),
+        ) {
+            (None, Some(body), _) | (Some(_), _, Some(body)) => refs(body_mentions(body)?)?,
             _ => Vec::new(),
         };
         items.push((

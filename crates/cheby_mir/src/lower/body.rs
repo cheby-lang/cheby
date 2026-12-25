@@ -8,6 +8,8 @@
 //! block is unreachable. Every THIR construct lowers (D-554); a kind
 //! added to THIR later is an [`Ice`] until it is lowered.
 
+use std::rc::Rc;
+
 use cheby_diag::Span;
 use cheby_iface::{Generics, Ice, Idx, Name, Ty};
 use cheby_types::thir::{self, ExprId};
@@ -16,6 +18,8 @@ use crate::builder::FunctionBuilder;
 use crate::ir::{
     Abi, BlockId, Const, FnKey, Function, Local, Operand, Rvalue, Stmt, StrId, Terminator,
 };
+use crate::lower::closure::{LocalContracts, local_contracts};
+use crate::lower::contract::{Ensures, Frame, ParamBinding};
 use crate::lower::modcons::{self, ModCons, Target};
 use crate::lower::{LowerCx, Pending};
 use crate::positions::Pos;
@@ -43,6 +47,7 @@ pub(super) fn lower_body(
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Continuation { .. }
         | FnKey::ModCons { .. }
         | FnKey::Specialized { .. } => None,
@@ -50,7 +55,10 @@ pub(super) fn lower_body(
     // A top-level function with calls modulo cons gets a clone that
     // continues them (§5.15.4, D-2248).
     let mc = match key {
-        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def))?.map(|sites| {
+        FnKey::Item(def) => modcons::scan(body, body.value, Target::Item(def), &|expr| {
+            builds_checked(cx, expr)
+        })?
+        .map(|sites| {
             ModCons::new(
                 sites,
                 Target::Item(def),
@@ -68,10 +76,12 @@ pub(super) fn lower_body(
         | FnKey::Trampoline(_)
         | FnKey::TupleDictFn { .. }
         | FnKey::DynForward { .. }
+        | FnKey::IfaceEntry { .. }
         | FnKey::Continuation { .. }
         | FnKey::Specialized { .. }
         | FnKey::ModCons { .. } => None,
     };
+    let contracts = Rc::new(local_contracts(body));
     let b = new_builder(key, span, cx, pending)?;
     let mut lx = BodyCx {
         cx,
@@ -83,6 +93,9 @@ pub(super) fn lower_body(
         dict_params: Vec::new(),
         site: None,
         mc,
+        frame: Frame::default(),
+        ensures: None,
+        contracts: Rc::clone(&contracts),
     };
     lx.run(dicts)?;
     let function = lx.b.finish()?;
@@ -102,6 +115,9 @@ pub(super) fn lower_body(
             dict_params: Vec::new(),
             site: None,
             mc: Some(mc.into_clone()),
+            frame: Frame::default(),
+            ensures: None,
+            contracts,
         };
         clone.add_clone_params()?;
         clone.run(dicts)?;
@@ -109,6 +125,49 @@ pub(super) fn lower_body(
         lx.pending.add_function(code);
     }
     Ok(function)
+}
+
+/// The `@external` whose foreign call a checked body makes.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Foreign<'a> {
+    Native(&'a thir::External),
+    Js(&'a thir::JsExternal),
+}
+
+/// The function of `f`, whose `@external` `foreign` replaces its body on
+/// this target and whose arguments are wrapped or whose result is checked
+/// (D-2769, D-2772, D-2899): the wrapping of the function values that the
+/// foreign code takes, the foreign call that the wrapper makes, then the
+/// checks of the result against the
+/// refined aliases of the return type and the `ensures` clauses in
+/// `checks`, as a function with a body checks its own, then the return.
+/// It has the function's key, so a direct call, a function value and a
+/// call from another package all check the result.
+pub(super) fn lower_checked_external(
+    f: &thir::FnDef,
+    checks: &thir::Body,
+    foreign: Foreign<'_>,
+    cx: &LowerCx<'_>,
+    pending: &mut Pending,
+) -> Result<Function, Ice> {
+    let generics = Some(&cx.defs.fn_sig(f.def)?.generics);
+    let b = new_builder(FnKey::Item(f.def), f.span, cx, pending)?;
+    let mut lx = BodyCx {
+        cx,
+        body: checks,
+        generics,
+        b,
+        locals: vec![None; checks.locals.len()],
+        pending,
+        dict_params: Vec::new(),
+        site: None,
+        mc: None,
+        frame: Frame::default(),
+        ensures: None,
+        contracts: Rc::new(local_contracts(checks)),
+    };
+    lx.run_checked_external(f, foreign)?;
+    lx.b.finish()
 }
 
 /// A builder for a Cheby function with key `key` whose source is `span`,
@@ -157,6 +216,59 @@ pub(super) struct BodyCx<'a, 'cx> {
     /// The state of lowering a function with calls modulo cons, or its
     /// clone (D-2248); `None` for every other body.
     pub(super) mc: Option<ModCons<'a>>,
+    /// The function this body belongs to, for its `ensures` clauses.
+    pub(super) frame: Frame<'a>,
+    /// The `ensures` clauses of the body, once its contract is met
+    /// (D-2622).
+    pub(super) ensures: Option<Ensures<'a>>,
+    /// The local functions of [`Self::body`] with a contract, shared by the
+    /// closures in it.
+    pub(super) contracts: Rc<LocalContracts<'a>>,
+}
+
+/// Whether values of `ty` are built with a check, of an invariant or of
+/// the refined aliases of the fields: a container of a call modulo cons of
+/// such a type built in place is checked once the value is complete
+/// (D-2717, D-2719).
+fn has_invariant(cx: &LowerCx<'_>, ty: Ty) -> bool {
+    let cheby_iface::TyKind::Named { def, .. } = cx.defs.globals.types.kind(ty) else {
+        return false;
+    };
+    type_checked(cx, *def)
+}
+
+/// Whether the construction `expr` is checked: of a type whose values are,
+/// or a record update that copies one inside the value (D-2894).
+pub(super) fn builds_checked(cx: &LowerCx<'_>, expr: &thir::Expr) -> bool {
+    has_invariant(cx, expr.ty)
+        || matches!(
+            &expr.kind,
+            thir::ExprKind::RecordUpdate { fields, .. }
+                if fields.iter().any(|f| copies_checked(cx, f.steps().skip(1)))
+        )
+}
+
+/// Whether one of the values that `steps` read a field of is of a type
+/// whose values are built with a check.
+pub(super) fn copies_checked<'s>(
+    cx: &LowerCx<'_>,
+    mut steps: impl Iterator<Item = &'s [(cheby_iface::DefId, u32)]>,
+) -> bool {
+    steps.any(|step| {
+        step.first().is_some_and(|&(ctor, _)| {
+            crate::layout::ctor_layout(ctor, &cx.defs)
+                .is_ok_and(|desc| type_checked(cx, desc.type_def))
+        })
+    })
+}
+
+/// Whether values of the type `def` are built with a check.
+fn type_checked(cx: &LowerCx<'_>, def: cheby_iface::DefId) -> bool {
+    def.module != cheby_iface::ModuleId::BUILTIN
+        && matches!(
+            cx.defs.item(def).map(|item| &item.sig),
+            Ok(cheby_iface::ItemSig::Type(t)) if t.check.is_some()
+        )
 }
 
 impl<'a> BodyCx<'a, '_> {
@@ -172,13 +284,74 @@ impl<'a> BodyCx<'a, '_> {
                 .ok_or_else(|| Ice::new("a parameter without its local"))?;
             let repr = self.repr_of(decl.ty);
             let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
+            self.record_var(local, decl.name, decl.ty);
             self.bind(p, local)?;
+            self.frame.params.push(ParamBinding::Local(p, local));
+        }
+        if self.is_check_body()? {
+            return self.run_check(body.value);
+        }
+        if let Some(target) = self.checked_target()? {
+            return self.run_checked(target, body.value);
+        }
+        if let FnKey::Item(def) = self.b.key() {
+            self.frame.target = Some(Target::Item(def));
         }
         let value = self.expr(body.value, true)?;
         if let Some(value) = value {
             self.return_value(value, body.value)?;
         }
         Ok(())
+    }
+
+    /// [`lower_checked_external`]'s body: the parameters, the wrapping of
+    /// the function values among them, the foreign call, the checks of its
+    /// result and its return.
+    fn run_checked_external(&mut self, f: &thir::FnDef, foreign: Foreign<'_>) -> Result<(), Ice> {
+        let body = self.body;
+        for &p in &body.params {
+            let decl = body
+                .local(p)
+                .ok_or_else(|| Ice::new("a parameter without its local"))?;
+            let repr = self.repr_of(decl.ty);
+            let local = self.b.add_param(repr, Some(decl.name), Some(decl.ty))?;
+            self.record_var(local, decl.name, decl.ty);
+            self.bind(p, local)?;
+            self.frame.params.push(ParamBinding::Local(p, local));
+        }
+        let thir::ExprKind::Contracted { contract, .. } = &self.expr_data(body.value)?.kind else {
+            return Err(Ice::new(
+                "an external function's checks without their clauses",
+            ));
+        };
+        // The foreign code gets the wrappers: what it calls checks its
+        // arguments (D-2899).
+        self.wrap_params(contract, None)?;
+        let mut args = Vec::with_capacity(body.params.len());
+        for &p in &body.params {
+            let arg = self.lookup(p)?;
+            args.push(self.base_local(arg)?);
+        }
+        let sig = self.cx.defs.fn_sig(f.def)?;
+        let result = match foreign {
+            Foreign::Native(ext) => {
+                crate::lower::external::foreign_call(&mut self.b, f, ext, sig, self.cx, &args)?
+            }
+            Foreign::Js(ext) => {
+                crate::lower::js::foreign_call(&mut self.b, f, ext, sig, self.cx, &args)?
+            }
+        };
+        self.ensures = Some(Ensures {
+            clauses: &contract.ensures,
+            ret: contract.ret.as_ref(),
+            header: None,
+            header_dicts: false,
+            params: self.frame.params.clone(),
+            dicts: self.dict_params.clone(),
+        });
+        let result = self.wrap_return(result)?;
+        self.check_ensures_word(&result)?;
+        self.terminate(Terminator::Return(result))
     }
 
     /// Returns `value`, the value of the body expression `body`, as a
@@ -189,8 +362,11 @@ impl<'a> BodyCx<'a, '_> {
         let ty = self.ty(body)?;
         let value = self.to_uniform(value, ty)?;
         // The clone of a function with calls modulo cons fills its hole
-        // and returns the value built so far (D-2248).
+        // and returns the value built so far (D-2248), which it checks
+        // against the `ensures` clauses (D-2625).
         if !self.clone_return(value.clone())? {
+            let value = self.wrap_return(value)?;
+            self.check_ensures_word(&value)?;
             self.terminate(Terminator::Return(value))?;
         }
         self.leave_position(outer)
@@ -343,7 +519,19 @@ impl<'a> BodyCx<'a, '_> {
                 l
             }
         };
+        self.record_var(local, name, ty);
         self.bind(id, local)
+    }
+
+    /// Records that `local` holds the binding `name` of type `ty`, a
+    /// variable of full debug info (D-2646), when the function keeps
+    /// positions.
+    fn record_var(&mut self, local: Local, name: Name, ty: Ty) {
+        if self.b.records_positions() {
+            let text = self.cx.defs.globals.names.get(name);
+            let shown = self.show(ty);
+            self.b.record_var(local, text, shown);
+        }
     }
 
     /// Lowers one statement of a block whose span is `block_span`.

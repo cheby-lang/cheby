@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @decisions: D-1294
+// @command: test
+// @exit: 1
+//! Under `cheby test`, `process::exit` ends only the test that calls it, as a
+//! deadlock ends a test: that test fails, and the tests beside it still run (§13.6).
+
+import std::process
+
+fn main() {}
+
+test "exits" {
+  process::exit(3)
+}
+
+test "passes" {
+  assert 1 + 1 == 2
+}

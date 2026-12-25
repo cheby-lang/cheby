@@ -1,0 +1,48 @@
+direct: no check
+operator: no check
+different scores: no check
+sort: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+max: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+min: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+max_index: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+min_index: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+list::compare: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+a list of lists: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+a list of tuples: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+tuples of lists: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+heap: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+map::to_sorted_list: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+set::to_sorted_list: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+sorted_set: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+sorted_map: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less
+sorted_multimap: postcondition failed: result == order::reverse(Compare::compare(b, a))
+  left: Greater
+ right: Less

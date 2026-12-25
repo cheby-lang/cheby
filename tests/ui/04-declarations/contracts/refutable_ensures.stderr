@@ -1,0 +1,18 @@
+error[E0060]: refutable pattern in a contract clause
+  --> tests/ui/04-declarations/contracts/refutable_ensures.cheby:10:11
+   |
+10 |   ensures Some(n) => n > 0
+   |           ^^^^^^^ `None` not covered
+   |
+   = note: this pattern must match every value of its type (§6.1)
+   = help: bind a plain name and use `case` in the condition to handle `None` as well
+
+error[E0060]: refutable pattern in a contract clause
+  --> tests/ui/04-declarations/contracts/refutable_ensures.cheby:19:13
+   |
+19 |   invariant Circle(r) => r >= 0.0
+   |             ^^^^^^^^^ `Square(_)` not covered
+   |
+   = note: this pattern must match every value of its type (§6.1)
+   = help: bind a plain name and use `case` in the condition to handle `Square(_)` as well
+

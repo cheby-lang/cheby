@@ -2,9 +2,9 @@
 //! program object's C `main` returns `cheby_rt_main(argc, argv,
 //! &cb$image)`. The symbol itself is `cheby_rt_exe`'s, which registers the
 //! allocator's collect for idle workers (D-2141) and calls the function of
-//! the same name here (D-2142). Unix only: executables on Windows are M6's (D-935).
+//! the same name here (D-2142).
 //!
-//! It does what Cheby relies on from Rust's own startup, which a C `main`
+//! On Unix it does what Cheby relies on from Rust's own startup, which a C `main`
 //! skips: closed standard descriptors are reopened on `/dev/null` (D-474)
 //! and `SIGPIPE` is ignored, so a write to a closed pipe fails with
 //! `EPIPE` and ends the program with status 1 as under `cheby run`
@@ -12,7 +12,9 @@
 //! exit policy, and returns the status (D-926): it never calls `exit`
 //! (D-709), so libc's `exit` runs after the runtime has stopped.
 
-use std::ffi::{CStr, c_char, c_int};
+#[cfg(unix)]
+use std::ffi::CStr;
+use std::ffi::{c_char, c_int};
 use std::io::Write as _;
 
 use crate::LEAK_CHECK_ENABLED;
@@ -51,8 +53,13 @@ pub unsafe extern "C" fn cheby_rt_main(
     argv: *const *const c_char,
     image: *const ProgramImage,
 ) -> c_int {
-    reopen_standard_descriptors();
-    ignore_sigpipe();
+    // Windows has neither: a missing standard handle is a null device to
+    // Rust's streams, and a write to a closed pipe always fails.
+    #[cfg(unix)]
+    {
+        reopen_standard_descriptors();
+        ignore_sigpipe();
+    }
     // SAFETY: the caller passes `&cb$image`, valid for the process's life.
     let Some(image) = (unsafe { image.as_ref() }) else {
         report(&"the executable has no program image");
@@ -115,6 +122,7 @@ fn report(message: &dyn std::fmt::Display) {
 ///
 /// `argv` is null or holds `argc` pointers to NUL-terminated strings.
 #[expect(clippy::similar_names, reason = "C's names for `main`'s parameters")]
+#[cfg(unix)]
 unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Vec<String> {
     let count = usize::try_from(argc).unwrap_or(0);
     if argv.is_null() {
@@ -136,10 +144,24 @@ unsafe fn arguments(argc: c_int, argv: *const *const c_char) -> Vec<String> {
     out
 }
 
+/// The process's arguments, each with invalid UTF-16 replaced (D-311),
+/// from its command line: `argv` has them in the system's code page.
+///
+/// # Safety
+///
+/// None: the parameters are the shape of the Unix function's.
+#[cfg(windows)]
+unsafe fn arguments(_argc: c_int, _argv: *const *const c_char) -> Vec<String> {
+    std::env::args_os()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Reopens each of descriptors 0 to 2 that is closed on `/dev/null`
 /// (D-474), as Rust's startup does: writes to it then succeed and reads
 /// see the end of input. A descriptor that cannot be reopened stays
 /// closed, which Rust's standard streams also treat as a null device.
+#[cfg(unix)]
 fn reopen_standard_descriptors() {
     for fd in 0..=2 {
         // SAFETY: `F_GETFD` only reads the descriptor's flags; a closed
@@ -167,6 +189,7 @@ fn reopen_standard_descriptors() {
 
 /// Sets `SIGPIPE` to ignored, so a write to a closed pipe or socket
 /// fails with `EPIPE` instead of killing the process (D-925).
+#[cfg(unix)]
 fn ignore_sigpipe() {
     // SAFETY: `SIG_IGN` installs no handler code; changing a disposition
     // is async-signal-safe and touches no Rust state.

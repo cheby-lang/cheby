@@ -38,7 +38,8 @@
 //!
 //! - `mir/<module path>.mir` for each code unit, `mir/<module
 //!   path>.tests.mir` for each tests unit and `mir/entries.mir` for the
-//!   entry thunks, as `cheby_mir::dump` prints them;
+//!   entry thunks, as `cheby_mir::dump` prints them, with `-` for each
+//!   `::` of the path, as in `mir/std-map.mir`;
 //! - `clif.txt`, the CLIF of every compiled function joined with
 //!   newlines, in compile order (only when the caller does not capture
 //!   CLIF itself, as `dump_clif` does, so its text is not taken away);
@@ -67,13 +68,16 @@
 //! which sets [`MirOptions::release`] from `CHEBY_RELEASE_OFF`'s levers;
 //! [`in_profile`] turns them into direct calls and Cranelift's `speed`.
 //! Every other build, the dumps for goldens and every evaluation module
-//! ([`kind_options`]) is debug. A release build reads and writes no package
-//! record ([`Reading::records`]) and takes std's release code from std's
-//! records, whose settings hold the profile, with or without a cache. With
-//! the `inline` lever, its package units are inlined, across units and
-//! with std's bodies too, and cleaned up right after lowering, before
-//! borrowing is inferred ([`optimize_release`]); std's release masks join
-//! the masks written into them.
+//! ([`kind_options`]) is debug. A release build takes std's release code
+//! from std's records, whose settings hold the profile, with or without a
+//! cache. With the `inline` lever, its package units are inlined, across
+//! units and with std's bodies too, and cleaned up right after lowering,
+//! before borrowing is inferred; std's release masks join the masks
+//! written into them. Its package units have release records of their own,
+//! keyed by the bodies they copied from other units and the constant
+//! values they fold, so it lowers, optimizes and compiles only the units
+//! whose code changed ([`release`], D-2590). A build without std's one
+//! code optimizes its units together ([`optimize_release`]).
 //!
 //! **The reuse report** (D-717): [`build_reporting`] with `reuse_report`
 //! lowers the package's own modules with [`MirOptions::record_sites`], so
@@ -104,6 +108,8 @@ use rayon::prelude::*;
 
 use crate::Error;
 use crate::cache::code_keys::UnitPart;
+
+mod release;
 use crate::frontend::{Frontend, hidden_reads};
 use crate::load_set::{Start, Summaries};
 
@@ -397,7 +403,7 @@ pub(crate) fn build_scoped(
         jit: true,
         resolves: program.then_some(resolves),
         reuse: reuse_report && mir.record_sites,
-        records: mir.release.is_none(),
+        records: true,
     };
     // K5b: `cheby check` looks its constants up first (D-977), over the
     // reach its lowering computes. When every one hits or is a scalar
@@ -890,7 +896,8 @@ fn write_mir_dumps(dir: &Path, units: &[MirModule]) -> Result<(), Ice> {
             UnitKind::Tests(_) => format!("{}.tests.mir", unit.path),
             UnitKind::Entries => "entries.mir".to_owned(),
         };
-        let name = name.replace('/', "%");
+        // `-` is in no module path, and Windows has no `:` in a file's name.
+        let name = name.replace('/', "%").replace("::", "-");
         write_dump(&dir.join("mir").join(name), &cheby_mir::dump(unit)?)?;
     }
     Ok(())
@@ -1022,7 +1029,8 @@ fn reached_units(units: &[MirModule], lowered: &Lowered) -> Vec<MirModule> {
                 cheby_mir::FnKey::Entry(_)
                 | cheby_mir::FnKey::Trampoline(_)
                 | cheby_mir::FnKey::TupleDictFn { .. }
-                | cheby_mir::FnKey::DynForward { .. } => true,
+                | cheby_mir::FnKey::DynForward { .. }
+                | cheby_mir::FnKey::IfaceEntry { .. } => true,
             });
             copy
         })
@@ -1704,10 +1712,9 @@ pub(crate) struct Reading<'a> {
     /// Whether the package units' records (lowering hints, facts, masks,
     /// code and tests records, and their `key` and lookup lines) are read
     /// and written at all; std's records do not depend on it. A release
-    /// build has none: its MIR will differ from debug MIR once release
-    /// passes run before borrowing, and facts and masks records are not
-    /// keyed by profile, so it compiles the package's units fresh every
-    /// time and takes only std's code from the cache.
+    /// build's records are keyed by its release identities, never by the
+    /// code identities of debug records, since its facts and masks
+    /// describe optimized code ([`release`], D-2590).
     pub records: bool,
 }
 
@@ -1820,30 +1827,6 @@ fn lower_through_cache(
     for &at in &parts {
         keyed.push((at.1, cx.module(at)?));
     }
-    // A release build reads and writes no package record (`Reading::records`).
-    let plan = if reading.records {
-        records::plan(front, &keyed, reading.code)
-    } else {
-        crate::borrowing::Plan::new()
-    };
-    let planned = |at: At| -> Option<&Planned> { plan.get(&(at.1, cx.module(at).ok()?)) };
-    // 1-2: every unit whose facts the cache does not hold is lowered.
-    let mut skipped: BTreeSet<At> = parts
-        .iter()
-        .copied()
-        .filter(|&at| planned(at).is_some_and(|p| p.facts.is_some()))
-        .collect();
-    let first: BTreeSet<At> = parts
-        .iter()
-        .copied()
-        .filter(|at| !skipped.contains(at) && !std.cached.contains_key(at))
-        .collect();
-    let mut tags: Vec<Option<At>> = Vec::new();
-    let mut units: Vec<MirModule> = Vec::new();
-    for (at, unit) in cx.lower(&first)? {
-        tags.push(Some(at));
-        units.push(unit);
-    }
     // Design T15: what a release build takes from std besides std's code,
     // its exports and release masks, read once from std's export record.
     let std_release = if std.whole && crate::std_cache::is_release(std.mir) {
@@ -1868,27 +1851,110 @@ fn lower_through_cache(
         ),
         Some((_, Err(_))) | None => cheby_mir::fold_consts::ConstValues::new(),
     };
-    for unit in &mut units {
-        let package = match unit.unit {
-            UnitKind::Code(module) | UnitKind::Tests(module) => !is_std(front, module),
-            UnitKind::Entries => false,
-        };
-        if package {
-            cheby_mir::fold_consts::fold_unit(unit, &values);
+    // D-2590: a release build with std's one code keeps release records of
+    // its package units. It resolves them step by step, lowering, folding
+    // and optimizing the ones whose records miss (`release.rs`), and every
+    // later lowering of a package unit goes through it too.
+    let all_modules: Vec<ModuleId> = front.modules.iter().map(|(id, _)| id).collect();
+    let build_view = DepView::new(&front.set, &all_modules);
+    let build_defs = Defs {
+        own: None,
+        deps: &build_view,
+        modules: &front.modules,
+        globals: &front.globals,
+    };
+    let mut release = match (mir.release, std_release.as_deref()) {
+        (Some(levers), Some(exports)) => {
+            let paths = consts.map_or_else(BTreeMap::new, |(infos, _)| {
+                infos.iter().map(|info| (info.def, &*info.path)).collect()
+            });
+            let jobs: Vec<ModuleId> = cx.jobs.iter().map(|&(m, _)| m).collect();
+            Some(release::Release::new(
+                &release::ReleaseInputs {
+                    front,
+                    defs: &build_defs,
+                    levers,
+                    consts: &values,
+                    paths,
+                    std: exports.bodies(),
+                    sink: records::sink(front).filter(|_| reading.records),
+                    read: reading.code,
+                },
+                &jobs,
+            )?)
         }
+        _ => None,
+    };
+    let mut tags: Vec<Option<At>> = Vec::new();
+    let mut units: Vec<MirModule> = Vec::new();
+    let plan = if let Some(release) = &mut release {
+        let hinted = if reading.records {
+            records::plan(front, &keyed, false, true)
+        } else {
+            crate::borrowing::Plan::new()
+        };
+        let package: Vec<At> = parts
+            .iter()
+            .copied()
+            .filter(|at| !std.cached.contains_key(at))
+            .collect();
+        let (plan, lowered) = release.resolve(cx, &package, &hinted)?;
+        for (at, unit) in lowered {
+            tags.push(Some(at));
+            units.push(unit);
+        }
+        plan
+    } else if reading.records {
+        records::plan(front, &keyed, reading.code, false)
+    } else {
+        crate::borrowing::Plan::new()
+    };
+    let planned = |at: At| -> Option<&Planned> { plan.get(&(at.1, cx.module(at).ok()?)) };
+    // 1-2: every unit whose facts the cache does not hold is lowered.
+    let mut skipped: BTreeSet<At> = parts
+        .iter()
+        .copied()
+        .filter(|&at| planned(at).is_some_and(|p| p.facts.is_some()))
+        .collect();
+    let done: BTreeSet<At> = tags.iter().flatten().copied().collect();
+    let first: BTreeSet<At> = parts
+        .iter()
+        .copied()
+        .filter(|at| !skipped.contains(at) && !std.cached.contains_key(at) && !done.contains(at))
+        .collect();
+    let lowered = match &mut release {
+        Some(release) => release.lower_late(cx, &first)?,
+        None => cx.lower(&first)?,
+    };
+    for (at, unit) in lowered {
+        tags.push(Some(at));
+        units.push(unit);
     }
-    // The release passes run before borrowing is inferred over the units,
-    // so the masks describe the optimized code. A release build lowers
-    // every package unit here: it reads no package record.
-    if let Some(levers) = mir.release.filter(|levers| levers.inline) {
-        optimize_release(
-            front,
-            &mut units,
-            std.whole,
-            std_release.as_deref(),
-            (levers, Target::Native),
-            &values,
-        )?;
+    if release.is_none() {
+        for unit in &mut units {
+            let package = match unit.unit {
+                UnitKind::Code(module) | UnitKind::Tests(module) => !is_std(front, module),
+                UnitKind::Entries => false,
+            };
+            if package {
+                cheby_mir::fold_consts::fold_unit(unit, &values);
+            }
+        }
+        // The release passes run before borrowing is inferred over the
+        // units, so the masks describe the optimized code. A build without
+        // std's one code (a dump for goldens, std's self-test, the
+        // code-generation benchmark) optimizes its units here, std's among
+        // them.
+        if let Some(levers) = mir.release.filter(|levers| levers.inline) {
+            optimize_release(
+                front,
+                &mut units,
+                std.whole,
+                std_release.as_deref(),
+                (levers, Target::Native),
+                &values,
+            )?;
+        }
     }
     if let Some(unit) = entries {
         tags.push(None);
@@ -1918,7 +1984,11 @@ fn lower_through_cache(
             }
             Ok(())
         })?;
-        for (at, unit) in cx.lower(&second)? {
+        let lowered = match &mut release {
+            Some(release) => release.lower_late(cx, &second)?,
+            None => cx.lower(&second)?,
+        };
+        for (at, unit) in lowered {
             skipped.remove(&at);
             tags.push(Some(at));
             units.push(unit);
@@ -1947,6 +2017,13 @@ fn lower_through_cache(
     let lowered: BTreeSet<At> = tags.iter().flatten().copied().collect();
     let mut reads = unit_reads(front, cx.jobs, &lowered, cx.logs)?;
     let refs: Vec<&MirModule> = units.iter().collect();
+    let identity = |part: UnitPart, module: ModuleId, code: crate::cache::Key| {
+        release
+            .as_ref()
+            .map_or(code, |release| release.identity(part, module, code))
+    };
+    let identity: Option<&crate::borrowing::ReleaseIdentity<'_>> =
+        release.is_some().then_some(&identity);
     let mut fresh = if reading.records {
         records::write_fresh(
             front,
@@ -1957,10 +2034,14 @@ fn lower_through_cache(
             borrows,
             &plan,
             reading.code,
+            identity,
         )?
     } else {
         BTreeMap::new()
     };
+    if let Some(release) = &release {
+        release.write(&fresh)?;
+    }
     let mut keys = keys_of(
         cx, &parts, &plan, &skipped, &stored, &fresh, &inferred, kind, mir,
     )?;
@@ -1996,7 +2077,11 @@ fn lower_through_cache(
     if !third.is_empty() {
         let mut more: Vec<MirModule> = Vec::new();
         let mut more_tags: Vec<At> = Vec::new();
-        for (at, unit) in cx.lower(&third)? {
+        let lowered = match &mut release {
+            Some(release) => release.lower_late(cx, &third)?,
+            None => cx.lower(&third)?,
+        };
+        for (at, unit) in lowered {
             skipped.remove(&at);
             more_tags.push(at);
             more.push(unit);
@@ -2033,7 +2118,14 @@ fn lower_through_cache(
             }
         }
         let refs: Vec<&MirModule> = more.iter().collect();
-        fresh.extend(records::write_fresh(
+        let identity = |part: UnitPart, module: ModuleId, code: crate::cache::Key| {
+            release
+                .as_ref()
+                .map_or(code, |release| release.identity(part, module, code))
+        };
+        let identity: Option<&crate::borrowing::ReleaseIdentity<'_>> =
+            release.is_some().then_some(&identity);
+        let late = records::write_fresh(
             front,
             &refs,
             &reads,
@@ -2042,7 +2134,12 @@ fn lower_through_cache(
             borrows,
             &plan,
             reading.code,
-        )?);
+            identity,
+        )?;
+        if let Some(release) = &release {
+            release.write(&late)?;
+        }
+        fresh.extend(late);
         // A key that moved (the hint named other reads) is looked up once
         // more under the fresh identity.
         let again = keys_of(
@@ -2625,6 +2722,7 @@ fn lower_module(
         },
         sources,
         target: Target::Native,
+        pairs: front.pairs(module),
     };
     let cx = cx_with(&code_deps);
     let tests_cx = cx_with(&tests_deps);
@@ -2799,6 +2897,7 @@ pub(crate) fn lower_entry_unit(
         },
         sources,
         target,
+        pairs: cheby_mir::ProvedPairs::NONE,
     };
     let unit = lower_entries(entries, &cx)?;
     check_lowered(&unit)?;
@@ -3037,10 +3136,6 @@ fn main() {
     /// the source map's texts (D-538), for a constant that reaches a
     /// package module and std modules.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn front_source_hash_seed_unchanged() {
         let dir = package(
             "seed",
@@ -3096,10 +3191,6 @@ fn main() {
     /// built under its own seed (D-535, D-538), so its key order, which
     /// `keys` records, is the same.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_constant_has_one_value_whichever_constant_forces_it() {
         let dir = package("forcing", "", FORCING);
         let (front, out) = front(&dir);
@@ -3191,10 +3282,6 @@ fn main() {
     /// two functions; the deadline interrupts it at the next function
     /// entry, and `cheby check` returns soon after.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_tiny_time_limit_stops_endless_constants() {
         for (name, body) in [
             ("self", "fn spin(n: Int) -> Int {\n  spin(n + 1)\n}\n"),
@@ -3223,10 +3310,6 @@ fn main() {
     /// allocate included; a constant that only churns through temporaries
     /// stays under it.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn a_tiny_memory_limit_stops_constants_that_hold_too_much() {
         let limit = "[const-eval]\nmemory-limit = \"256KiB\"\n";
         for (name, init) in [
@@ -3285,10 +3368,6 @@ fn main() {
     /// rebuild) and `cheby run` (`Roots::Main`, rebuilt with the process
     /// seed afterwards); only the maps' own seeds differ.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn check_and_run_give_constants_the_same_value() {
         let dir = package("keys_order", "", KEYS);
         let (front, out) = front(&dir);
@@ -3334,10 +3413,6 @@ fn main() {
     /// Plan §4.5: the determinism dumps hold the MIR of every unit, the
     /// CLIF and the debug text of every evaluated constant, sorted.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn the_dump_hook_writes_mir_clif_and_constants() {
         let dir = package("dumps", "", KEYS);
         let dumps = dir.join("dumps");
@@ -3367,7 +3442,7 @@ fn main() {
         let module = dumps.join(CONSTEVAL_DIR);
         let app = std::fs::read_to_string(module.join("mir/app.mir")).unwrap();
         assert!(app.contains("numbers"), "{app}");
-        assert!(module.join("mir/std::map.mir").is_file());
+        assert!(module.join("mir/std-map.mir").is_file());
         assert!(module.join("mir/entries.mir").is_file());
         let clif = std::fs::read_to_string(module.join("clif.txt")).unwrap();
         assert!(clif.contains("function"), "{clif}");
@@ -3405,10 +3480,6 @@ fn main() {
     /// values it reads are installed from images: static, with maps built
     /// with the process seed (D-196).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn const_plain_run_runs_no_thunk_in_the_program_jit() {
         let dir = package("plainrun", "", FORCING);
         let (front, out) = front(&dir);
@@ -3455,6 +3526,7 @@ fn main() {
     /// (D-966, D-1177), as the program's whole-module build has it and more
     /// than D-510's reached view, and no unit of the package carries a mask:
     /// its code is `plain`, beside std's one code (D-978, D-1180).
+    // @decisions: D-1177
     #[test]
     fn const_plain_evaluation_module_holds_std_list_whole_without_masks() {
         let dir = package("plainlist", "", FORCING);
@@ -3516,11 +3588,8 @@ fn main() {
     /// D-978: `cheby check` and `cheby run` evaluate the same functions:
     /// the evaluation modules' MIR and CLIF dumps are the same files with
     /// the same text when `main` reaches every constant.
+    // @decisions: D-978
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn const_plain_check_and_run_evaluate_the_same_functions() {
         let dir = package("plainsame", "", FORCING);
         let (front, out) = front(&dir);
@@ -3562,10 +3631,6 @@ fn main() {
     /// The gate relies on it (plan §2.1, gate 4): 007's constants evaluate
     /// under the default limits on the debug toolchain.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn example_007_constants_evaluate_under_the_default_limits() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/examples/007_mandelbrot");
         let mut out = CheckOutput::default();
@@ -3622,15 +3687,11 @@ fn main() {
     /// symbol constants only reach, and E0077 for one they call;
     /// `cheby run` reports E0053 either way.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn check_stubs_missing_native_symbols() {
         for (call, check_codes) in [("False", Vec::<&str>::new()), ("True", vec!["E0077"])] {
             let dir = package(
                 &format!("missing_{call}"),
-                "targets = [\"native\"]\n",
+                "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
                 &MISSING.replace("CALL", call),
             );
             let checked = crate::check(&dir).unwrap();
@@ -3647,10 +3708,6 @@ fn main() {
     /// `Roots::AllFunctions` compiles every function and evaluates nothing,
     /// so a constant that would panic is not reported.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn all_functions_compile_without_evaluating() {
         let dir = package(
             "all_functions",
@@ -3693,10 +3750,6 @@ fn main() {
     /// of machine code the JIT defined and the `dup` and `drop` statements
     /// of the MIR, the same in two builds.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn bench_build_reports_code_bytes_and_rc_ops() {
         let dir = package("bench_size", "", KEYS);
         let first = crate::bench_build(&dir).unwrap();
@@ -3742,8 +3795,6 @@ fn main() {
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .filter(|dir| dir.join("cheby.toml").is_file())
-            .filter(|dir| !crate::native::not_yet_here(dir))
-            .filter(|dir| !crate::dependencies::not_yet_here(dir))
             .collect();
         dirs.sort();
         dirs
@@ -3775,10 +3826,6 @@ fn main() {
     /// The report of every build with sites is made without an error, and
     /// some example reports a reuse and a kernel line.
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn reuse_report_sites_change_no_dump() {
         let recording = MirOptions {
             record_sites: true,
@@ -3881,13 +3928,41 @@ fn main() {
         );
     }
 
+    /// D-1769: a release build compiles with Cranelift's `speed`, unless the
+    /// `clif` lever is off, and a debug build with `none`. Nothing else of the
+    /// settings changes with it, frame pointers included.
+    // @decisions: D-1769
+    #[test]
+    fn release_code_is_compiled_for_speed() {
+        let release = |off: &str| MirOptions {
+            release: Some(cheby_mir::ReleaseOptions::parse_off(off).unwrap()),
+            ..MirOptions::default()
+        };
+        let level = |mir| codegen_options(mir, false).opt_level;
+        assert_eq!(level(MirOptions::default()), OptLevel::None);
+        assert_eq!(level(release("")), OptLevel::Speed);
+        assert_eq!(level(release("clif")), OptLevel::None);
+        let flags = |opt| {
+            let text = cheby_codegen_clif::isa::flags_with(opt)
+                .unwrap()
+                .to_string();
+            text.lines()
+                .filter(|line| !line.starts_with("opt_level"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(flags(OptLevel::Speed), flags(OptLevel::None));
+        assert!(
+            flags(OptLevel::Speed)
+                .iter()
+                .any(|line| line.contains("preserve_frame_pointers") && line.contains("true")),
+        );
+    }
+
     /// Under naive counting nothing is reused, so the report is its one
     /// line, and no site is recorded (D-746, D-852).
+    // @decisions: D-746
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-    )]
     fn reuse_report_under_naive_counting_is_one_line() {
         let dir = package("reuse_naive", "", KEYS);
         let (front, out) = front(&dir);

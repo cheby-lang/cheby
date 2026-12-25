@@ -141,7 +141,6 @@ impl Seen {
 /// the mark, wakes the fiber, and the fiber takes the result, as with
 /// `run_blocking`.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_job_returns_its_result() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -187,8 +186,8 @@ fn pool_detached_a_job_returns_its_result() {
 /// were released when the fiber abandoned it, so it holds no stop
 /// (`holds_stop`); once the job returns, its completion wakes nothing and
 /// drops the result on its pool thread.
+// @decisions: D-1065
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_cancellation_is_delivered_at_once() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -250,7 +249,6 @@ fn pool_detached_a_cancellation_is_delivered_at_once() {
 /// D-816, kept by D-1065: a fiber already targeted by a cancellation
 /// starts no detached job.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_cancellation_pending_before_starts_no_job() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -303,7 +301,6 @@ fn pool_detached_a_cancellation_pending_before_starts_no_job() {
 /// pool's one thread is busy) never runs: the fiber abandons it at once,
 /// and the pool thread that later takes it skips it.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_job_cancelled_before_it_starts_never_runs() {
     let runtime = runtime(2);
     let domain = Domain::new();
@@ -370,7 +367,6 @@ fn pool_detached_a_job_cancelled_before_it_starts_never_runs() {
 /// detached job runs inline on the fiber's worker, with the mark, and its
 /// claim holds: the fiber returns its result.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_refused_thread_runs_the_job_inline() {
     let runtime = runtime(1);
     let domain = Domain::new();
@@ -410,7 +406,6 @@ fn pool_detached_a_refused_thread_runs_the_job_inline() {
 /// walk won, the walk's wakes are delayed, and after `Err(Cancelled)` the
 /// fiber parks in a wait that only the test wakes: it must stay parked.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_a_refused_thread_waits_for_the_walks_wake() {
     const DELAY: Duration = Duration::from_millis(300);
     let runtime = runtime(2);
@@ -540,7 +535,6 @@ fn receive_forever(me: &ExecCtx) -> Word {
 /// the fiber abandon it, the job no longer counts, and the root, blocked
 /// for good, is reported while the job still runs.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn pool_detached_an_abandoned_job_does_not_hold_detection_off() {
     let runtime: Runtime = testing::tuned_detecting(2, false, true);
     let domain = Domain::new();

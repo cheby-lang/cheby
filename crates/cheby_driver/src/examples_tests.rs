@@ -175,7 +175,7 @@ pub interface Sized {
   /// ```
   /// assert True
   /// ```
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 test \"doc total\" {

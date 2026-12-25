@@ -1,0 +1,8 @@
+error[E0089]: `ensures` clause that can reach a foreign function
+  --> tests/ui/11-errors-and-panics/contracts/reach_foreign_external/src/main.cheby:18:21
+   |
+18 |   ensures result => audit(result)
+   |                     ^^^^^^^^^^^^^ `audit` can reach the foreign function `io::println`
+   |
+   = help: a contract runs in every build, so it may reach only the foreign functions that a constant may use: the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes`, `std::option` and the numeric modules (§11.9)
+

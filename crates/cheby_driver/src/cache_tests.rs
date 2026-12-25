@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::*;
 use crate::cache::front::{
-    External, FrontKey, FrontRecord, ImportKey, ItemRef, MentionerKind, ReferenceSummary,
+    External, FrontKey, FrontRecord, ImportKey, ItemRef, MentionerKind, ReferenceSummary, Site,
     UnusedCandidate, UseSummary, decode_hint, encode_hint, front_identity, reads_key,
 };
 use crate::cache::index::{CommandFamily, PackageIndex};
@@ -352,10 +352,6 @@ fn front_key_of(front: &Frontend, path: &str, text: &str) -> cache::Key {
 /// `cheby run` hit every front lookup, miss none, and print byte for byte
 /// what the first printed and what the cacheless build prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_second_run() {
     let mut f = several("second_run");
     let first = f.check_counted();
@@ -396,10 +392,6 @@ fn cache_hit_second_run() {
 /// and every code record, std's included, parses no package module, and
 /// prints and exits as the cacheless build does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_second_run_run() {
     let mut f = several("second_run_run");
     let (fresh, fresh_exit) = f.cold_run();
@@ -522,10 +514,6 @@ fn cache_hit_moved_item() {
 /// misses both; the replayed label lies on the span the fresh front end
 /// gives `target` now, and the program runs from `a`'s cached code.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_moved_item_run() {
     const A: &str = "//! A.\n\nimport app::b\n\npub fn use_it() -> Int {\n  b::target()\n}\n";
     const B0: &str = "//! B.\n\npub fn target() -> Int {\n  1\n}\n";
@@ -694,6 +682,20 @@ fn front_record_round_trip() {
                 span: (3, 6),
             }],
         },
+        sites: vec![
+            Site {
+                capability: "env".to_owned(),
+                what: "env::get".to_owned(),
+                kind: None,
+                span: (20, 8),
+            },
+            Site {
+                capability: "foreign".to_owned(),
+                what: "now".to_owned(),
+                kind: Some("function".to_owned()),
+                span: (0, 30),
+            },
+        ],
     };
     let bytes = record.encode();
     assert_eq!(FrontRecord::decode(&bytes), Some(record));
@@ -709,6 +711,7 @@ fn front_record_round_trip() {
 /// read). An interface edit of `c` that leaves `b`'s interface hash alone
 /// leaves the root's `F1` unchanged, but its hint names `c`, whose new
 /// hash changes `F2`: the root misses.
+// @decisions: D-955
 #[test]
 fn front_hidden_read_change_misses() {
     let mut f = several("hidden_read");
@@ -1005,6 +1008,7 @@ fn summary_record() -> FrontRecord {
                 span: (40, 4),
             }],
         },
+        sites: Vec::new(),
     }
 }
 
@@ -1024,13 +1028,14 @@ fn front_summary_round_trip() {
 }
 
 /// The record's encoding with summaries is fixed: this constant changes
-/// only with the encoding (version 2), never with the process (D-264).
+/// only with the encoding (version 3, D-2686), never with the process
+/// (D-264).
 #[test]
 fn front_summary_stability() {
     let bytes = summary_record().encode();
     assert_eq!(
         Hash128::of(&bytes).to_hex(),
-        "44f7e2de65392dc92ed288a925b511fb"
+        "ffbe69f46b81602f2dd465eba195ddeb"
     );
 }
 
@@ -1110,6 +1115,7 @@ const CLEAN_UTIL: &str = "//! Util.\n\npub fn double(n: Int) -> Int {\n  n * 2\n
 /// D-962: a warm check with no edit reads its package index and nothing
 /// else (no record, hint or blob file is opened), and writes no file: an
 /// unchanged index is not rewritten (D-1133).
+// @decisions: D-962
 #[test]
 fn index_warm_check_opens_and_writes_nothing() {
     let mut f = Fixture::new(
@@ -1230,6 +1236,7 @@ fn index_two_roots_keep_two_indexes() {
 /// `Cache::finish` flushes the store's queued writes before it trims
 /// (plan §2.2): an index put just before `finish` still keeps the old blob
 /// it names, which the trim would otherwise delete (D-961).
+// @decisions: D-961
 #[test]
 fn index_trim_waits_for_queued_writes() {
     let dir = TempDir::new("index_trim");
@@ -1312,10 +1319,6 @@ fn cache_hit_interface_edit() {
 /// `b` (a hidden read); `d` reads nothing of `c` and hits. The program
 /// prints and exits as the cacheless build does.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_interface_edit_run() {
     let mut f = several("interface_edit_run");
     let cold = f.run_logged();
@@ -1573,10 +1576,6 @@ fn cache_hit_constants_body_edit_fails_evaluation() {
 /// each package module once and a warm one checks none (D-1250, K4d); the
 /// build-mode front end of `cheby build` checks each package module once.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_no_module_checked_twice() {
     let mut f = several("checked_once");
     f.check();
@@ -1821,10 +1820,6 @@ fn infers_masks() -> bool {
 /// Cache-hit test 1 (D-973, D-1193): a body edit that changes no mask
 /// misses only its module's code record; every other module's hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_body_edit_misses_only_its_module() {
     let mut f = Fixture::new(
         "hit_body",
@@ -1849,10 +1844,6 @@ fn cache_hit_body_edit_misses_only_its_module() {
 /// module of the package that calls it (`app`), and nothing else: `other`
 /// and `lone` call nothing of `util`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_mask_edit_misses_the_callers() {
     if !infers_masks() {
         return;
@@ -1885,11 +1876,8 @@ fn cache_hit_mask_edit_misses_the_callers() {
 /// start again with every module checked (D-1256), and it then gives what a
 /// cold build gives. No source gives such a module, so a name stands for
 /// one (`second_check.rs`).
+// @decisions: D-1256
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_refused_second_check_starts_again() {
     const MAIN: &str = "//! Root.\n\nimport std::io\n\nimport app::lone\nimport app::refused_by_test\n\n\
         fn main() {\n  let ok = refused_by_test::known()\n  let n = lone::add(1, 2)\n  io::println(\"{ok} {n}\")\n}\n";
@@ -1927,10 +1915,6 @@ fn cache_hit_refused_second_check_starts_again() {
 /// leaves `app`'s front record a hit and misses its code: its code identity
 /// holds `c`'s interface hash. `lone` reads nothing of `c` and hits.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_hit_reader_lowering_edit_misses_the_reader() {
     const MAIN: &str = "//! Root.\n\nimport app::b\nimport app::lone\n\n\
         fn keep(w: b::Wrapper) -> b::Wrapper {\n  w\n}\n\n\
@@ -1980,7 +1964,6 @@ fn warm_run_entries_round_trip_on_every_example() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.join("cheby.toml").is_file())
-        .filter(|p| !native::not_yet_here(p) && !dependencies::not_yet_here(p))
         .collect();
     examples.sort();
     let (mut mains, mut results, mut tests) = (0_usize, 0_usize, 0_usize);

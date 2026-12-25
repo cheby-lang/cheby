@@ -305,8 +305,27 @@ pub enum FnKey {
     /// satisfies a bound (§8.6): it forwards the call of `iface_fn` to the
     /// dictionary the receiver carries, a dictionary of `dyn_iface` (`J`),
     /// where the function's field depends on `J` (D-524, D-602). Uniform
-    /// signature.
-    DynForward { iface_fn: DefId, dyn_iface: DefId },
+    /// signature. With `tail`, it is the entry that tail calls through
+    /// the dictionary use, and forwards to the receiver's (D-2552, D-2863).
+    DynForward {
+        iface_fn: DefId,
+        dyn_iface: DefId,
+        tail: bool,
+    },
+    /// The code of an entry of a function package that checks a contract
+    /// of the interface function `iface_fn` (D-2576, D-2863): its closure
+    /// holds the unchecked package of `iface_fn`'s interface for the type,
+    /// and it calls the check of the `requires` clauses, then the type's
+    /// function, then the check of the `ensures` clauses, without them
+    /// for `tail`, the entry of tail calls, which tail-calls the function.
+    /// With `omit`, the checks leave out the clauses that call through
+    /// `Self`'s package, because the type's functions reach foreign code
+    /// (D-2574, D-2864). Uniform signature.
+    IfaceEntry {
+        iface_fn: DefId,
+        tail: bool,
+        omit: bool,
+    },
     /// The rest of a large literal of `owner`'s body, or of the body of a
     /// closure or continuation of it, split off by lowering (D-780,
     /// D-811): numbered in creation order within the
@@ -355,6 +374,7 @@ impl FnKey {
                 | Self::Closure { .. }
                 | Self::TupleDictFn { .. }
                 | Self::DynForward { .. }
+                | Self::IfaceEntry { .. }
         )
     }
 }
@@ -1578,7 +1598,7 @@ pub enum RuntimeFn {
     EffectCheck,
     /// `(timed: Bool, seconds: Int, nanoseconds: Int) -> Scope`: opens a
     /// scope (D-693). Result owned. May raise only out of memory and, in a
-    /// case of a property on the thread backend, the uncontrolled panic of
+    /// case of a property in an isolated entry, the uncontrolled panic of
     /// a timed open (D-1969, D-2036), both before anything is open.
     ScopeOpen,
     /// `(scope: Value owned, unwound: Bool) -> Bool`: waits for the
@@ -1772,16 +1792,52 @@ pub enum RuntimeFn {
     /// the last part, or -1 when no part starts at `pos`. Reads only; it
     /// cannot raise.
     SplitNext,
+    /// `() -> Bool`: enters the evaluation of a contract, an invariant or
+    /// the `ensures` clauses of a function: true, with the fiber's level
+    /// of checks one higher, while the level is below 2; false, with the
+    /// level unchanged, inside a check made inside a check, whose calls
+    /// check nothing (D-2575, D-2623). A load, a compare and a store of the
+    /// fiber's context: it cannot raise.
+    ContractEnter,
+    /// `() -> void`: leaves a check that [`Self::ContractEnter`] entered,
+    /// one level lower. It cannot raise.
+    ContractExit,
     /// `(text borrowed, separator borrowed, pos: Int, next: Int) -> String`:
     /// the part from `pos` that the [`Self::SplitNext`] that returned
     /// `next` found, a new string, or `text` itself, dup'd, when the part
     /// is the whole text. Result owned. May raise when memory runs out.
     SplitPart,
+    /// `(map borrowed) -> List`: the `(key, value)` pairs of a `Map`, in
+    /// its per-process order (D-093), as `map::to_list` gives them, for
+    /// the walk of a refined alias inside a map (D-2524, D-2720). Result
+    /// owned. May raise when memory runs out.
+    MapToList,
+    /// `(set borrowed) -> List`: the elements of a `Set`, in its
+    /// per-process order, as `set::to_list` gives them, for the walk of a
+    /// refined alias inside a set. Result owned. May raise when memory runs
+    /// out.
+    SetToList,
+    /// `(map borrowed, values borrowed) -> Map`: a `Map` with the keys of
+    /// `map`, each with the element of the `List` `values` at its place in
+    /// the list that [`Self::MapToList`] gives, for the wrapping of the
+    /// function values inside a map (D-2901). It hashes no key. Result
+    /// owned. May raise when memory runs out.
+    MapWithValues,
+    /// `(wrapper owned, inner borrowed, tag borrowed) -> Fn`: marks
+    /// `wrapper`, a closure just allocated whose captures are `inner` and
+    /// `tag`, as the wrapper of the function value `inner` at the refined
+    /// function type whose text is `tag`, and returns it (D-2525, D-2822).
+    /// Result owned. Cannot raise.
+    FnWrap,
+    /// `(f borrowed, tag borrowed) -> Bool`: whether the function value `f`
+    /// is a wrapper made for the function type whose text is `tag`, or
+    /// wraps one, however deep (D-2822). Cannot raise.
+    FnWrapped,
 }
 
 impl RuntimeFn {
     /// Every helper, in declaration order.
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 54] = [
         Self::StrWithCapacity,
         Self::StrAppend,
         Self::StrEq,
@@ -1829,6 +1885,13 @@ impl RuntimeFn {
         Self::BytesByte,
         Self::SplitNext,
         Self::SplitPart,
+        Self::ContractEnter,
+        Self::ContractExit,
+        Self::MapToList,
+        Self::SetToList,
+        Self::MapWithValues,
+        Self::FnWrap,
+        Self::FnWrapped,
     ];
 
     /// Whether the helper is a head of the pattern step right before it
@@ -1894,7 +1957,14 @@ impl RuntimeFn {
             | Self::BytesInRange
             | Self::BytesByte
             | Self::SplitNext
-            | Self::SplitPart => None,
+            | Self::SplitPart
+            | Self::ContractEnter
+            | Self::ContractExit
+            | Self::MapToList
+            | Self::SetToList
+            | Self::MapWithValues
+            | Self::FnWrap
+            | Self::FnWrapped => None,
         }
     }
 
@@ -1913,8 +1983,8 @@ impl RuntimeFn {
     /// (D-698): false for `StrEq`, `ListLength`, `ListGet`, the heads of a
     /// pattern step, `MapValueAt`, the reads of an element as a raw
     /// number, an upsert's address and `MapSlotTake`, and `BufferStep`,
-    /// `HeapSlot`, the reads of a pair and the reads of a `Bytes`, true for
-    /// every other helper.
+    /// `HeapSlot`, the reads of a pair, the reads of a `Bytes` and the
+    /// helpers of wrappers, true for every other helper.
     #[must_use]
     pub const fn may_unwind(self) -> bool {
         !matches!(
@@ -1938,6 +2008,10 @@ impl RuntimeFn {
                 | Self::BytesInRange
                 | Self::BytesByte
                 | Self::SplitNext
+                | Self::ContractEnter
+                | Self::ContractExit
+                | Self::FnWrap
+                | Self::FnWrapped
         )
     }
 
@@ -1952,7 +2026,9 @@ impl RuntimeFn {
             Self::StrAppend | Self::ListAppend | Self::MapUpsert => {
                 &[(Value, Owned), (Value, Borrowed)]
             }
-            Self::StrEq | Self::MapFind => &[(Value, Borrowed), (Value, Borrowed)],
+            Self::StrEq | Self::MapFind | Self::MapWithValues | Self::FnWrapped => {
+                &[(Value, Borrowed), (Value, Borrowed)]
+            }
             Self::MapValueAt | Self::MapSlotTake | Self::MapUpsertFound => {
                 &[(Value, Borrowed), (U64, Borrowed)]
             }
@@ -1994,8 +2070,11 @@ impl RuntimeFn {
             | Self::ListUnconsHeadFloat
             | Self::ListUnconsHeadF32
             | Self::HeapSlot
-            | Self::LoopCheck => &[],
-            Self::SortStart => &[(Value, Borrowed)],
+            | Self::LoopCheck
+            | Self::ContractEnter
+            | Self::ContractExit => &[],
+            Self::SortStart | Self::MapToList | Self::SetToList => &[(Value, Borrowed)],
+            Self::FnWrap => &[(Value, Owned), (Value, Borrowed), (Value, Borrowed)],
             Self::HeapListStart => &[(Value, Borrowed), (Bool, Borrowed), (Value, Borrowed)],
             Self::BufferFinish => &[(Value, Owned), (Value, Borrowed)],
             Self::HeapPush => &[
@@ -2055,8 +2134,17 @@ impl RuntimeFn {
             | Self::HeapHeapify
             | Self::PairLeft
             | Self::PairRight
-            | Self::SplitPart => Some(Repr::Value),
-            Self::StrEq | Self::Equal | Self::ScopeClose | Self::BytesInRange => Some(Repr::Bool),
+            | Self::SplitPart
+            | Self::MapToList
+            | Self::SetToList
+            | Self::MapWithValues
+            | Self::FnWrap => Some(Repr::Value),
+            Self::StrEq
+            | Self::Equal
+            | Self::ScopeClose
+            | Self::BytesInRange
+            | Self::ContractEnter
+            | Self::FnWrapped => Some(Repr::Bool),
             Self::ListLength | Self::SplitNext => Some(Repr::Int),
             Self::BytesByte => Some(Repr::U8),
             Self::MapFind
@@ -2067,7 +2155,7 @@ impl RuntimeFn {
             | Self::HeapStep => Some(Repr::U64),
             Self::ListUnconsHeadFloat | Self::ListGetFloat => Some(Repr::Float),
             Self::ListUnconsHeadF32 | Self::ListGetF32 => Some(Repr::F32),
-            Self::EffectCheck | Self::LoopCheck => None,
+            Self::EffectCheck | Self::LoopCheck | Self::ContractExit => None,
         }
     }
 
@@ -2122,6 +2210,13 @@ impl RuntimeFn {
             Self::BytesByte => "bytes_byte",
             Self::SplitNext => "split_next",
             Self::SplitPart => "split_part",
+            Self::ContractEnter => "contract_enter",
+            Self::ContractExit => "contract_exit",
+            Self::MapToList => "map_to_list",
+            Self::SetToList => "set_to_list",
+            Self::MapWithValues => "map_with_values",
+            Self::FnWrap => "fn_wrap",
+            Self::FnWrapped => "fn_wrapped",
         }
     }
 }

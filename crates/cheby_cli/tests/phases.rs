@@ -213,10 +213,6 @@ fn cheby(dir: &Path, args: &[&str], cache: &Path, log: &Path, phases: Option<&Pa
 /// A cold `cheby run` writes the phases of a build from source, a warm one
 /// those of a build from records; both print the program's output.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn phases_cold_and_warm_run_write_every_phase_they_pass() {
     let tmp = FreshDir::create("cheby-phases-run").unwrap();
     let dir = package(tmp.path());
@@ -271,10 +267,6 @@ fn phases_cold_and_warm_run_write_every_phase_they_pass() {
 /// it starts nothing again, so its file has no `restart`, as after a body
 /// edit that changes no mask.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn phases_second_check_writes_no_restart() {
     let tmp = FreshDir::create("cheby-phases-second").unwrap();
     let dir = package(tmp.path());
@@ -317,10 +309,6 @@ fn phases_second_check_writes_no_restart() {
 /// `cheby build` writes `link`; `cheby check` and `cheby test` write their
 /// own command.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds executables and runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn phases_check_test_and_build_write_their_command() {
     let tmp = FreshDir::create("cheby-phases-build").unwrap();
     let dir = package(tmp.path());
@@ -357,10 +345,6 @@ fn phases_check_test_and_build_write_their_command() {
 /// D-958: `CHEBY_PHASES` is no setting and no key input: a warm run with
 /// it, after a cold run without it, misses nothing and prints the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn phases_do_not_change_keys() {
     let tmp = FreshDir::create("cheby-phases-keys").unwrap();
     let dir = package(tmp.path());

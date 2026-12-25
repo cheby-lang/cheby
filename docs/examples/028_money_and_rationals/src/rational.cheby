@@ -92,7 +92,7 @@ pub fn mul(a: Rational, b: Rational) -> Rational {
 
 /// Makes `Rational` satisfy `Div`, so `a / b` calls this function.
 ///
-/// `Div` requires `fn div(Self, Self) -> Self`, so dividing by zero
+/// `Div` requires `fn div(a: Self, b: Self) -> Self`, so dividing by zero
 /// cannot return an `Option`. It panics instead, as `Int` division
 /// does (D-069). A caller that may divide by zero checks first.
 pub fn div(a: Rational, b: Rational) -> Rational {

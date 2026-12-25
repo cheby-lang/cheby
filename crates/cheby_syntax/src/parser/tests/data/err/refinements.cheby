@@ -1,0 +1,21 @@
+type Twice = Int where a => a > 0 where a => a < 10
+
+type Lines = Int
+  where a => a > 0
+  where a => a < 10
+
+type Body {
+  Body(Int),
+} where b => True
+
+type External where e => True
+
+type Missing = Int where a
+
+fn bounds<T>(value: T) -> T where T: Show {
+  value
+}
+
+fn named() {
+  let where = 1
+}

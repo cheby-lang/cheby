@@ -1,0 +1,273 @@
+//! A clause that calls a function whose promise nothing proves keeps its check:
+//! where a build leaves the clause out, nothing sees that the promise is broken
+//! (D-3051).
+// unproved: app::ver::contract ensures #1
+// unproved: app::ver::alias ensures #1
+// unproved: app::ver::equal ensures #1
+// unproved: app::ver::asks requires #1
+// unproved: app::ver::through ensures #1
+// unproved: app::ver::closes ensures #1
+// unproved: app::ver::nests ensures #1
+// unproved: app::ver::passes ensures #1
+// unproved: app::ver::builds invariant #1
+// unproved: app::ver::localized ensures #1
+// unproved: app::low::Low meets app::ver::Ranked
+// proved: app::ver::uses ensures #1
+// proved: app::ver::keeps ensures #1
+// proved: app::ver::plain ensures #1
+// proved: app::ver::asks_well requires #1
+// proved: app::high::High meets app::ver::Ranked
+// reported: left in the builds each check whose condition may panic in
+// run: ver::uses(-5)
+// run: ver::uses(5)
+// run: ver::uses_alias(-5)
+// run: ver::uses_equal(-5)
+// run: ver::asks(-5)
+// run: ver::through(-5)
+// run: ver::closes(-5)
+// run: ver::nests(-5)
+// run: ver::passes(-5)
+// run: ver::builds(-5)
+// run: ver::localized(-5)
+// run: ver::ranks(-5)
+// run: ver::keeps(5) + ver::plain(5) + ver::asks_well(5)
+
+import std::io
+
+import app::ver
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}
+// module: out
+//! What promises and does not keep it.
+
+import std::list
+import std::option
+
+pub type Natural = Int where n => n >= 0
+
+fn bad(n: Int) -> Int
+  ensures r => r > 0
+{
+  n
+}
+
+fn natural(n: Int) -> Natural {
+  n
+}
+
+/// The body is that of a definition, whatever the clause says.
+fn through(n: Int) -> Bool {
+  bad(n) == n
+}
+
+fn closes(n: Int) -> Bool {
+  option::is_some(option::map(Some(n), fn(m: Natural) { m }))
+}
+
+fn nests(n: Int) -> Bool {
+  fn local(m: Int) -> Int
+    requires m > 0
+  {
+    m
+  }
+  option::is_some(option::map(Some(n), local))
+}
+
+fn passes(n: Int) -> Bool {
+  option::is_some(option::map(Some(n), bad))
+}
+
+fn plain(n: Int) -> Bool {
+  list::length([n]) == 1
+}
+// module: ver (verified)
+//! Clauses that call those.
+
+import app::high::{High}
+import app::low::{Low}
+import app::out
+
+fn contract(x: Int) -> Int
+  ensures _ => out::bad(x) > 0
+{
+  1
+}
+
+fn uses(x: Int) -> Int
+  ensures r => r > 0
+{
+  let one = contract(x)
+  x * one
+}
+
+fn alias(x: Int) -> Int
+  ensures _ => out::natural(x) >= 0
+{
+  1
+}
+
+fn uses_alias(x: Int) -> Int
+  ensures r => r >= 0
+{
+  let one = alias(x)
+  x * one
+}
+
+/// True of the body of `bad`, which the check of its clause stops.
+fn equal(x: Int) -> Int
+  ensures r => out::bad(x) == r
+{
+  x
+}
+
+fn uses_equal(x: Int) -> Int {
+  let r = equal(x)
+  r
+}
+
+fn need(x: Int) -> Int
+  requires out::bad(x) >= x
+{
+  x
+}
+
+fn asks(x: Int) -> Int {
+  let r = need(x)
+  r
+}
+
+fn through(x: Int) -> Int
+  ensures r => out::through(r)
+{
+  x
+}
+
+fn closes(x: Int) -> Int
+  ensures r => out::closes(r)
+{
+  x
+}
+
+fn nests(x: Int) -> Int
+  ensures r => out::nests(r)
+{
+  x
+}
+
+fn passes(x: Int) -> Int
+  ensures r => out::passes(r)
+{
+  x
+}
+
+type Held {
+  Held { n: Int },
+}
+  invariant h => out::bad(h.n) == h.n
+
+fn builds(x: Int) -> Int {
+  let h = Held { n: x }
+  h.n
+}
+
+fn localized(x: Int) -> Int {
+  fn wrong(n: Int) -> Int
+    ensures r => r > 0
+  {
+    n
+  }
+  fn one(n: Int) -> Int
+    ensures _ => wrong(n) > 0
+  {
+    1
+  }
+  one(x) + x
+}
+
+pub interface Ranked {
+  fn level(a: Self) -> Int
+
+  fn rank(a: Self) -> Int
+    ensures _ => Ranked::level(a) > 0
+}
+
+fn best<T: Ranked>(a: T) -> Int {
+  let n = Ranked::rank(a)
+  n
+}
+
+fn ranks(x: Int) -> Int {
+  best(Low(x)) + best(High(1))
+}
+
+fn double(n: Int) -> Int
+  ensures r => r == n + n
+{
+  n + n
+}
+
+fn keeps(x: Int) -> Int
+  requires x > 0
+  ensures r => double(r) > 0
+{
+  x
+}
+
+fn plain(x: Int) -> Int
+  ensures r => out::plain(r)
+{
+  x
+}
+
+fn need_well(x: Int) -> Int
+  requires double(x) >= x
+{
+  x
+}
+
+fn asks_well(x: Int) -> Int
+  requires x >= 0
+{
+  let r = need_well(x)
+  r
+}
+// module: low
+//! A type whose `level` breaks its own clause.
+
+pub exposed type Low {
+  Low(Int),
+}
+
+pub fn level(a: Low) -> Int
+  ensures r => r > 0
+{
+  let Low(n) = a
+  n
+}
+
+pub fn rank(_a: Low) -> Int {
+  1
+}
+// module: high (verified)
+//! One whose `level` is proved.
+
+pub exposed type High {
+  High(Int),
+}
+
+pub fn level(a: High) -> Int
+  ensures r => r > 0
+{
+  let High(n) = a
+  case n > 0 {
+    True => n
+    False => 1
+  }
+}
+
+pub fn rank(_a: High) -> Int {
+  1
+}

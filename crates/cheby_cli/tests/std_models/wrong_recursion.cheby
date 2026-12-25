@@ -1,0 +1,77 @@
+//! Functions that call themselves through a function of std, which would make the
+//! prover's logic contradict itself as definitions. The test
+//! `false_claims_are_not_proved` wants each function refused.
+
+import std::io
+import std::list
+import std::option
+
+type Tree {
+  Tree(Int, List<Tree>),
+}
+
+fn grows(n: Int) -> Int
+  requires n >= 0
+  decreases n
+{
+  1 + option::unwrap_or(option::map(Some(n), fn(m) { grows(m) }), 0)
+}
+
+fn uses_grows(n: Int) -> Int
+  requires n >= 0
+  ensures r => r == grows(n) - 1
+{
+  grows(n)
+}
+
+fn grows_by_name(n: Int) -> Int
+  decreases n
+{
+  1 + list::fold(list::map([n], grows_by_name), 0, fn(a, b) { a + b })
+}
+
+fn uses_grows_by_name(n: Int) -> Int
+  ensures r => r == grows_by_name(n) - 1
+{
+  grows_by_name(n)
+}
+
+fn denies(n: Int) -> Bool
+  decreases n
+{
+  !list::any([n], denies)
+}
+
+fn uses_denies(n: Int) -> Int
+  ensures r => denies(n) && r == 0
+{
+  1
+}
+
+fn size(tree: Tree) -> Int
+  ensures r => r > 1
+{
+  let Tree(_, children) = tree
+  1 + list::fold(children, 0, fn(sum, child) { sum + size(child) })
+}
+
+fn same_size(tree: Tree) -> Int {
+  let Tree(_, children) = tree
+  1 + list::fold(children, 0, fn(sum, _child) { sum + same_size(tree) })
+}
+
+fn uses_same_size(tree: Tree) -> Int
+  ensures r => r == same_size(tree) - 1
+{
+  same_size(tree)
+}
+
+fn sized(tree: Tree) -> Int
+  ensures r => r == size(tree) - 1
+{
+  size(tree)
+}
+
+fn main() {
+  io::println("done")
+}

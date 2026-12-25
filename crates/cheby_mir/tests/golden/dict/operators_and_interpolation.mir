@@ -55,7 +55,7 @@ fn app::less(_0: value, _1: value, _2: value) -> value check str#0 {
   entry unwind bb4
   str#0 = "src/main.cheby:14:4"
 bb0:
-  _3: value = field _0.1 of dict/1+0
+  _3: value = field _0.1 of dict/2+0
   dup _3
   drop _0
   _4: value = call _3(_1, _2) ; unwind bb1
@@ -111,7 +111,7 @@ bb5:
 
 static#0 dict app$Show$Int = dict/1+0(builtin_desc int, fn std::int::show)
 static#1 dict app$std::ops::Add$Int = dict/1+0(builtin_desc int, fn std::int::add)
-static#2 dict app$std::ops::Compare$String = dict/1+0(builtin_desc string, fn std::string::compare)
+static#2 dict app$std::ops::Compare$String = dict/2+0(builtin_desc string, fn std::string::compare, fn std::string::compare)
 static#3 dict app$std::ops::Add$Float = dict/1+0(builtin_desc float, fn std::float::add)
 static#4 dict app$std::ops::Sub$Float = dict/1+0(builtin_desc float, fn std::float::sub)
 static#5 dict app$app::Num$Float = dict/2+2(builtin_desc float, fn std::float::add, fn std::float::sub, static#3, static#4)

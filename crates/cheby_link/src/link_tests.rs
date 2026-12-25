@@ -2,9 +2,7 @@
 //! D-1127's model): `sweep_dead` deletes a dead process's
 //! `<prefix>-<pid>-<n>` directories and nothing else. Each test works in a
 //! fresh directory of its own, never in the shared temporary directory
-//! itself. Unix only: Windows sweeps nothing until M6 (D-935).
-
-#![cfg(unix)]
+//! itself.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,10 +39,47 @@ impl Drop for TestDir {
 /// The pid of a process that has exited and been waited for, as
 /// `cache_location_fallback_sweeps_dead_temporaries` takes one.
 fn dead_pid() -> u32 {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = if cfg!(windows) {
+        std::process::Command::new("cmd")
+            .args(["/c", "exit"])
+            .spawn()
+    } else {
+        std::process::Command::new("true").spawn()
+    }
+    .unwrap();
     let pid = child.id();
     child.wait().unwrap();
     pid
+}
+
+/// A child process that runs until it is killed.
+fn running_child() -> std::process::Child {
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "600", "127.0.0.1"]);
+        command
+    } else {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("600");
+        command
+    };
+    command.stdout(std::process::Stdio::null()).spawn().unwrap()
+}
+
+/// Makes `link` a link to the directory `target`: on Windows a junction,
+/// which needs no privilege.
+fn link_directory(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, target])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
 }
 
 /// A directory `name` under `parent` with a file and a subdirectory in it,
@@ -83,7 +118,8 @@ fn link_sweep_keeps_everything_else() {
     std::fs::create_dir(&swept).unwrap();
     let dead = dead_pid();
     let own = std::process::id();
-    let alive = std::os::unix::process::parent_id();
+    let mut running = running_child();
+    let alive = running.id();
     let gone = plant(&swept, &format!("{OBJECTS_PREFIX}-{dead}-7"));
     let mut kept = vec![
         plant(&swept, &format!("{OBJECTS_PREFIX}-{own}-0")),
@@ -102,16 +138,18 @@ fn link_sweep_keeps_everything_else() {
     kept.push(file);
     let target = plant(dir.path(), "target");
     let link = swept.join(format!("{OBJECTS_PREFIX}-{dead}-6"));
-    std::os::unix::fs::symlink(&target, &link).unwrap();
+    link_directory(&target, &link);
 
     sweep_dead(&swept, OBJECTS_PREFIX);
+    running.kill().unwrap();
+    running.wait().unwrap();
 
     assert!(!gone.exists(), "a dead process's directory is swept");
     for path in &kept {
         assert!(path.exists(), "{}", path.display());
     }
     assert!(
-        std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()),
+        std::fs::symlink_metadata(&link).is_ok_and(|m| !m.is_dir()),
         "the symbolic link is kept"
     );
     assert!(target.join("hello_world.o").is_file(), "its target is kept");
@@ -120,6 +158,7 @@ fn link_sweep_keeps_everything_else() {
 
 /// A `parent` that is missing or cannot be read is ignored: the sweep only
 /// tidies up.
+#[cfg(unix)]
 #[test]
 fn link_sweep_ignores_an_unreadable_or_missing_parent() {
     use std::os::unix::fs::PermissionsExt as _;

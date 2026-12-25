@@ -3,7 +3,7 @@
 //! With a type error in another function, which stays.
 
 pub interface Describe {
-  fn describe(Self) -> String
+  fn describe(value: Self) -> String
 }
 
 pub fn label(item: Describe) -> String {

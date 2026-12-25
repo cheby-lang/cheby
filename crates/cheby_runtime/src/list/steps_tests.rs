@@ -145,7 +145,7 @@ fn a_sort_stopped_midway_releases_its_state() {
 }
 
 /// A list of fewer than two elements has no state, and the finish gives
-/// the list itself back, as the kernel does.
+/// the list itself back.
 #[test]
 fn a_short_list_is_its_own_result() {
     let xs = super::super::from_iter([abi::tag_int(7).unwrap()]);

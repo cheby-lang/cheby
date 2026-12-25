@@ -108,7 +108,7 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "interface Sized {\n  fn size(Self) -> Int\n}",
+      "detail": "interface Sized {\n  fn size(value: Self) -> Int\n}",
       "kind": 8,
       "label": "Sized",
       "sortText": "20Sized",
@@ -127,7 +127,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",
@@ -157,10 +157,10 @@
   "isIncomplete": true,
   "items": [
     {
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n    ensures result => result == order::reverse(Compare::compare(b, a))\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
+        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing\n`a` with `b` (D-2578)."
       },
       "filterText": "Compare",
       "kind": 8,
@@ -202,10 +202,10 @@
   "isIncomplete": false,
   "items": [
     {
-      "detail": "pub interface Compare {\n  fn compare(Self, Self) -> Order\n}",
+      "detail": "pub interface Compare {\n  fn compare(a: Self, b: Self) -> Order\n    ensures result => result == order::reverse(Compare::compare(b, a))\n}",
       "documentation": {
         "kind": "markdown",
-        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`."
+        "value": "`a < b`, `a <= b`, `a > b` and `a >= b`. Comparing `b` with `a` gives the reverse of comparing\n`a` with `b` (D-2578)."
       },
       "filterText": "Compare",
       "kind": 8,
@@ -229,7 +229,7 @@
       }
     },
     {
-      "detail": "pub interface Show {\n  fn show(Self) -> String\n}",
+      "detail": "pub interface Show {\n  fn show(value: Self) -> String\n}",
       "kind": 8,
       "label": "Show",
       "sortText": "40Show",

@@ -1,0 +1,68 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2823, D-2840, D-2901, D-2902
+//! A value of a recursive type is built again around its wrapped function
+//! values in constant stack: a value a million levels deep, through a field, a
+//! `List`, a `Map` and a tuple in turn, keeps its shape, and the callback at its
+//! end checks its argument (§4.4.3).
+
+import std::io
+import std::map
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A callback, or deeper levels of them.
+type Tree<T> {
+  Leaf(T),
+  Link(T, Tree<T>),
+  Many(List<Tree<T>>),
+  Table(map::Map<String, Tree<T>>),
+  Pair((Tree<T>, Int)),
+}
+
+/// `levels` levels around `inner`, each of the next kind.
+fn wrap(levels: Int, inner: Tree<fn(Int) -> Int>) -> Tree<fn(Int) -> Int> {
+  case levels {
+    0 => inner
+    _ => {
+      let outer = case levels % 4 {
+        0 => Link(fn(n) { n }, inner)
+        1 => Many([Leaf(fn(n) { n + 1 }), inner])
+        2 => Table(map::from_list([("only", inner)]))
+        _ => Pair((inner, levels))
+      }
+      wrap(levels - 1, outer)
+    }
+  }
+}
+
+/// Calls the callback at the end of `tree`, after `seen` levels, with `port`.
+fn call_last(tree: Tree<fn(Int) -> Int>, port: Int, seen: Int) -> (Int, Int) {
+  case tree {
+    Leaf(f) => (seen, f(port))
+    Link(_, rest) => call_last(rest, port, seen + 1)
+    Many([_, rest]) => call_last(rest, port, seen + 1)
+    Many(_) => (seen, 0)
+    Table(entries) => {
+      let assert Some(rest) = map::get(entries, "only")
+      call_last(rest, port, seen + 1)
+    }
+    Pair((rest, _)) => call_last(rest, port, seen + 1)
+  }
+}
+
+/// How deep `tree` is, and what its last callback, which takes ports, gives
+/// for `port`.
+fn check(tree: Tree<fn(Port) -> Int>, port: Int) -> (Int, Int) {
+  call_last(tree, port, 0)
+}
+
+fn main() {
+  let deep = wrap(1_000_000, Leaf(fn(n) { n * 2 }))
+  let (levels, twice) = check(deep, 21)
+  io::println("{levels} {twice}")
+  let (_, zero) = check(deep, 0)
+  io::println("{zero}")
+}

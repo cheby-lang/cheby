@@ -3,15 +3,18 @@
 //! (D-1611). Both are Cheby with no kernels, so they run in constants and
 //! on every target.
 
-/// Applies `f` to `x` `n` times, so `iterate(x, 0, f)` is `x`. It panics
-/// when `n` is negative (D-1611).
+/// Applies `f` to `x` `n` times, so `iterate(x, 0, f)` is `x`. Its
+/// `requires` clause rejects a negative `n` at the call (D-1611, D-2341).
 ///
 /// ```cheby
 /// assert function::iterate(1, 10, fn(n) { n * 2 }) == 1024
 /// assert function::iterate("a", 0, fn(_) { "b" }) == "a"
 /// assert function::iterate([1], 2, fn(xs) { [0, ..xs] }) == [0, 0, 1]
 /// ```
-pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T {
+pub fn iterate<T>(x: T, n: Int, f: fn(T) -> T) -> T
+  requires n >= 0
+{
+  // A call inside a check of a check skips the `requires` clause (D-2957).
   guard n >= 0 else {
     panic as "function::iterate needs a count of at least 0"
   }

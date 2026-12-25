@@ -1,8 +1,8 @@
 // @mode: run-pass
-// @decisions: D-1646, D-1647
+// @decisions: D-1646, D-1647, D-2788
 //! A scope catches the panic of `expect` as any panic: its `fiber::Panic`
-//! carries the message, here `result::expect`'s message, `: ` and the
-//! error's `show` of `Nil`, and nothing is reported (§10.3, §11.6).
+//! carries the message, here that of `result::expect`'s failed
+//! precondition, and nothing is reported (§10.3, §11.6, §11.9).
 
 import std::fiber
 import std::int

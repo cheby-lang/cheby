@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1806, D-1963, D-2206, D-2212
+// @capabilities: file-read, file-write
 //! The confirming run of a failing case is a strict replay (D-1963), so a step
 //! of `run_sequential` that it draws past the end of its record reads a stop
 //! (D-2206, D-2212). A counter in a file made outside the property makes every other

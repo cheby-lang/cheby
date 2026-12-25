@@ -1,0 +1,41 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2244, D-2717, D-2894
+//! A self call at the end of a field path runs in constant stack also
+//! when the values on the way have an invariant, and each is checked once
+//! the value is complete (§5.15.4, §11.9).
+
+import std::io
+
+type Node {
+  link: Link,
+  label: Int,
+}
+
+type Link {
+  count: Int,
+  next: Option<Node>,
+}
+  invariant link => link.count >= 0 as "a negative count"
+
+fn deepen(node: Node, n: Int) -> Node {
+  case n {
+    0 => node
+    _ => Node { ..node, label: n, link.count: n, link.next: Some(deepen(node, n - 1)) }
+  }
+}
+
+fn depth(node: Node, acc: Int) -> Int {
+  case node.link.next {
+    Some(next) => depth(next, acc + 1)
+    None => acc
+  }
+}
+
+fn main() {
+  let end = Node { link: Link { count: 0, next: None }, label: 0 }
+  let long = depth(deepen(end, 200_000), 0)
+  io::println("{long}")
+  let short = deepen(end, 2)
+  io::println("{short:?}")
+}

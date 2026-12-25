@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1011, D-1842, D-2215, D-2226
+// @capabilities: net-connect, net-listen
 //! Nothing in a case speaks TLS, so an `https` request inside a case fails with an error for
 //! which `http::is_tls` holds. It needs no listener: one to a name with no listener fails the same
 //! way. Where a listener of the case holds the port, the request sends nothing to it, so an accept

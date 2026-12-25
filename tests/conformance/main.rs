@@ -31,15 +31,6 @@
 //! of a milestone later than `tests/milestone` that the override made
 //! pending (`Setting::expectation`).
 //!
-//! On Windows the run trials and the `::test` trials are ignored until M6
-//! (D-545, `cheby_test_support::platform`): M1 is judged on Linux and
-//! macOS. So is every `skip-run` example's trial, which only runs `cheby
-//! check`: `cheby check` evaluates the package's constants with the JIT
-//! once the front end reports no error. 030, the one `skip-run` example
-//! left since 031 runs against the HTTP fixture (D-1027), stops in the
-//! front end and builds no JIT, but is ignored with it: its result is
-//! report-only before its milestone anyway.
-//!
 //! Thread variants (D-722, `cheby_test_support::threads`): the run trial
 //! and the `::test` trial of every example that is run also run as
 //! `<name>@threads=1`, `<name>@threads=2`, `<name>::test@threads=1` and
@@ -103,8 +94,7 @@
 //! is M3 for an example of M3 or earlier and the example's own otherwise,
 //! so `CHEBY_MILESTONE=M4 CHEBY_PENDING=require` checks M3's exit
 //! criterion. It runs in the `timing` group of a `timing` example (D-725,
-//! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853)
-//! and on Windows until M6 (D-935).
+//! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853).
 //!
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
@@ -159,7 +149,7 @@ use cheby_test_support::git_fixture::Repositories;
 use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, Setting, Verdicts};
 use cheby_test_support::threads::{self, Variant};
-use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root, session};
+use cheby_test_support::{aot, bless_enabled, golden, process, repo_root, session};
 use libtest_mimic::{Arguments, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -214,12 +204,6 @@ fn main() -> ExitCode {
         );
     }
     eprintln!("conformance harness: {}", cache.describe());
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!("conformance harness: runs and checks are ignored: {reason}");
-    }
-    if let Some(reason) = platform::executable_skip_reason() {
-        eprintln!("conformance harness: the `@aot` trials are ignored: {reason}");
-    }
     if let Err(reason) = &js {
         eprintln!("conformance harness: the `@js` trials are ignored: {reason}");
     }
@@ -237,7 +221,7 @@ fn main() -> ExitCode {
             cache: Arc::clone(&cache),
         };
         let host = js.as_ref().ok().copied();
-        let ignored = bless || host.is_none() || platform::runs_skipped();
+        let ignored = bless || host.is_none();
         trials.extend(
             js_trials(ex, host.unwrap_or(JsHost::Node), current, &verdicts, &run)
                 .map(|trial| trial.with_ignored_flag(ignored)),
@@ -357,8 +341,7 @@ fn example_trials(
 /// The trial `<name>@aot` (D-1025, `cheby_test_support::aot`): build the
 /// example once into a fresh temporary directory, then run the executable
 /// at every thread variant in `variants`, each compared with the goldens.
-/// It is never blessed, so it is ignored under `CHEBY_BLESS=1` (D-853),
-/// and it is ignored on Windows until M6 (D-935).
+/// It is never blessed, so it is ignored under `CHEBY_BLESS=1` (D-853).
 fn aot_trial(
     ex: Example,
     current: Setting,
@@ -376,7 +359,7 @@ fn aot_trial(
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(bless || platform::executables_skipped())
+    .with_ignored_flag(bless)
 }
 
 /// Builds the example with `cheby build -o` into a temporary directory
@@ -504,9 +487,6 @@ fn run_trial(ex: Example, current: Setting, verdicts: Verdicts, bless: bool, run
         Ok(())
     })
     .with_kind(expectation.kind())
-    // D-545: a run is skipped where programs do not run, and so is a
-    // `skip-run` example's check, which builds a JIT for its constants.
-    .with_ignored_flag(platform::runs_skipped())
 }
 
 /// What the harness expects of the example's `test` blocks. An example
@@ -544,7 +524,6 @@ fn test_trial(ex: Example, current: Setting, verdicts: Verdicts, run: Run) -> Tr
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(platform::runs_skipped())
 }
 
 /// Runs `cheby test` with `flags` in the example's directory. It must pass.
@@ -598,7 +577,6 @@ fn session_trial(
         Ok(())
     })
     .with_kind(expectation.kind())
-    .with_ignored_flag(platform::executables_skipped())
 }
 
 fn check_session(ex: &Example, run: &Run, bless: bool) -> Result<(), String> {

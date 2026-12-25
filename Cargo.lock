@@ -227,6 +227,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66"
 dependencies = [
  "find-msvc-tools",
+ "jobserver",
+ "libc",
  "shlex",
 ]
 
@@ -272,20 +274,25 @@ dependencies = [
  "cheby_doc",
  "cheby_driver",
  "cheby_fmt",
+ "cheby_iface",
  "cheby_lsp",
  "cheby_pkg",
  "cheby_repl",
+ "cheby_resolve",
  "cheby_runtime",
  "cheby_test_support",
+ "cheby_types",
  "clap",
  "clap_complete",
  "gimli",
  "libmimalloc-sys",
  "libtest-mimic",
  "object",
+ "rustc-hash",
  "rustls",
  "serde_json",
  "siphasher",
+ "zstd",
 ]
 
 [[package]]
@@ -354,10 +361,12 @@ dependencies = [
  "cheby_syntax",
  "cheby_types",
  "libc",
+ "miniz_oxide",
  "object",
  "pulldown-cmark",
  "rayon",
  "rustc-hash",
+ "ruzstd",
  "serde_json",
  "siphasher",
 ]
@@ -440,6 +449,9 @@ dependencies = [
  "gimli",
  "libc",
  "object",
+ "ruzstd",
+ "twox-hash",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -542,6 +554,7 @@ dependencies = [
  "socket2",
  "unicode-segmentation",
  "webpki-roots",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -562,6 +575,7 @@ dependencies = [
  "cheby_syntax",
  "serde_json",
  "toml",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1270,6 +1284,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1973,6 +1997,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
 name = "postcard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2330,6 +2360,15 @@ dependencies = [
  "unicode-width",
  "utf8parse",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
+dependencies = [
+ "twox-hash",
 ]
 
 [[package]]
@@ -2738,6 +2777,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "twox-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3088,11 +3133,18 @@ dependencies = [
  "cheby_syntax",
  "cheby_test_support",
  "clap",
+ "find-msvc-tools",
  "flate2",
  "libmimalloc-sys",
+ "object",
+ "proc-macro2",
+ "quote",
  "roxmltree",
+ "serde",
  "serde_json",
+ "syn 2.0.119",
  "tar",
+ "toml",
 ]
 
 [[package]]
@@ -3211,3 +3263,31 @@ name = "zmij_ecma"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "458b3e7a977f14499066b6bdb63d69da30ce337d6c160f077e6c575c82a44db9"
+
+[[package]]
+name = "zstd"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "465cb081cac3a28a84ef547702dba1fe0f4a9f22e4e57a0b675ceee028c2af80"
+dependencies = [
+ "zstd-safe",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "8.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b09bddd92c53b91833f4df03e0ea07e02d8367cfcd15a3b9acda94fc273f793"
+dependencies = [
+ "zstd-sys",
+]
+
+[[package]]
+name = "zstd-sys"
+version = "2.2.0+zstd.1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
+dependencies = [
+ "cc",
+ "pkg-config",
+]

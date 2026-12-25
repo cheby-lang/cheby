@@ -1,0 +1,36 @@
+//! So is one through a comparison (D-2962).
+// unproved: app::low ensures #1
+// unproved: app::positive ensures #1
+// run: positive()
+
+import std::io
+
+type Box {
+  n: Int,
+}
+
+fn compare(a: Box, b: Box) -> Order
+  decreases 0
+{
+  case a < b {
+    True => Greater
+    False => Less
+  }
+}
+
+fn low() -> Int
+  ensures r => r > 0 || compare(Box { n: r }, Box { n: 1 }) == Equal
+{
+  -1
+}
+
+fn positive() -> Int
+  ensures r => r > 0
+{
+  low()
+}
+
+fn main() {
+  let n = RUN
+  io::println("{n}")
+}

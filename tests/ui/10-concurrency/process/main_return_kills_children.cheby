@@ -1,5 +1,6 @@
 // @mode: run-pass
 // @decisions: D-1917
+// @capabilities: process
 //! When `main` returns while a detached fiber holds a child, the child is killed (§10.10). The
 //! child inherits standard output, which the harness reads to its end, so a child left running
 //! would keep the test waiting for ten minutes.

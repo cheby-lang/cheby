@@ -47,7 +47,7 @@ pub type Error
 - **Inside a case of a property.** A case of a property test has a network of its own, in memory, so [`serve`](#serve) and the client reach each other only inside one case ([`std::property`](property.md), [`std::net`](net.md#inside-a-case-of-a-property), D-1842, D-2215). An `https` request there takes the decision of a connect and then fails with an error for which [`is_tls`](#is_tls) holds, since nothing in a case speaks TLS. It needs no listener and sends nothing (D-2226). The decisions inside this module keep the lines of their `net::` operations in the case's report, located at the innermost call outside `std` that is still on the fiber's stack, as for any wait inside `std` ([§10.4](../spec/10-concurrency.md#104-detached-fibers), D-1059, D-2221). For a client call, such as [`get`](#get), that is the code's call of it, also when that call is a tail call: `get`, `head`, `post`, `put`, `patch`, `delete`, `options` and `send` call no function value of the code, so a tail call to one keeps its caller's frame ([§5.15.3](../spec/05-expressions.md#5153-guaranteed-tail-calls), D-2235). `serve` and `serve_on` do not keep it. On the fibers that `serve` starts for its connections the place is `<unknown location>`. For its accept loop it is the nearest call outside `std` on the fiber that runs `serve` or `serve_on`, as D-1059 gives it, and `<unknown location>` when that call is a tail call, as in `fiber::spawn_detached(fn() { http::serve_on(listener, handler) })` (D-2235). The server's limits, the write limit included, are timers of the case, and fire only when no fiber of the case can act, unless the property asks for timer races (D-1836, D-2238), and a delay of `property::with_network_faults` can outlast them (D-2220). On the thread backend a case that sends a request or serves panics, as one that opens a socket does (D-2215). On JS the client and the server work inside a case too, on every host, browsers included (D-2263).
 - **Written in Cheby.** On native targets every function is written in Cheby over `std::net`, `std::fiber` and private kernels that parse a request or response head and run the TLS state machine. A handler is therefore an ordinary Cheby call on a fiber, and every wait is a socket wait on the poller, which `fiber::timeout` can cancel (D-484, D-675, D-1003, ADR-0066). [How requests run on fibers](#how-requests-run-on-fibers) shows the structure.
 - **Constants.** [`json`](#json), [`text`](#text), [`with_header`](#with_header), [`add_header`](#add_header), [`header`](#header), [`request_header`](#request_header) and [`method_name`](#method_name) are Cheby over `std::json`, `std::list` and `std::string`, so they run in constants, and a constant may hold a `Response`. The client and the server do not: reaching them while computing a constant is E0077 (D-090, D-537, D-991).
-- **`std::json` inside this module.** `std/http.cheby` writes `import std::json as jsons`, because its function `json` and the module name `json` would share the value namespace (§7.3, §7.4, D-111). The plural follows std's own aliases, such as `import std::map as maps` in `std/set.cheby` and `import std::list as lists` in `std/json.cheby`. Signatures on this page name the type `json::Value`, as `cheby doc` prints it. The tests on this page are written as they sit in `std/http.cheby` apart from the `http::` prefixes (D-662), so they write `jsons::`. A reader who copies one into a package writes `import std::json as jsons` too.
+- **`std::json` inside this module.** `std/http.cheby` writes `import std::json as jsons`, because its function `json` and the module name `json` would share the value namespace (§7.3, §7.4, D-111). The plural follows std's own aliases, such as `import std::map as maps` in `std/set.cheby` and `import std::list as lists` in `std/json.cheby`. Signatures on this page name the type `json::Json`, as `cheby doc` prints it. The tests on this page are written as they sit in `std/http.cheby` apart from the `http::` prefixes (D-662), so they write `jsons::`. A reader who copies one into a package writes `import std::json as jsons` too.
 - **`std::url` inside this module.** `std/http.cheby` writes `import std::url as urls`, because the client calls, such as [`get`](#get) and [`send`](#send), take a parameter `url`, and a binding must not have the name of an imported module (D-062, D-1053). The server's decoders and the encoders a caller uses to build a URL are the functions of [`std::url`](url.md), so the two cannot drift (D-1069). Code on this page writes `urls::`, as `std/http.cheby` does.
 - **On JS.** On Node and Bun this module runs the same Cheby code as on native, over [`std::net`](net.md), whose kernels bind the host's TCP and TLS sockets, and the kernels that parse heads have JS forms with the same results. So everything on this page holds there, cancellation by `fiber::timeout` included (D-2275, ADR-0095). In a browser, `send`, which every other client call is, uses `fetch` through a private `@async` kernel, and [`serve`](#serve) and [`serve_on`](#serve_on) fail with an error for which `io::is_unsupported` holds; [In a browser](#in-a-browser) lists what differs there. Inside a case of a property every JS host, browsers included, runs the Cheby code over the case's network (D-2263). The client is shaped as `fetch` is: it follows redirects, encodes URLs as the WHATWG parser does, lower-cases header names and decodes bodies strictly (D-1070).
 
@@ -85,6 +85,7 @@ The client reads the rest of a URL as that parser reads an `http` or `https` URL
 - An IPv4 address is written in four decimal parts, so the shorthand `127.1` becomes `127.0.0.1`, and an IPv6 address is lower-cased and compressed, as that parser writes them. `host` names the address in that form, and `net::connect` gets it, on every target (D-2276). A host whose last part is a number and that is not an IPv4 address, such as `256.0.0.1`, `1.2.3.4.5` or `example.1`, is an invalid URL, as for that parser (D-2304).
 - An empty port means none, and the scheme's own port is left out of `host`.
 
+- **Capability:** `net-connect`.
 - **Fails:** `Err` for which [`is_invalid_url`](#is_invalid_url) holds when `url` is not such a URL, including a relative one or one with a user name. `Err` with an IO failure ([`io_error`](#io_error)) when the host cannot be found, the connection is refused or reset, or the operating system fails otherwise. `Err` for which [`is_tls`](#is_tls) holds when an HTTPS connection cannot be secured, [`is_invalid_response`](#is_invalid_response) when the server's answer is not HTTP/1.1, its head is over 64 KiB or its body is not valid UTF-8 (D-1074), and [`is_too_many_redirects`](#is_too_many_redirects) after 10 redirects in a row.
 - **Cost:** O(n) in the size of the response, plus the network. Informative.
 
@@ -174,6 +175,7 @@ pub fn send(method: Method, url: String, headers: List<(String, String)>, body: 
 
 Sends a request with `method`, `headers` and `body` to `url`, and returns the final response, after following redirects. The client sets `host`, `content-length` and `connection` itself and ignores those names in `headers`. It also sends `user-agent: cheby` and `accept: */*` unless `headers` names them. `body` is sent as UTF-8. An empty `body` sends no `content-length` for `GET`, `HEAD`, `DELETE` and `OPTIONS`. The head is the request line, then `host`, then the caller's headers in order, with names in lower case and values without the spaces and tabs around them, then `accept` and `user-agent` when `headers` does not name them, then `content-length` when it is sent, and last `connection: close` (D-1247). The function is not named `request`, because the module needs a parameter of that name (D-051, D-1009).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get), and `Err` for which [`is_invalid_header`](#is_invalid_header) holds when a header name is not an HTTP token, a value contains a line break or U+0000, or the method of `Other` is not a token. Invalid headers are found before any connection is made.
 - **Cost:** O(n) in the size of the request and the response, plus the network. Informative.
 
@@ -207,6 +209,7 @@ pub fn head(url: String) -> Result<Response, Error>
 
 Sends a `HEAD` request for `url` and returns the final response, after following redirects. It is `send(Head, url, [], "")` (D-1604). The response's body is empty.
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -220,6 +223,7 @@ pub fn post(url: String, headers: List<(String, String)>, body: String) -> Resul
 
 Sends a `POST` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Post, url, headers, body)` (D-1604). A caller that posts JSON names its `content-type` in `headers`.
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -233,6 +237,7 @@ pub fn put(url: String, headers: List<(String, String)>, body: String) -> Result
 
 Sends a `PUT` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Put, url, headers, body)` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -246,6 +251,7 @@ pub fn patch(url: String, headers: List<(String, String)>, body: String) -> Resu
 
 Sends a `PATCH` request with `headers` and `body` to `url`, and returns the final response, after following redirects. It is `send(Patch, url, headers, body)` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`send`](#send).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -297,6 +303,7 @@ pub fn delete(url: String) -> Result<Response, Error>
 
 Sends a `DELETE` request for `url` and returns the final response, after following redirects. It is `send(Delete, url, [], "")` (D-1604). A `DELETE` that needs headers, such as `authorization`, goes through [`send`](#send).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -310,6 +317,7 @@ pub fn options(url: String) -> Result<Response, Error>
 
 Sends an `OPTIONS` request for `url` and returns the final response, after following redirects. It is `send(Options, url, [], "")` (D-1604).
 
+- **Capability:** `net-connect`.
 - **Fails:** the cases of [`get`](#get).
 - **Cost:** that of [`send`](#send). Informative.
 
@@ -329,6 +337,7 @@ pub fn serve(port: Int, handler: fn(Request) -> Response) -> Result<Nil, Error>
 
 Listens on `port` on every interface, and answers each request with `handler`, as [`serve_on`](#serve_on) does. It listens on `::` and accepts IPv4 connections on the same socket, or on `0.0.0.0` when listening on `::` fails because the host has no IPv6: the address family is not supported, or `::` cannot be assigned. Any other failure of listening is returned (D-1015, D-1239). It returns only when listening fails, or accepting fails in a way that does not pass. 030 calls it with the port from `PORT`.
 
+- **Capability:** `net-listen`.
 - **Fails:** `Err` with an IO failure ([`io_error`](#io_error)) for which `io::is_invalid_input` holds when `port` is outside 0 to 65535, `io::is_address_in_use` when the port is taken, and `io::is_permission_denied` when the program may not use it, and for every other failure of the operating system in listening or accepting.
 - **Cost:** per request, O(n) in the size of the request and the response, plus `handler`. Informative.
 
@@ -430,16 +439,16 @@ test "closing the listener stops serve_on" {
 ### `json`
 
 ```cheby
-pub fn json(status: Int, value: json::Value) -> Response
+pub fn json(status: Int, value: json::Json) -> Response
 ```
 
-Returns a response with `status`, the header `content-type: application/json`, and `value` as compact JSON text, exactly as `json::to_string` writes it.
+Returns a response with `status`, the header `content-type: application/json`, and the compact text of `value`, as `json::to_string` gives it (D-2909).
 
 - **Cost:** O(n) in the size of `value`. Informative.
 
 ```cheby
 test "json builds a response with a compact body and its content type" {
-  let response = http::json(201, jsons::Object([("id", jsons::Int(1)), ("ok", jsons::Bool(True))]))
+  let response = http::json(201, jsons::object([("id", jsons::int(1)), ("ok", jsons::bool(True))]))
   assert response.status == 201
   assert response.body == r#"{"id":1,"ok":true}"#
   assert response.headers == [("content-type", "application/json")]

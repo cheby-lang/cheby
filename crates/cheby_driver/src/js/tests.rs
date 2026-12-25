@@ -120,7 +120,6 @@ const B: &str = "//! B.\n\nconst low: Int = 1\n\nconst limits_list: List<Int> = 
 /// A build takes the records of the modules that did not change from the
 /// cache, and gives what a build without a cache gives.
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn an_edit_builds_only_the_records_that_it_changes() {
     let files = [("src/main.cheby", MAIN), ("src/b.cheby", B)];
     let fixture = Fixture::new("edit", "", &files);
@@ -159,11 +158,85 @@ fn an_edit_builds_only_the_records_that_it_changes() {
     assert_eq!(value.files, build("cold-value").files);
 }
 
+/// D-258: whether a function waits is no part of its interface. A body edit
+/// that makes `b::twice` wait keeps the record of the root, which calls it,
+/// and the link makes both functions generators, as a build without a cache
+/// does. Both bodies reach the same foreign function first, which is a fact of
+/// the interface (D-2780).
+// @decisions: D-258
+#[test]
+fn a_body_that_starts_to_wait_keeps_the_records_of_its_callers() {
+    let b = B
+        .replace("//! B.\n", "//! B.\n\nimport std::io\n")
+        .replace("  n * 2\n", "  io::print(\"\")\n  n * 2\n");
+    let files = [("src/main.cheby", MAIN), ("src/b.cheby", &*b)];
+    let fixture = Fixture::new("waits", "", &files);
+    let build = |cache: &str| {
+        let options = BuildOptions::default();
+        fixture.build(&options, JsOutput::default(), cache).unwrap()
+    };
+    let root = "js/app/app/main.cheby.mjs";
+    let plain = build("warm");
+    assert!(
+        plain.files[root].contains("function app$main("),
+        "{}",
+        plain.files[root]
+    );
+    let waiting = b.replace("  n * 2\n", "  let _ = io::read_line()\n  n * 2\n");
+    fixture.write("src/b.cheby", &waiting);
+    let edited = build("warm");
+    assert!(
+        edited.lookups.contains(&"app hit".to_owned()),
+        "{:?}",
+        edited.lookups
+    );
+    assert!(
+        edited.files[root].contains("function* app$main$s("),
+        "{}",
+        edited.files[root]
+    );
+    assert!(edited.files["js/app/app/b.cheby.mjs"].contains("function* app$b$twice$s("));
+    assert_eq!(edited.files, build("cold").files);
+}
+
+/// D-2297: a build with a foreign file that imports `cheby:ffi` has the
+/// types of that module beside it, and a build without one has neither.
+// @decisions: D-2297
+#[test]
+fn the_helpers_of_foreign_files_come_with_their_types() {
+    let main = "//! Root.\n\n@external(js, \"./host.mjs\", \"one\")\nfn one() -> Option<Int>\n\n\
+        fn main() {\n  let _ = one()\n}\n";
+    let host = |import: &str| format!("{import}export const one = () => undefined;\n");
+    let fixture = Fixture::new(
+        "helpers",
+        "targets = [\"js\"]\ncapabilities = [\"foreign\"]\n",
+        &[
+            ("src/main.cheby", main),
+            (
+                "src/host.mjs",
+                &host("import { some } from \"cheby:ffi\";\n"),
+            ),
+        ],
+    );
+    let build = || {
+        let _ = fs::remove_dir_all(fixture.package().join("build"));
+        fixture
+            .build(&BuildOptions::default(), JsOutput::default(), "cache")
+            .unwrap()
+    };
+    let paths = ["js/app/runtime-js/ffi.mjs", "js/app/runtime-js/ffi.d.mts"];
+    let with = build();
+    assert_eq!(paths.map(|path| with.has(path)), [true, true]);
+    assert_eq!(with.files[paths[1]], cheby_js::types::FFI);
+    fixture.write("src/host.mjs", &host(""));
+    let without = build();
+    assert!(!without.has(paths[1]));
+}
+
 /// D-2369: a build checks an unchanged module whose record is missing after
 /// its lookups, and no other: here the root, whose record depends on the
 /// interface of `c` though its check reads only `b`'s.
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn a_missing_record_checks_only_its_module() {
     const C: &str = "//! C.\n\npub fn one() -> Int {\n  1\n}\n";
     let main = "//! Root.\n\nimport app::b\nimport app::d\nimport std::io\n\n\
@@ -197,8 +270,8 @@ fn a_missing_record_checks_only_its_module() {
 }
 
 /// D-2255 to D-2259: what each flag writes, and where.
+// @decisions: D-2255, D-2256, D-2257, D-2259, D-2297
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn the_flags_choose_the_files() {
     let files = [("src/main.cheby", MAIN), ("src/b.cheby", B)];
     let fixture = Fixture::new("flags", "", &files);
@@ -282,12 +355,12 @@ fn the_flags_choose_the_files() {
 
 /// D-1852, D-2258: a library writes nothing, and an error in a foreign file
 /// is found and has the place of its `@external`, also when nothing changed.
+// @decisions: D-1852
 #[test]
-#[cfg_attr(windows, ignore = "constants are evaluated by JIT code (D-545)")]
 fn a_library_is_checked_whole_and_writes_nothing() {
     const ROOT: &str = "//! Root.\n\n@external(js, \"./area.mjs\", \"area\")\n\
         pub fn area(side: Float) -> Float\n";
-    let manifest = "kind = \"library\"\ntargets = [\"js\"]\n";
+    let manifest = "kind = \"library\"\ntargets = [\"js\"]\ncapabilities = [\"foreign\"]\n";
     let fixture = Fixture::new("library", manifest, &[("src/lib.cheby", ROOT)]);
     let build = || fixture.build(&BuildOptions::default(), JsOutput::default(), "cache");
     for _ in 0..2 {

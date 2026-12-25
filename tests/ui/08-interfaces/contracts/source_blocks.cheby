@@ -1,0 +1,77 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @capabilities: file-read, file-write
+// @decisions: D-2578, D-3040, D-3045
+//! A block that `io::Source` gives holds from 1 to `limit` bytes, and a call
+//! through a bound asks for one byte at least (§8.5). The functions of std count
+//! a limit below 1 as 1 when they are called by name.
+
+import std::bytes
+import std::fiber
+import std::file
+import std::filepath
+import std::io
+import std::result
+
+// Every read gives the same outcome.
+type Feed {
+  outcome: Result<Option<bytes::Bytes>, io::Error>,
+}
+
+fn read_bytes(source: Feed, _limit: Int) -> Result<Option<bytes::Bytes>, io::Error> {
+  source.outcome
+}
+
+fn next<S: io::Source>(source: S, limit: Int) -> String {
+  let read = io::Source::read_bytes(source, limit)
+  case read {
+    Ok(Some(block)) => {
+      let count = bytes::length(block)
+      "{count} bytes"
+    }
+    Ok(None) => "the end"
+    Err(reason) => "{reason}"
+  }
+}
+
+fn tried(name: String, work: fn() -> String) {
+  case fiber::scope(fn(_) { work() }) {
+    Ok(text) => io::println("{name}: {text}")
+    Err(failure) => {
+      let message = fiber::message(failure)
+      io::println("{name}: {message}")
+    }
+  }
+}
+
+fn feed(text: String) -> Feed {
+  Feed { outcome: Ok(Some(bytes::from_string(text))) }
+}
+
+fn copied(source: Feed, path: String) -> String {
+  let count = {
+    use sink <- file::with_create(path)
+    io::copy(source, sink)
+  }
+  "{count:?}"
+}
+
+fn main() -> Result<Nil, io::Error> {
+  tried("a block", fn() { next(feed("abc"), 3) })
+  tried("the end", fn() { next(Feed { outcome: Ok(None) }, 3) })
+  tried("an error", fn() { next(Feed { outcome: Err(io::other("no more")) }, 3) })
+  tried("a long block", fn() { next(feed("abc"), 2) })
+  tried("an empty block", fn() { next(feed(""), 2) })
+  tried("no limit", fn() { next(feed("abc"), 0) })
+  use dir <- file::with_temp_dir()
+  let path = filepath::join(dir, "notes.txt")
+  tried("copy", fn() { copied(feed(""), path) })
+  use _ <- result::try(io::write_file(path, "one"))
+  use source <- file::with_open(path)
+  tried("a file", fn() { next(source, 2) })
+  tried("a file, no limit", fn() { next(source, 0) })
+  let read = file::read_bytes(source, 0)
+  io::println("by name: {read:?}")
+  Ok(Nil)
+}

@@ -32,6 +32,7 @@ pub fn open(path: String) -> Result<File, io::Error>
 
 Opens the file at `path` for reading, from its start.
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is no file at `path`, `io::is_permission_denied` when the program may not read it, `io::is_a_directory` when `path` names a directory, and `io::is_invalid_input` when `path` contains U+0000. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -66,6 +67,7 @@ pub fn create(path: String) -> Result<File, io::Error>
 
 Opens the file at `path` for writing, creating it if it does not exist and truncating it to empty if it does. The directory that holds it must already exist.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_not_found` holds when a directory on `path` does not exist, `io::is_permission_denied` when the program may not write there, `io::is_a_directory` when `path` names a directory, and `io::is_invalid_input` when `path` contains U+0000. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -95,6 +97,7 @@ pub fn append(path: String) -> Result<File, io::Error>
 
 Opens the file at `path` for writing at its end, creating it if it does not exist. Every write goes to the end of the file, also when another program writes to it meanwhile.
 
+- **Capability:** `file-write`.
 - **Fails:** the same cases as [`create`](#create).
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -124,6 +127,7 @@ pub fn create_new(path: String) -> Result<File, io::Error>
 
 Creates the file at `path` and opens it for writing, only if nothing exists at `path` yet. The check and the creation are one atomic step of the operating system (`O_CREAT | O_EXCL`), so of several programs or fibers that race to create the same path, only one succeeds, which makes `create_new` fit for lock files. The directory that holds the file must already exist (D-1066).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_already_exists` holds when anything exists at `path`, a file, a directory or a symbolic link, and otherwise the cases of [`create`](#create).
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -169,6 +173,7 @@ Opens the file at `path` for reading as [`open`](#open) does, calls `body` with 
 
 `body` is an ordinary call on the calling fiber (D-675). The handle is closed after `body` returns even when `body` let it escape, for example into a closure or a channel: every later operation on it fails with `io::is_closed` (D-993).
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` from opening, without calling `body`, in the cases of `open`. Otherwise the `Err` of `body`, or of the close when `body` returned `Ok`.
 - **Cost:** O(1), plus the two system calls and `body`. Informative.
 
@@ -217,6 +222,7 @@ pub fn with_create<T>(path: String, body: fn(File) -> Result<T, io::Error>) -> R
 
 Opens the file at `path` as [`create`](#create) does, calls `body` with it and closes it afterwards, with the rules of [`with_open`](#with_open).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` from opening, without calling `body`, in the cases of `create`. Otherwise as `with_open`.
 - **Cost:** O(1), plus the two system calls and `body`. Informative.
 
@@ -250,6 +256,7 @@ pub fn with_append<T>(path: String, body: fn(File) -> Result<T, io::Error>) -> R
 
 Opens the file at `path` as [`append`](#append) does, calls `body` with it and closes it afterwards, with the rules of [`with_open`](#with_open).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` from opening, without calling `body`, in the cases of `append`. Otherwise as `with_open`.
 - **Cost:** O(1), plus the two system calls and `body`. Informative.
 
@@ -269,6 +276,7 @@ pub fn with_create_new<T>(path: String, body: fn(File) -> Result<T, io::Error>) 
 
 Creates and opens the file at `path` as [`create_new`](#create_new) does, calls `body` with it and closes it afterwards, with the rules of [`with_open`](#with_open) (D-1066).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` from creating, without calling `body`, in the cases of `create_new`. Otherwise as `with_open`.
 - **Cost:** O(1), plus the two system calls and `body`. Informative.
 
@@ -569,6 +577,7 @@ pub fn list_dir(path: String) -> Result<List<String>, io::Error>
 
 Returns the names of the entries of the directory at `path`, sorted by their UTF-8 bytes, without `.` and `..`.
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is no directory at `path`, `io::is_not_a_directory` when `path` names something else, `io::is_permission_denied` when the program may not list it, and `io::is_invalid_data` when an entry's name is not valid UTF-8 (D-311, D-997). `Err` for every other failure of the operating system.
 - **Cost:** O(n log n) in the number of entries, plus the reads. Informative.
 
@@ -597,6 +606,7 @@ pub fn create_dir(path: String) -> Result<Nil, io::Error>
 
 Creates the directory `path`. Its parent must already exist.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_already_exists` holds when something already exists at `path`, `io::is_not_found` when its parent does not exist, and `io::is_permission_denied` when the program may not create it. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -623,6 +633,7 @@ pub fn create_dir_all(path: String) -> Result<Nil, io::Error>
 
 Creates the directory `path` and every missing directory above it. A directory that already exists at `path` is not an error.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_already_exists` holds when something other than a directory exists at `path` or above it, and `io::is_permission_denied` when the program may not create one of them. `Err` for every other failure of the operating system. Directories created before the failure stay.
 - **Cost:** O(d) in the number of directories created, plus the system calls. Informative.
 
@@ -649,6 +660,7 @@ pub fn remove_file(path: String) -> Result<Nil, io::Error>
 
 Removes the file at `path`. Open handles to it keep working where the operating system allows it.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is nothing at `path`, `io::is_a_directory` when `path` names a directory, and `io::is_permission_denied` when the program may not remove it. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -677,6 +689,7 @@ pub fn remove_dir(path: String) -> Result<Nil, io::Error>
 
 Removes the directory at `path`, which must be empty. [`remove_dir_all`](#remove_dir_all) removes a directory with everything in it.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is nothing at `path`, `io::is_not_a_directory` when `path` names something else, `io::is_directory_not_empty` when it has entries, and `io::is_permission_denied` when the program may not remove it. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -711,6 +724,7 @@ Removes the directory at `path` and everything in it. It never follows a symboli
 
 When nothing exists at `path`, or `path` names a file, it fails as [`remove_dir`](#remove_dir) does, as Rust's `remove_dir_all` does, and unlike Go's `RemoveAll` (D-1066).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is nothing at `path`, `io::is_not_a_directory` when `path` names something that is neither a directory nor a symbolic link, and `io::is_permission_denied` when the program may not remove an entry. `Err` for every other failure of the operating system. Entries removed before the failure stay removed.
 - **Cost:** O(n) in the number of entries in the tree, plus a system call for each. Informative.
 
@@ -735,6 +749,7 @@ pub fn rename(old_path: String, new_path: String) -> Result<Nil, io::Error>
 
 Moves the file or directory at `old_path` to `new_path`, replacing a file already at `new_path`. Both paths must be on the same file system.
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` for which `io::is_not_found` holds when nothing exists at `old_path` or the directory of `new_path` does not exist, and `io::is_permission_denied` when the program may not move it. `Err` for every other failure of the operating system, such as paths on different file systems.
 - **Cost:** O(1), plus the system call. Informative.
 
@@ -769,6 +784,7 @@ Creates a new, empty directory with a random name under the host's temporary dir
 
 As for [`with_open`](#with_open), a failure to remove the directory is returned only when `body` returned `Ok` (D-993). When `body` panics or is cancelled, the directory stays, since Cheby has no `finally` (ADR-0029) and a drop function must not wait (D-703). Under `cheby test`, it is removed with the run's temporary root when the run ends (D-1067).
 
+- **Capability:** `file-write`.
 - **Fails:** `Err` from creating the directory, without calling `body`, such as `io::is_permission_denied` when the program may not write to the host's temporary directory. Otherwise the `Err` of `body`, or of the removal when `body` returned `Ok`.
 - **Cost:** O(1), plus the system calls, `body`, and the removal of what `body` left. Informative.
 
@@ -802,6 +818,7 @@ pub fn info(path: String) -> Result<Info, io::Error>
 
 Returns what the operating system knows about the file or directory at `path`, following symbolic links. There is no `exists`: a missing path is `Err` for which `io::is_not_found` holds, which also keeps a permission failure from looking like a missing file (D-996).
 
+- **Capability:** `file-read`.
 - **Fails:** `Err` for which `io::is_not_found` holds when there is nothing at `path`, and `io::is_permission_denied` when the program may not reach it. `Err` for every other failure of the operating system.
 - **Cost:** O(1), plus the system call. Informative.
 

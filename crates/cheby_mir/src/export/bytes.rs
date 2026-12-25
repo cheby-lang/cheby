@@ -34,7 +34,7 @@ use crate::ir::{
     LocalDecl, Operand, PanicKind, RuntimeFn, Rvalue, StaticId, StaticKind, StaticObject, Stmt,
     StrId, TagType, Terminator,
 };
-use crate::positions::{Pos, PosRef, Positions};
+use crate::positions::{InlineScope, Pos, PosRef, Positions, ScopeRef};
 use crate::repr::{CType, ForeignSig, Repr};
 
 /// The first bytes of [`encode_bodies`].
@@ -44,8 +44,10 @@ const MAGIC: &[u8; 4] = b"CBXB";
 /// (`crate::specialize`): an export's `inline` flag, its helpers and the
 /// clone key; 4 a function's [`Function::copied_from`]; 5 the hole of a
 /// call modulo cons and its clone's key (D-2248); 6 the calls of JS
-/// functions.
-const VERSION: u8 = 6;
+/// functions; 7 the inline scopes of a function's positions (D-2607); 8
+/// the entries of function packages that check interface contracts and
+/// the tail flag of `dyn` forwarders (D-2863).
+const VERSION: u8 = 8;
 
 /// The tag of a [`Rvalue::CallJs`].
 const JS_CALL: u8 = 26;
@@ -71,6 +73,8 @@ pub(super) fn portable_form(body: &mut Exported) {
             decl.ty = None;
         }
         f.sites.clear();
+        // D-2646: the variables are debug info, which an export leaves out.
+        f.positions.vars.clear();
         f.span = PLACEHOLDER_SPAN;
     }
 }
@@ -94,6 +98,16 @@ pub fn encode_bodies(bodies: &PortableBodies) -> Vec<u8> {
         w.raw(&one.0);
     }
     w.0
+}
+
+/// The bytes of one body as [`encode_bodies`] writes it among the others:
+/// what a build that keeps release records of its units hashes to tell
+/// whether a unit read the same body (D-2592).
+#[must_use]
+pub fn encode_body(body: &PortableBody) -> Vec<u8> {
+    let mut one = Writer::default();
+    one.portable(body);
+    one.0
 }
 
 /// The bodies [`encode_bodies`] wrote, each under its function's name,
@@ -165,6 +179,20 @@ impl EncodedBodies {
             .filter(|body| body.name() == Some((&*name.0, &*name.1)))
             .ok_or_else(|| Ice::new("malformed body in the std export record"))?;
         Ok(Some(body))
+    }
+
+    /// The bytes of the body of `name`'s function as [`encode_body`] wrote
+    /// them, not decoded; `None` when there is none.
+    #[must_use]
+    pub fn body_bytes(&self, name: &(Box<str>, Box<str>)) -> Option<&[u8]> {
+        self.index
+            .get(name)
+            .and_then(|range| self.bytes.get(range.clone()))
+    }
+
+    /// The names of the bodies, sorted.
+    pub fn names(&self) -> impl Iterator<Item = &(Box<str>, Box<str>)> {
+        self.index.keys()
     }
 
     /// Every body, decoded.
@@ -434,6 +462,18 @@ impl Writer {
             self.u32(pos.column);
         }
         self.u32(f.positions.entry.bits());
+        self.len(f.positions.scope_of.len());
+        for scope in &f.positions.scope_of {
+            self.u32(scope.bits());
+        }
+        self.len(f.positions.scopes.len());
+        for scope in &f.positions.scopes {
+            self.u32(scope.parent.bits());
+            self.str(&scope.name);
+            self.opt_str(scope.call.as_deref());
+            self.bool(scope.tail);
+            self.bool(scope.located);
+        }
         match f.copied_from {
             Some((owner, index)) => {
                 self.u8(1);
@@ -970,10 +1010,12 @@ impl Writer {
             FnKey::DynForward {
                 iface_fn,
                 dyn_iface,
+                tail,
             } => {
                 self.u8(8);
                 self.def(iface_fn);
                 self.def(dyn_iface);
+                self.bool(tail);
             }
             FnKey::Continuation { owner, index } => {
                 self.u8(9);
@@ -1000,6 +1042,16 @@ impl Writer {
                         self.u32(index);
                     }
                 }
+            }
+            FnKey::IfaceEntry {
+                iface_fn,
+                tail,
+                omit,
+            } => {
+                self.u8(12);
+                self.def(iface_fn);
+                self.bool(tail);
+                self.bool(omit);
             }
         }
     }
@@ -1345,6 +1397,16 @@ impl<'a> Reader<'a> {
             })
         })?;
         let entry = PosRef::from_bits(self.u32()?);
+        let scope_of = self.list(|r| r.u32().map(ScopeRef::from_bits))?;
+        let scopes = self.list(|r| {
+            Some(InlineScope {
+                parent: ScopeRef::from_bits(r.u32()?),
+                name: r.str()?,
+                call: r.opt_str()?,
+                tail: r.bool()?,
+                located: r.bool()?,
+            })
+        })?;
         let copied_from = match self.u8()? {
             0 => None,
             1 => Some((self.def()?, self.u32()?)),
@@ -1366,7 +1428,16 @@ impl<'a> Reader<'a> {
             sites: Vec::new(),
             call_locs,
             call_loc_strings,
-            positions: Positions { table, entry },
+            positions: Positions {
+                table,
+                entry,
+                scope_of,
+                scopes,
+                // D-2646: an export leaves the variables out. They serve
+                // debug code, and only release code copies exported
+                // bodies.
+                vars: Vec::new(),
+            },
             copied_from,
         })
     }
@@ -1699,6 +1770,7 @@ impl<'a> Reader<'a> {
             8 => FnKey::DynForward {
                 iface_fn: self.def()?,
                 dyn_iface: self.def()?,
+                tail: self.bool()?,
             },
             9 => FnKey::Continuation {
                 owner: self.def()?,
@@ -1716,6 +1788,11 @@ impl<'a> Reader<'a> {
                     1 => Some(self.u32()?),
                     _ => return None,
                 },
+            },
+            12 => FnKey::IfaceEntry {
+                iface_fn: self.def()?,
+                tail: self.bool()?,
+                omit: self.bool()?,
             },
             _ => return None,
         })

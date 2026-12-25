@@ -945,8 +945,8 @@ fn same_params(f: &mut Function) -> bool {
     let used = use_counts(f);
     let local_only = crate::inline::local_only_uses(f);
     let mut subst: FxHashMap<Local, Operand> = FxHashMap::default();
-    // (block, parameter index), in order.
-    let mut removed: Vec<(BlockId, usize)> = Vec::new();
+    // (block, parameter index, parameter), in order.
+    let mut removed: Vec<(BlockId, usize, Local)> = Vec::new();
     for (id, b) in f.blocks.iter_enumerated() {
         let preds = gotos.get(id.index()).map_or(&[][..], Vec::as_slice);
         if id.index() == 0 || preds.is_empty() {
@@ -980,17 +980,27 @@ fn same_params(f: &mut Function) -> bool {
             if used.get(p.index()).is_none_or(|&n| n == 0) {
                 continue;
             }
-            if matches!(v, Operand::Const(_)) && local_only.contains(&p) {
-                continue;
-            }
             subst.insert(p, v.clone());
-            removed.push((id, k));
+            removed.push((id, k, p));
         }
     }
+    // A constant cannot stand where only a local may, so a parameter used
+    // there stays when its value ends in one. That value may be another
+    // parameter which this round makes a constant, so the whole chain
+    // counts, not the argument alone. A chain through a parameter that
+    // stays ends in a local.
+    removed.retain(|&(_, _, p)| {
+        let stays = local_only.contains(&p)
+            && matches!(resolve(&subst, &Operand::Local(p)), Operand::Const(_));
+        if stays {
+            subst.remove(&p);
+        }
+        !stays
+    });
     if removed.is_empty() {
         return false;
     }
-    for &(id, k) in removed.iter().rev() {
+    for &(id, k, _) in removed.iter().rev() {
         let preds = gotos.get(id.index()).cloned().unwrap_or_default();
         remove_param(f, id, k, &preds);
     }
@@ -1436,6 +1446,7 @@ const fn rewrites_calls(key: FnKey) -> bool {
         FnKey::ValueShim(_)
             | FnKey::TupleDictFn { .. }
             | FnKey::DynForward { .. }
+            | FnKey::IfaceEntry { .. }
             | FnKey::Trampoline(_)
             | FnKey::Entry(_)
     )

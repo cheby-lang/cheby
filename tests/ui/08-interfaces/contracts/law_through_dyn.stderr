@@ -1,0 +1,4 @@
+panicked at tests/ui/08-interfaces/contracts/law_through_dyn.cheby:15:18:
+postcondition failed: n >= 0
+  left: -5
+ right: 0

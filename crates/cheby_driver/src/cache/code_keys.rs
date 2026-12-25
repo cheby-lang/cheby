@@ -58,12 +58,14 @@ impl UnitPart {
 /// it is written only when the reads are not empty, as D-1137 does for the
 /// front end's hint; a hint left non-empty after the reads became empty
 /// is not rewritten here, since nothing reads it until K4c, whose lookup
-/// reads it and rewrites it then.
-pub(crate) fn lreads_key(f2: Hash128, part: UnitPart, build: BuildId) -> Key {
-    Key::builder(KeyKind::LReads, build)
+/// reads it and rewrites it then. A release build's units have hints of
+/// their own (`release`), since their borrow inference runs over
+/// optimized code, which may name other modules (D-2590).
+pub(crate) fn lreads_key(f2: Hash128, part: UnitPart, build: BuildId, release: bool) -> Key {
+    let b = Key::builder(KeyKind::LReads, build)
         .hash(f2)
-        .str(part.tag())
-        .finish()
+        .str(part.tag());
+    if release { b.str("release") } else { b }.finish()
 }
 
 /// The code identity of `part` (`C2` or `T2`): the front identity `f2`

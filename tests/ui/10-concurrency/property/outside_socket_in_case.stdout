@@ -1,12 +1,12 @@
 property failed after 1 case, shrunk in 0 runs
-panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:33:13:
+panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:34:13:
 a Listener from outside the case was used inside it
 property failed after 1 case, shrunk in 0 runs
-panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:38:13:
+panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:39:13:
 a Listener from outside the case was used inside it
 property failed after 1 case, shrunk in 0 runs
-panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:43:13:
+panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:44:13:
 a Connection from outside the case was used inside it
 property failed after 1 case, shrunk in 0 runs
-panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:48:13:
+panicked at tests/ui/10-concurrency/property/outside_socket_in_case.cheby:49:13:
 a Connection from outside the case was used inside it

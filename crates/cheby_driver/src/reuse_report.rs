@@ -1089,7 +1089,15 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::HeapPop
                     | RuntimeFn::HeapHeapify
                     // A split's part may be the text itself.
-                    | RuntimeFn::SplitPart => {
+                    | RuntimeFn::SplitPart
+                    // The pairs and elements of a refined alias's walk
+                    // (D-2720).
+                    | RuntimeFn::MapToList
+                    | RuntimeFn::SetToList
+                    // The keys and the wrapped values (D-2901).
+                    | RuntimeFn::MapWithValues
+                    // A wrapper holds the value it wraps (D-2822).
+                    | RuntimeFn::FnWrap => {
                         args.iter().any(|op| held(holds, op)) && join_into(holds, dst, Hold::Any)
                     }
                     RuntimeFn::ListGet
@@ -1162,7 +1170,10 @@ impl<'f> Flow<'f> {
                     | RuntimeFn::HeapStep
                     | RuntimeFn::PairLeft
                     | RuntimeFn::PairRight
-                    | RuntimeFn::LoopCheck => false,
+                    | RuntimeFn::LoopCheck
+                    | RuntimeFn::ContractEnter
+                    | RuntimeFn::ContractExit
+                    | RuntimeFn::FnWrapped => false,
                 }
             }
             Rvalue::Call { .. } | Rvalue::CallForeign { .. } | Rvalue::CallJs { .. } => {

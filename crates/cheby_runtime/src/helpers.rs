@@ -112,6 +112,70 @@ pub(crate) unsafe extern "C" fn cheby_rt_str_eq(a: Word, b: Word) -> bool {
     }
 }
 
+/// `cheby_rt_fn_wrap(wrapper, inner, tag)`: marks `wrapper`, a new
+/// closure of two captures, `inner` and `tag`, as a wrapper of a
+/// function value (D-2525, D-2822): its layout becomes
+/// [`layout::WRAPPER`](crate::abi::layout::WRAPPER), so
+/// [`cheby_rt_fn_wrapped`] finds it. Consumes `wrapper` and returns it;
+/// `inner` and `tag` are borrowed, and only JavaScript's helper reads
+/// them. Cannot raise.
+///
+/// # Safety
+///
+/// `wrapper` is a closure that generated code has just allocated, with
+/// two captures, which no other code holds yet.
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::cast_ptr_alignment,
+    reason = "objects are 8-aligned, so offset 4 is 4-aligned"
+)]
+pub(crate) unsafe extern "C" fn cheby_rt_fn_wrap(wrapper: Word, _inner: Word, _tag: Word) -> Word {
+    let obj = object::word_to_ptr(wrapper);
+    // SAFETY: a live closure (the caller's guarantee).
+    let (scan, _) = unsafe { object::scan_and_layout(obj) };
+    let upper = u32::from(scan) | (crate::abi::layout::WRAPPER << 8);
+    // SAFETY: the upper half of the header is at offset 4, 4-aligned; the
+    // object is new and no other code holds it, so no read races this
+    // write, the only one after its allocation.
+    unsafe { obj.add(4).cast::<u32>().write(upper) };
+    wrapper
+}
+
+/// `cheby_rt_fn_wrapped(f, tag)`: whether the borrowed function value `f`
+/// is a wrapper made for the function type whose text is the borrowed
+/// `String` `tag`, or a wrapper around one, however deep (D-2822).
+/// Cannot raise.
+///
+/// # Safety
+///
+/// `f` is a live function value and `tag` a live `String`.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cheby_rt_fn_wrapped(f: Word, tag: Word) -> bool {
+    // SAFETY: forwarded from the caller.
+    let Some(want) = (unsafe { string::bytes(tag) }) else {
+        fatal(format_args!(
+            "`cheby_rt_fn_wrapped` got a tag that is not a String"
+        ));
+    };
+    let mut f = f;
+    loop {
+        let obj = object::word_to_ptr(f);
+        // SAFETY: `f` is a live function value: a closure or a wrapper.
+        let (_, layout) = unsafe { object::scan_and_layout(obj) };
+        if layout != crate::abi::layout::WRAPPER {
+            return false;
+        }
+        // SAFETY: a wrapper's captures, the inner value and the tag, are
+        // at offsets 16 and 24, after its code word.
+        let (inner, own) = unsafe { (object::read_field(obj, 16), object::read_field(obj, 24)) };
+        // SAFETY: a wrapper's tag is a live `String`.
+        if unsafe { string::bytes(own) } == Some(want) {
+            return true;
+        }
+        f = inner;
+    }
+}
+
 /// `cheby_rt_equal(ctx, a, b, location)`: structural `==` of two borrowed
 /// uniform words (§3.13). Panics `EqualityOnFunction` at `location`, the
 /// `==`'s source location as a static `String`, when it reaches a function

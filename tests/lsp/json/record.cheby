@@ -1,4 +1,4 @@
-// @decisions: D-1395, D-1402, D-1408, D-2395
+// @decisions: D-1395, D-1402, D-1408, D-2395, D-215, D-225
 //! "Generate JSON functions" on a record: every scalar, a list, an option
 //! and a `json::Value`, with both imports.
 

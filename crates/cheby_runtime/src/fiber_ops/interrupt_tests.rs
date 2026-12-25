@@ -15,13 +15,17 @@
 //! of ending the test binary. Fibers never assert: each sends what it saw
 //! to the test thread, which compares it once the runtime has stopped. The
 //! registry and the dispositions are the process's, so every test holds
-//! `signal::hooks::SERIAL`. Signals reach no scope on Windows until M6,
-//! so the module is Unix only.
-#![cfg(unix)]
+//! `signal::hooks::SERIAL`. On Windows the synthetic event goes to the
+//! console handler's own work (D-3153); a real one, which would reach every
+//! process of the console, is `cheby_cli`'s `interrupt` tests' to send.
+#![cfg(any(unix, windows))]
 
 use std::sync::mpsc;
+#[cfg(unix)]
 use std::thread;
-use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::time::Duration;
+use std::time::Instant;
 
 use super::cancel_tests::state_of;
 use super::channel::cheby_channel_receive;
@@ -85,6 +89,7 @@ fn yield_until(me: &ExecCtx, ready: impl Fn() -> bool) -> bool {
 
 /// Waits on the test thread until `ready` holds, at most
 /// [`testing::hang`]; whether it held.
+#[cfg(unix)]
 fn wait_until(ready: impl Fn() -> bool) -> bool {
     let started = Instant::now();
     while !ready() {
@@ -110,7 +115,7 @@ fn state() -> State {
     State {
         armed: signal::armed(),
         installed: signal::installed(),
-        handler: signal::handler_installed(libc::SIGTERM),
+        handler: signal::handler_installed(15),
     }
 }
 
@@ -160,7 +165,6 @@ fn serial() -> parking_lot::MutexGuard<'static, ()> {
 /// armed the handler is installed; the walk restores the default action,
 /// and the close disarms it.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_a_synthetic_signal_cancels_an_open_scope() {
     let _serial = serial();
     for threads in THREADS {
@@ -206,7 +210,6 @@ fn until_interrupted_a_synthetic_signal_cancels_an_open_scope() {
 /// while the shutdown is stuck takes it: with the handler, a second byte
 /// drained while the scope is still open is sent again to the process.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_the_default_is_back_after_the_first() {
     let _serial = serial();
     for threads in THREADS {
@@ -246,7 +249,6 @@ fn until_interrupted_the_default_is_back_after_the_first() {
 /// last scope closed is sent to the process again. A body that returned
 /// gives `Ok` and leaves nothing armed.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_none_open_takes_the_default() {
     let _serial = serial();
     for threads in THREADS {
@@ -278,8 +280,8 @@ fn until_interrupted_none_open_takes_the_default() {
 /// its action again. The next scope, armed after the signal, is no target
 /// and installs nothing: the default action stays for the rest of the
 /// process, so a second Ctrl-C would end it.
+// @decisions: D-1299
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_a_signal_is_never_charged_to_a_later_scope() {
     let _serial = serial();
     for threads in THREADS {
@@ -323,7 +325,6 @@ fn until_interrupted_a_signal_is_never_charged_to_a_later_scope() {
 /// fiber blocks inside one on a channel is still reported deadlocked; the
 /// test's root unwinds through the scope, whose close disarms it.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_a_deadlock_inside_an_open_scope_is_still_reported() {
     let _serial = serial();
     for threads in THREADS {
@@ -359,7 +360,6 @@ fn until_interrupted_a_deadlock_inside_an_open_scope_is_still_reported() {
 /// the kernel arms nothing and installs nothing, so Ctrl-C keeps the
 /// host's behavior and the body runs as in any scope.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_no_signal_reaches_a_scope_under_cheby_test() {
     let _serial = serial();
     let runtime = testing::runtime(2);
@@ -379,8 +379,8 @@ fn until_interrupted_no_signal_reaches_a_scope_under_cheby_test() {
 /// The isolated entry's state, for [`isolated`].
 static ISOLATED: parking_lot::Mutex<Option<(bool, State, bool)>> = parking_lot::Mutex::new(None);
 
-/// An entry thunk run without a runtime, as an isolated entry (D-713) and,
-/// until M6, every entry on Windows: opens a scope, arms it and closes it.
+/// An entry thunk run without a runtime, as an isolated entry (D-713): opens
+/// a scope, arms it and closes it.
 unsafe extern "C" fn isolated(ctx: *mut ExecCtx) -> u64 {
     // SAFETY: the entry's live context.
     let me = unsafe { &*ctx };
@@ -398,7 +398,6 @@ unsafe extern "C" fn isolated(ctx: *mut ExecCtx) -> u64 {
 /// made with `RuntimeConfig::signals` false, as `cheby test`'s, which
 /// `until_interrupted_no_signal_reaches_a_scope_under_cheby_test` covers.)
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_no_signal_reaches_a_scope_without_a_runtime() {
     let _serial = serial();
     // SAFETY: `isolated` is an entry thunk with the `EntryFn` ABI.
@@ -412,7 +411,6 @@ fn until_interrupted_no_signal_reaches_a_scope_without_a_runtime() {
 /// must unwind, every scope passes the cancellation through, and the host
 /// gets `Deadlocked` with the report.
 #[test]
-#[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
 fn end_test_root_fails_the_calling_test_once() {
     for threads in THREADS {
         let runtime = testing::runtime(threads);
@@ -459,7 +457,7 @@ fn end_test_root_fails_the_calling_test_once() {
 /// handler is its disposition, so the test binary never takes the default
 /// action.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
+#[cfg(unix)]
 fn until_interrupted_a_real_signal_cancels_an_open_scope() {
     let _serial = serial();
     let runtime = testing::with_signals(2, false);
@@ -504,7 +502,6 @@ fn until_interrupted_a_real_signal_cancels_an_open_scope() {
 /// even under a runtime that gives its scopes signals: the scope is not
 /// armed, no handler is installed, and the case ends as its body did.
 #[test]
-#[cfg_attr(windows, ignore = "signals on Windows are M6 (D-545, D-714)")]
 fn until_interrupted_a_scope_in_a_case_is_never_armed() {
     let _serial = serial();
     for threads in THREADS {

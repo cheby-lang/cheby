@@ -2,7 +2,6 @@
 //! host processes on fresh packages. `CHEBY_JS_HOST` chooses the host, and
 //! without it the tests need `node`: on a machine that has none they say so
 //! and pass.
-#![cfg(not(windows))]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failed setup step fails the test"
@@ -182,7 +181,7 @@ fn a_package_of_js_runs_there_without_the_flag() {
     let Some(package) = Package::new(&[
         (
             "cheby.toml",
-            "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"js\"]\n",
+            "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"js\"]\ncapabilities = [\"foreign\"]\n",
         ),
         (
             "src/main.cheby",
@@ -208,6 +207,10 @@ test \"calls JavaScript\" {
 #[test]
 fn a_host_that_ends_fails_its_test() {
     let Some(package) = Package::new(&[
+        (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+        ),
         (
             "src/main.cheby",
             "import std::io
@@ -299,6 +302,10 @@ test \"{name}\" {{
     };
     let (computes, waits) = (module("computes"), module("waits"));
     let Some(package) = Package::new(&[
+        (
+            "cheby.toml",
+            "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+        ),
         ("src/main.cheby", &computes),
         (
             "src/other.cheby",

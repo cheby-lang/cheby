@@ -2,7 +2,7 @@
 
 /// What has a size, seen only in this module.
 priv interface Sized {
-  fn size(Self) -> Int
+  fn size(value: Self) -> Int
 }
 
 /// A point.

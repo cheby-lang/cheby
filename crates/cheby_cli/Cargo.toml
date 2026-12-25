@@ -12,9 +12,11 @@ name = "cheby"
 path = "src/main.rs"
 
 # Embeds the runtime archive in `cheby` (D-2115): `cargo xtask dist` and
-# `cargo install --features bundled-runtime` turn it on.
+# `cargo install --features bundled-runtime` turn it on. `bundled-linker`
+# embeds the `lld` that `CHEBY_BUNDLE_LLD` names (D-2472, D-2599).
 [features]
 bundled-runtime = []
+bundled-linker = ["dep:zstd"]
 
 [dependencies]
 clap.workspace = true
@@ -23,11 +25,16 @@ cheby_diag.workspace = true
 cheby_doc.workspace = true
 cheby_driver.workspace = true
 cheby_fmt.workspace = true
+# The prover of `cheby verify` reads checked bodies (§13.14).
+cheby_iface.workspace = true
 cheby_lsp.workspace = true
 cheby_pkg.workspace = true
 cheby_repl.workspace = true
+cheby_resolve.workspace = true
 cheby_runtime.workspace = true
+cheby_types.workspace = true
 libmimalloc-sys.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 cheby_test_support.workspace = true
@@ -37,19 +44,18 @@ libtest-mimic.workspace = true
 # `tests/build.rs` compares the load commands of two executables (D-934,
 # D-1036).
 object.workspace = true
+# `tests/tls.rs`'s server on loopback (D-1011).
+rustls.workspace = true
 # `tests/format.rs` parses the lines of `--format json` (D-1944).
 serde_json.workspace = true
 # `src/build_id.rs`'s tests include `build.rs` (D-957).
 siphasher.workspace = true
 
-# `tests/tls.rs`'s server on loopback (D-1011); TLS is not built on
-# Windows until M6.
-[target.'cfg(not(windows))'.dev-dependencies]
-rustls.workspace = true
-
-# `build.rs` computes the build ID (D-957).
+# `build.rs` computes the build ID (D-957), and with `bundled-linker`
+# compresses the `lld` it embeds (D-2599).
 [build-dependencies]
 siphasher.workspace = true
+zstd = { workspace = true, optional = true }
 
 # The harnesses live under tests/ at the repository root (docs/plan/testing.md),
 # but are test targets of this crate so that nextest builds `cheby` first.

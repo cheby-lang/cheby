@@ -1,8 +1,8 @@
 // @mode: run-fail
-// @decisions: D-2519, D-2520, D-1629
-//! A call of `bigint::modulo` with a zero divisor panics at the place of
-//! the call, the start of the path that names the function, which in a
-//! pipe stage is the stage's path.
+// @decisions: D-2519, D-2520, D-1629, D-2787
+//! A call of `bigint::modulo` with a zero divisor fails its `requires`
+//! clause at the place of the call, the start of the path that names the
+//! function, which in a pipe stage is the stage's path.
 
 import std::bigint
 

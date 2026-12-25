@@ -30,6 +30,22 @@
 //! unwind pad the position of the first site that unwinds to it.
 //! Positions are only recorded for spans in the unit's own file, since a
 //! line table names one file (D-1172).
+//!
+//! # Inline scopes (D-2607)
+//!
+//! Each entry of a function's table also names the inline scope its code
+//! belongs to ([`InlineScope`]): the function's own code, or the body of a
+//! call that the release inliner replaced ([`crate::inline`]). The scopes
+//! live in the function's [`Positions::scopes`], each after the scope it
+//! was inlined into, so a chain of scopes is the chain of frames the calls
+//! would have made. Since every pass keeps a statement's position with the
+//! statement, its scope travels with it, and code generation reads the
+//! scope of each call from the call's position, for the call-site map
+//! (D-2606). A function without inlined code has no scope, and its table
+//! is what it was before scopes. An entry may have a scope and no line
+//! ([`Pos::NO_LINE`]): code copied from another file into a function that
+//! keeps no positions; [`Positions::get`] gives no position for it, so no
+//! line table row names it.
 
 use cheby_iface::Ice;
 
@@ -43,6 +59,72 @@ use crate::ir::{Block, Function, Stmt};
 pub struct Pos {
     pub line: u32,
     pub column: u32,
+}
+
+impl Pos {
+    /// No line (D-2607): an entry that only names an inline scope, which
+    /// no line table row shows. Lines count from 1.
+    pub const NO_LINE: Self = Self { line: 0, column: 0 };
+}
+
+/// An inline scope of a function ([`Positions::scopes`]): 0 for the
+/// function's own code, `n` for the scopes' `n`-th entry (D-2607).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct ScopeRef(u32);
+
+impl ScopeRef {
+    /// The function's own code.
+    pub const OWN: Self = Self(0);
+
+    /// The scope with these bits ([`ScopeRef::bits`]).
+    #[must_use]
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
+    /// Its bits: 0 for the function's own code, else the scope's number
+    /// from 1.
+    #[must_use]
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    /// Whether this is the function's own code.
+    #[must_use]
+    pub const fn is_own(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The index into [`Positions::scopes`], `None` for the function's
+    /// own code.
+    #[must_use]
+    pub fn index(self) -> Option<usize> {
+        usize::try_from(self.0.checked_sub(1)?).ok()
+    }
+}
+
+/// A call that the release inliner replaced with its callee's body
+/// (D-2606, D-2607): the frame the call would have made, which a backtrace
+/// shows all the same.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct InlineScope {
+    /// The scope the call was made in: [`ScopeRef::OWN`] for the
+    /// function's own code. A parent comes before its child in
+    /// [`Positions::scopes`].
+    pub parent: ScopeRef,
+    /// The inlined function's display name (D-1041), as a backtrace names
+    /// its frame: `demo::check`, `std::list::map::{fn#0}`.
+    pub name: Box<str>,
+    /// The call's location, `path:line:column` (D-856), when the call
+    /// recorded one: the position that the line of `parent` shows.
+    pub call: Option<Box<str>>,
+    /// Whether the call was a tail call, whose callee's frame replaced
+    /// its caller's (D-015): the line of `parent` is not shown.
+    pub tail: bool,
+    /// Whether the inlined function's own calls are located, as code
+    /// outside package `std` and std's tests are (D-856, D-870): its line
+    /// shows the position of the call it makes.
+    pub located: bool,
 }
 
 /// A position of a function's table ([`Positions::table`]): 0 for none,
@@ -79,6 +161,21 @@ impl PosRef {
     }
 }
 
+/// A source binding of a function (D-2646): the local that holds it, the
+/// name it binds and its type as users write it (D-463), which full debug
+/// info gives a debugger. Lowering records one for each name it binds in a
+/// function that keeps positions; a pass that moves a binding into a new
+/// local records that local too.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct DebugVar {
+    /// The local that holds the value.
+    pub local: crate::ir::Local,
+    /// The name, as written.
+    pub name: Box<str>,
+    /// The type, as users write it: `Int`, `List<String>`.
+    pub ty: Box<str>,
+}
+
 /// A function's positions (D-938): the table its blocks' [`PosRef`]s
 /// index, and the position of its entry.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -88,13 +185,91 @@ pub struct Positions {
     /// The position of the function's entry: its name's, for its
     /// prologue and stack check.
     pub entry: PosRef,
+    /// The inline scope of each entry of [`Positions::table`], by index
+    /// (D-2607); empty when every entry is the function's own code.
+    pub scope_of: Vec<ScopeRef>,
+    /// The function's inline scopes (D-2607), each after its parent; empty
+    /// for a function without inlined code.
+    pub scopes: Vec<InlineScope>,
+    /// The source bindings of the function's own code (D-2646), in the
+    /// order lowering bound them; empty for generated code. Like the rest
+    /// of the table, they change no code.
+    pub vars: Vec<DebugVar>,
 }
 
 impl Positions {
-    /// The position `r` names, `None` for none or one outside the table.
+    /// The position `r` names, `None` for none, one outside the table or
+    /// one without a line ([`Pos::NO_LINE`]).
     #[must_use]
     pub fn get(&self, r: PosRef) -> Option<Pos> {
-        self.table.get(r.index()?).copied()
+        self.table.get(r.index()?).copied().filter(|p| p.line != 0)
+    }
+
+    /// The entry `r` names with its scope, a line or not; `None` for none
+    /// or one outside the table.
+    #[must_use]
+    pub fn entry_at(&self, r: PosRef) -> Option<(Pos, ScopeRef)> {
+        let i = r.index()?;
+        let pos = self.table.get(i).copied()?;
+        Some((pos, self.scope_of.get(i).copied().unwrap_or(ScopeRef::OWN)))
+    }
+
+    /// The inline scope of the entry `r` names (D-2607): the function's own
+    /// code for none.
+    #[must_use]
+    pub fn scope(&self, r: PosRef) -> ScopeRef {
+        r.index()
+            .and_then(|i| self.scope_of.get(i).copied())
+            .unwrap_or(ScopeRef::OWN)
+    }
+
+    /// The scope `s` names, `None` for the function's own code.
+    #[must_use]
+    pub fn scope_info(&self, s: ScopeRef) -> Option<&InlineScope> {
+        self.scopes.get(s.index()?)
+    }
+
+    /// Appends the entry `pos` in `scope`, without looking for an equal
+    /// one, and returns its reference.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if the table is full.
+    pub fn push(&mut self, pos: Pos, scope: ScopeRef) -> Result<PosRef, Ice> {
+        let bits = u32::try_from(self.table.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| Ice::new("too many source positions in one function"))?;
+        if !scope.is_own() && self.scope_of.len() < self.table.len() {
+            self.scope_of.resize(self.table.len(), ScopeRef::OWN);
+        }
+        self.table.push(pos);
+        if !self.scope_of.is_empty() || !scope.is_own() {
+            self.scope_of.push(scope);
+        }
+        Ok(PosRef(bits))
+    }
+
+    /// Appends `scope` and returns its reference.
+    ///
+    /// # Errors
+    ///
+    /// An [`Ice`] if there are too many scopes.
+    pub fn push_scope(&mut self, scope: InlineScope) -> Result<ScopeRef, Ice> {
+        let bits = u32::try_from(self.scopes.len())
+            .ok()
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(|| Ice::new("too many inline scopes in one function"))?;
+        self.scopes.push(scope);
+        Ok(ScopeRef(bits))
+    }
+
+    /// Moves every entry to `pos`, or to no line, keeping its scope: the
+    /// function's code is copied into another file's unit, whose line
+    /// table names one file (D-1172, D-2607).
+    pub fn relocate(&mut self, pos: Option<Pos>) {
+        let pos = pos.unwrap_or(Pos::NO_LINE);
+        self.table.fill(pos);
     }
 
     /// Whether the function holds no position.
@@ -141,6 +316,9 @@ impl PosTable {
         Positions {
             table: self.table,
             entry,
+            scope_of: Vec::new(),
+            scopes: Vec::new(),
+            vars: Vec::new(),
         }
     }
 }
@@ -299,8 +477,10 @@ pub fn clear_function(f: &mut Function) {
 }
 
 /// Checks the shape of `f`'s positions: each block keeps none or one per
-/// statement and one for its terminator, and every reference, the entry's
-/// included, names an entry of the function's table.
+/// statement and one for its terminator, every reference, the entry's
+/// included, names an entry of the function's table, every entry's scope
+/// is one of the function's, and every scope comes after its parent
+/// (D-2607).
 ///
 /// # Errors
 ///
@@ -310,6 +490,33 @@ pub(crate) fn check(f: &Function) -> Result<(), String> {
     let in_table = |r: PosRef| r.index().is_none_or(|i| i < len);
     if !in_table(f.positions.entry) {
         return Err("the entry position is outside the function's table".into());
+    }
+    let scopes = &f.positions.scopes;
+    if !f.positions.scope_of.is_empty() && f.positions.scope_of.len() != len {
+        return Err(format!(
+            "{} scopes for {len} positions",
+            f.positions.scope_of.len()
+        ));
+    }
+    if let Some(bad) = f
+        .positions
+        .scope_of
+        .iter()
+        .find(|s| s.index().is_some_and(|i| i >= scopes.len()))
+    {
+        return Err(format!(
+            "a position in scope {} of {}",
+            bad.bits(),
+            scopes.len()
+        ));
+    }
+    for (i, scope) in scopes.iter().enumerate() {
+        if scope.parent.index().is_some_and(|p| p >= i) {
+            return Err(format!(
+                "scope {} comes before its parent",
+                i.saturating_add(1)
+            ));
+        }
     }
     for (id, block) in f.blocks.iter_enumerated() {
         if block.pos.is_empty() {

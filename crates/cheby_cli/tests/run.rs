@@ -2,10 +2,6 @@
 //! and on small packages. Binding whatever the milestone: these must pass.
 //! In a debug build of the toolchain, status 0 also means the leak check
 //! found no live object at exit (it would give 102).
-//!
-//! Programs do not run on Windows until M6, so this file is not built
-//! there (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -240,6 +236,57 @@ fn unsupported_constructs_reached_from_main_exit_with_one() {
 }
 
 /// `cheby check` runs every implemented phase now, not only syntax.
+/// D-282: `cheby check` reports a type error in a `test` block and a name
+/// that one of the package's targets lacks, and leaves the package's
+/// directory as it was, with or without errors.
+// @decisions: D-282
+#[test]
+fn check_sees_tests_and_targets_and_writes_no_file() {
+    let names = |dir: &Path| {
+        let mut out: Vec<PathBuf> = [dir.to_path_buf(), dir.join("src")]
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        out.sort();
+        out
+    };
+    let good = "//! Root.\n\nfn main() {\n  Nil\n}\n";
+    let in_test =
+        format!("{good}\ntest \"adds\" {{\n  let n: Int = \"one\"\n  assert n == 1\n}}\n");
+    let on_target = "//! Root.\n\n@target(native)\nfn here() -> Int {\n  1\n}\n\nfn main() {\n  let _ = here()\n}\n";
+    let both = (
+        "cheby.toml",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\", \"js\"]\n",
+    );
+    for (name, source, expected) in [
+        ("check_clean", good, None),
+        (
+            "check_test",
+            in_test.as_str(),
+            Some("error[E0047]: mismatched types\n"),
+        ),
+        (
+            "check_target",
+            on_target,
+            Some("error[E0067]: `here` exists only on `native`"),
+        ),
+    ] {
+        let dir = package(name, &[both, ("src/main.cheby", source)]);
+        let before = names(&dir);
+        let out = cheby(&dir, &["check"]);
+        assert_eq!(out.stdout, "", "{name}");
+        match expected {
+            None => assert_eq!((out.stderr.as_str(), out.status), ("", Some(0)), "{name}"),
+            Some(head) => {
+                assert!(out.stderr.starts_with(head), "{name}: {}", out.stderr);
+                assert_eq!(out.status, Some(1), "{name}");
+            }
+        }
+        assert_eq!(names(&dir), before, "{name}");
+    }
+}
+
 #[test]
 fn check_reports_resolution_errors() {
     let dir = package(
@@ -266,7 +313,11 @@ fn native_only_externals_need_a_native_only_package() {
         "src/main.cheby",
         "//! Native only.\n\nimport std::io\n\n@external(native, \"labs\")\nfn magnitude(n: Int) -> Int\n\nfn main() {\n  let m = magnitude(-7)\n  io::println(\"{m}\")\n}\n",
     );
-    let dir = package("native_only_both", &[MANIFEST, source]);
+    let both = (
+        "cheby.toml",
+        "name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+    );
+    let dir = package("native_only_both", &[both, source]);
     let out = cheby(&dir, &["run"]);
     assert_eq!(out.stdout, "");
     assert!(
@@ -279,7 +330,7 @@ fn native_only_externals_need_a_native_only_package() {
     assert_eq!(out.status, Some(1));
     let native = (
         "cheby.toml",
-        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+        "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
     );
     let dir = package("native_only_native", &[native, source]);
     let out = cheby(&dir, &["run"]);
@@ -293,6 +344,12 @@ const NATIVE_MANIFEST: (&str, &str) = (
     "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
 );
 
+/// [`NATIVE_MANIFEST`] with the capability of foreign functions (D-2507).
+const FOREIGN_MANIFEST: (&str, &str) = (
+    "cheby.toml",
+    "name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
+);
+
 /// Problems with native symbols are coded program errors (D-419, D-442,
 /// D-455), never internal compiler errors.
 #[test]
@@ -301,7 +358,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_reserved",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Reserved.\n\n@external(native, \"cheby_rt_drop\")\nfn evil(text: String) -> String\n\nfn main() {\n  Nil\n}\n",
@@ -322,7 +379,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_runtime_export",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Reserved too.\n\nimport std::io\n\n@external(native, \"cheby_io_println\")\nfn second(text: String) -> String\n\nfn main() {\n  io::println(\"a\")\n}\n",
@@ -342,7 +399,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_conflict",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Conflict.\n\nimport std::io\n\n@external(native, \"labs\")\npub fn first(n: Int) -> Int\n\n@external(native, \"labs\")\npub fn second(n: I32) -> I32\n\nfn main() {\n  io::println(\"a\")\n}\n",
@@ -364,7 +421,7 @@ fn native_symbol_errors_are_diagnostics() {
     let dir = package(
         "native_missing",
         &[
-            NATIVE_MANIFEST,
+            FOREIGN_MANIFEST,
             (
                 "src/main.cheby",
                 "//! Missing.\n\n@external(native, \"no_such_symbol_xyz\")\nfn say(text: String)\n\nfn main() {\n  say(\"direct\")\n}\n",
@@ -426,6 +483,7 @@ fn run_with_closed_stdout(name: &str, main_body: &str) -> (Option<i32>, String) 
 
 /// Once `io::write_stdout` has returned `Err`, the text it reported may
 /// stay unwritten without ending the program (D-574).
+// @decisions: D-574
 #[test]
 fn a_reported_stdout_failure_keeps_the_exit_status() {
     let (status, stderr) = run_with_closed_stdout("stdout_reported", "");
@@ -527,6 +585,7 @@ fn a_detached_write_failure_while_main_runs_exits_with_one() {
 /// stops a fiber only at its next safepoint. The test checks that the
 /// process is still waiting 300 ms after `main`'s line, then closes the
 /// pipe, so the blocked write fails after the status was fixed.
+// @decisions: D-785
 #[test]
 fn a_detached_write_failure_after_main_returned_keeps_the_status() {
     use std::io::{BufRead as _, BufReader, Read as _};
@@ -594,6 +653,7 @@ fn a_detached_write_failure_after_main_returned_keeps_the_status() {
 /// D-783: a write that fails during `cheby test` stops the run at once.
 /// Nothing more is printed, not the failing test's line, not the next
 /// test's, not the summary, and `cheby test` exits with 1.
+// @decisions: D-783
 #[test]
 fn a_write_failure_ends_cheby_test_with_one() {
     let (status, stdout) = with_broken_stderr(
@@ -861,7 +921,7 @@ fn main() {
   })
   let text = "[" + string::join(records, ", ") + "]"
   let assert Ok(value) = json::parse_value(text)
-  let written = json::to_string(value)
+  let written = json::to_string(json::from_value(value))
   let size = string::length(written)
   io::println("{size}")
 }
@@ -1253,6 +1313,7 @@ fn a_shared_field_read_reuses_no_other_variant() {
 /// D-658: an invalid `CHEBY_THREADS` stops `cheby run` before `main`, and
 /// `cheby test` and the REPL before they start, with the same line and
 /// status 1.
+// @decisions: D-658
 #[test]
 fn an_invalid_thread_count_stops_run_test_and_repl() {
     let line = "error: CHEBY_THREADS must be a whole number of at least 1, not \"four\"\n";
@@ -1286,6 +1347,32 @@ fn an_invalid_thread_count_stops_run_test_and_repl() {
         assert_eq!(out.status, Some(0), "{threads}: {}", out.stderr);
         let out = cheby_env(&dir, &["test"], &[("CHEBY_THREADS", threads)], None);
         assert_eq!(out.status, Some(0), "{threads}: {}", out.stdout);
+    }
+}
+
+/// D-746: `CHEBY_RC` names a mode, an empty value is the default, and any
+/// other value is an error of the build and of the session, with status 1.
+// @decisions: D-746
+#[test]
+fn an_invalid_rc_mode_stops_run_and_repl() {
+    let hello = repo_root().join("docs/examples/001_hello_world");
+    let dir = Path::new(TMP).join(format!("repl-rc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env = [("CHEBY_RC", "bogus")];
+    let line = "error: CHEBY_RC must be `naive` or `perceus`, not `bogus`\n";
+    for out in [
+        cheby_env(&hello, &["run"], &env, None),
+        cheby_env(&dir, &["repl"], &env, Some(b"1 + 1\n")),
+    ] {
+        assert_eq!(out.stderr, line);
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.status, Some(1));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+    for mode in ["", "naive", "perceus"] {
+        let out = cheby_env(&hello, &["run"], &[("CHEBY_RC", mode)], None);
+        assert_eq!(out.stdout, "Hello, world!\n", "{mode}: {}", out.stderr);
+        assert_eq!(out.status, Some(0), "{mode}");
     }
 }
 
@@ -1334,6 +1421,7 @@ fn hello_world_runs_without_unwind_edges() {
 /// `CHEBY_UNWIND_EDGES=off` flushes standard output, prints its report,
 /// then the fatal line, and ends the process with a nonzero status, never
 /// by a signal: the code has no edges to unwind by.
+// @decisions: D-770
 #[test]
 fn a_panic_without_unwind_edges_is_fatal_with_its_report() {
     let dir = package(
@@ -1366,6 +1454,45 @@ fn a_panic_without_unwind_edges_is_fatal_with_its_report() {
     assert_eq!(out.stdout, "before\n");
     assert!(!out.stderr.contains("fatal"), "{}", out.stderr);
     assert_eq!(out.status, Some(101), "{}", out.stderr);
+}
+
+/// D-820: the report of a raise in code without unwind edges goes to the
+/// real standard error, never to the capture of the test that raised, which
+/// no host would replay after the process ended. What the test itself wrote
+/// before stays in its capture and is lost.
+// @decisions: D-820
+#[test]
+fn a_panicking_test_without_unwind_edges_reports_to_the_real_stderr() {
+    let dir = package(
+        "edgeless_test",
+        &[
+            MANIFEST,
+            (
+                "src/main.cheby",
+                "//! A test that panics.\n\nimport std::io\n\nfn main() {\n  Nil\n}\n\ntest \"stops\" {\n  io::eprintln(\"captured\")\n  panic as \"stop here\"\n}\n",
+            ),
+        ],
+    );
+    let out = cheby_env(&dir, &["test"], &[("CHEBY_UNWIND_EDGES", "off")], None);
+    assert!(
+        out.stderr
+            .contains("panicked at src/main.cheby:11:3:\nstop here\n"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.ends_with(EDGELESS), "{}", out.stderr);
+    assert!(!out.stderr.contains("captured"), "{}", out.stderr);
+    assert!(
+        matches!(out.status, Some(code) if code != 0),
+        "{}: {}",
+        out.describe_status(),
+        out.stderr
+    );
+    // With the edges, the report is in the test's block on standard output,
+    // and the test's own text goes to where the test wrote it.
+    let out = cheby(&dir, &["test"]);
+    assert_eq!(out.stderr, "captured\n");
+    assert!(out.stdout.contains("stop here"), "{}", out.stdout);
 }
 
 /// D-770: constant evaluation carries the setting like
@@ -1475,6 +1602,7 @@ const SCOPED_READER: &str = "//! A detached fiber waits for a scoped child block
 /// open. Before the fix it waited for the read. At every thread count,
 /// one included: the child waits on the blocking pool, which holds no
 /// worker (D-683, D-814).
+// @decisions: D-786
 #[test]
 fn a_detached_fiber_waiting_for_a_blocked_reader_does_not_hold_up_run() {
     for threads in ["1", "2", "4"] {
@@ -1743,10 +1871,6 @@ fn e0076(stderr: &str) -> Option<String> {
 /// fresh cache (D-1128); until K5b caches results, the two orders are the
 /// two command orders.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn const_verdict_near_the_memory_limit_is_one_across_commands() {
     for (n, over) in [(VERDICT_UNDER, false), (VERDICT_OVER, true)] {
         let main = format!(
@@ -2545,6 +2669,7 @@ fn main() {
 /// included. The build runs with an empty cache, where std's first use
 /// writes std's release records, and again with that cache warm, and both
 /// print what the debug build prints.
+// @decisions: D-251, D-1776
 #[test]
 fn std_accessors_inline_over_decoded_interfaces_cold_and_warm() {
     let source = format!("{MAP_ACCESSORS}{LOG_PADDING}");
@@ -2697,6 +2822,7 @@ fn main() {
 /// D-015, D-1761: the clone of `list::fold` calls itself in tail position,
 /// so a fold over 300,000 elements runs in a stack of 1 MiB in release as
 /// in debug, and prints the same.
+// @decisions: D-1761
 #[test]
 fn a_clone_loop_does_not_grow_the_stack() {
     let dir = package(
@@ -2740,10 +2866,10 @@ fn main() {
 }
 ";
 
-/// D-1771: in release the callback is inlined into the clone of
-/// `list::fold`, and a backtrace names the clone as `std::list::fold`, at the
-/// panic's location, which the inlined callback keeps. The panic's message
-/// and location are the debug run's.
+/// D-1771, D-2606: in release the callback is inlined into the clone of
+/// `list::fold`, and a backtrace still shows the callback's frame at the
+/// panic's location, then the clone as `std::list::fold`, without one: the
+/// whole report is the debug run's.
 #[test]
 fn a_backtrace_names_a_clone_as_its_function() {
     let dir = package(
@@ -2785,16 +2911,14 @@ fn a_backtrace_names_a_clone_as_its_function() {
         "{}",
         release.stderr
     );
-    for frame in [
-        "  in std::list::fold at src/main.cheby:10:15\n",
-        "  in app::main at src/main.cheby:8:15\n",
-    ] {
-        assert!(
-            release.stderr.contains(frame),
-            "{frame}:\n{}",
-            release.stderr
-        );
-    }
+    assert!(
+        release.stderr.contains(
+            "  in app::main::{fn#0} at src/main.cheby:10:15\n  in std::list::fold\n  in app::main at src/main.cheby:8:15\n"
+        ),
+        "{}",
+        release.stderr
+    );
+    assert_eq!(release.stderr, debug.stderr);
 }
 
 /// A fold that carries a `Float`: in release its clone takes and returns
@@ -3018,11 +3142,8 @@ const FOLDED_CONSTANTS_OUT: &str = "1776.5287921960844\n3.141592653589793\nNaN\n
 /// the bits the images hold at the edges of each type (NaN, -0.0, an
 /// infinity, the integer extremes), so the release run and the debug run
 /// print the same.
+// @decisions: D-257, D-1782
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn release_reads_scalar_constants_as_their_values() {
     let dir = folded_package("folded_constants");
     let cache = fresh_cache();
@@ -3083,10 +3204,6 @@ fn release_reads_scalar_constants_as_their_values() {
 /// constants' slots as before, and the release executable, which folds
 /// them, prints what the debug run prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and builds executables; Windows support is M6 (D-545, D-935)"
-)]
 fn the_consts_lever_off_reads_slots_and_executables_fold() {
     let dir = folded_package("folded_constants_off");
     let cache = fresh_cache();

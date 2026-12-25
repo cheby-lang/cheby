@@ -96,11 +96,7 @@ mod timing;
 
 pub use native::{NativeLibrary, generation_symbol, resolve as resolve_native, split_generation};
 pub use timing::LoadTimes;
-// The tests compile and run machine code. Windows support is M6 (D-545),
-// so they are not built there. Two attributes, not `all(test, …)`, so
-// Clippy still sees a test module (`allow-unwrap-in-tests`).
 #[cfg(test)]
-#[cfg(not(windows))]
 mod tests;
 
 /// Why the JIT failed. None of these is a diagnostic about the program
@@ -436,7 +432,8 @@ impl Jit {
         // Tried before the process's symbols (Cranelift asks the last
         // lookup function first); the runtime's registry comes before both.
         // Within it, the defined and stubbed symbols, then the package
-        // libraries in order (D-941). A name of a later library generation
+        // libraries in order (D-941), then the process as [`resolve`] asks
+        // it, so both bind the same function. A name of a later library generation
         // is resolved here whole: runtime, that generation's libraries,
         // process ([`generation_symbol`]).
         builder.symbol_lookup_fn(Box::new(move |name| {
@@ -455,6 +452,7 @@ impl Jit {
                     .first()?
                     .iter()
                     .find_map(|library| library.lookup(name))
+                    .or_else(|| native::process_symbol(name))
             })
         }));
         let arena = memory::ReservedArena::new(memory::ARENA_SIZE)
@@ -1224,21 +1222,20 @@ impl Jit {
         Ok(Entry { thunk, jit: self })
     }
 
-    /// Whether the module declares `name` (tests, which do not build on
-    /// Windows until M6).
-    #[cfg(all(test, not(windows)))]
+    /// Whether the module declares `name` (tests).
+    #[cfg(test)]
     fn declares(&self, name: &str) -> bool {
         self.module.get_name(name).is_some()
     }
 
     /// Whether a loaded record defined the global `name` (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn defines(&self, name: &str) -> bool {
         self.loaded.defined.contains(name)
     }
 
     /// How many functions and data objects the module declares (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn declared(&self) -> usize {
         let declarations = self.module.declarations();
         declarations
@@ -1248,14 +1245,14 @@ impl Jit {
     }
 
     /// The function of a fresh unit's `key` (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn func_id(&self, key: FnKey) -> Option<cranelift_module::FuncId> {
         self.loaded.funcs.get(&key).copied()
     }
 
     /// The name `id` was declared with, `None` for an anonymous one
     /// (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn func_name(&self, id: cranelift_module::FuncId) -> Option<String> {
         self.module
             .declarations()
@@ -1265,7 +1262,7 @@ impl Jit {
     }
 
     /// The name the slot `slot` was declared with (tests).
-    #[cfg(all(test, not(windows)))]
+    #[cfg(test)]
     fn slot_name(&self, slot: SlotHandle) -> Option<String> {
         self.module
             .declarations()

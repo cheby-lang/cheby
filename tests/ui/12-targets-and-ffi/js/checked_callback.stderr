@@ -1,0 +1,8 @@
+panicked at tests/ui/12-targets-and-ffi/js/checked_callback/src/main.cheby:24:42:
+precondition failed: Port: p > 0
+  left: -1
+ right: 0
+panicked at tests/ui/12-targets-and-ffi/js/checked_callback/src/main.cheby:28:13:
+precondition failed: Port: p > 0
+  left: 0
+ right: 0

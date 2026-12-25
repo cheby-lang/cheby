@@ -1,0 +1,22 @@
+error[E0013]: expected a pattern, found `requires`
+ --> tests/ui/04-declarations/contracts/contract_keyword_name.cheby:8:7
+  |
+8 |   let requires = 1
+  |       ^^^^^^^^
+  |
+  = help: `requires` is a keyword of contracts and cannot be a name; choose another name
+
+error[E0013]: expected an expression, found `requires`
+ --> tests/ui/04-declarations/contracts/contract_keyword_name.cheby:9:10
+  |
+9 |   assert requires == 1
+  |          ^^^^^^^^
+  |
+  = help: `requires` is a keyword of contracts and cannot be a name; choose another name
+
+error[E0013]: expected a line break or `}`, found `==`
+ --> tests/ui/04-declarations/contracts/contract_keyword_name.cheby:9:19
+  |
+9 |   assert requires == 1
+  |                   ^^
+

@@ -1,0 +1,7 @@
+name = "app"
+version = "0.1.0"
+targets = ["native"]
+
+[dependencies]
+sql = { git = "https://github.com/example/cheby-sql", tag = "v1.4.0" }
+# ^ action grant it in a new table `[grants]` of `cheby.toml`: `"https://github.com/example/cheby-sql" = ["foreign"]`

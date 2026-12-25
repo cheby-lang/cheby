@@ -8,7 +8,7 @@
 import std::io
 
 interface Problem: Show {
-  fn code(Self) -> Int
+  fn code(problem: Self) -> Int
 }
 
 type Outage {

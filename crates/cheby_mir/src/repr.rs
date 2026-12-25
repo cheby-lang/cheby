@@ -360,6 +360,9 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         };
         let plain = ForeignSig {
             params: vec![CType::I64, CType::Ptr],
@@ -382,6 +385,9 @@ mod tests {
             call_site_counts: false,
             kernel: None,
             js_kernel: None,
+            capability: None,
+            contract: None,
+            reach: None,
         };
         assert_eq!(
             foreign_sig_with_context(&nullary, &globals, true),

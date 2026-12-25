@@ -95,6 +95,7 @@ symbols! {
     MAP = 45 "Map";
     SET = 46 "Set";
     BYTES = 47 "Bytes";
+    VALUE = 48 "value";
 }
 
 /// The number of shards of an [`Interner`], a power of two.

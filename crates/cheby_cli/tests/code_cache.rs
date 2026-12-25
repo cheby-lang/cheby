@@ -5,8 +5,10 @@
 //! `CHEBY_RC=naive` keys records of its own; `--reuse-report` prints the
 //! same warm as cold; two copies of a package under one basename write
 //! the same records and blobs; a type error outside the root prints what
-//! `cheby check` prints, cold and warm; and a test named like a function
-//! does not stop a warm run.
+//! `cheby check` prints, cold and warm; a test named like a function
+//! does not stop a warm run; and release builds keep records of their own,
+//! so a body edit compiles the edited module and the modules that copied
+//! the body, and nothing else (D-2590, D-2591).
 //!
 //! Every pair of commands shares one fresh `CHEBY_CACHE` (D-1128), set on
 //! each child's `Command`; nothing here sets a variable of the test process.
@@ -235,11 +237,8 @@ fn same_output(first: &Ran, second: &Ran) {
 /// D-914, D-1193: a second `cheby run` loads every package module's code
 /// record (a `code.run` hit each, no miss) and prints what the first
 /// printed, which missed every one.
+// @decisions: D-914
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_run_loads_every_module() {
     let scratch = Scratch::new("run");
     let dir = package(&scratch.path().join("app"));
@@ -268,10 +267,6 @@ fn code_cache_warm_run_loads_every_module() {
 /// kind) and tests unit's record, and prints the same report; so does a
 /// filtered run after them, from the same records.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_test_loads_every_module() {
     let scratch = Scratch::new("test");
     let dir = package(&scratch.path().join("app"));
@@ -317,10 +312,6 @@ fn code_cache_warm_test_loads_every_module() {
 /// constant); a second one, whose constants all hit their entries, lowers
 /// and loads nothing and prints what the first printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_warm_check_whose_constants_hit_loads_nothing() {
     let scratch = Scratch::new("check");
     let dir = package(&scratch.path().join("app"));
@@ -345,11 +336,8 @@ fn code_cache_warm_check_whose_constants_hit_loads_nothing() {
 
 /// D-812's case without a mask change: a body edit misses only the edited
 /// module's record, and the run prints as before.
+// @decisions: D-248, D-249
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_body_edit_misses_only_its_module() {
     let scratch = Scratch::new("edit");
     let dir = package(&scratch.path().join("app"));
@@ -377,10 +365,6 @@ fn code_cache_body_edit_misses_only_its_module() {
 /// hits the naive records, and a default run on the same cache misses
 /// them; each prints the same.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_naive_records_are_their_own() {
     let scratch = Scratch::new("naive");
     let dir = package(&scratch.path().join("app"));
@@ -415,10 +399,6 @@ fn code_cache_naive_records_are_their_own() {
 /// second command loads every package unit from its record (a hit each)
 /// and replays the reuse lines cached beside it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_reuse_report_warm_as_cold() {
     let scratch = Scratch::new("reuse");
     let dir = package(&scratch.path().join("app"));
@@ -450,10 +430,6 @@ fn code_cache_reuse_report_warm_as_cold() {
 /// prints what a cold report prints, and writes the lines; a third command
 /// then loads every unit from its record.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_reuse_report_after_a_plain_run() {
     let scratch = Scratch::new("reuse-plain");
     let dir = package(&scratch.path().join("app"));
@@ -507,10 +483,6 @@ fn entries(cache: &Path, kind: &str) -> Vec<(String, Vec<u8>)> {
 /// the same `v1/rec` and `v1/blob` entries byte for byte, code and tests
 /// records among them (item 11 compares only `cheby check`'s caches).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn code_cache_records_identical_from_two_paths() {
     let scratch = Scratch::new("paths");
     let a = package(&scratch.path().join("one").join("pkg"));
@@ -519,9 +491,15 @@ fn code_cache_records_identical_from_two_paths() {
         scratch.path().join("cache-a"),
         scratch.path().join("cache-b"),
     );
-    for args in [["run"], ["test"]] {
-        let ran_a = cheby(&a, &args, &cache_a, &scratch.path().join("log-a"), &[]);
-        let ran_b = cheby(&b, &args, &cache_b, &scratch.path().join("log-b"), &[]);
+    // The release records hold no def numbers and no path (D-2592).
+    for args in [
+        ["run"].as_slice(),
+        &["test"],
+        &["run", "--release"],
+        &["test", "--release"],
+    ] {
+        let ran_a = cheby(&a, args, &cache_a, &scratch.path().join("log-a"), &[]);
+        let ran_b = cheby(&b, args, &cache_b, &scratch.path().join("log-b"), &[]);
         assert_eq!(ran_a.out.status, Some(0), "{}", ran_a.out.stderr);
         same_output(&ran_a, &ran_b);
     }
@@ -605,11 +583,8 @@ fn parses(log: &[String]) -> Vec<String> {
 /// parse only the edited module and miss only its code (and tests) record;
 /// what they print equals a cold run of the edited package on a fresh
 /// cache (D-268).
+// @decisions: D-1250
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_one_body_edit_parses_only_its_module() {
     let scratch = Scratch::new("warm-edit");
     let dir = warm_package(&scratch.path().join("warm"));
@@ -655,10 +630,6 @@ fn warm_run_one_body_edit_parses_only_its_module() {
 /// all hit parses nothing on a second `cheby run`, and prints what the first
 /// printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_constants_that_hit_parse_nothing() {
     let scratch = Scratch::new("warm-consts");
     let dir = package(&scratch.path().join("app"));
@@ -689,10 +660,6 @@ fn warm_run_constants_that_hit_parse_nothing() {
 /// and a cold run of the edited package on a fresh cache write the same
 /// bytes under every key both hold.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_miss_against_decoded_hits_equals_cold() {
     let scratch = Scratch::new("warm-hazard");
     let dir = warm_package(&scratch.path().join("warm"));
@@ -805,11 +772,8 @@ pub fn twice(s: String) -> Int {
 /// cache, what `cheby check` prints (the error and its warning), never an
 /// internal error; the erroring module's front record is never written, so
 /// the warm command parses it again.
+// @decisions: D-268
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_error_outside_the_root_prints_checks_diagnostics() {
     let scratch = Scratch::new("warm-error");
     let dir = package_of(
@@ -851,10 +815,6 @@ fn warm_run_error_outside_the_root_prints_checks_diagnostics() {
 /// a type error edited into a module the root imports prints, on the warm
 /// cache, what `cheby check` prints of the edited package.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_error_edited_outside_the_root_prints_checks_diagnostics() {
     let scratch = Scratch::new("warm-error-edit");
     let dir = package_of(
@@ -915,10 +875,6 @@ test \"size\" {
 /// one cache load every package module's code and print what the first
 /// printed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn warm_run_test_named_like_a_function() {
     let scratch = Scratch::new("warm-named");
     let dir = package_of(
@@ -1142,10 +1098,6 @@ fn dyn_package(dir: &Path, main: &str) -> PathBuf {
 /// and on a warm one, which loads the copies from two records (D-918), and
 /// in a constant's initializer, whose value the program then holds.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn dyn_values_of_two_modules_are_equal_on_a_run() {
     let scratch = Scratch::new("dyn-equal");
     let dir = dyn_package(
@@ -1194,10 +1146,6 @@ fn main() {
 /// when the two types are one, so the two units' descriptors must agree
 /// before the walk reaches it: an answer of False would hide the panic.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_function_inside_dyn_values_of_two_modules_panics() {
     let scratch = Scratch::new("dyn-function");
     let dir = dyn_package(
@@ -1230,10 +1178,6 @@ fn main() {
 /// modules converted once, and a `Map` finds it through the other module's
 /// key: equal values hash alike and now compare alike.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn set_and_map_of_dyn_values_of_two_modules() {
     let scratch = Scratch::new("dyn-set");
     let dir = dyn_package(
@@ -1276,10 +1220,6 @@ fn main() {
 /// the name and the module path. Only the empty lists read descriptors
 /// alone: a value's own constructor would tell the others apart (D-559).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn types_of_one_printed_name_stay_apart_on_a_run() {
     let scratch = Scratch::new("dyn-apart");
     let dir = dyn_package(
@@ -1316,10 +1256,6 @@ fn main() {
 /// each hold a copy of a `priv` type's descriptor, and a value from each
 /// compares equal.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn a_module_tests_unit_agrees_with_its_code_unit() {
     let scratch = Scratch::new("dyn-tests");
     let dir = dyn_package(
@@ -1329,4 +1265,335 @@ fn a_module_tests_unit_agrees_with_its_code_unit() {
     let (first, second) = twice(&scratch, &dir, &["test"], &[]);
     assert_eq!(first.out.status, Some(0), "{}", first.out.stdout);
     same_output(&first, &second);
+}
+
+// D-2590 to D-2592, D-2484: release records of the package's own modules.
+
+/// The root of the release package: it calls a function small enough to
+/// be inlined, a recursive one that is not, and one of another module.
+const REL_MAIN: &str = "//! Root: prints what its modules give.
+
+import std::io
+
+import rel::numbers
+import rel::words
+
+fn main() {
+  let n = numbers::three()
+  let s = numbers::sum_to(10, 0)
+  let g = words::greeting()
+  io::println(\"{n} {s} {g}\")
+}
+";
+
+/// The module the release tests edit, with the package's only test.
+const REL_NUMBERS: &str = "//! Numbers the tests edit.
+
+/// A small number, which `main` inlines.
+pub fn three() -> Int {
+  3
+}
+
+/// The sum of the numbers from 1 to `n`, added to `acc`: recursive, so
+/// never inlined.
+pub fn sum_to(n: Int, acc: Int) -> Int {
+  case n {
+    0 => acc
+    _ => sum_to(n - 1, acc + n)
+  }
+}
+
+test \"three is positive\" {
+  assert three() > 0
+}
+";
+
+const REL_WORDS: &str = "//! A word nobody edits.
+
+/// A greeting.
+pub fn greeting() -> String {
+  \"hello\"
+}
+";
+
+/// Writes the release package `rel` into `dir`, with `numbers` as its
+/// module `numbers`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: failing to write the package fails the test"
+)]
+fn rel_package(dir: &Path, numbers: &str) -> PathBuf {
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("cheby.toml"),
+        "name = \"rel\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for (file, text) in [
+        ("main.cheby", REL_MAIN),
+        ("numbers.cheby", numbers),
+        ("words.cheby", REL_WORDS),
+    ] {
+        std::fs::write(dir.join("src").join(file), text).unwrap();
+    }
+    dir.to_path_buf()
+}
+
+/// The lines of a log that start with `prefix` and end with ` miss`.
+/// Where two executables differ: their lengths, and each section whose
+/// bytes differ, with the first offset inside it, so that a failure on a
+/// platform no developer has at hand says what to look at.
+fn where_they_differ(a: &[u8], b: &[u8]) -> String {
+    use object::{Object as _, ObjectSection as _};
+    use std::fmt::Write as _;
+    let mut out = format!("{} and {} bytes", a.len(), b.len());
+    let (Ok(fa), Ok(fb)) = (object::File::parse(a), object::File::parse(b)) else {
+        return out;
+    };
+    for sa in fa.sections() {
+        let name = sa.name().unwrap_or("?");
+        let segment = sa.segment_name().ok().flatten();
+        let Some(sb) = fb.sections().find(|s| {
+            s.name().is_ok_and(|n| n == name) && s.segment_name().ok().flatten() == segment
+        }) else {
+            let _ = write!(out, "; {name} only in the first");
+            continue;
+        };
+        let (Ok(da), Ok(db)) = (sa.data(), sb.data()) else {
+            continue;
+        };
+        if da != db {
+            let first = da.iter().zip(db).position(|(x, y)| x != y);
+            let _ = write!(
+                out,
+                "; {}{name} differs ({} and {} bytes, first at {first:?})",
+                segment.map_or_else(String::new, |s| format!("{s},")),
+                da.len(),
+                db.len()
+            );
+            let (ia, ib) = (sa.index(), sb.index());
+            let (na, nb) = (symbols_in(&fa, ia), symbols_in(&fb, ib));
+            for (symbol, bytes) in &na {
+                match nb.iter().find(|(other, _)| other == symbol) {
+                    None => {
+                        let _ = write!(out, "; {symbol} only in the first");
+                    }
+                    Some((_, other)) if other != bytes => {
+                        let _ =
+                            write!(out, "; {symbol}: {} and {} bytes", bytes.len(), other.len());
+                    }
+                    Some(_) => {}
+                }
+            }
+            for (symbol, _) in nb.iter().filter(|(s, _)| !na.iter().any(|(o, _)| o == s)) {
+                let _ = write!(out, "; {symbol} only in the second");
+            }
+        }
+    }
+    out
+}
+
+/// The named symbols of section `index`, each with the bytes from its
+/// address to the next symbol's or the section's end.
+fn symbols_in(file: &object::File<'_>, index: object::SectionIndex) -> Vec<(String, Vec<u8>)> {
+    use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
+    let Ok(section) = file.section_by_index(index) else {
+        return Vec::new();
+    };
+    let (Ok(data), start) = (section.data(), section.address()) else {
+        return Vec::new();
+    };
+    let mut symbols: Vec<(u64, String)> = file
+        .symbols()
+        .filter(|s| s.section_index() == Some(index))
+        .filter_map(|s| Some((s.address(), s.name().ok()?.to_owned())))
+        .collect();
+    symbols.sort();
+    let end = start.saturating_add(u64::try_from(data.len()).unwrap_or(0));
+    (0..symbols.len())
+        .filter_map(|i| {
+            let (address, name) = symbols.get(i)?;
+            let next = symbols.get(i.saturating_add(1)).map_or(end, |(a, _)| *a);
+            let from = usize::try_from(address.checked_sub(start)?).ok()?;
+            let to = usize::try_from(next.checked_sub(start)?).ok()?;
+            Some((name.clone(), data.get(from..to)?.to_vec()))
+        })
+        .collect()
+}
+
+fn misses(log: &[String], prefix: &str) -> Vec<String> {
+    log.iter()
+        .filter(|l| l.starts_with(prefix) && l.ends_with(" miss"))
+        .cloned()
+        .collect()
+}
+
+/// The lines of a log that start with `prefix`.
+fn lines(log: &[String], prefix: &str) -> Vec<String> {
+    log.iter()
+        .filter(|l| l.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+/// D-2590, D-2591, D-2484: a second `cheby run --release` and `cheby test
+/// --release` load every package unit from its release records. After an
+/// edit of a body that no other module copies, a release run lowers,
+/// optimizes and compiles the edited module alone, and so does a release
+/// test run; after an edit of a body that `main` inlined, a release run
+/// compiles that module and `main`'s, and not the third. Each prints what
+/// a release run on a fresh cache prints (D-972).
+// @decisions: D-2591, D-2594
+#[test]
+fn release_records_one_body_edit_compiles_one_module() {
+    let scratch = Scratch::new("release-edit");
+    let dir = rel_package(&scratch.path().join("rel"), REL_NUMBERS);
+    let cache = scratch.path().join("cache");
+    let log = scratch.path().join("log");
+    let fresh = |args: &[&str], n: u32| {
+        cheby(
+            &dir,
+            args,
+            &scratch.path().join(format!("fresh-{n}")),
+            &scratch.path().join("log-fresh"),
+            &[],
+        )
+    };
+    let run = ["run", "--release"];
+    let test = ["test", "--release"];
+    let cold = cheby(&dir, &run, &cache, &log, &[]);
+    assert_eq!(cold.out.status, Some(0), "{}", cold.out.stderr);
+    assert_eq!(cold.out.stdout, "3 55 hello\n");
+    assert_eq!(
+        lines(&cold.log, "release "),
+        [
+            "release rel miss",
+            "release rel::numbers miss",
+            "release rel::words miss"
+        ]
+    );
+    let warm = cheby(&dir, &run, &cache, &log, &[]);
+    same_output(&cold, &warm);
+    for prefix in ["code.run ", "facts ", "masks ", "release "] {
+        assert_eq!(
+            misses(&warm.log, prefix),
+            Vec::<String>::new(),
+            "{:?}",
+            warm.log
+        );
+        assert_eq!(
+            lines(&warm.log, prefix).len(),
+            3,
+            "{prefix}: {:?}",
+            warm.log
+        );
+    }
+    let tested = cheby(&dir, &test, &cache, &log, &[]);
+    assert_eq!(tested.out.status, Some(0), "{}", tested.out.stderr);
+    let again = cheby(&dir, &test, &cache, &log, &[]);
+    same_output(&tested, &again);
+    assert_eq!(
+        lines(&again.log, "tests.test "),
+        ["tests.test rel::numbers#tests hit"]
+    );
+    assert_eq!(
+        misses(&again.log, ""),
+        Vec::<String>::new(),
+        "{:?}",
+        again.log
+    );
+    // A body that no other module copies: `main` asked only whether it
+    // may inline `sum_to`, which it may not.
+    let edited = REL_NUMBERS.replace("acc + n)", "n + acc)");
+    std::fs::write(dir.join("src/numbers.cheby"), &edited).unwrap();
+    let one = cheby(&dir, &run, &cache, &log, &[]);
+    same_output(&fresh(&run, 1), &one);
+    assert_eq!(
+        misses(&one.log, "code.run "),
+        ["code.run rel::numbers miss"]
+    );
+    assert_eq!(misses(&one.log, "release "), ["release rel::numbers miss"]);
+    // The build checked every module of the package all the same, and a
+    // module is parsed only to be checked (D-2594). A debug build checks
+    // none that the cache answers for.
+    assert_eq!(
+        lines(&one.log, "parse "),
+        ["parse rel", "parse rel::numbers", "parse rel::words"]
+    );
+    cheby(&dir, &["run"], &cache, &log, &[]);
+    let debug = cheby(&dir, &["run"], &cache, &log, &[]);
+    assert_eq!(lines(&debug.log, "parse "), Vec::<String>::new());
+    let one_test = cheby(&dir, &test, &cache, &log, &[]);
+    same_output(&fresh(&test, 2), &one_test);
+    assert_eq!(
+        code_lookups(&one_test.log, "test")
+            .into_iter()
+            .filter(|l| l.ends_with(" miss"))
+            .collect::<Vec<_>>(),
+        [
+            "code.test rel::numbers miss",
+            "tests.test rel::numbers#tests miss"
+        ]
+    );
+    // A body that `main` inlined: both modules, and not `rel::words`.
+    std::fs::write(
+        dir.join("src/numbers.cheby"),
+        edited.replace("\n  3\n", "\n  4\n"),
+    )
+    .unwrap();
+    let two = cheby(&dir, &run, &cache, &log, &[]);
+    same_output(&fresh(&run, 3), &two);
+    assert_eq!(two.out.stdout, "4 55 hello\n");
+    assert_eq!(
+        misses(&two.log, "code.run "),
+        ["code.run rel miss", "code.run rel::numbers miss"]
+    );
+}
+
+/// D-2590, D-972: a release executable built from release records after an
+/// edit is the same bytes as one built on a fresh cache.
+// @decisions: D-2590
+#[test]
+fn release_records_build_the_same_executable() {
+    let scratch = Scratch::new("release-build");
+    let dir = rel_package(&scratch.path().join("rel"), REL_NUMBERS);
+    let cache = scratch.path().join("cache");
+    let log = scratch.path().join("log");
+    // The same basename in each directory: ld64 derives `LC_UUID` and the
+    // signature's identifier from it (D-933), so only executables of one
+    // name can be the same bytes on macOS.
+    let exe = |name: &str| scratch.path().join(name).join("rel");
+    for name in ["cold", "warm", "fresh"] {
+        std::fs::create_dir_all(scratch.path().join(name)).unwrap();
+    }
+    let build = |out: &Path, cache: &Path| {
+        let out = out.to_str().unwrap();
+        cheby(&dir, &["build", "--release", "-o", out], cache, &log, &[])
+    };
+    let cold = build(&exe("cold"), &cache);
+    assert_eq!(cold.out.status, Some(0), "{}", cold.out.stderr);
+    std::fs::write(
+        dir.join("src/numbers.cheby"),
+        REL_NUMBERS.replace("acc + n)", "n + acc)"),
+    )
+    .unwrap();
+    let warm = build(&exe("warm"), &cache);
+    assert_eq!(warm.out.status, Some(0), "{}", warm.out.stderr);
+    assert_eq!(
+        misses(&warm.log, "code.run "),
+        ["code.run rel::numbers miss"]
+    );
+    let fresh = build(&exe("fresh"), &scratch.path().join("cache-fresh"));
+    assert_eq!(fresh.out.status, Some(0), "{}", fresh.out.stderr);
+    let (warm_bytes, fresh_bytes) = (
+        std::fs::read(exe("warm")).unwrap(),
+        std::fs::read(exe("fresh")).unwrap(),
+    );
+    assert!(
+        warm_bytes == fresh_bytes,
+        "the warm executable differs from the fresh one: {}",
+        where_they_differ(&warm_bytes, &fresh_bytes)
+    );
+    let ran = process::run(Command::new(exe("warm")), None, TIMEOUT).unwrap();
+    assert_eq!(ran.stdout, "3 55 hello\n");
 }

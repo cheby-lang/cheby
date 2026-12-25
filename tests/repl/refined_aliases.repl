@@ -1,0 +1,11 @@
+// @decisions: D-2521, D-2677
+// @milestone: M6
+> type Port = Int where p => p > 0
+> let port: Port = 80
+> port
+80 : Int
+> type Small = Int
+>   where n => n < 10 as "small is below ten"
+> let small: Small = 3
+> small + port
+83 : Int

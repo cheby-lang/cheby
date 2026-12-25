@@ -14,7 +14,7 @@ fn examples() -> Vec<PathBuf> {
 }
 
 /// A package in a fresh temporary directory with these files.
-fn package(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+pub(crate) fn package(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cheby_driver_{}_{name}", std::process::id()));
     if dir.exists() {
         std::fs::remove_dir_all(&dir).unwrap();
@@ -59,10 +59,6 @@ const TODO_EXAMPLE: &str = "022_bank_accounts";
 /// cross-target check covers every target the manifest declares, so this
 /// is the check for both targets (D-512).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn examples_check_cleanly() {
     let mut checked = 0;
     for dir in examples() {
@@ -94,10 +90,6 @@ fn examples_check_cleanly() {
 /// silent, and its other code checks. 030 still stops after phase A
 /// (D-446).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn later_examples_report_only_unshipped_modules() {
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -167,9 +159,6 @@ fn front_end_output(dir: &Path) -> (String, Vec<(String, Vec<u8>, String)>) {
 fn the_front_end_is_deterministic() {
     let mut modules = 0;
     for dir in examples() {
-        if dependencies::not_yet_here(&dir) {
-            continue;
-        }
         let first = front_end_output(&dir);
         let second = front_end_output(&dir);
         assert_eq!(first.0, second.0, "{}", dir.display());
@@ -186,10 +175,6 @@ fn the_front_end_is_deterministic() {
 /// an internal compiler error (D-464, D-510). Nothing runs: 001 runs in
 /// `hello_world_runs_without_leaks`, and the others may read input.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn run_never_fails_internally_on_examples() {
     let mut failures = Vec::new();
     for dir in examples() {
@@ -209,10 +194,6 @@ fn run_never_fails_internally_on_examples() {
 /// a package, like the UI harness, or a package test as it is. Tool errors
 /// for a package without `main` are fine; an internal error is not.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn run_never_fails_internally_on_ui_tests() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
@@ -227,7 +208,7 @@ fn run_never_fails_internally_on_ui_tests() {
             package(
                 &format!("ui_{n}"),
                 &[
-                    ("cheby.toml", b"name = \"ui_test\"\nversion = \"0.1.0\"\n"),
+                    ("cheby.toml", ui_manifest(&source).as_bytes()),
                     ("src/main.cheby", &source),
                 ],
             )
@@ -289,17 +270,8 @@ fn lower_package_roots(dir: &Path) -> Result<Option<usize>, String> {
 fn lowering_reports_no_e0038() {
     let mut failures = Vec::new();
     let mut lowered = 0_usize;
-    let mut not_yet = 0_usize;
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        // 030, which is not one of the 34 below.
-        if dependencies::not_yet_here(&dir) {
-            continue;
-        }
-        if native::not_yet_here(&dir) {
-            not_yet += 1;
-            continue;
-        }
         match lower_package_roots(&dir) {
             Ok(Some(units)) => {
                 assert!(units > 0, "{name}");
@@ -314,7 +286,7 @@ fn lowering_reports_no_e0038() {
     }
     // 33 since 034 lowers with `std::log` shipped (D-1614, D-1635), 34 with 036 (D-1920), 35 with
     // 037 (D-2113), 36 with 035 (D-1847, D-1993) and 37 with 038 (D-2035, D-2193).
-    assert_eq!(lowered + not_yet, 37, "{}", failures.join("\n"));
+    assert_eq!(lowered, 37, "{}", failures.join("\n"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/ui");
     let mut cases = Vec::new();
     collect_ui_tests(&root, &mut cases);
@@ -338,16 +310,13 @@ fn lowering_reports_no_e0038() {
             Some("run-fail") => true,
             _ => continue,
         };
-        if native::not_yet_here(case) {
-            continue;
-        }
         let dir = if case.is_dir() {
             case.clone()
         } else {
             package(
                 &format!("lower_ui_{n}"),
                 &[
-                    ("cheby.toml", b"name = \"ui_test\"\nversion = \"0.1.0\"\n"),
+                    ("cheby.toml", ui_manifest(&source).as_bytes()),
                     ("src/main.cheby", &source),
                 ],
             )
@@ -367,6 +336,25 @@ fn lowering_reports_no_e0038() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(runs > 190, "lowered only {runs} run UI tests");
+}
+
+/// The manifest that the UI harness writes for the single-file test
+/// `source`: the capabilities of its `@capabilities` directive (D-2637),
+/// which the capability check needs (D-2496).
+fn ui_manifest(source: &[u8]) -> String {
+    let header = String::from_utf8_lossy(source);
+    let capabilities = header
+        .lines()
+        .take_while(|l| l.starts_with("// @"))
+        .find_map(|l| l.strip_prefix("// @capabilities:"))
+        .map_or_else(String::new, |value| {
+            value
+                .split(',')
+                .map(|name| format!("\"{}\"", name.trim()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+    format!("name = \"ui_test\"\nversion = \"0.1.0\"\ncapabilities = [{capabilities}]\n")
 }
 
 /// Single-file and package UI tests under `dir`, sorted.
@@ -407,10 +395,6 @@ fn dyn_package(name: &str, main_calls_it: bool) -> PathBuf {
 /// run` before any code was generated (D-510); since W4-A they compile,
 /// reachable or not, and the program runs without leaks.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn conversions_to_dyn_compile_and_run() {
     for (name, calls) in [("dyn_reachable", true), ("dyn_unreachable", false)] {
         let dir = dyn_package(name, calls);
@@ -460,10 +444,6 @@ fn dumps_follow_reachability() {
 
 /// Every shipped std module checks cleanly when a package imports it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_checks_cleanly() {
     for module in std_lib::STD_MODULES {
         let source = format!(
@@ -649,6 +629,7 @@ fn the_attribute_constructors_borrow_nothing() {
 
 /// D-989: the made-up planned module of this crate's tests is planned and
 /// known only here, never shipped and never in the toolchain's list.
+// @decisions: D-989
 #[test]
 fn unshipped_probe_is_planned_only_in_unit_tests() {
     for probe in std_lib::PROBE_PLANNED_STD_MODULES {
@@ -756,7 +737,7 @@ fn unshipped_probe_misspelt_is_e0039() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-fn golden(name: &str, actual: &str) {
+pub(crate) fn golden(name: &str, actual: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(name);
@@ -776,7 +757,7 @@ fn example(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn test_package(name: &str) -> PathBuf {
+pub(crate) fn test_package(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/packages")
         .join(name)
@@ -837,10 +818,6 @@ fn normalize_clif(text: &str) -> String {
 /// `io::println`, which keeps the caller's frame (D-2081), the static
 /// strings. The same twice (D-264).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn clif_of_hello_world() {
     let (out, clif) = dump_clif(&example("001_hello_world")).unwrap();
     assert_eq!(out.render(), "");
@@ -852,7 +829,7 @@ fn clif_of_hello_world() {
 
 /// The blocks of `text`, a MIR or CLIF dump, whose first line is one of
 /// `heads`, each up to its closing `}` line, in the order of `heads`.
-fn dumped(text: &str, heads: &[&str]) -> String {
+pub(crate) fn dumped(text: &str, heads: &[&str]) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
     for head in heads {
@@ -892,10 +869,6 @@ fn mir_of_instruction_kernels() {
 /// `uextend` and `imul`, and no call but the entry check's slow path and
 /// the box of the result.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn clif_of_instruction_kernels() {
     let (out, clif) = dump_clif(&test_package("instr_kernels")).unwrap();
     assert!(!out.has_errors(), "{}", out.render());
@@ -940,10 +913,6 @@ fn mir_of_byte_reads() {
 /// `==` on strings compares the lengths before it calls
 /// `cheby_rt_str_eq`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn clif_of_byte_reads() {
     let (out, clif) = dump_clif(&test_package("byte_reads")).unwrap();
     assert!(!out.has_errors(), "{}", out.render());
@@ -975,10 +944,6 @@ fn dumps_of_a_package_with_errors_are_empty() {
 /// each at the `@external` that names it, sorted by position, before
 /// anything runs (D-532); `cheby check` reports none of them (D-455).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn every_missing_native_symbol_is_reported() {
     let main = b"//! Two missing natives.\n\n\
         @external(native, \"cheby_test_missing_second\")\n\
@@ -991,7 +956,7 @@ fn every_missing_native_symbol_is_reported() {
         &[
             (
                 "cheby.toml",
-                b"name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\n",
+                b"name = \"app\"\nversion = \"0.1.0\"\ntargets = [\"native\"]\ncapabilities = [\"foreign\"]\n",
             ),
             ("src/main.cheby", main),
         ],
@@ -1018,10 +983,6 @@ fn every_missing_native_symbol_is_reported() {
 /// Runs 001 in this process: status 0 and, in debug builds, no object
 /// left live (the leak check would give 102).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn hello_world_runs_without_leaks() {
     let result = run(&example("001_hello_world"), RunOptions::default()).unwrap();
     let RunResult::Ran { output, exit } = result else {
@@ -1037,10 +998,6 @@ fn hello_world_runs_without_leaks() {
 /// the whole type's layouts, and the run succeeds with no internal error
 /// and no leak (D-555).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn wide_constructors_escape_the_scan_count() {
     let fields: String = (0..255).map(|_| "    String,\n").collect();
     let source = format!(
@@ -1063,10 +1020,6 @@ fn wide_constructors_escape_the_scan_count() {
 /// from `cheby.toml`, also when another module's `main` runs, and the
 /// arguments after `--` are `env::args()`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn program_name_is_the_package_name() {
     let tools = b"//! A tool with its own `main`.\n\nimport std::env\nimport std::io\nimport std::string\n\nfn main() {\n  io::println(env::program_name())\n  io::println(string::join(env::args(), \",\"))\n}\n";
     let dir = package(
@@ -1375,10 +1328,6 @@ fn codes_of(out: &CheckOutput) -> Vec<String> {
 /// without errors (D-459, D-534): a panicking initializer is E0075 in a
 /// clean package, and nothing beyond the type error in a package with one.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn check_evaluates_constants_only_without_front_end_errors() {
     let clean = package(
         "check_consts_clean",
@@ -1416,10 +1365,6 @@ fn check_evaluates_constants_only_without_front_end_errors() {
 /// A package with two modules of tests: the selection by filter and by
 /// module, and the report's counts (D-541).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn tests_are_selected_and_counted() {
     let dir = package(
         "test_selection",
@@ -1495,11 +1440,8 @@ fn tests_are_selected_and_counted() {
 
 /// The std self-test runs a filtered selection, one batch per module, and
 /// renders the counts per module (D-542).
+// @decisions: D-542
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_self_test_runs_a_selection() {
     let report = test_std(Some("std::bool ")).unwrap();
     assert!(report.success(), "{}", report.render());
@@ -1520,10 +1462,6 @@ fn std_self_test_runs_a_selection() {
 /// `std::bytes` builds and passes now that its kernels are registered
 /// (F2), and the report counts it per module (D-542).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_bytes_builds_and_passes() {
     let report = test_std(Some("std::bytes ")).unwrap();
     let text = report.render();
@@ -1584,10 +1522,6 @@ fn warning_package(name: &str) -> PathBuf {
 /// code, the first with a note, and the output then has errors, so `run`
 /// and `test` compile and run nothing.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn denied_warnings_are_errors_with_their_own_codes() {
     let dir = warning_package("deny_warnings");
     let allowed = check(&dir).unwrap();
@@ -1674,14 +1608,16 @@ fn main() {\n  let _ = js_now()\n  io::println(\"done\")\n}\n";
 /// target only, and a target the manifest does not declare is a tool
 /// error.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn check_target_narrows_the_cross_target_check() {
     let dir = package(
         "check_target",
-        &[MANIFEST, ("src/main.cheby", JS_ONLY_MAIN)],
+        &[
+            (
+                "cheby.toml",
+                b"name = \"app\"\nversion = \"0.1.0\"\ncapabilities = [\"foreign\"]\n",
+            ),
+            ("src/main.cheby", JS_ONLY_MAIN),
+        ],
     );
     let codes = |target| {
         let options = CheckOptions {
@@ -1739,10 +1675,6 @@ fn build_outputs(dir: &Path) -> (String, String, String) {
 /// build graph uses as it would use the global pool `configure_jobs`
 /// builds.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn the_number_of_jobs_does_not_change_the_output() {
     let warnings = warning_package("jobs");
     let dirs = [
@@ -1834,15 +1766,13 @@ fn roundtrip_all(front: &frontend::Frontend) -> Vec<String> {
 /// std module decodes to itself, spans aside. The front end already does
 /// this in debug builds; this test does it explicitly, so a release test
 /// run checks it too.
+// @decisions: D-954
 #[test]
 fn iface_roundtrip_every_example_and_std() {
     let mut example_modules = 0_usize;
     for dir in examples() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        if name == "030_shop_service"
-            || LATER_EXAMPLES.contains(&name.as_str())
-            || native::not_yet_here(&dir)
-        {
+        if name == "030_shop_service" || LATER_EXAMPLES.contains(&name.as_str()) {
             continue;
         }
         let mut out = CheckOutput::default();

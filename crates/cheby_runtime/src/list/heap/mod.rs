@@ -1,10 +1,10 @@
-//! The kernels of `std::heap` (D-1612, D-1613): a binary heap in a list's
+//! The updates of `std::heap` (D-1612, D-1613): a binary heap in a list's
 //! tree (ADR-0018), updated in place when the list is unique (D-525).
 //!
 //! `std/heap.cheby` keeps a heap's elements in a `List<T>` and passes it
-//! to these kernels with the direction and the element type's `compare`
+//! to its updates with the direction and the element type's `compare`
 //! as a closure. With `before(x, y)` meaning that `compare(x, y)` is
-//! `Less` for a min-heap and `Greater` for a max-heap, every kernel runs
+//! `Less` for a min-heap and `Greater` for a max-heap, every update runs
 //! D-1613's algorithm, so a `compare` that is not a consistent order gives
 //! the same heap and sees the same calls in the same order on every
 //! target:
@@ -22,27 +22,21 @@
 //! - `sys_to_list` lists the elements in the order repeated pops give,
 //!   popping a scratch copy.
 //!
-//! `compare` is called back through `callback::call`, as `list::sort_with`'s
-//! kernel calls its comparison (D-1448, D-526), except when the element
-//! type's `compare` is built in, which [`order`] reads from the type's
-//! descriptor: then the kernel compares natively, which gives the same
-//! `Order` and so the same heap.
+//! [`steps`] runs the sifts and stops at each comparison, which generated
+//! code makes (D-1787), so no Rust code calls `compare` back. When the
+//! element type's `compare` is built in, which [`order`] reads from the
+//! type's descriptor, the update compares natively and never stops, which
+//! gives the same `Order` and so the same heap.
 //!
-//! A direct call of the updates never reaches these kernels: std binds
-//! them to intrinsics that run the same sifts in [`steps`] and call
-//! `compare` from generated code. The kernels stay for std's tests, which
-//! compare the two.
-//!
-//! A kernel borrows its list (D-187). At count one, with a tree that holds
+//! An update borrows its list (D-187). At count one, with a tree that holds
 //! exactly the list's elements, it updates the list in place and returns
 //! it with one more reference, which the wrapper's drop takes back
 //! (D-525). Otherwise it works on a new root that shares the tree, and the
 //! first write under a shared node copies the path to it
 //! ([`tree::unique_path`]), so the argument never changes. A sift moves
-//! elements only by exchanging two slots, so whenever `compare` is called
-//! back the tree holds each element once: a panic in `compare` unwinds
-//! through the kernel's guard (D-697) and leaves a tree that the wrapper's
-//! drop, or [`Array`]'s, releases whole.
+//! elements only by exchanging two slots, so whenever `compare` runs the
+//! tree holds each element once: when it panics, the cleanup of generated
+//! code releases the tree whole.
 
 mod order;
 mod steps;
@@ -60,11 +54,7 @@ use std::cmp::Ordering;
 use super::node::{BITS, M, Node, Root, View, drop_word, dup_word, empty, register};
 use super::{ops, tree};
 use crate::abi::{self, Word};
-use crate::alloc::scratch::ScratchVec;
-use crate::callback;
 use crate::panic::fatal;
-use crate::rc;
-use crate::unwind::guard::guarded;
 use crate::values;
 
 /// What a slot whose element moved out holds until the tree is cut: a
@@ -108,56 +98,6 @@ impl Before for Native {
         // SAFETY: forwarded from the caller: elements of the key's type.
         unsafe { self.0.compare(a, b) == self.1 }
     }
-}
-
-/// `compare` called back through `callback::call` (D-526), each call with
-/// its own references to its arguments.
-#[derive(Debug)]
-struct Callback(Word, Ordering);
-
-impl Before for Callback {
-    unsafe fn holds(&self, a: Word, b: Word) -> bool {
-        dup_word(a);
-        dup_word(b);
-        // SAFETY: on the caller's entry thread; the closure is borrowed and
-        // its arguments given away.
-        let result = unsafe { callback::call(self.0, &[a, b]) };
-        // SAFETY: the closure returns an `Order`, owned.
-        let order = unsafe { values::word_to_order(result) };
-        // SAFETY: as above.
-        unsafe { rc::drop(result) };
-        order == self.1
-    }
-}
-
-/// Evaluates `$body` with `$before` bound to the [`Before`] of the closure
-/// `$by` for a max-heap when `$max` holds: built in when the element
-/// type's descriptor says so ([`order::native_key`]), called back
-/// otherwise. `$by` must be a live closure of two elements that returns an
-/// `Order`.
-macro_rules! with_before {
-    ($by:expr, $max:expr, |$before:ident| $body:expr) => {{
-        let first = if $max {
-            Ordering::Greater
-        } else {
-            Ordering::Less
-        };
-        // SAFETY: the caller's: `$by` is a live closure.
-        match unsafe { order::native_key($by) } {
-            Some(order::Key::Signed) => {
-                let $before = &Signed(first);
-                $body
-            }
-            Some(key @ (order::Key::Unsigned | order::Key::Text | order::Key::Tuple(_))) => {
-                let $before = &Native(key, first);
-                $body
-            }
-            None => {
-                let $before = &Callback($by, first);
-                $body
-            }
-        }
-    }};
 }
 
 /// The slots of a heap. A [`Slots::Slot`] names where element `i` is, so
@@ -276,7 +216,7 @@ struct Step {
 /// children.
 const FOUND: usize = 2;
 
-/// A list whose elements a kernel reads and swaps in place: a unique root
+/// A list whose elements an update reads and swaps in place: a unique root
 /// whose tree holds exactly its elements, the argument itself or a new
 /// root sharing its tree (module documentation).
 ///
@@ -333,16 +273,6 @@ impl Array {
             found: [None; FOUND],
             next: 0,
         }
-    }
-
-    /// The list, owned by the caller.
-    fn into_word(self) -> Word {
-        let word = self.root.word();
-        if !self.owned {
-            dup_word(word);
-        }
-        std::mem::forget(self);
-        word
     }
 
     /// Stores a changed tree and length in the root, which this array
@@ -577,8 +507,8 @@ impl Slots for Array {
 }
 
 impl Drop for Array {
-    /// Runs only when an unwinding leaves the kernel (`into_word` forgets
-    /// the array otherwise): releases the root this array made.
+    /// Releases the root this array made when an unwinding leaves the
+    /// update before generated code takes the list over ([`Self::detach`]).
     fn drop(&mut self) {
         if self.owned {
             drop_word(self.root.word());
@@ -625,154 +555,4 @@ unsafe fn root(list: Word) -> Root {
     register();
     // SAFETY: forwarded from the caller.
     unsafe { Root::from_word(list) }
-}
-
-/// `heap::push`: `items` with `item` added and sifted up (D-1613). In
-/// place at count one; O(log n) time and calls of `compare`.
-///
-/// # Safety
-///
-/// `items` is a live list, `item` a live element and `by` a live closure
-/// of two elements that returns an `Order`; on an entry's thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_heap_sys_push(items: u64, item: u64, max: bool, by: u64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let mut array = Array::new(unsafe { root(items) });
-        dup_word(item);
-        array.push(item);
-        let last = array.len().saturating_sub(1);
-        with_before!(by, max, |before| {
-            // SAFETY: forwarded from the caller.
-            unsafe { sift_up(&mut array, last, before) }
-        });
-        array.into_word()
-    })
-}
-
-/// `heap::pop` after the caller has read the root: `items` without its
-/// root, the last element moved there and sifted down (D-1613). In place
-/// at count one; O(log n) time and calls of `compare`.
-///
-/// # Safety
-///
-/// As for [`cheby_heap_sys_push`], without `item`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_heap_sys_pop(items: u64, max: bool, by: u64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let list = unsafe { root(items) };
-        if list.len() <= 1 {
-            return empty();
-        }
-        let mut array = Array::new(list);
-        let moved = array.pop_last();
-        array.set(0, moved);
-        with_before!(by, max, |before| {
-            // SAFETY: forwarded from the caller.
-            unsafe { sift_down(&mut array, 0, before) }
-        });
-        array.into_word()
-    })
-}
-
-/// `heap::from_list`: `items` in their order, each position from
-/// `n / 2 - 1` down to `0` sifted down (D-1613). In place at count one;
-/// O(n) time and calls of `compare`.
-///
-/// # Safety
-///
-/// As for [`cheby_heap_sys_pop`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_heap_sys_from_list(items: u64, max: bool, by: u64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let mut array = Array::new(unsafe { root(items) });
-        with_before!(by, max, |before| {
-            // SAFETY: forwarded from the caller.
-            unsafe { heapify(&mut array, before) }
-        });
-        array.into_word()
-    })
-}
-
-/// `heap::to_list`: the elements in the order repeated pops give, each
-/// pop on a scratch copy as `sys_pop` does it (D-1613). Never changes
-/// `items`; O(n log n) time and calls of `compare`.
-///
-/// # Safety
-///
-/// As for [`cheby_heap_sys_pop`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cheby_heap_sys_to_list(items: u64, max: bool, by: u64) -> u64 {
-    guarded(None, || {
-        // SAFETY: forwarded from the caller.
-        let list = unsafe { root(items) };
-        // Borrowed from `items`, which the caller keeps alive; the buffers
-        // are scratch, which the memory limit counts (D-617) and an
-        // unwinding drops (D-697).
-        let mut copy: ScratchVec<Word> = ScratchVec::new();
-        copy.reserve(list.len());
-        copy.extend(ops::Iter::new(list));
-        let mut popped: ScratchVec<Word> = ScratchVec::new();
-        popped.reserve(copy.len());
-        let mut slots = Scratch {
-            len: copy.len(),
-            items: &mut copy,
-        };
-        with_before!(by, max, |before| {
-            while slots.len > 0 {
-                popped.push(slots.read(0));
-                let end = slots.len.saturating_sub(1);
-                slots.swap(0, end);
-                slots.len = end;
-                // SAFETY: forwarded from the caller.
-                unsafe { sift_down(&mut slots, 0, before) };
-            }
-        });
-        for &item in popped.iter() {
-            dup_word(item);
-        }
-        super::from_iter(popped.drain())
-    })
-}
-
-/// The kernels, with their std symbols.
-#[expect(
-    clippy::as_conversions,
-    reason = "taking the address of a function needs an `as` cast"
-)]
-pub(super) fn all() -> [(&'static str, *const u8); 4] {
-    [
-        ("cheby_heap_sys_push", cheby_heap_sys_push as *const u8),
-        ("cheby_heap_sys_pop", cheby_heap_sys_pop as *const u8),
-        (
-            "cheby_heap_sys_from_list",
-            cheby_heap_sys_from_list as *const u8,
-        ),
-        (
-            "cheby_heap_sys_to_list",
-            cheby_heap_sys_to_list as *const u8,
-        ),
-    ]
-}
-
-/// The kernels' C signatures, for the test that compares them with their
-/// declarations in `std/heap.cheby`.
-#[cfg(test)]
-pub(crate) fn signatures() -> Vec<(&'static str, &'static [&'static str], &'static str)> {
-    vec![
-        (
-            "cheby_heap_sys_push",
-            &["Word", "Word", "bool", "Word"],
-            "Word",
-        ),
-        ("cheby_heap_sys_pop", &["Word", "bool", "Word"], "Word"),
-        (
-            "cheby_heap_sys_from_list",
-            &["Word", "bool", "Word"],
-            "Word",
-        ),
-        ("cheby_heap_sys_to_list", &["Word", "bool", "Word"], "Word"),
-    ]
 }

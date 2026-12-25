@@ -19,14 +19,14 @@ import std::string
 /// The number of items when no argument is given.
 const default_size: Int = 9_000
 
-const fnv_offset: Int = 2166136261
+const fnv_offset: Int = 2_166_136_261
 
-const fnv_prime: Int = 16777619
+const fnv_prime: Int = 16_777_619
 
 fn main() {
   let n = size(env::args())
   let assert Ok(value) = json::parse_value(document(n))
-  let pretty = json::to_pretty_string(value)
+  let pretty = json::to_pretty_string(json::from_value(value))
   let assert Ok(again) = json::parse_value(pretty)
   // let assert, not assert: a failed == would print both whole values.
   let assert True = again == value
@@ -57,8 +57,8 @@ fn fnv1a_step(hash: Int, byte: U8) -> Int {
 /// steps of the MINSTD generator from a seed made of both. Every product
 /// stays below 2^53.
 fn mix(i: Int, salt: Int) -> Int {
-  let seed = ((i + 1) * 7919 + salt * 104729) % 2147483647
-  seed * 48271 % 2147483647 * 48271 % 2147483647
+  let seed = ((i + 1) * 7919 + salt * 104_729) % 2_147_483_647
+  seed * 48_271 % 2_147_483_647 * 48_271 % 2_147_483_647
 }
 
 /// The document: an object with the item count and an array of `n` items.
@@ -70,14 +70,14 @@ fn document(n: Int) -> String {
 /// Item `i` as compact JSON text.
 fn item_text(i: Int) -> String {
   let kind = mix(i, 1) % 5
-  let small = mix(i, 2) % 100000 - 50000
+  let small = mix(i, 2) % 100_000 - 50_000
   let big = case i % 3 {
     // Beyond 2^53, so it reads as a `Float`.
     0 => "9007199254740993"
     1 => "-9007199254740991"
     _ => "{small}000000"
   }
-  let ratio = mix(i, 3) % 10000
+  let ratio = mix(i, 3) % 10_000
   let values = list::map(list::range(0, mix(i, 4) % 8), fn(k) {
     case k % 4 {
       0 => int::show(mix(i, 10 + k) % 1000)
@@ -97,7 +97,9 @@ fn item_text(i: Int) -> String {
     "\"big\":{big}",
     "\"ratio\":0.{ratio}",
     "\"flags\":[true,false,null]",
-    "\"nested\":\{\"level\":\{\"values\":[" + string::join(values, ",") + r#"],"empty":{},"list":[]}}"#,
+    "\"nested\":\{\"level\":\{\"values\":[" +
+      string::join(values, ",") +
+      r#"],"empty":{},"list":[]}}"#,
     "\"matrix\":[" + string::join(matrix, ",") + "]",
   ]
   "\{" + string::join(fields, ",") + "}"

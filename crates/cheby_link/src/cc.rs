@@ -23,6 +23,9 @@
 //!   process's), and removed on every path that returns or unwinds.
 //! - The compiler's output is shown only on failure ([`CcError`]).
 //!
+//! On Windows the compiler is `clang-cl` or `cl` with flags of its own, and
+//! the rest is as above ([`crate::msvc`], D-3166).
+//!
 //! [`HEADER`] is `cheby.h` (D-945), embedded here and written by the
 //! driver into the cache's include directory for every compile. Until N8b
 //! it holds only its include guard and `cheby_value`'s typedef
@@ -34,6 +37,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::link::{CC, OBJECTS_PREFIX, PrivateDir, REMOVED_VARS, sweep_dead};
+use crate::msvc;
 
 /// `cheby.h` (D-945): its include guard `CHEBY_H`, `typedef struct
 /// cheby_value cheby_value;` (D-1196) and the runtime's `cheby_ffi_`
@@ -47,6 +51,13 @@ pub const HEADER_NAME: &str = "cheby.h";
 /// The flags of every compile in their fixed form, as keys hold them: the
 /// `-I` and `-ffile-prefix-map` arguments, whose only variable part is a
 /// path, appear without it (D-942).
+#[cfg(windows)]
+pub const KEY_FLAGS: &[&str] = &msvc::COMPILE_FLAGS;
+
+/// The flags of every compile in their fixed form, as keys hold them: the
+/// `-I` and `-ffile-prefix-map` arguments, whose only variable part is a
+/// path, appear without it (D-942).
+#[cfg(not(windows))]
 pub const KEY_FLAGS: &[&str] = &[
     "-c",
     "-O2",
@@ -61,9 +72,10 @@ pub const KEY_FLAGS: &[&str] = &[
 /// file `cc` resolves to in `PATH` and what `cc --version` prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompilerIdentity {
-    /// `cc` found in `PATH`, with symbolic links resolved.
+    /// The compiler found in `PATH`, with symbolic links resolved.
     pub path: PathBuf,
-    /// `cc --version`'s standard output.
+    /// `cc --version`'s standard output; on Windows what the compiler says of
+    /// itself, and `INCLUDE`, where it looks for headers.
     pub version: Vec<u8>,
 }
 
@@ -114,7 +126,11 @@ impl fmt::Display for CcError {
                 status,
                 output,
             } => {
-                write!(f, "compiling `{source}` with `cc` failed ({status})")?;
+                write!(
+                    f,
+                    "compiling `{source}` with `{}` failed ({status})",
+                    compiler_name()
+                )?;
                 let output = output.trim_end();
                 if !output.is_empty() {
                     write!(f, ":\n{output}")?;
@@ -141,8 +157,22 @@ pub fn compiler_identity() -> Result<CompilerIdentity, CcError> {
         .map_err(CcError::NoCc)
 }
 
+/// The name that messages have for the compiler: `cc`, or on Windows the one
+/// of `clang-cl` and `cl` that was found.
+#[must_use]
+pub fn compiler_name() -> &'static str {
+    if cfg!(windows) {
+        compiler_identity().map_or("cl", |found| msvc::Tool::of(&found.path).name())
+    } else {
+        CC
+    }
+}
+
 /// [`compiler_identity`]'s work.
 fn find_identity() -> Result<CompilerIdentity, String> {
+    if cfg!(windows) {
+        return find_msvc();
+    }
     let path = find_in_path(CC)
         .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).to_string())?;
     let mut cmd = Command::new(CC);
@@ -157,6 +187,21 @@ fn find_identity() -> Result<CompilerIdentity, String> {
         path,
         version: output.stdout,
     })
+}
+
+/// [`find_identity`] on Windows.
+fn find_msvc() -> Result<CompilerIdentity, String> {
+    let path = msvc::find(&std::env::var_os("PATH").unwrap_or_default())
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound).to_string())?;
+    let output = msvc::version_command(&path)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let mut version = output.stdout;
+    version.extend(output.stderr);
+    if let Some(include) = std::env::var_os("INCLUDE") {
+        version.extend(include.as_encoded_bytes());
+    }
+    Ok(CompilerIdentity { path, version })
 }
 
 /// The file `name` resolves to in `PATH`, with symbolic links resolved:
@@ -217,13 +262,18 @@ pub fn compile(job: &CompileJob<'_>) -> Result<Compiled, CcError> {
     let dir = PrivateDir::create(&tmp, OBJECTS_PREFIX).map_err(|e| CcError::Io(e.to_string()))?;
     let object = dir.path().join("source.o");
     let depfile = dir.path().join("source.d");
-    let mut cmd = Command::new(CC);
-    for var in REMOVED_VARS {
-        cmd.env_remove(var);
-    }
-    cmd.env("SOURCE_DATE_EPOCH", "0")
-        .current_dir(job.root)
-        .args(compile_args(job, &object, &depfile));
+    let mut cmd = if cfg!(windows) {
+        msvc::compile_command(&compiler_identity()?.path, job, &object, &depfile)
+    } else {
+        let mut cmd = Command::new(CC);
+        for var in REMOVED_VARS {
+            cmd.env_remove(var);
+        }
+        cmd.current_dir(job.root)
+            .args(compile_args(job, &object, &depfile));
+        cmd
+    };
+    cmd.env("SOURCE_DATE_EPOCH", "0");
     let output = cmd.output().map_err(|e| CcError::NoCc(e.to_string()))?;
     if !output.status.success() {
         let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -240,7 +290,14 @@ pub fn compile(job: &CompileJob<'_>) -> Result<Compiled, CcError> {
     };
     let bytes = read(&object)?;
     let deps = read(&depfile)?;
-    let mut dependencies: Vec<Dependency> = parse_depfile(&String::from_utf8_lossy(&deps))
+    let deps = String::from_utf8_lossy(&deps);
+    let read = if cfg!(windows) {
+        msvc::check_machine(job.source, &bytes).map_err(CcError::Io)?;
+        msvc::dependencies(&compiler_identity()?.path, &deps)
+    } else {
+        parse_depfile(&deps)
+    };
+    let mut dependencies: Vec<Dependency> = read
         .into_iter()
         .map(|path| classify(Path::new(&path), job.root, job.header_dir))
         .collect();
@@ -315,10 +372,18 @@ pub fn classify(path: &Path, root: &Path, header_dir: &Path) -> Dependency {
     } else {
         normalize(&root.join(path))
     };
-    if absolute == normalize(&header_dir.join(HEADER_NAME)) {
+    let header = normalize(&header_dir.join(HEADER_NAME));
+    let root = normalize(root);
+    let (absolute, header, root) = if cfg!(windows) {
+        let real = msvc::real_path;
+        (real(&absolute), real(&header), real(&root))
+    } else {
+        (absolute, header, root)
+    };
+    if absolute == header {
         return Dependency::Header;
     }
-    match absolute.strip_prefix(normalize(root)) {
+    match absolute.strip_prefix(&root) {
         Ok(relative) => Dependency::Package(slashed(relative)),
         Err(_) => Dependency::Other(absolute),
     }

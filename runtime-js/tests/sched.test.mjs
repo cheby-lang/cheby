@@ -418,6 +418,7 @@ test("a sleep never ends early", async () => {
   });
 });
 
+// @decisions: D-2270
 test("two fibers that never stop let the host's work through", async () => {
   const got = await value(function* () {
     let done = false;
@@ -579,6 +580,7 @@ test("a full stack is a panic at any depth", { timeout: 60_000 }, async () => {
   assert.ok(got && failures > 0 && successes > 0, `${failures} ${successes}`);
 });
 
+// @decisions: D-2308
 test("a scope near the end of the stack closes", { timeout: 60_000 }, async () => {
   const got = await value(function* () {
     let shift = 0;

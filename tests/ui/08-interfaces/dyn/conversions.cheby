@@ -6,7 +6,7 @@
 import std::io
 
 interface Named: Show {
-  fn name(Self) -> String
+  fn name(value: Self) -> String
 }
 
 type Robot {

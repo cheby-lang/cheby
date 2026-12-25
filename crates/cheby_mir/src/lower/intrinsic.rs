@@ -37,6 +37,11 @@
 //! returns 0 ([`stepped`], `cheby_runtime`'s `list/steps.rs` and
 //! `list/heap/steps.rs`). These bodies are counted like any other
 //! function's.
+//!
+//! `std::map`'s `upsert` is one for the same reason (D-3117): its body is the
+//! steps that a direct call of it is (`upsert.rs`). It is the one intrinsic
+//! whose direct call still goes through `BodyCx::call_kernel`, which makes
+//! those steps at the call site.
 
 use cheby_iface::{FnSig, Ice, builtin};
 use cheby_types::thir;
@@ -47,6 +52,7 @@ use crate::ir::{
     TagType, Terminator,
 };
 use crate::lower::LowerCx;
+use crate::lower::upsert::upsert_body;
 use crate::repr::{Repr, repr_of};
 
 /// A std intrinsic, by the native symbol its `@external(native, …)` names
@@ -70,11 +76,13 @@ pub enum Intrinsic {
     HeapFromList,
     /// `std::heap`'s `sys_to_list`: D-1613's pops of a copy in steps.
     HeapToList,
+    /// `std::map`'s `upsert`: the steps of `upsert.rs` (D-3117).
+    MapUpsert,
 }
 
 impl Intrinsic {
     /// Every intrinsic, in table order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::ScopeRun,
         Self::ListPush,
         Self::ListPrepend,
@@ -83,6 +91,7 @@ impl Intrinsic {
         Self::HeapPop,
         Self::HeapFromList,
         Self::HeapToList,
+        Self::MapUpsert,
     ];
 
     /// The native symbol that names the intrinsic.
@@ -97,6 +106,7 @@ impl Intrinsic {
             Self::HeapPop => "cheby_rt_std_heap_pop",
             Self::HeapFromList => "cheby_rt_std_heap_from_list",
             Self::HeapToList => "cheby_rt_std_heap_to_list",
+            Self::MapUpsert => "cheby_rt_std_map_upsert",
         }
     }
 
@@ -117,6 +127,7 @@ static SYMBOLS: [&str; Intrinsic::ALL.len()] = [
     Intrinsic::HeapPop.symbol(),
     Intrinsic::HeapFromList.symbol(),
     Intrinsic::HeapToList.symbol(),
+    Intrinsic::MapUpsert.symbol(),
 ];
 
 /// The native symbols of the std intrinsics (D-693). The runtime never
@@ -149,6 +160,7 @@ pub(super) fn lower_intrinsic(
         | Intrinsic::HeapPop
         | Intrinsic::HeapFromList
         | Intrinsic::HeapToList => stepped(intrinsic, f, sig, cx),
+        Intrinsic::MapUpsert => upsert_body(f, sig, cx),
     }
 }
 
@@ -216,7 +228,7 @@ fn list_end(
 ///
 /// The effect check comes first, so constant evaluation reaching `scope`
 /// is E0077 (D-537) before anything is open. `scope_open` may raise only
-/// out of memory and, in a case of a property on the thread backend, the
+/// out of memory and, in a case of a property in an isolated entry, the
 /// uncontrolled panic of a timed open (D-1969, D-2036), both before
 /// anything is open. The body's call consumes
 /// `body` and one count of `scope`, even when it unwinds; `scope_close`
@@ -352,7 +364,10 @@ fn stepped_params(intrinsic: Intrinsic) -> &'static [Repr] {
         Intrinsic::HeapPop | Intrinsic::HeapFromList | Intrinsic::HeapToList => {
             &[Repr::Value, Repr::Bool, Repr::Value]
         }
-        Intrinsic::ScopeRun | Intrinsic::ListPush | Intrinsic::ListPrepend => &[],
+        Intrinsic::ScopeRun
+        | Intrinsic::ListPush
+        | Intrinsic::ListPrepend
+        | Intrinsic::MapUpsert => &[],
     }
 }
 
@@ -450,7 +465,8 @@ fn stepped(
                 | Intrinsic::ListPush
                 | Intrinsic::ListPrepend
                 | Intrinsic::ListSortWith
-                | Intrinsic::HeapToList => RuntimeFn::HeapHeapify,
+                | Intrinsic::HeapToList
+                | Intrinsic::MapUpsert => RuntimeFn::HeapHeapify,
             };
             let slot = result(
                 b.call_runtime(RuntimeFn::HeapSlot, Vec::new())?,
@@ -462,7 +478,10 @@ fn stepped(
             let list = result(b.call_runtime(start, start_args)?, start)?;
             (RuntimeFn::HeapStep, slot, Some(list))
         }
-        Intrinsic::ScopeRun | Intrinsic::ListPush | Intrinsic::ListPrepend => {
+        Intrinsic::ScopeRun
+        | Intrinsic::ListPush
+        | Intrinsic::ListPrepend
+        | Intrinsic::MapUpsert => {
             return Err(signature_ice(intrinsic, &reprs));
         }
     };

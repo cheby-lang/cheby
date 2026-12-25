@@ -888,7 +888,7 @@ mod tests {
             assert!(is_facts_block(local), "{local}");
         }
         for item in [
-            "fn twice(Self) -> Self",
+            "fn twice(value: Self) -> Self",
             "type Point",
             "import std::list",
             "T: Show",

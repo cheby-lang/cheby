@@ -1,5 +1,5 @@
 // @mode: run-fail
-// @decisions: D-094, D-125, D-457
+// @decisions: D-094, D-125, D-457, D-2277
 //! Deep non-tail recursion exhausts the stack and panics with
 //! `stack overflow` instead of crashing (§11.8.1).
 

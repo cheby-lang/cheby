@@ -1,0 +1,50 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-3009, D-2576, D-2810
+//! Two interfaces that a third one embeds may require one function with
+//! different contracts. A call checks the contract of the interface that it
+//! names, also where a `dyn` value of the third is given for its bound.
+
+import std::io
+
+interface First {
+  fn grade(x: Self) -> Int
+}
+
+interface Second {
+  fn grade(x: Self) -> Int
+    ensures r => r > 0
+}
+
+interface Both: First + Second {}
+
+type Item {
+  Item { n: Int },
+}
+
+fn grade(x: Item) -> Int {
+  x.n
+}
+
+/// A tail call, which leaves out the check of the result.
+fn last<T: Second>(x: T) -> Int {
+  Second::grade(x)
+}
+
+fn next<T: Second>(x: T) -> Int {
+  let n = Second::grade(x)
+  n + 1
+}
+
+fn main() {
+  let good: dyn Both = Item { n: 3 }
+  let bad: dyn Both = Item { n: -3 }
+  let a = First::grade(bad)
+  let b = last(bad)
+  let c = next(good)
+  let d = Second::grade(good)
+  io::println("{a} {b} {c} {d}")
+  let e = next(bad)
+  io::println("{e}")
+}

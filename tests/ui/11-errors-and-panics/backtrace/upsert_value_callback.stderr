@@ -1,0 +1,7 @@
+panicked at tests/ui/11-errors-and-panics/backtrace/upsert_value_callback.cheby:16:16:
+cannot update 1
+backtrace:
+  in ui_test::refuse at tests/ui/11-errors-and-panics/backtrace/upsert_value_callback.cheby:16:16
+  in std::map::upsert
+  in ui_test::update at tests/ui/11-errors-and-panics/backtrace/upsert_value_callback.cheby:23:14
+  in ui_test::main at tests/ui/11-errors-and-panics/backtrace/upsert_value_callback.cheby:28:11

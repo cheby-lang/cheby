@@ -83,6 +83,7 @@ fn runtime(func: RuntimeFn, args: &[Operand], taken: Option<Local>) -> Origin {
             | RuntimeFn::StrEq
             | RuntimeFn::Equal
             | RuntimeFn::Debug
+            | RuntimeFn::FnWrapped
     ) {
         return Origin::NOTHING;
     }
@@ -97,6 +98,11 @@ fn runtime(func: RuntimeFn, args: &[Operand], taken: Option<Local>) -> Origin {
             | RuntimeFn::ListSliceOwned
             | RuntimeFn::ListUncons
             | RuntimeFn::ListUnconsOwned
+            | RuntimeFn::MapToList
+            | RuntimeFn::SetToList
+            | RuntimeFn::MapWithValues
+            // A wrapper holds the value it wraps (D-2822).
+            | RuntimeFn::FnWrap
     );
     if is_of_list {
         Origin::of(args)

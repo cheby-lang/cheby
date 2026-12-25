@@ -1,0 +1,42 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2335, D-2894
+//! A field path of a record update builds a new value of each type on the
+//! way, so each checks its own invariant, the innermost first, and the
+//! paths that share a value build it once (§5.11.2, §11.9).
+
+import std::io
+
+type Range {
+  low: Int,
+  high: Int,
+}
+  invariant range => range.low <= range.high as "an empty range from {range.low}"
+
+type Axis {
+  Shown { range: Range, name: String },
+  Hidden { name: String, range: Range },
+}
+
+type Chart {
+  axis: Axis,
+  scale: Int,
+}
+
+fn moved(chart: Chart, by: Int) -> Chart {
+  let range = chart.axis.range
+  Chart { ..chart, axis.range.low: range.low + by, scale: 2, axis.range.high: range.high + by }
+}
+
+fn main() {
+  let range = Range { low: 1, high: 5 }
+  let shown = Chart { axis: Shown { range, name: "x" }, scale: 1 }
+  let hidden = Chart { axis: Hidden { range, name: "y" }, scale: 1 }
+  let near = moved(shown, 10)
+  let far = moved(hidden, 20)
+  io::println("{near:?}")
+  io::println("{far:?}")
+  let empty = Chart { ..hidden, axis.range.low: 7 }
+  io::println("{empty:?}")
+}

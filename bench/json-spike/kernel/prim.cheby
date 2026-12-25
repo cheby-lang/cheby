@@ -1,0 +1,50 @@
+//! The two primitives that read JSON text, over the package-visible kernels
+//! that std's parser calls (D-904, D-905). It replaces `src/prim.cheby` for
+//! a measurement with a toolchain whose std makes the two kernels `pub`, so
+//! that the prototypes read text as F4's code in std would. `std.patch`
+//! makes them `pub` and adds `string::equals_byte_range`, which compares a
+//! key in place; the README says how to build that toolchain.
+
+import std::bytes
+import std::string
+
+/// Returns the offset of the first byte at or after `i` that is `"`, `\`
+/// or below 0x20, or the length of `data` when there is none.
+pub fn plain_end(data: bytes::Bytes, i: Int) -> Int {
+  bytes::json_plain_end(data, i)
+}
+
+/// Returns the bytes of `data` from `start` up to but not including `end`
+/// as text.
+pub fn text(data: bytes::Bytes, start: Int, end: Int) -> String {
+  string::from_byte_range(data, start, end)
+}
+
+/// Tells whether the bytes of `data` from `start` to `end` are the text
+/// `name`, compared in place by the kernel that `std.patch` adds.
+pub fn key_is(data: bytes::Bytes, start: Int, end: Int, name: String) -> Bool {
+  string::equals_byte_range(name, data, start, end)
+}
+
+/// Tells whether the bytes of `data` from `start` to `end` are `key`.
+pub fn same(data: bytes::Bytes, start: Int, end: Int, key: bytes::Bytes) -> Bool {
+  case end - start == bytes::length(key) {
+    True => same_from(data, start, key, 0, end - start)
+    False => False
+  }
+}
+
+/// Compares the bytes of `key` from `k` on with those of `data` from
+/// `start + k` on, `size` bytes in all.
+priv fn same_from(data: bytes::Bytes, start: Int, key: bytes::Bytes, k: Int, size: Int) -> Bool {
+  case k == size {
+    True => True
+    False => case bytes::get(data, start + k) {
+      Some(a) => case bytes::get(key, k) {
+        Some(b) when a == b => same_from(data, start, key, k + 1, size)
+        _ => False
+      }
+      None => False
+    }
+  }
+}

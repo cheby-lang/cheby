@@ -1,0 +1,37 @@
+// @mode: run-pass
+// @milestone: M6
+// @flags: --target js
+// @profiles: debug, release
+// @decisions: D-2950
+//! A function with `requires` clauses that JavaScript takes as a callback
+//! checks them at each call that JavaScript makes, and a failure is located
+//! where the function is named (§11.9, §12.9). A JavaScript function that Cheby
+//! declares with a clause checks it as a value too.
+
+import std::duration
+import std::fiber
+import std::io
+import std::list
+import std::time
+
+/// Calls `f` with `first`, then with `second`.
+@external(js, "./host.mjs", "callWith")
+fn call_with(first: Int, second: Int, f: fn(Int) -> Nil) -> Nil
+
+/// `n` taken twice.
+@external(js, "./host.mjs", "twice")
+fn twice(n: Int) -> Int
+  requires n > 0
+
+fn listen(port: Int) -> Nil
+  requires port > 0
+{
+  io::println("listening on {port}")
+}
+
+fn main() {
+  let assert Err(failure) = fiber::scope(fn(_) { list::map([4, -4], twice) })
+  io::println(fiber::show(failure))
+  call_with(8080, -1, listen)
+  time::sleep(duration::milliseconds(100))
+}

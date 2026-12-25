@@ -4,8 +4,8 @@
 //! its first parameter (§8.6).
 
 pub interface Shape {
-  fn area(Self) -> Float
-  fn scale(Self, Float) -> Self
+  fn area(shape: Self) -> Float
+  fn scale(shape: Self, factor: Float) -> Self
 }
 
 pub fn area_of(shape: dyn Shape) -> Float {

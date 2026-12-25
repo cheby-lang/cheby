@@ -91,6 +91,13 @@ impl SecondCheck {
         })
     }
 
+    /// The modules checked so far, to mark their proved checks.
+    pub(crate) fn checked_mut(&mut self) -> impl Iterator<Item = (ModuleId, &mut Checked)> {
+        self.hits
+            .iter_mut()
+            .filter_map(|(&module, hit)| Some((module, hit.checked.get_mut()?.as_mut()?)))
+    }
+
     /// The check of `module`, if it was asked for and succeeded.
     pub(crate) fn checked(&self, module: ModuleId) -> Option<&Checked> {
         self.hits.get(&module)?.checked.get()?.as_ref()
@@ -191,7 +198,7 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
         real_modules: &front.modules,
         globals: &front.globals,
     };
-    let (interface, more) = build_interface(&types)?;
+    let (mut interface, more) = build_interface(&types)?;
     diagnostics.extend(more);
     // A dependency's tests are no part of its user's build (D-1894).
     if info.package != PackageId::LOCAL {
@@ -203,12 +210,17 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
     }
     let (thir, more) = check_bodies_with(&types, &interface, Tests::SkipOthers)?;
     diagnostics.extend(more);
+    diagnostics.extend(cheby_types::finish_interface(
+        &types,
+        &mut interface,
+        &thir,
+    )?);
     if diagnostics.iter().any(Diagnostic::is_error)
         || cheby_types::dropped_body(&types, &thir, Tests::SkipOthers).is_some()
     {
         return Ok(None);
     }
-    Ok(Some(Checked {
+    let mut checked = Checked {
         front_reads: hidden_reads(&front.modules, module, log.modules(), targets, &[]),
         deps: hit.deps.clone(),
         thir,
@@ -218,5 +230,7 @@ fn check(front: &Frontend, module: ModuleId, hit: &Hit) -> Result<Option<Checked
         warnings: Vec::new(),
         resolved: None,
         facts: None,
-    }))
+    };
+    front.mark_checked(module, &mut checked);
+    Ok(Some(checked))
 }

@@ -445,10 +445,6 @@ fn main() {
 /// Design T10: every package of [`FAILING_CONSTANTS`] reports in release
 /// as in debug, under `cheby run --release` and `cheby build --release`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and builds executables; Windows support is M6 (D-545, D-935)"
-)]
 fn profile_differential_failing_constants() {
     let mut dirs = Vec::new();
     let mut programs = Vec::new();
@@ -476,10 +472,6 @@ fn profile_differential_failing_constants() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and builds executables; Windows support is M6 (D-545, D-935)"
-)]
 fn profile_differential_examples() {
     let programs = examples(&cheby_test_support::repo_root());
     assert!(programs.len() >= 30, "{} examples", programs.len());
@@ -487,10 +479,6 @@ fn profile_differential_examples() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and builds executables; Windows support is M6 (D-545, D-935)"
-)]
 fn profile_differential_benchmarks() {
     let programs = benchmarks(&cheby_test_support::repo_root());
     assert!(programs.len() >= 20, "{} benchmarks", programs.len());
@@ -523,10 +511,6 @@ test \"fails\" {
 ";
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn profile_differential_property_tests() {
     let dir = FreshDir::create("cheby-profile-properties").unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();

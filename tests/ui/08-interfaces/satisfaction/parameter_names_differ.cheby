@@ -1,0 +1,28 @@
+// @mode: run-pass
+// @milestone: M6
+// @decisions: D-2572
+//! A function satisfies an interface by its types alone: its parameters
+//! need not have the interface's names (§8.1, §8.2).
+
+import std::io
+
+interface Shape {
+  fn scale(shape: Self, factor: Float) -> Self
+}
+
+type Square {
+  side: Float,
+}
+
+fn scale(square: Square, by: Float) -> Square {
+  Square { side: square.side * by }
+}
+
+fn grow<S: Shape>(shape: S) -> S {
+  Shape::scale(shape, 2.0)
+}
+
+fn main() {
+  let square = grow(Square { side: 1.5 })
+  io::println("{square.side}")
+}

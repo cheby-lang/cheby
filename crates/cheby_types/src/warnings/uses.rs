@@ -19,7 +19,7 @@ use crate::{Tests, TypesInput};
 /// A written path, or a name that is not a path (the root of an
 /// interpolation, a punned field initializer), with its resolution.
 #[derive(Clone, Debug)]
-pub(super) struct PathUse {
+pub(crate) struct PathUse {
     pub res: Res,
     /// The path or the name, without trivia.
     pub span: Span,
@@ -94,7 +94,9 @@ pub(super) fn first_dropped(
     let mut checked: Vec<DefIndex> = thir
         .fns
         .iter()
-        .filter(|f| f.body.is_some())
+        // An `@external` function with clauses has a body of them, which
+        // the checker keeps only as its checks (D-2622, D-2769).
+        .filter(|f| f.body.is_some() || f.native_external.is_some() || f.js_external.is_some())
         .map(|f| f.def.index)
         .chain(thir.consts.iter().map(|c| c.def.index))
         .chain(thir.tests.iter().map(|t| t.def.index))
@@ -133,7 +135,8 @@ fn item_ranges(input: &TypesInput<'_>) -> Vec<(TextRange, DefIndex)> {
         .resolved
         .items
         .iter_enumerated()
-        .filter(|(_, item)| item.parent.is_none())
+        // A contract's check shares its function's node (D-2622).
+        .filter(|(_, item)| item.parent.is_none() && item.kind != DefKind::Check)
         .filter_map(|(index, item)| {
             let node = input.tree.node(item.node)?;
             Some((node.text_range(), index))
@@ -157,22 +160,41 @@ fn owner_of(ranges: &[(TextRange, DefIndex)], range: TextRange) -> Option<DefInd
 ///
 /// An [`Ice`] when a recorded node is missing from the tree or is not a
 /// path or a name.
+pub(crate) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
+    path_uses_of(input, |_| true)
+}
+
+/// The uses of [`path_uses`] whose resolution is `wanted`, sorted by
+/// position. The rest cost a look at their resolution alone.
+///
+/// # Errors
+///
+/// As [`path_uses`].
 #[expect(
     clippy::iter_over_hash_type,
     reason = "the uses are sorted before they are returned"
 )]
-pub(super) fn path_uses(input: &TypesInput<'_>) -> Result<Vec<PathUse>, Ice> {
-    let ranges = item_ranges(input);
+pub(crate) fn path_uses_of(
+    input: &TypesInput<'_>,
+    wanted: impl Fn(Res) -> bool,
+) -> Result<Vec<PathUse>, Ice> {
+    let ranges = std::cell::LazyCell::new(|| item_ranges(input));
     let mut out = Vec::new();
     for (&node, &res) in &input.resolved.sig_paths {
-        out.push(path_use(input, node, res, None, &ranges)?);
+        if wanted(res) {
+            out.push(path_use(input, node, res, None, &ranges)?);
+        }
     }
     for (&index, body) in &input.resolved.bodies {
         for (&node, &res) in &body.paths {
-            out.push(path_use(input, node, res, Some(index), &ranges)?);
+            if wanted(res) {
+                out.push(path_use(input, node, res, Some(index), &ranges)?);
+            }
         }
         for (&node, &res) in &body.names {
-            out.push(name_use(input, node, res, index)?);
+            if wanted(res) {
+                out.push(name_use(input, node, res, index)?);
+            }
         }
     }
     out.sort_by_key(|u| {
@@ -402,6 +424,8 @@ fn called_args<'b, 'i>(
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => None,
         })
         .min_by_key(|&(len, _)| len)
@@ -472,6 +496,8 @@ fn body_refs(body: &thir::Body, push: &mut dyn FnMut(DefId)) {
             | ExprKind::List { .. }
             | ExprKind::Not(_)
             | ExprKind::Panic { .. }
+            | ExprKind::Contracted { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
     }

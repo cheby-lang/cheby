@@ -1,0 +1,2 @@
+200000
+Node { link: Link { count: 2, next: Some(Node { link: Link { count: 1, next: Some(Node { link: Link { count: 0, next: None }, label: 0 }) }, label: 1 }) }, label: 2 }

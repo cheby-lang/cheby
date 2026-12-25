@@ -1,0 +1,48 @@
+error[E0013]: only a type alias has a `where` condition
+ --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:8:16
+  |
+8 |   balance: Int where n => n >= 0,
+  |                ^^^^^
+  |
+  = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state an `invariant` after the type's `}`
+
+error[E0013]: only a type alias has a `where` condition
+ --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:9:14
+  |
+9 |   limit: Int where limit > 0,
+  |              ^^^^^
+  |
+  = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state an `invariant` after the type's `}`
+
+error[E0013]: only a type alias has a `where` condition
+  --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:13:31
+   |
+13 |   fn size(value: Self) -> Int where n => n >= 0
+   |                               ^^^^^
+   |
+   = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state a `requires` or an `ensures` clause
+
+error[E0013]: only a type alias has a `where` condition
+  --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:16:16
+   |
+16 | fn half(n: Int where n => n % 2 == 0, unit: Int) -> Int where n => n >= 0 {
+   |                ^^^^^
+   |
+   = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state a `requires` clause
+
+error[E0013]: only a type alias has a `where` condition
+  --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:16:57
+   |
+16 | fn half(n: Int where n => n % 2 == 0, unit: Int) -> Int where n => n >= 0 {
+   |                                                         ^^^^^
+   |
+   = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state a `requires` or an `ensures` clause
+
+error[E0013]: only a type alias has a `where` condition
+  --> tests/ui/04-declarations/refined_aliases/condition_in_signature.cheby:21:3
+   |
+21 |   where n > 0
+   |   ^^^^^
+   |
+   = help: use an alias as the type, such as `type Natural = Int where n => n >= 0`, or state a `requires` or an `ensures` clause
+

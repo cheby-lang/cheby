@@ -1,5 +1,5 @@
 // @mode: run-pass
-// @decisions: D-054, D-087, D-205, D-670
+// @decisions: D-054, D-087, D-205, D-670, D-179, D-736
 // @milestone: M2
 //! There is no `close`: a channel closes for its receivers when its last
 //! `Sender` is dropped, after the buffer drains, and for its senders when

@@ -354,7 +354,8 @@ pub(crate) fn value_fits(cx: &CompletionCx<'_>, kind: DefKind) -> bool {
         | DefKind::Alias
         | DefKind::Interface
         | DefKind::InterfaceFn
-        | DefKind::Test => false,
+        | DefKind::Test
+        | DefKind::Check => false,
     }
 }
 
@@ -520,9 +521,8 @@ impl<'s> CompletionCx<'s> {
             };
             !piped
                 || sig
-                    .params
-                    .iter()
-                    .any(|&param| matches!(types.kind(param), TyKind::Param(_)))
+                    .param_tys()
+                    .any(|param| matches!(types.kind(param), TyKind::Param(_)))
         })
     }
 
@@ -691,7 +691,7 @@ impl<'s> CompletionCx<'s> {
             DefKind::Alias => EntryKind::TypeParameter,
             DefKind::Interface => EntryKind::Interface,
             DefKind::InterfaceFn => EntryKind::Method,
-            DefKind::Test => EntryKind::Keyword,
+            DefKind::Test | DefKind::Check => EntryKind::Keyword,
         };
         let mut entry = Entry::new(label.clone(), kind, rank, self.insert(label));
         entry.detail = Some(item.signature.clone());
@@ -849,7 +849,7 @@ fn entry_kind(cx: &CompletionCx<'_>, def: DefId, item: &IfaceItem) -> EntryKind 
             }
         }
         (DefKind::Type | DefKind::Ctor, _) => EntryKind::Enum,
-        (DefKind::Test, _) => EntryKind::Keyword,
+        (DefKind::Test | DefKind::Check, _) => EntryKind::Keyword,
     }
 }
 
@@ -1445,7 +1445,8 @@ fn record_def(cx: &CompletionCx<'_>, record: SyntaxNode<'_>) -> Option<(DefId, V
         | DefKind::Const
         | DefKind::Interface
         | DefKind::InterfaceFn
-        | DefKind::Test => return None,
+        | DefKind::Test
+        | DefKind::Check => return None,
     };
     let ty_item = cx.item(ty)?;
     if !structure_seen(cx, ty, ty_item) {
@@ -1596,9 +1597,8 @@ pub(crate) fn interface_items(cx: &CompletionCx<'_>, def: DefId, piped: bool, ou
         // `Self` is the one type parameter an interface function's
         // signature names (`InterfaceFnSig` has no generics of its own).
         let hole = sig
-            .params
-            .iter()
-            .position(|&param| matches!(types.kind(param), TyKind::Param(_)));
+            .param_tys()
+            .position(|param| matches!(types.kind(param), TyKind::Param(_)));
         let rank = match (piped, hole) {
             (false, _) | (true, Some(0)) => rank::MODULE,
             (true, Some(_)) => rank::MODULE.saturating_add(pipe::ranks::LATER),

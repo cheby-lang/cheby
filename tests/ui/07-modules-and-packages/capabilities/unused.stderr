@@ -1,0 +1,16 @@
+warning[W0016]: unused capability `file-read`: no name of the package needs it
+ --> tests/ui/07-modules-and-packages/capabilities/unused/cheby.toml:3:17
+  |
+3 | capabilities = ["file-read", "env", "foreign"]
+  |                 ^^^^^^^^^^^ never used
+  |
+  = help: remove it from `capabilities`
+
+warning[W0016]: unused capability `foreign`: the package has no `@external` declaration and no `[native]` table
+ --> tests/ui/07-modules-and-packages/capabilities/unused/cheby.toml:3:37
+  |
+3 | capabilities = ["file-read", "env", "foreign"]
+  |                                     ^^^^^^^^^ never used
+  |
+  = help: remove it from `capabilities`
+

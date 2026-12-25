@@ -2,15 +2,17 @@
 
 One test per rule, grouped by spec chapter (D-275, [testing.md](../../docs/plan/testing.md#2-ui-tests)). A test is a single `.cheby` file, or a directory holding a whole package when the rule needs several modules or its own `cheby.toml`. Each test starts with `// @key: value` directives:
 
-| Directive      | Meaning                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@mode`        | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                               |
-| `@decisions`   | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                  |
-| `@milestone`   | milestone in which the test must pass, `M1` by default                                                                                      |
-| `@exit`        | expected exit code of a `run-fail` test, `101` by default                                                                                   |
-| `@command`     | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
-| `@flags`       | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
-| `@native-only` | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
+| Directive       | Meaning                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@mode`         | `check-pass`, `check-fail`, `parse-fail`, `run-pass` or `run-fail` (required)                                                               |
+| `@decisions`    | decision-log entries the test pins, such as `D-244, D-245`, read by `cargo xtask coverage`                                                  |
+| `@milestone`    | milestone in which the test must pass, `M1` by default                                                                                      |
+| `@exit`         | expected exit code of a `run-fail` test, `101` by default                                                                                   |
+| `@command`      | `test` makes a run test use `cheby test` (D-543), `build` makes it use `cheby build` and run the executable (D-1026); `run` is the default  |
+| `@flags`        | words added after the subcommand in every mode, split at whitespace, such as `--deny-warnings` or `--target js`                             |
+| `@native-only`  | why a run test has no trial on JS, such as `the value is past 2^53`: what it pins is a difference of §12.4 or a part that only `native` has |
+| `@profiles`     | `debug, release` adds the trial `<name>@release`, the same goldens under `--release` (D-2608); `debug` is the default                       |
+| `@capabilities` | the capabilities the test's code names, such as `file-read, env`, written into a single-file test's generated `cheby.toml` (D-2637)         |
 
 Goldens sit next to the test: `.stderr` for diagnostics (required for `check-fail` and `parse-fail`) and `.stdout` for program output. `parse-fail` files must also be rejected by `tree-sitter-cheby` (`cargo xtask cross-check`). Record goldens with `cargo xtask bless`.
 
@@ -36,6 +38,14 @@ CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$
 CHEBY_JS_HOST=bun CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@js$/)'
 ```
 
+## Run tests in both profiles
+
+A run test with `// @profiles: debug, release` also runs as the trial `<name>@release`, which adds `--release` after its `@flags` and compares the same goldens (D-2608). It holds the release profile to what the test pins, such as the frames of a backtrace, which inlining must not change (D-2606). It works for `cheby run`, `cheby test` and `cheby build` alike. Its milestone is the test's own, or M6 when that is later. `cargo xtask bless` ignores the trial, and a test may not name `--release` in its flags beside the directive.
+
+```sh
+CHEBY_PENDING=require cargo xtask test -E 'binary_id(cheby_cli::ui) & test(/@release$/)'
+```
+
 ## Input of run tests
 
 A `run-pass` or `run-fail` test may have input files next to it, named like its goldens (D-543):
@@ -50,7 +60,7 @@ Input is data, so it sits beside the test like a golden, and `cargo xtask bless`
 
 ## Single-file tests
 
-The harness copies `name.cheby` into a temporary package as `src/main.cheby`, with a generated `cheby.toml` named `ui_test`. Goldens are `name.stderr` and `name.stdout`, and they show the file as `tests/ui/<chapter>/name.cheby`.
+The harness copies `name.cheby` into a temporary package as `src/main.cheby`, with a generated `cheby.toml` named `ui_test` that declares the capabilities of its `@capabilities` (D-2637). Goldens are `name.stderr` and `name.stdout`, and they show the file as `tests/ui/<chapter>/name.cheby`.
 
 ## Package tests
 
@@ -77,7 +87,7 @@ Run with `cargo xtask test -E 'binary_id(cheby_cli::ui)'` (D-1553).
 
 The language server harness (`cargo xtask test -E 'binary_id(cheby_cli::lsp)'`, [`tests/lsp/README.md`](../lsp/README.md)) reads the `.stderr` golden of every check test as the diagnostics `cheby lsp` must publish for the same package (D-1348). Each one is a trial `parity/ui/<chapter>/<name>` with the test's milestone. So a blessed `.stderr` change is checked by both harnesses.
 
-Parity compares severity, code, the first line of the message, the file and the start position. It leaves out run tests, tests with `@flags`, and goldens with an error that has no code. Until the server's constants child lands, it also ignores goldens with a back-end code (D-1349). On Windows a parity trial runs only when its golden holds a front-end error, as for the check test itself.
+Parity compares severity, code, the first line of the message, the file and the start position. It leaves out run tests, tests with `@flags`, and goldens with an error that has no code. Until the server's constants child lands, it also ignores goldens with a back-end code (D-1349).
 
 ## Milestones and strict runs
 

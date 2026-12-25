@@ -5,10 +5,6 @@
 //!
 //! The reference cache of each step is a copy of one that holds `std` only,
 //! so `std` is compiled once per test.
-//!
-//! Programs do not run on Windows until M6, so this file is not built there
-//! (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -73,8 +69,8 @@ impl World {
         world.write(
             "gitconfig",
             &format!(
-                "[url \"file://{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
-                world.dir.display()
+                "[url \"{}/repos/\"]\n\tinsteadOf = https://packages.example/\n[user]\n\tname = T\n\temail = t@packages.example\n[init]\n\tdefaultBranch = main\n",
+                git_fixture::file_url(&world.dir)
             ),
         );
         // Every std module the packages below use, in both profiles.
@@ -753,6 +749,14 @@ fn edits_of_bodies_of_a_library() {
         SHAPE_FILE,
         &format!("{text}\n/// Has no definition.\n@external(native, \"no_such_symbol\")\npub fn missing() -> Int\n"),
     );
+    // A foreign function needs the capability (D-2507, D-2637).
+    world.write(
+        "geometry/cheby.toml",
+        &GEOMETRY.replace(
+            "[\"native\"]\n",
+            "[\"native\"]\ncapabilities = [\"foreign\"]\n",
+        ),
+    );
     let run = world.agree("a missing symbol");
     assert_eq!(line(&run), "12 3 7 6", "{}", run.stderr);
     for _ in 0..2 {
@@ -760,6 +764,7 @@ fn edits_of_bodies_of_a_library() {
         assert!(build.stderr.contains("error[E0053]"), "{}", build.stderr);
     }
     world.write(SHAPE_FILE, &text);
+    world.write("geometry/cheby.toml", GEOMETRY);
     world.agree("the symbol removed");
 }
 
@@ -936,7 +941,7 @@ fn edits_of_native_code() {
     world.edit(
         "units/cheby.toml",
         "targets = [\"native\"]\n",
-        "targets = [\"native\"]\n\n[native]\nsources = [\"src/scale.c\"]\n",
+        "targets = [\"native\"]\ncapabilities = [\"foreign\"]\n\n[native]\nsources = [\"src/scale.c\"]\n",
     );
     world.write("units/src/factor.h", "#define FACTOR 3\n");
     world.write("units/src/scale.c", "#include <stdint.h>\n#include \"factor.h\"\nint64_t units_scale(int64_t x) { return x * FACTOR; }\n");

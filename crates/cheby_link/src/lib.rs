@@ -3,11 +3,12 @@
 //!
 //! - Each module's code record (`cheby_codegen_clif::record`, D-914) is
 //!   replayed into one relocatable object ([`object::replay`]): ELF for
-//!   Linux targets, Mach-O for macOS. Replay is serialization, never a
+//!   Linux targets, Mach-O for macOS, COFF for Windows (`coff.rs`,
+//!   D-3160). Replay is serialization, never a
 //!   second code generation, so an executable runs the bytes `cheby run`
 //!   runs (ADR-0047). A record with source positions also gets DWARF line
 //!   tables (`dwarf.rs`, D-938), which Linux executables keep and macOS
-//!   ones drop with `-Wl,-S` until M6.
+//!   ones leave out (`-S`).
 //! - The program object ([`program::program_object`]) holds the entries
 //!   unit, the program image `cb$image`, the C `main` and the import of
 //!   the runtime ID's symbol (D-915, D-925, D-930).
@@ -15,9 +16,21 @@
 //!   `cheby` or through `CHEBY_RT_ARCHIVE`, and must define this
 //!   compiler's runtime ID ([`archive`], D-929, D-930): `cheby build`
 //!   needs it, so `cargo build -p cheby_rt_exe` comes first.
-//! - [`link::link`] runs `cc` with the fixed flags and input order of
-//!   D-933, and [`native_libs`] holds the archive's system libraries and
-//!   the build resolver of E0053 (D-943).
+//! - [`link::link`] links with the fixed flags and input order of D-933
+//!   and D-1112: with an `lld` and no `[native]` code, `lld` alone, so
+//!   no C compiler and no Xcode tools are needed: on Linux with the start
+//!   object of [`crt`] and the stub libraries that [`stubs`] writes from
+//!   [`glibc`]'s table (D-2754 to D-2759), on macOS with the text stubs
+//!   that [`macho`] writes from the link's own imports (D-2792 to
+//!   D-2796); otherwise `cc`. [`native_libs`] holds the
+//!   archive's system libraries and the build resolver of E0053 (D-943).
+//! - [`dsym`] writes the `.dSYM` beside a macOS executable, with one DWARF
+//!   for the program at the addresses of the linker's map file (D-2482,
+//!   D-2920 to D-2926).
+//! - [`linker`] finds `lld`: the one `CHEBY_LLD` names, the one embedded
+//!   in `cheby` with the feature `bundled-linker`, or one in `PATH`;
+//!   `cc` links with it when `lld` alone does not (D-2472, D-2601,
+//!   D-2602).
 //! - A package's `[native]` code (D-940): [`cc`] compiles each C source
 //!   with D-942's fixed flags and reports the files it read, with
 //!   `cheby.h` embedded ([`cc::HEADER`], D-945); [`shlib`] links the
@@ -33,17 +46,46 @@ use std::path::PathBuf;
 
 use cheby_codegen_clif::record::RecordError;
 
+#[cfg(windows)]
+mod access;
 pub mod archive;
 pub mod cc;
+mod coff;
+#[cfg(test)]
+mod coff_tests;
+pub mod crt;
+pub mod dsym;
+#[cfg(test)]
+mod dsym_tests;
 mod dwarf;
+#[cfg(test)]
+mod dwarf_full_tests;
 #[cfg(test)]
 mod dwarf_tests;
 pub mod gc;
+pub mod glibc;
+#[cfg(test)]
+mod glibc_tests;
 pub mod link;
+mod link_map;
+pub mod linker;
+#[cfg(test)]
+mod linker_tests;
+pub mod macho;
+#[cfg(test)]
+mod macho_tests;
+pub mod msvc;
+#[cfg(test)]
+mod msvc_tests;
 pub mod native_libs;
 pub mod object;
+pub mod own_dir;
 pub mod program;
 pub mod shlib;
+pub mod stubs;
+pub mod windows;
+#[cfg(test)]
+mod windows_tests;
 
 #[cfg(test)]
 mod cc_tests;
@@ -78,10 +120,24 @@ pub enum LinkError {
     BadArchive { path: PathBuf, message: String },
     /// The runtime archive lacks this compiler's runtime ID (D-930).
     StaleArchive { path: PathBuf, symbol: String },
+    /// `CHEBY_LLD` names a relative path (D-2601).
+    RelativeLldVar(PathBuf),
+    /// `CHEBY_LLD` names no file (D-2601).
+    MissingLld(PathBuf),
+    /// The `lld` embedded in `cheby` does not decompress to what its
+    /// build recorded (D-2599).
+    BadEmbeddedLld(String),
     /// `cc` could not be started (D-933).
     NoCc(String),
     /// The link failed: `cc`'s status and its output, unparsed (D-933).
     LinkFailed { status: String, output: String },
+    /// No `lld` was found for a link that has no other linker (D-3163).
+    NoLinker,
+    /// `lld` could not be started for a link without `cc` (D-2754).
+    NoLld { lld: PathBuf, message: String },
+    /// A link without `cc` failed: `lld`'s status and its output,
+    /// unparsed (D-2754).
+    LldFailed { status: String, output: String },
     /// A temporary directory, an object file or the output could not be
     /// written.
     Io(String),
@@ -133,6 +189,21 @@ impl fmt::Display for LinkError {
                  (it does not define `{symbol}`); {BUILD_ARCHIVE}",
                 path.display()
             ),
+            Self::RelativeLldVar(path) => write!(
+                f,
+                "CHEBY_LLD must be an absolute path, but it is `{}`",
+                path.display()
+            ),
+            Self::MissingLld(path) => write!(
+                f,
+                "CHEBY_LLD names `{}`, which does not exist; it names the `lld` that `cheby build` \
+                 links with",
+                path.display()
+            ),
+            Self::BadEmbeddedLld(message) => write!(
+                f,
+                "the `lld` embedded in this `cheby` is damaged ({message}); reinstall `cheby`"
+            ),
             Self::NoCc(message) => write!(
                 f,
                 "`cheby build --target native` needs a C compiler and linker, but `cc` could not \
@@ -140,13 +211,34 @@ impl fmt::Display for LinkError {
             ),
             Self::LinkFailed { status, output } => {
                 write!(f, "linking with `cc` failed ({status})")?;
-                let output = output.trim_end();
-                if !output.is_empty() {
-                    write!(f, ":\n{output}")?;
-                }
-                Ok(())
+                linker_output(f, output)
+            }
+            Self::NoLinker => write!(
+                f,
+                "`cheby build` links with `lld`, but this `cheby` holds none, and `{}` is not in PATH; \
+                 CHEBY_LLD can name one, such as the `rust-lld` of a Rust toolchain",
+                linker::Flavor::host().file_name()
+            ),
+            Self::NoLld { lld, message } => write!(
+                f,
+                "`cheby build` links with `lld`, but `{}` could not be run: {message}",
+                lld.display()
+            ),
+            Self::LldFailed { status, output } => {
+                write!(f, "linking with `lld` failed ({status})")?;
+                linker_output(f, output)
             }
         }
+    }
+}
+
+/// A linker's output after its error's first line, unparsed (D-933).
+fn linker_output(f: &mut fmt::Formatter<'_>, output: &str) -> fmt::Result {
+    let output = output.trim_end();
+    if output.is_empty() {
+        Ok(())
+    } else {
+        write!(f, ":\n{output}")
     }
 }
 
@@ -161,8 +253,14 @@ impl std::error::Error for LinkError {
             | Self::RelativeArchiveVar(_)
             | Self::BadArchive { .. }
             | Self::StaleArchive { .. }
+            | Self::RelativeLldVar(_)
+            | Self::MissingLld(_)
+            | Self::BadEmbeddedLld(_)
             | Self::NoCc(_)
+            | Self::NoLinker
             | Self::LinkFailed { .. }
+            | Self::NoLld { .. }
+            | Self::LldFailed { .. }
             | Self::Io(_) => None,
         }
     }

@@ -1,0 +1,28 @@
+// @mode: run-fail
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2331, D-2339, D-2531, D-2532, D-2622
+//! A call evaluates its callee's `requires` clauses after the arguments
+//! and before the call, and a failure panics at the call with the
+//! condition's text and both sides of the comparison (§11.9).
+
+import std::io
+
+pub fn clamp(value: Int, low: Int, high: Int) -> Int
+  requires low <= high
+  ensures clamped => low <= clamped && clamped <= high
+{
+  case {
+    value < low => low
+    value > high => high
+    _ => value
+  }
+}
+
+fn main() {
+  let inside = clamp(5, 0, 10)
+  let below = clamp(-5, 0, 10)
+  io::println("{inside} {below}")
+  let wrong = clamp(5, 10, 0)
+  io::println("{wrong}")
+}

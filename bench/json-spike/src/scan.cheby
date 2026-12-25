@@ -1,0 +1,580 @@
+//! The reader of JSON text that both prototypes share: whitespace, the
+//! primitive values, skipping a value, the errors of a decode, and the end
+//! of a parse.
+//!
+//! It scans the UTF-8 bytes of the text by offset, as std's parser does
+//! (D-900), and reads numbers and the escapes of strings with std's rules
+//! (D-217, D-222, D-326, D-394). A reader returns a `Got`, whose `at` is
+//! the offset after what it read, or `-1 - offset` of a syntax error.
+//! Skipping a nested value recurses, so unlike std's parser it grows the
+//! stack with the depth of a document (D-326): F4 keeps std's heap stack.
+
+import std::bytes
+import std::float
+import std::int
+import std::json
+import std::json::decode
+import std::list
+import std::string
+
+import json_spike::prim
+
+/// The errors of a decode below the value it ran on, kept as std's
+/// decoders keep them (D-901): no `Under` or `Both` holds `NoErrors`.
+pub type Errors {
+  NoErrors,
+  Mismatch(String, String),
+  Under(String, Errors),
+  Both(Errors, Errors),
+}
+
+/// What reading a value gives: the value or its placeholder, the errors
+/// below it, and the offset after it, or `-1 - offset` of a syntax error.
+pub type Got<T> {
+  value: T,
+  errors: Errors,
+  at: Int,
+}
+
+/// The errors still to flatten, each with the path of its value.
+priv type Pending {
+  Done,
+  Next(Errors, List<String>, Pending),
+}
+
+/// The errors `first`, then the errors `later`.
+pub fn both(first: Errors, later: Errors) -> Errors {
+  case first, later {
+    NoErrors, _ => later
+    _, NoErrors => first
+    _, _ => Both(first, later)
+  }
+}
+
+/// The errors of the member or element `step`.
+pub fn under(step: String, errors: Errors) -> Errors {
+  case errors {
+    NoErrors => NoErrors
+    _ => Under(step, errors)
+  }
+}
+
+/// The `at` of a syntax error at `offset`.
+pub fn fault(offset: Int) -> Int {
+  -1 - offset
+}
+
+/// Returns the offset of the first byte from `i` that is not whitespace.
+pub fn space(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x20) | Some(0x0A) | Some(0x09) | Some(0x0D) => space(data, i + 1)
+    _ => i
+  }
+}
+
+/// Reads the `:` of a member at `i`, and returns the offset of its value,
+/// or a fault.
+pub fn colon(data: bytes::Bytes, i: Int) -> Int {
+  let j = space(data, i)
+  case bytes::get(data, j) {
+    Some(0x3A) => space(data, j + 1)
+    _ => fault(j)
+  }
+}
+
+/// The kind of the value at `i`, as `decode::Error` names it in `found`
+/// (D-323). The value is assumed to be valid: `skip` checks it.
+pub fn kind_at(data: bytes::Bytes, i: Int) -> String {
+  case bytes::get(data, i) {
+    Some(0x7B) => "Object"
+    Some(0x5B) => "Array"
+    Some(0x22) => "String"
+    Some(0x74) | Some(0x66) => "Bool"
+    Some(0x6E) => "Null"
+    Some(0x2D) => number_kind(data, i, i + 1, 0)
+    _ => number_kind(data, i, i, 0)
+  }
+}
+
+/// `Int` for an integer within ±(2⁵³−1), and `Float` for every other
+/// number, at `start` with its digits from `i`, `count` read so far.
+priv fn number_kind(data: bytes::Bytes, start: Int, i: Int, count: Int) -> String {
+  case bytes::get(data, i) {
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => number_kind(data, start, i + 1, count + 1)
+    Some(0x2E) | Some(0x65) | Some(0x45) => "Float"
+    _ => case count < 16 || is_safe_integer(prim::text(data, start, i)) {
+      True => "Int"
+      False => "Float"
+    }
+  }
+}
+
+/// Tells whether the integer `text` lies within ±(2⁵³−1), as std does.
+priv fn is_safe_integer(text: String) -> Bool {
+  let magnitude = string::remove_prefix(text, "-")
+  let size = string::length(magnitude)
+  case {
+    size < 16 => True
+    size == 16 => string::compare(magnitude, "9007199254740991") != Greater
+    _ => False
+  }
+}
+
+// Skipping
+
+/// Skips the value at `i`, after any whitespace, checking its syntax.
+pub fn skip(data: bytes::Bytes, i: Int) -> Int {
+  let j = space(data, i)
+  case bytes::get(data, j) {
+    Some(0x7B) => skip_members(data, space(data, j + 1), True)
+    Some(0x5B) => skip_items(data, space(data, j + 1), True)
+    Some(0x22) => string_end(data, j + 1)
+    Some(0x74) => word(data, j + 1, 0x657572, 3)
+    Some(0x66) => word(data, j + 1, 0x65736C61, 4)
+    Some(0x6E) => word(data, j + 1, 0x6C6C75, 3)
+    Some(0x2D) => number_end(data, j + 1)
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => number_end(data, j)
+    _ => fault(j)
+  }
+}
+
+/// Skips the elements of an array from `i`, after its `[` or a `,`.
+priv fn skip_items(data: bytes::Bytes, i: Int, first: Bool) -> Int {
+  case bytes::get(data, i) {
+    Some(0x5D) when first => i + 1
+    _ => {
+      let after = skip(data, i)
+      case after < 0 {
+        True => after
+        False => {
+          let k = space(data, after)
+          case bytes::get(data, k) {
+            Some(0x2C) => skip_items(data, space(data, k + 1), False)
+            Some(0x5D) => k + 1
+            _ => fault(k)
+          }
+        }
+      }
+    }
+  }
+}
+
+/// Skips the members of an object from `i`, after its `{` or a `,`.
+priv fn skip_members(data: bytes::Bytes, i: Int, first: Bool) -> Int {
+  case bytes::get(data, i) {
+    Some(0x7D) when first => i + 1
+    Some(0x22) => {
+      let key_end = string_end(data, i + 1)
+      let value_at = case key_end < 0 {
+        True => key_end
+        False => colon(data, key_end)
+      }
+      let after = case value_at < 0 {
+        True => value_at
+        False => skip(data, value_at)
+      }
+      case after < 0 {
+        True => after
+        False => {
+          let k = space(data, after)
+          case bytes::get(data, k) {
+            Some(0x2C) => skip_members(data, space(data, k + 1), False)
+            Some(0x7D) => k + 1
+            _ => fault(k)
+          }
+        }
+      }
+    }
+    _ => fault(i)
+  }
+}
+
+/// Skips the rest of `true`, `false` or `null` from `i`: `rest` packs its
+/// last `size` bytes, the first one lowest, as std's parser does.
+priv fn word(data: bytes::Bytes, i: Int, rest: Int, size: Int) -> Int {
+  case size {
+    0 => i
+    _ => case bytes::get(data, i) {
+      Some(byte) when int::from_u8(byte) == rest & 0xFF => word(data, i + 1, rest >> 8, size - 1)
+      _ => fault(i)
+    }
+  }
+}
+
+/// Skips a number from its integer part at `i`.
+priv fn number_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x30) => fraction_end(data, i + 1)
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => fraction_end(data, digits_end(data, i + 1))
+    _ => fault(i)
+  }
+}
+
+/// Skips an optional fraction and exponent at `i`.
+priv fn fraction_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x2E) => case bytes::get(data, i + 1) {
+      Some(byte) when byte >= 0x30 && byte <= 0x39 => exponent_end(data, digits_end(data, i + 2))
+      _ => fault(i + 1)
+    }
+    _ => exponent_end(data, i)
+  }
+}
+
+/// Skips an optional exponent at `i`.
+priv fn exponent_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(0x65) | Some(0x45) => {
+      let digits = case bytes::get(data, i + 1) {
+        Some(0x2B) | Some(0x2D) => i + 2
+        _ => i + 1
+      }
+      case bytes::get(data, digits) {
+        Some(byte) when byte >= 0x30 && byte <= 0x39 => digits_end(data, digits + 1)
+        _ => fault(digits)
+      }
+    }
+    _ => i
+  }
+}
+
+/// Returns the offset of the first byte from `i` that is not a digit.
+priv fn digits_end(data: bytes::Bytes, i: Int) -> Int {
+  case bytes::get(data, i) {
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => digits_end(data, i + 1)
+    _ => i
+  }
+}
+
+/// Skips the rest of a string after its opening `"`.
+priv fn string_end(data: bytes::Bytes, i: Int) -> Int {
+  let end = prim::plain_end(data, i)
+  case bytes::get(data, end) {
+    Some(0x22) => end + 1
+    _ => read_escaped(data, i, end, []).at
+  }
+}
+
+// Primitive values
+
+/// A value of the wrong kind at `i`: `placeholder`, the mismatch, and
+/// the offset after the value.
+pub fn mismatch<T>(expected: String, placeholder: T, data: bytes::Bytes, i: Int) -> Got<T> {
+  let end = skip(data, i)
+  case end < 0 {
+    True => Got { value: placeholder, errors: NoErrors, at: end }
+    False => Got { value: placeholder, errors: Mismatch(expected, kind_at(data, i)), at: end }
+  }
+}
+
+/// Reads a string at `i`, after any whitespace.
+pub fn read_string(data: bytes::Bytes, i: Int) -> Got<String> {
+  let j = space(data, i)
+  case bytes::get(data, j) {
+    Some(0x22) => {
+      let end = prim::plain_end(data, j + 1)
+      case bytes::get(data, end) {
+        Some(0x22) => Got { value: prim::text(data, j + 1, end), errors: NoErrors, at: end + 1 }
+        _ => read_escaped(data, j + 1, end, [])
+      }
+    }
+    _ => mismatch("String", "", data, j)
+  }
+}
+
+/// Reads an `Int` at `i`, after any whitespace (D-217, D-222).
+pub fn read_int(data: bytes::Bytes, i: Int) -> Got<Int> {
+  let j = space(data, i)
+  case bytes::get(data, j) {
+    Some(0x2D) => int_part(data, j, j + 1, True)
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => int_part(data, j, j, False)
+    _ => mismatch("Int", 0, data, j)
+  }
+}
+
+/// Reads the integer part of a number that starts at `start`, from `first`.
+priv fn int_part(data: bytes::Bytes, start: Int, first: Int, negative: Bool) -> Got<Int> {
+  case bytes::get(data, first) {
+    Some(0x30) => int_close(data, start, first + 1, 0, negative)
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => {
+      int_digits(data, start, first + 1, int::from_u8(byte) - 0x30, 1, negative)
+    }
+    _ => Got { value: 0, errors: NoErrors, at: fault(first) }
+  }
+}
+
+/// Reads the digits of an integer part from `i`. While at most 15 are
+/// read, `value` is their value; after that it is -1, as in std's parser.
+priv fn int_digits(
+  data: bytes::Bytes,
+  start: Int,
+  i: Int,
+  value: Int,
+  count: Int,
+  negative: Bool,
+) -> Got<Int> {
+  case bytes::get(data, i) {
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => {
+      let next = case count < 15 {
+        True => value * 10 + int::from_u8(byte) - 0x30
+        False => -1
+      }
+      int_digits(data, start, i + 1, next, count + 1, negative)
+    }
+    _ => int_close(data, start, i, value, negative)
+  }
+}
+
+/// Closes an integer at `i`: a fraction or an exponent makes it a `Float`.
+priv fn int_close(data: bytes::Bytes, start: Int, i: Int, value: Int, negative: Bool) -> Got<Int> {
+  case bytes::get(data, i) {
+    Some(0x2E) | Some(0x65) | Some(0x45) => {
+      let end = fraction_end(data, i)
+      case end < 0 {
+        True => Got { value: 0, errors: NoErrors, at: end }
+        False => Got { value: 0, errors: Mismatch("Int", "Float"), at: end }
+      }
+    }
+    _ => case value >= 0 {
+      True => {
+        let n = case negative {
+          True => -value
+          False => value
+        }
+        Got { value: n, errors: NoErrors, at: i }
+      }
+      False => {
+        let text = prim::text(data, start, i)
+        case is_safe_integer(text) {
+          True => {
+            let assert Ok(n) = int::parse(text)
+            Got { value: n, errors: NoErrors, at: i }
+          }
+          False => Got { value: 0, errors: Mismatch("Int", "Float"), at: i }
+        }
+      }
+    }
+  }
+}
+
+/// Reads any number at `i` as a `Float` (D-402).
+pub fn read_float(data: bytes::Bytes, i: Int) -> Got<Float> {
+  let j = space(data, i)
+  let first = case bytes::get(data, j) {
+    Some(0x2D) => j + 1
+    _ => j
+  }
+  case bytes::get(data, first) {
+    Some(byte) when byte >= 0x30 && byte <= 0x39 => {
+      let end = number_end(data, first)
+      case end < 0 {
+        True => Got { value: 0.0, errors: NoErrors, at: end }
+        False => {
+          let assert Ok(x) = float::parse(prim::text(data, j, end))
+          Got { value: x, errors: NoErrors, at: end }
+        }
+      }
+    }
+    _ => mismatch("Float", 0.0, data, j)
+  }
+}
+
+/// Reads `true` or `false` at `i`.
+pub fn read_bool(data: bytes::Bytes, i: Int) -> Got<Bool> {
+  let j = space(data, i)
+  case bytes::get(data, j) {
+    Some(0x74) => Got { value: True, errors: NoErrors, at: word(data, j + 1, 0x657572, 3) }
+    Some(0x66) => Got { value: False, errors: NoErrors, at: word(data, j + 1, 0x65736C61, 4) }
+    _ => mismatch("Bool", False, data, j)
+  }
+}
+
+/// Tells whether the value at `i`, after any whitespace, is `null`.
+pub fn is_null(data: bytes::Bytes, i: Int) -> Bool {
+  case bytes::get(data, space(data, i)) {
+    Some(0x6E) => True
+    _ => False
+  }
+}
+
+// Strings with escapes, as std's parser reads them
+
+/// Reads the rest of a string with an escape, from `i`. The text from
+/// `from` to `i` has no escape yet, and the text before it is in `parts`.
+priv fn read_escaped(data: bytes::Bytes, from: Int, i: Int, parts: List<String>) -> Got<String> {
+  case bytes::get(data, i) {
+    Some(0x22) => {
+      let all = list::push(parts, prim::text(data, from, i))
+      Got { value: string::join(all, ""), errors: NoErrors, at: i + 1 }
+    }
+    Some(0x5C) => {
+      let all = list::push(parts, prim::text(data, from, i))
+      read_escape(data, i + 1, all)
+    }
+    Some(byte) when byte >= 0x20 => read_escaped(data, from, prim::plain_end(data, i + 1), parts)
+    _ => Got { value: "", errors: NoErrors, at: fault(i) }
+  }
+}
+
+/// Reads an escape after its `\`.
+priv fn read_escape(data: bytes::Bytes, i: Int, parts: List<String>) -> Got<String> {
+  case bytes::get(data, i) {
+    Some(0x75) => read_unicode(data, i + 1, parts)
+    Some(letter) => case escaped(letter) {
+      Some(text) => read_escaped(data, i + 1, i + 1, list::push(parts, text))
+      None => Got { value: "", errors: NoErrors, at: fault(i) }
+    }
+    None => Got { value: "", errors: NoErrors, at: fault(i) }
+  }
+}
+
+/// Returns the text that a one-letter escape stands for.
+priv fn escaped(letter: U8) -> Option<String> {
+  case letter {
+    0x22 => Some("\"")
+    0x5C => Some("\\")
+    0x2F => Some("/")
+    0x62 => Some("\u{8}")
+    0x66 => Some("\u{C}")
+    0x6E => Some("\n")
+    0x72 => Some("\r")
+    0x74 => Some("\t")
+    _ => None
+  }
+}
+
+/// Returns the text of the scalar value `point`.
+priv fn point_text(point: Int) -> String {
+  let assert Ok(text) = string::from_code_point_values([point])
+  text
+}
+
+/// Reads the four hex digits of a `\u` escape at `i`. A high surrogate
+/// must be followed by the escape of a low one (D-326).
+priv fn read_unicode(data: bytes::Bytes, i: Int, parts: List<String>) -> Got<String> {
+  case read_hex(data, i, 0, 0, False) {
+    Ok(unit) => case unit >= 0xD800 && unit <= 0xDBFF {
+      True => read_low_surrogate(data, i + 4, unit, parts)
+      False => read_escaped(data, i + 4, i + 4, list::push(parts, point_text(unit)))
+    }
+    Err(offset) => Got { value: "", errors: NoErrors, at: fault(offset) }
+  }
+}
+
+/// Reads the `\u` escape of the low surrogate after the high one `high`.
+priv fn read_low_surrogate(
+  data: bytes::Bytes,
+  i: Int,
+  high: Int,
+  parts: List<String>,
+) -> Got<String> {
+  case bytes::get(data, i), bytes::get(data, i + 1) {
+    Some(0x5C), Some(0x75) => case read_hex(data, i + 2, 0, 0, True) {
+      Ok(low) => {
+        let point = 0x10000 + (high - 0xD800) * 0x400 + (low - 0xDC00)
+        read_escaped(data, i + 6, i + 6, list::push(parts, point_text(point)))
+      }
+      Err(offset) => Got { value: "", errors: NoErrors, at: fault(offset) }
+    }
+    Some(0x5C), _ => Got { value: "", errors: NoErrors, at: fault(i + 1) }
+    _, _ => Got { value: "", errors: NoErrors, at: fault(i) }
+  }
+}
+
+/// Reads the hex digits of a `\u` escape, as std's parser does.
+priv fn read_hex(
+  data: bytes::Bytes,
+  start: Int,
+  index: Int,
+  value: Int,
+  low: Bool,
+) -> Result<Int, Int> {
+  case index {
+    4 => Ok(value)
+    _ => case bytes::get(data, start + index) {
+      Some(byte) => case hex_digit(byte) {
+        Some(digit) when hex_fits(index, value, digit, low) => {
+          read_hex(data, start, index + 1, value * 16 + digit, low)
+        }
+        _ => Err(start + index)
+      }
+      None => Err(start + index)
+    }
+  }
+}
+
+/// Tells whether `digit` can still be part of a valid escape.
+priv fn hex_fits(index: Int, before: Int, digit: Int, low: Bool) -> Bool {
+  case low, index {
+    True, 0 => digit == 0xD
+    True, 1 => digit >= 0xC
+    False, 1 => before != 0xD || digit < 0xC
+    _, _ => True
+  }
+}
+
+/// Returns the value of an ASCII hex digit, in either case.
+priv fn hex_digit(byte: U8) -> Option<Int> {
+  let point = int::from_u8(byte)
+  case {
+    point >= 0x30 && point <= 0x39 => Some(point - 0x30)
+    point >= 0x41 && point <= 0x46 => Some(point - 0x37)
+    point >= 0x61 && point <= 0x66 => Some(point - 0x57)
+    _ => None
+  }
+}
+
+// The end of a parse
+
+/// Turns what a decoder read from the whole of `data` into the result of
+/// `json::parse`: the value, the syntax error with its position, or every
+/// decode error in the order visited, each once (D-322, D-324, D-404).
+pub fn finish<T>(data: bytes::Bytes, got: Got<T>) -> Result<T, json::Error> {
+  case got.at < 0 {
+    True => Err(json::Syntax(position(data, -1 - got.at)))
+    False => {
+      let end = space(data, got.at)
+      case end == bytes::length(data) {
+        False => Err(json::Syntax(position(data, end)))
+        True => case got.errors {
+          NoErrors => Ok(got.value)
+          errors => Err(json::Decode(to_list(errors)))
+        }
+      }
+    }
+  }
+}
+
+/// The errors as `decode::Error`s, in order, each once.
+pub fn to_list(errors: Errors) -> List<decode::Error> {
+  list::unique(flatten(Next(errors, [], Done), []))
+}
+
+/// Adds the errors of `pending` to `out`, with their paths (D-901).
+priv fn flatten(pending: Pending, out: List<decode::Error>) -> List<decode::Error> {
+  case pending {
+    Done => out
+    Next(NoErrors, _, rest) => flatten(rest, out)
+    Next(Mismatch(expected, found), path, rest) => {
+      let error = decode::Error { expected, found, path }
+      flatten(rest, list::push(out, error))
+    }
+    Next(Under(step, inner), path, rest) => flatten(Next(inner, list::push(path, step), rest), out)
+    Next(Both(first, later), path, rest) => flatten(Next(first, path, Next(later, path, rest)), out)
+  }
+}
+
+/// Returns the line and the column of the code point at `offset` (D-324).
+priv fn position(data: bytes::Bytes, offset: Int) -> json::Position {
+  fn step(index: Int, line: Int, column: Int) -> json::Position {
+    case index >= offset {
+      True => json::Position { line, column }
+      False => case bytes::get(data, index) {
+        Some(0x0A) => step(index + 1, line + 1, 1)
+        Some(byte) when byte >= 0x80 && byte < 0xC0 => step(index + 1, line, column)
+        _ => step(index + 1, line, column + 1)
+      }
+    }
+  }
+  step(0, 1, 1)
+}

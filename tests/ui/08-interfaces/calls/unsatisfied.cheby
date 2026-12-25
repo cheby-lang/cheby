@@ -4,7 +4,7 @@
 //! interface (§8.5).
 
 interface Area {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Line {

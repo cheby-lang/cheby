@@ -138,9 +138,11 @@ fn output(cmd: Command) -> RunOutput {
 }
 
 /// `cheby check` that reads no cache entry: `CHEBY_DUMP_DIR` bypasses
-/// every read (D-965), on a cache of its own.
+/// every read (D-965), on a cache of its own. `cheby` makes the cache's
+/// directory: one that the test makes inherits who may write it, which on a
+/// drive of Windows can be everyone (D-3171).
 fn cacheless_check(dir: &Path, scratch: &Scratch) -> RunOutput {
-    let mut cmd = cheby(dir, &scratch.dir("cacheless-cache"));
+    let mut cmd = cheby(dir, &scratch.path().join("cacheless-cache"));
     cmd.arg("check")
         .env("CHEBY_DUMP_DIR", scratch.dir("cacheless-dump"));
     output(cmd)
@@ -194,10 +196,6 @@ fn eight_checks(dir: &Path, cache: &Path, gate: &Path) -> Vec<RunOutput> {
 /// D-960: eight `cheby check` processes on one cold cache, five times on
 /// fresh caches; then a ninth `cheby check` and a `cheby run` on the last.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn cache_stress_eight_checks() {
     let scratch = Scratch::new("eight-checks");
     let dir = package(&scratch);

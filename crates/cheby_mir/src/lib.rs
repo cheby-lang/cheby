@@ -39,6 +39,7 @@ pub mod const_prop;
 mod defs;
 #[cfg(test)]
 mod devirt_tests;
+pub mod display;
 pub mod dump;
 pub mod export;
 pub mod fold_consts;
@@ -115,15 +116,15 @@ pub use ir::{
 };
 pub use layout::{FieldDesc, LayoutDesc, ctor_layout, type_key, type_layouts};
 pub use lower::{
-    CONST_SAFE_MODULES, EntryRequest, LowerCx, lower_entries, lower_fn, lower_items,
-    lower_items_late_bound, lower_items_with_initializers, lower_module, lower_tests,
+    CONST_SAFE_MODULES, EntryRequest, LowerCx, ProvedPairs, kernel_called, lower_entries, lower_fn,
+    lower_items, lower_items_late_bound, lower_items_with_initializers, lower_module, lower_tests,
     scalar_literal,
 };
 pub use options::{
     MirOptions, Profile, RcMode, ReleaseOptions, check_lowered, count_and_check_with,
     count_lowered_with,
 };
-pub use positions::{Pos, PosRef, Positions};
+pub use positions::{DebugVar, InlineScope, Pos, PosRef, Positions, ScopeRef};
 pub use reach::{Program, Reach, Root, reachable};
 pub use repr::{CType, ForeignSig, Repr, ctype_of, foreign_sig, repr_of};
 pub use validate::{Stage, validate};

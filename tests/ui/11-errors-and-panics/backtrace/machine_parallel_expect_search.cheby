@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2211, D-2208, D-2203
+// @decisions: D-2203, D-2208, D-2211, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic of `expect` while `run_parallel`
 //! searches for an order of its lists' commands keeps the frames of `expect`
 //! and the frame of the body that called the machine, and leaves out the

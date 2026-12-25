@@ -27,9 +27,9 @@
 use crate::abi::Word;
 use crate::ctx::ExecCtx;
 use crate::panic::fatal;
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 use crate::panic::{restore_all_aarch64, save_all_aarch64};
-#[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
 
 /// Defines the stub `$name`, which saves every register around a call of
@@ -46,7 +46,7 @@ macro_rules! saving_stub {
         /// # Safety
         ///
         /// As for the body.
-        #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+        #[cfg(all(target_arch = "aarch64", not(miri)))]
         #[unsafe(naked)]
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
@@ -72,10 +72,10 @@ macro_rules! saving_stub {
         /// # Safety
         ///
         /// As for the body.
-        #[cfg(all(target_arch = "x86_64", not(miri), not(windows)))]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         #[unsafe(naked)]
         #[unsafe(no_mangle)]
-        pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
+        pub(crate) unsafe extern "sysv64" fn $name($($arg: $ty),*) {
             core::arch::naked_asm!(
                 "push rbp",
                 "mov rbp, rsp",
@@ -90,23 +90,19 @@ macro_rules! saving_stub {
 
         $(#[$doc])*
         ///
-        /// A plain function under Miri and on Windows until M6 (D-1040).
+        /// A plain function under Miri (D-1040).
         ///
         /// # Safety
         ///
         /// As for the body.
-        #[cfg(not(all(
-            any(target_arch = "aarch64", target_arch = "x86_64"),
-            not(miri),
-            not(windows)
-        )))]
+        #[cfg(any(
+            miri,
+            not(any(target_arch = "aarch64", target_arch = "x86_64"))
+        ))]
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
-            // A body may be a safe function; through an `unsafe` pointer
-            // every body is called the same way.
-            let body: unsafe extern "C" fn($($ty),*) = $body;
             // SAFETY: forwarded from the caller.
-            unsafe { body($($arg),*) }
+            unsafe { $body($($arg),*) }
         }
     };
 }
@@ -158,49 +154,63 @@ fn leave(ctx: *mut ExecCtx, word: Word) {
     fiber.set_alloc_result(word);
 }
 
-/// The body of [`cheby_rt_alloc_slow`].
-///
-/// # Safety
-///
-/// As for `cheby_rt_alloc`, with a non-null `ctx`.
-unsafe extern "C" fn alloc_slow_from(ctx: *mut ExecCtx, size: u64, header: u64) {
-    // SAFETY: forwarded from the caller.
-    let word = unsafe { super::cheby_rt_alloc(ctx, size, header) };
-    leave(ctx, word);
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_alloc_slow`].
+    ///
+    /// # Safety
+    ///
+    /// As for `cheby_rt_alloc`, with a non-null `ctx`.
+    unsafe fn alloc_slow_from(ctx: *mut ExecCtx, size: u64, header: u64) {
+        // SAFETY: forwarded from the caller.
+        let word = unsafe { super::cheby_rt_alloc(ctx, size, header) };
+        leave(ctx, word);
+    }
 }
 
-/// The body of [`cheby_rt_alloc_miss_slow`].
-///
-/// # Safety
-///
-/// As for `cheby_rt_alloc`, with a non-null `ctx`.
-unsafe extern "C" fn alloc_miss_slow_from(ctx: *mut ExecCtx, size: u64, header: u64) {
-    // SAFETY: forwarded from the caller.
-    let word = unsafe { crate::reuse::cheby_rt_alloc_miss(ctx, size, header) };
-    leave(ctx, word);
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_alloc_miss_slow`].
+    ///
+    /// # Safety
+    ///
+    /// As for `cheby_rt_alloc`, with a non-null `ctx`.
+    unsafe fn alloc_miss_slow_from(ctx: *mut ExecCtx, size: u64, header: u64) {
+        // SAFETY: forwarded from the caller.
+        let word = unsafe { crate::reuse::cheby_rt_alloc_miss(ctx, size, header) };
+        leave(ctx, word);
+    }
 }
 
-/// The body of [`cheby_rt_free_unique_slow`].
-///
-/// # Safety
-///
-/// As for `cheby_rt_free_unique`.
-unsafe extern "C" fn free_unique_slow_from(ctx: *mut ExecCtx, obj: Word, size: u64) {
-    // SAFETY: forwarded from the caller.
-    unsafe { crate::reuse::cheby_rt_free_unique(ctx, obj, size) };
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_free_unique_slow`].
+    ///
+    /// # Safety
+    ///
+    /// As for `cheby_rt_free_unique`.
+    unsafe fn free_unique_slow_from(ctx: *mut ExecCtx, obj: Word, size: u64) {
+        // SAFETY: forwarded from the caller.
+        unsafe { crate::reuse::cheby_rt_free_unique(ctx, obj, size) };
+    }
 }
 
-/// The body of [`cheby_rt_drop_saving`].
-///
-/// # Safety
-///
-/// As for `cheby_rt_drop`.
-unsafe extern "C" fn drop_saving_from(ctx: *mut ExecCtx, value: Word) {
-    // SAFETY: forwarded from the caller.
-    unsafe { crate::rc::cheby_rt_drop(ctx, value) };
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_drop_saving`].
+    ///
+    /// # Safety
+    ///
+    /// As for `cheby_rt_drop`.
+    unsafe fn drop_saving_from(ctx: *mut ExecCtx, value: Word) {
+        // SAFETY: forwarded from the caller.
+        unsafe { crate::rc::cheby_rt_drop(ctx, value) };
+    }
 }
 
-/// The body of [`cheby_rt_reuse_hit`].
-extern "C" fn reuse_hit_from() {
-    crate::stats::record(crate::stats::Event::ReuseHit);
+crate::panic::stub_body! {
+    /// The body of [`cheby_rt_reuse_hit`].
+    ///
+    /// # Safety
+    ///
+    /// None: `stub_body` defines unsafe functions only.
+    unsafe fn reuse_hit_from() {
+        crate::stats::record(crate::stats::Event::ReuseHit);
+    }
 }

@@ -199,6 +199,7 @@ pub fn read_line() -> Result<Option<String>, Error> {
 /// assert io::read_file(path) == Ok("one two")
 /// Ok(Nil)
 /// ```
+@std_capability("file-read")
 pub fn read_file(path: String) -> Result<String, Error> {
   lift(sys_read_file(path))
 }
@@ -209,6 +210,7 @@ pub fn read_file(path: String) -> Result<String, Error> {
 /// let assert Err(reason) = io::read_file_bytes("no/such/directory/file.bin")
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-read")
 pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error> {
   lift(sys_read_file_bytes(path))
 }
@@ -220,6 +222,7 @@ pub fn read_file_bytes(path: String) -> Result<bytes::Bytes, Error> {
 /// let assert Err(reason) = io::write_file("no/such/directory/out.txt", "hello")
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn write_file(path: String, text: String) -> Result<Nil, Error> {
   lift(sys_write_file(path, text))
 }
@@ -235,6 +238,7 @@ pub fn write_file(path: String, text: String) -> Result<Nil, Error> {
 /// ]))
 /// assert io::is_not_found(reason)
 /// ```
+@std_capability("file-write")
 pub fn write_file_bytes(path: String, data: bytes::Bytes) -> Result<Nil, Error> {
   lift(sys_write_file_bytes(path, data))
 }
@@ -612,17 +616,23 @@ pub fn show(error: Error) -> String {
 // it moves.
 
 /// A stream that bytes are read from. `read_bytes(source, limit)` returns the next bytes of the
-/// stream, at most `limit` of them, or `Ok(None)` at its end. `file::File`, `net::Connection` and
-/// the standard-stream handles satisfy it through their modules' `read_bytes` (D-1062, D-1071).
+/// stream, from 1 to `limit` of them, or `Ok(None)` at its end (D-2578). `file::File`, the
+/// standard-stream handles among them, `net::Connection` and `process::Reader` satisfy it through
+/// their modules' `read_bytes` (D-1062, D-1071).
 pub interface Source {
-  fn read_bytes(Self, Int) -> Result<Option<bytes::Bytes>, Error>
+  fn read_bytes(source: Self, limit: Int) -> Result<Option<bytes::Bytes>, Error>
+    requires limit > 0
+    ensures read => case read {
+      Ok(Some(block)) => bytes::length(block) > 0 && bytes::length(block) <= limit
+      _ => True
+    }
 }
 
 /// A stream that bytes are written to. `write_bytes(sink, data)` writes all of `data`.
 /// `file::File`, `net::Connection` and the standard-stream handles satisfy it through their
 /// modules' `write_bytes` (D-1062, D-1071).
 pub interface Sink {
-  fn write_bytes(Self, bytes::Bytes) -> Result<Nil, Error>
+  fn write_bytes(sink: Self, data: bytes::Bytes) -> Result<Nil, Error>
 }
 
 /// Reads blocks of at most 64 KiB from `source` until its end, writes each one to `sink`, and

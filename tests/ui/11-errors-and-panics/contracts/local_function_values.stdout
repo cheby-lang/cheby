@@ -1,0 +1,12 @@
+argument: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:71:35:;precondition failed: under ten;  left: 3; right: 10
+holds: returned 3
+let: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:74:13:;precondition failed: under ten;  left: 3; right: 10
+nested: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:77:21:;precondition failed: under ten;  left: 3; right: 10
+map: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:79:54:;precondition failed: under ten;  left: 4; right: 10
+itself: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:84:20:;precondition failed: n >= low;  left: 2; right: 10
+refined: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:92:34:;precondition failed: Port: p > 0;  left: 0; right: 0
+clause: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:95:42:;precondition failed: under ten;  left: 4; right: 10
+clause holds: returned 14
+bound: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:48:8:;precondition failed: m < Limit::limit(value);  left: 5; right: 3
+bound holds: returned 2
+escaped: panicked at tests/ui/11-errors-and-panics/contracts/local_function_values.cheby:58:3:;precondition failed: n < most;  left: 9; right: 4

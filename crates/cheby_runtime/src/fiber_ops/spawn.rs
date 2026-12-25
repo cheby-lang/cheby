@@ -12,8 +12,8 @@
 //!
 //! 0. inside a case of a property, checks that `owner` was made in the
 //!    case and decides, before the child exists (D-2041, D-2043, D-2055,
-//!    [`super::decision_point`]); on the thread backend, which has no
-//!    controlled cases until M6, it panics instead with `a case spawned a
+//!    [`super::decision_point`]); in an isolated entry, which has no
+//!    controlled cases, it panics instead with `a case spawned a
 //!    fiber, and controlled cases are not built yet` (D-2036, D-2071);
 //!    both before anything is allocated or reserved. On native the child
 //!    becomes a member of the case in `sched::create_fiber` (D-2040);
@@ -414,7 +414,6 @@ mod tests {
     /// D-659: requests of 1 MiB and below get a slot of 1 MiB, never one of
     /// the internal 512 KiB class, whatever the runtime's default.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn spawn_with_stack_of_one_mib_and_less() {
         let sizes = slot_sizes(
             64 * MIB,
@@ -426,7 +425,6 @@ mod tests {
     /// D-659, D-677: a request of 64 MiB gets a slot of that class, larger
     /// than the runtime's default.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn spawn_with_stack_of_64_mib() {
         let sizes = slot_sizes(MIB, &[Some(64 << 20)]);
         assert_eq!(sizes, [64 * MIB]);
@@ -477,7 +475,6 @@ mod tests {
     /// D-660: `spawn` takes its stack from `RuntimeConfig.fiber_stack`, the
     /// manifest's `fiber-stack`, which is 8 MiB by default.
     #[test]
-    #[cfg_attr(windows, ignore = "fibers on Windows are M6 (D-545, D-714)")]
     fn spawn_with_stack_absent_uses_the_runtimes_fiber_stack() {
         assert_eq!(RuntimeConfig::default().fiber_stack, DEFAULT_STACK_SIZE);
         assert_eq!(DEFAULT_STACK_SIZE, 8 * MIB);

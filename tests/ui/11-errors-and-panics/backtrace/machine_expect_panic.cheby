@@ -1,5 +1,6 @@
 // @mode: run-fail
-// @decisions: D-2211, D-2208
+// @decisions: D-2208, D-2211, D-2606, D-2608
+// @profiles: debug, release
 //! With `CHEBY_BACKTRACE=1`, a panic of `expect` under `run_sequential`
 //! keeps the frames of `expect` and those of the code that called
 //! `run_sequential`, and none of the frames of `std::property` between them

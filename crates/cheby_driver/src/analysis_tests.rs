@@ -123,10 +123,30 @@ fn ui_package(case: &Path, tag: &str) -> (PathBuf, Option<Temp>) {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join(MANIFEST_FILE), UI_MANIFEST).unwrap();
+    std::fs::write(dir.join(MANIFEST_FILE), ui_manifest(&text)).unwrap();
     std::fs::write(dir.join("src/main.cheby"), text).unwrap();
     let dir = std::path::absolute(dir).unwrap();
     (dir.clone(), Some(Temp(dir)))
+}
+
+/// [`UI_MANIFEST`] with the capabilities of the test's `// @capabilities:`
+/// line, as the UI harness writes it (D-2637).
+fn ui_manifest(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(text);
+    let capabilities = text
+        .lines()
+        .take_while(|line| line.starts_with("// @"))
+        .find_map(|line| line.strip_prefix("// @capabilities:"));
+    match capabilities {
+        Some(names) => {
+            let names: Vec<String> = names
+                .split(',')
+                .map(|name| format!("\"{}\"", name.trim()))
+                .collect();
+            format!("{UI_MANIFEST}capabilities = [{}]\n", names.join(", "))
+        }
+        None => UI_MANIFEST.to_owned(),
+    }
 }
 
 /// A session over `root` with fresh `Globals`.
@@ -360,10 +380,6 @@ fn compare(root: &Path, live: Live, session: &mut Session) -> Result<Compared, S
 /// and every `check-fail` UI test. What check's back end adds after its
 /// front end, the constants' diagnostics, is left out.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "check() evaluates constants with JIT code; Windows support is M6 (D-545)"
-)]
 fn live_matches_check() {
     let mut packages: Vec<(PathBuf, Option<Temp>)> =
         examples().into_iter().map(|dir| (dir, None)).collect();
@@ -520,8 +536,9 @@ fn aliases_round_trip(snapshot: &Snapshot, module: crate::analysis::ModuleView<'
 
 /// D-1365: in the snapshot of every example, every module and every item
 /// of every interface (std's and the builtin module's included) maps to a
-/// `Symbol` and back to itself, and so does every named field, type
-/// parameter and import alias. A symbol of nothing finds nothing.
+/// `Symbol` and back to itself, except a contract's check, which has no
+/// symbol (D-2622), and so does every named field, type parameter and
+/// import alias. A symbol of nothing finds nothing.
 #[test]
 fn symbol_round_trips() {
     let mut checked = 0_usize;
@@ -541,6 +558,11 @@ fn symbol_round_trips() {
             };
             for (index, item) in iface.items.iter_enumerated() {
                 let def = DefId::new(module.id(), index);
+                if item.kind == DefKind::Check {
+                    // A contract's check has no name in the source (D-2622).
+                    assert_eq!(snapshot.key_of(def), None, "{path}: {index:?}");
+                    continue;
+                }
                 let key = snapshot
                     .key_of(def)
                     .unwrap_or_else(|| panic!("{path}: {index:?}"));

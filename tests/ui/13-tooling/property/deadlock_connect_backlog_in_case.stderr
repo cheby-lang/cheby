@@ -1,5 +1,5 @@
-panicked at tests/ui/13-tooling/property/deadlock_connect_backlog_in_case.cheby:16:10:
+panicked at tests/ui/13-tooling/property/deadlock_connect_backlog_in_case.cheby:17:10:
 property failed after 1 case, shrunk in 0 runs
 all fibers are blocked
-  blocked in net::connect at tests/ui/13-tooling/property/deadlock_connect_backlog_in_case.cheby:27:3
+  blocked in net::connect at tests/ui/13-tooling/property/deadlock_connect_backlog_in_case.cheby:28:3
 seed: 0  replay: AQAC7JDp5tzZkw7J-efxtdafBwA

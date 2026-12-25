@@ -1,0 +1,14 @@
+// @mode: parse-fail
+// @milestone: M6
+// @decisions: D-3084
+//! The condition of a refined alias names the value before it (§4.4.1).
+
+type Natural = Int where n >= 0
+
+type Percent = Int where (0 <= n && n <= 100)
+
+fn main() {
+  let n: Natural = 1
+  let p: Percent = n
+  assert p == 1
+}

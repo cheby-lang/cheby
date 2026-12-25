@@ -227,6 +227,7 @@ fn build(package: &str, main: &str) -> String {
             },
             sources: &sources,
             target: crate::Target::Native,
+            pairs: crate::ProvedPairs::NONE,
         };
         let unit = lower_module(&thir, &cx).unwrap();
         check_lowered(&unit).unwrap();
@@ -251,6 +252,7 @@ fn build(package: &str, main: &str) -> String {
         },
         sources: &sources,
         target: crate::Target::Native,
+        pairs: crate::ProvedPairs::NONE,
     };
     let entries = lower_entries(
         &[EntryRequest {

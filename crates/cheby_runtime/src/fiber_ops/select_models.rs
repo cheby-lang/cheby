@@ -14,9 +14,6 @@
 //! cargo nextest run -p cheby_runtime fiber_ops::select_models
 //! ```
 //!
-//! loom runs the model on generator coroutines that switch stacks, so it is
-//! ignored on Windows until M6, like the fiber tests.
-//!
 //! | Model step                                   | Mirrors (under `crates/cheby_runtime/src/`)                                                  |
 //! | -------------------------------------------- | -------------------------------------------------------------------------------------------- |
 //! | `Header::try_settle`, `try_cancel`, `get`    | `sched/wait.rs` `WaitHeader::try_settle_arm`, `try_cancel`, `state` and `arm`                |
@@ -411,19 +408,11 @@ fn three_way_race(settle: Settle) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 fn select_model_shared_header_has_one_winner() {
     three_way_race(Settle::Swap);
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "loom models switch stacks; fibers on Windows are M6 (D-545, D-714)"
-)]
 #[should_panic(expected = "twice")]
 fn select_model_settling_without_a_swap_loses_the_value() {
     three_way_race(Settle::LoadThenStore);

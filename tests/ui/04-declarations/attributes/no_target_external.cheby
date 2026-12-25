@@ -1,5 +1,6 @@
 // @mode: check-fail
 // @decisions: D-056, D-461, D-513
+// @capabilities: foreign
 //! A function without a body exists only on the targets of its
 //! `@external` attributes, narrowed by `@target`. Here nothing is left.
 

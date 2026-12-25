@@ -1,0 +1,4 @@
+panicked at tests/ui/08-interfaces/contracts/requires_through_bound.cheby:16:14:
+precondition failed: too many attempts: 4
+  left: 4
+ right: 3

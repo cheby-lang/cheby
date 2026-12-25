@@ -153,10 +153,6 @@ fn release_all(jit: &Jit, word: u64) {
 /// pair's block, which `alloc_reuse` writes over: two allocations, not
 /// three, one hit, and the domain holds only the result.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_a_hit_writes_over_the_block_and_allocates_nothing() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -187,10 +183,6 @@ fn reuse_a_hit_writes_over_the_block_and_allocates_nothing() {
 /// A miss on a value of count 2: the `drop_reuse` gives one reference up
 /// and the `alloc_reuse` allocates.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_misses_on_a_value_of_count_2() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -217,10 +209,6 @@ fn reuse_misses_on_a_value_of_count_2() {
 /// A miss on a static object (count 0): the runtime's static `Err(Nil)`
 /// is never unique.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_misses_on_a_static_constant() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -249,10 +237,6 @@ fn reuse_misses_on_a_static_constant() {
 /// session's values are (D-712): read from a constant's slot, `dup`'d,
 /// then given up by `drop_reuse`, which decrements the shared count.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_misses_on_a_value_marked_shared() {
     for checked in [false, true] {
         let constant = def(1, 70);
@@ -288,10 +272,6 @@ fn reuse_misses_on_a_value_marked_shared() {
 /// `Some` takes the block of an `Ok`: both are builtin one-field
 /// constructors of one size (D-454).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_some_takes_the_block_of_an_ok() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -320,10 +300,6 @@ fn reuse_some_takes_the_block_of_an_ok() {
 /// with a plain `drop`; the inner object went with the drop's release, so
 /// nothing of the domain stays alive.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_a_panic_between_the_forms_frees_the_token_in_the_pad() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -419,10 +395,6 @@ fn drop_keep(local_: u32, layout: LayoutRef, keep: &[(u32, u32)]) -> Stmt {
 /// two allocations, one hit, and the inner object, now the result's
 /// field, keeps count 1.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_a_hit_moves_the_kept_field_to_its_projection() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -455,10 +427,6 @@ fn reuse_keep_a_hit_moves_the_kept_field_to_its_projection() {
 /// `dup`'d and the base gives up one reference; the base's last
 /// reference then releases its own copy of the field.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_a_miss_dups_the_kept_projection() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -493,10 +461,6 @@ fn reuse_keep_a_miss_dups_the_kept_projection() {
 /// (heap objects) are released inline, and the block is freed through
 /// `cheby_rt_free_unique`.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_a_specialized_drop_frees_the_block_and_keeps_the_field() {
     let t3 = LayoutRef::Tuple(3);
     for checked in [false, true] {
@@ -528,10 +492,6 @@ fn reuse_keep_a_specialized_drop_frees_the_block_and_keeps_the_field() {
 /// A specialized drop of a value of count 2: the kept projection is
 /// `dup`'d and the count decremented; the last reference frees it later.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_a_specialized_drop_of_a_count_of_2_gives_up_a_reference() {
     for checked in [false, true] {
         let mut p = Prog::default();
@@ -562,10 +522,6 @@ fn reuse_keep_a_specialized_drop_of_a_count_of_2_gives_up_a_reference() {
 /// releases the rest through `cheby_rt_release_fields`, then frees the
 /// block (the inline cap, D-850).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_releases_more_than_eight_fields_out_of_line() {
     let t10 = LayoutRef::Tuple(10);
     for checked in [false, true] {
@@ -589,10 +545,6 @@ fn reuse_keep_releases_more_than_eight_fields_out_of_line() {
 /// or freed, and the kept field, static too, needs no count. The arm of a
 /// switch on the tag pins `Err` (the validator requires it, D-071).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn reuse_keep_a_specialized_drop_of_a_static_object_skips_it() {
     for checked in [false, true] {
         let mut p = Prog::default();

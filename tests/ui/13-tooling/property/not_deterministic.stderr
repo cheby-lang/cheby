@@ -1,6 +1,6 @@
-panicked at tests/ui/13-tooling/property/not_deterministic.cheby:27:5:
+panicked at tests/ui/13-tooling/property/not_deterministic.cheby:28:5:
 property is not deterministic
-panicked at tests/ui/13-tooling/property/not_deterministic.cheby:29:14:
+panicked at tests/ui/13-tooling/property/not_deterministic.cheby:30:14:
 assertion failed: n != 3
   left: 3
  right: 3

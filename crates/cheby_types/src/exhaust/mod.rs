@@ -299,6 +299,11 @@ fn check(cx: &TyCx<'_>, body: &thir::Body) -> Result<Vec<Diagnostic>, Ice> {
                     check_irrefutable(cx, &param.pat, site, &mut diags)?;
                 }
             }
+            ExprKind::Contracted { contract, .. } => {
+                for clause in &contract.ensures {
+                    check_irrefutable(cx, &clause.pat, Site::Clause, &mut diags)?;
+                }
+            }
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Ctor { .. }
@@ -319,6 +324,7 @@ fn check(cx: &TyCx<'_>, body: &thir::Body) -> Result<Vec<Diagnostic>, Ice> {
             | ExprKind::Interpolate { .. }
             | ExprKind::Panic { .. }
             | ExprKind::DynCoerce { .. }
+            | ExprKind::Refined { .. }
             | ExprKind::Error => {}
         }
         // Reversed, so that the walk visits children in order.
@@ -333,6 +339,7 @@ enum Site {
     Let,
     Param,
     UseBinder,
+    Clause,
 }
 
 impl Site {
@@ -341,6 +348,7 @@ impl Site {
             Self::Let => "refutable pattern in `let`",
             Self::Param => "refutable pattern in a parameter",
             Self::UseBinder => "refutable pattern in a `use` binder",
+            Self::Clause => "refutable pattern in a contract clause",
         }
     }
 
@@ -352,6 +360,7 @@ impl Site {
                 "take the parameter as a plain name and match it with `case` in the body"
             }
             Self::UseBinder => "bind a plain name and match it with `case` after the `use`",
+            Self::Clause => "bind a plain name and match it with `case` in the condition",
         }
     }
 }
@@ -495,6 +504,9 @@ fn check_irrefutable(
         Site::UseBinder => format!(
             "bind a plain name and use `case` after the `use` to handle `{example}` as \
              well, or `let assert` to panic when it does not match"
+        ),
+        Site::Clause => format!(
+            "bind a plain name and use `case` in the condition to handle `{example}` as well"
         ),
     };
     diags.push(

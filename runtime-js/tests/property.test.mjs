@@ -191,6 +191,7 @@ test("a timer can fire early when the timers race", async () => {
   assert.match(raced.lines, /^  timer of fiber::timeout fired early at /);
 });
 
+// @decisions: D-2313
 test("a loop that only looks ends with the limit of decisions", async () => {
   const got = await oneCase(function* () {
     const [tx, rx] = ends(1);
@@ -246,6 +247,7 @@ test("a select chooses among the arms that are ready", async () => {
   assert.match(other.lines, /^  select at .*: arm 2 of 2\n$/);
 });
 
+// @decisions: D-2314
 test("a promise is waited for inside the fiber's turn", async () => {
   const log = [];
   const got = await oneCase(
@@ -264,6 +266,7 @@ test("a promise is waited for inside the fiber's turn", async () => {
   assert.deepEqual(log, ["value", "member"]);
 });
 
+// @decisions: D-2314
 test("a function that foreign code calls runs in the case, until that has ended", async () => {
   const log = [];
   let call;
@@ -500,6 +503,7 @@ test("the temporary directories of a case go with it", async () => {
   assert.ok(!fs.existsSync(path));
 });
 
+// @decisions: D-2314
 test("the children of a case end with it", async () => {
   let pid;
   const before = performance.now();

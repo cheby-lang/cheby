@@ -1,0 +1,8 @@
+warning[W0019]: 1 line of `cheby.proofs` does not hold for this code
+ --> tests/ui/13-tooling/warnings/stale_proofs/cheby.proofs:1:1
+  |
+1 | ui_test::least ensures #1 0000000000000000000000000000000000000000000000000000000000000001
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the check it proved is back in the build
+  |
+  = help: run `cheby verify` to prove the code as it is now
+

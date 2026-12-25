@@ -64,7 +64,8 @@ impl ProcError {
     }
 
     /// The failure of a start (D-1916): not found 1 (the program or the
-    /// directory), permission denied 2, every other failure 0.
+    /// directory), permission denied 2, on Windows an argument that a batch
+    /// file cannot be given safely 13 (D-3152), every other failure 0.
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "`io::ErrorKind` is non-exhaustive"
@@ -73,6 +74,10 @@ impl ProcError {
         match error.kind() {
             io::ErrorKind::NotFound => Self::fixed(KIND_NOT_FOUND),
             io::ErrorKind::PermissionDenied => Self::fixed(KIND_PERMISSION_DENIED),
+            // Rust's own refusal: a system's error has a code.
+            io::ErrorKind::InvalidInput if cfg!(windows) && error.raw_os_error().is_none() => {
+                Self::invalid_input()
+            }
             _ => Self::of_other(error),
         }
     }

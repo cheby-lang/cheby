@@ -1,0 +1,11 @@
+error[E0075]: evaluating the constant `ports` panicked
+  --> tests/ui/11-errors-and-panics/refined_aliases/constant_failed.cheby:13:7
+   |
+13 | const ports: List<Port> = [80, 0]
+   |       ^^^^^ its initializer panicked
+   |
+   = note: panicked at tests/ui/11-errors-and-panics/refined_aliases/constant_failed.cheby:13:14: assertion failed: Port: p > 0
+             left: 0
+            right: 0
+            value: element 1 of ports
+

@@ -4,7 +4,7 @@
 //! as the expected type names it (`features.md` §7.1).
 
 interface Shape {
-  fn area(Self) -> Float
+  fn area(shape: Self) -> Float
 }
 
 type Circle {

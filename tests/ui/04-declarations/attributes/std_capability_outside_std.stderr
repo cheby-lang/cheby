@@ -1,0 +1,8 @@
+error[E0045]: unknown attribute `@std_capability`
+  --> tests/ui/04-declarations/attributes/std_capability_outside_std.cheby:11:1
+   |
+11 | @std_capability("file-read")
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the attributes are `@external`, `@target`, `@blocking`, `@async` and `@deprecated`
+

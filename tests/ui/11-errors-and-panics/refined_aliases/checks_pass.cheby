@@ -1,0 +1,62 @@
+// @mode: run-pass
+// @milestone: M6
+// @profiles: debug, release
+// @decisions: D-2523, D-2524, D-2527, D-2719, D-2720, D-2768, D-2770, D-2771
+//! Every place of §4.4.2 and every walk of §4.4.3 lets a value that meets
+//! its refined aliases through, and changes nothing else.
+
+import std::io
+import std::list
+import std::map
+import std::set
+
+/// A port that a server can listen on.
+type Port = Int where p => p > 0
+
+/// A list with at least one item.
+type NonEmpty<T> = List<T> where items => !list::is_empty(items)
+
+/// A binary tree.
+type Tree<T> {
+  Leaf,
+  Node(Tree<T>, T, Tree<T>),
+}
+
+/// A server's settings.
+type Server {
+  ports: NonEmpty<Port>,
+  names: map::Map<String, Port>,
+}
+
+const default_port: Port = 8080
+
+/// The sum of `ports`.
+fn total(ports: NonEmpty<Port>) -> Port {
+  list::fold(ports, 0, fn(sum, port) { sum + port })
+}
+
+/// The values of `tree`, in order.
+fn values(tree: Tree<Port>) -> List<Int> {
+  case tree {
+    Leaf => []
+    Node(left, value, right) => list::append(values(left), [value, ..values(right)])
+  }
+}
+
+fn main() {
+  let server = Server { ports: [80, default_port], names: map::from_list([("http", 80)]) }
+  let sum = total(server.ports)
+  io::println("{sum}")
+  let open: set::Set<Port> = set::from_list(server.ports)
+  let size = set::size(open)
+  io::println("{size}")
+  let tree = Node(Node(Leaf, 1, Leaf), 2, Node(Leaf, 3, Leaf))
+  let in_order = values(tree)
+  io::println("{in_order}")
+  let pairs: List<(String, Port)> = [("a", 1), ("b", 2)]
+  io::println("{pairs}")
+  let shifted = list::map(server.ports, fn(port: Port) { port + 1 })
+  io::println("{shifted}")
+  let assert Some(first): Option<Port> = list::first(shifted)
+  io::println("{first}")
+}

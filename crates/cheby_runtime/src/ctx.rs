@@ -14,7 +14,8 @@
 //! the slow path of an allocation leaves its result at 32, which generated
 //! code then reads (`abi::block_cache`). A large function's outer function
 //! writes its frame size at 40 right before it calls the releasing slow
-//! path of its entry check. The view ends at byte 48, where
+//! path of its entry check, and generated code raises and lowers the level
+//! of checks of contracts at 48 (D-2623). The view ends at byte 52, where
 //! the Rust part starts with the interrupt reasons; offsets 16 and 24 once
 //! held the exit record of a prototype that is gone (D-763), so nothing
 //! generated reads or writes anything else. The function-entry check
@@ -136,7 +137,11 @@ pub struct ExecCtx {
     /// function leaves its frame size for the releasing slow path of its
     /// entry check (`crate::unwind::entry_slow`), right before the call.
     frame_size: AtomicU64,
-    // The Rust part, from byte 48: generated code never reads it.
+    /// At [`abi::CTX_CONTRACT_LEVEL`]: how many checks of contracts the
+    /// fiber is inside (D-2575, D-2623). Generated code raises it when it
+    /// enters a check while it is below 2, and lowers it when it leaves.
+    contract_level: AtomicU32,
+    // The Rust part, from byte 52: generated code never reads it.
     /// Why an interrupt was requested: [`reason`] bits (D-688).
     reasons: AtomicU32,
     /// Whether the fiber's code was compiled with unwind edges (D-742).
@@ -219,9 +224,11 @@ const _: () = assert!(offset_of!(ExecCtx, alloc_cache) == 24 && abi::CTX_ALLOC_C
 const _: () = assert!(offset_of!(ExecCtx, alloc_result) == 32 && abi::CTX_ALLOC_RESULT == 32);
 #[cfg(not(target_family = "wasm"))]
 const _: () = assert!(offset_of!(ExecCtx, frame_size) == 40 && abi::CTX_FRAME_SIZE == 40);
-// The generated-code view ends at 48: the Rust part starts there.
 #[cfg(not(target_family = "wasm"))]
-const _: () = assert!(offset_of!(ExecCtx, reasons) == 48);
+const _: () = assert!(offset_of!(ExecCtx, contract_level) == 48 && abi::CTX_CONTRACT_LEVEL == 48);
+// The generated-code view ends at 52: the Rust part starts there.
+#[cfg(not(target_family = "wasm"))]
+const _: () = assert!(offset_of!(ExecCtx, reasons) == 52);
 
 /// What a new fiber control block starts with.
 #[derive(Debug)]
@@ -292,6 +299,7 @@ impl ExecCtx {
             alloc_cache: AtomicPtr::new(crate::alloc::never_serving_cache().cast_mut()),
             alloc_result: AtomicU64::new(0),
             frame_size: AtomicU64::new(0),
+            contract_level: AtomicU32::new(0),
             reasons: AtomicU32::new(0),
             unwind_edges: init.unwind_edges,
             soft_limit: AtomicUsize::new(init.soft_limit),
@@ -506,6 +514,19 @@ impl ExecCtx {
         self.frame_size.load(Ordering::Relaxed)
     }
 
+    /// How many checks of contracts the fiber is inside
+    /// ([`abi::CTX_CONTRACT_LEVEL`]).
+    pub(crate) fn contract_level(&self) -> u32 {
+        self.contract_level.load(Ordering::Relaxed)
+    }
+
+    /// Puts the level of checks back to `level`, what it was where a
+    /// catch point's body began: a panic or a cancellation that left a check
+    /// did not lower it (D-2895).
+    pub(crate) fn set_contract_level(&self, level: u32) {
+        self.contract_level.store(level, Ordering::Relaxed);
+    }
+
     /// Leaves `size` where the releasing slow path of a large frame reads
     /// it, as generated code does before the call.
     #[cfg(test)]
@@ -634,7 +655,8 @@ mod tests {
         assert_eq!(offset_of!(ExecCtx, alloc_cache), 24);
         assert_eq!(offset_of!(ExecCtx, alloc_result), 32);
         assert_eq!(offset_of!(ExecCtx, frame_size), 40);
-        assert_eq!(offset_of!(ExecCtx, reasons), 48);
+        assert_eq!(offset_of!(ExecCtx, contract_level), 48);
+        assert_eq!(offset_of!(ExecCtx, reasons), 52);
         let ctx = fcb();
         // A block that is current nowhere names the cache that never
         // serves.
