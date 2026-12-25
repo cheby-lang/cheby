@@ -1,0 +1,305 @@
+//! What an executable consists of, with a hash of each part (D-3246): the
+//! comparison of the executables that several hosts built for one platform
+//! reads these, so no job needs the executables of all of them, and a
+//! difference has a place.
+//!
+//! The first part is the whole file. The parts after it are the file's
+//! sections in the order of their bytes, what lies between them, and the
+//! files that `cheby build` writes beside it: those of the `.dSYM` for macOS
+//! and the PDB for Windows. Together they hold every byte.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::hash::Hasher as _;
+use std::path::{Path, PathBuf};
+
+use object::{Object as _, ObjectSection as _, ObjectSegment as _};
+use siphasher::sip128::{Hasher128 as _, SipHasher13};
+
+/// The name of the first part.
+pub const WHOLE: &str = "the whole file";
+
+/// A part of an executable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// The section's name, or what the part is.
+    pub name: String,
+    pub size: usize,
+    /// SipHash-1-3 128 of its bytes, in hex digits.
+    pub hash: String,
+}
+
+impl Part {
+    fn new(name: impl Into<String>, bytes: &[u8]) -> Self {
+        let mut hasher = SipHasher13::new();
+        hasher.write(bytes);
+        Self {
+            name: name.into(),
+            size: bytes.len(),
+            hash: format!("{:032x}", hasher.finish128().as_u128()),
+        }
+    }
+}
+
+/// The parts of the executable `path`.
+///
+/// # Errors
+///
+/// A file that cannot be read or is no executable.
+pub fn of(path: &Path) -> Result<Vec<Part>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut parts = of_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let beside = |suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let pdb = beside(".pdb");
+    if pdb.is_file() {
+        let bytes = fs::read(&pdb).map_err(|e| format!("{}: {e}", pdb.display()))?;
+        parts.push(Part::new("the PDB", &bytes));
+    }
+    let bundle = beside(".dSYM");
+    if bundle.is_dir() {
+        let mut files = Vec::new();
+        files_under(&bundle, "", &mut files)?;
+        files.sort();
+        for name in files {
+            let file = bundle.join(&name);
+            let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            parts.push(Part::new(format!(".dSYM/{name}"), &bytes));
+        }
+    }
+    Ok(parts)
+}
+
+/// The files under `dir`, each by its path there with `/` between names.
+fn files_under(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", dir.display()))?;
+        let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+        if entry.path().is_dir() {
+            files_under(&entry.path(), &format!("{name}/"), out)?;
+        } else {
+            out.push(name);
+        }
+    }
+    Ok(())
+}
+
+fn of_bytes(bytes: &[u8]) -> Result<Vec<Part>, object::Error> {
+    let file = object::File::parse(bytes)?;
+    let mut sections: Vec<(usize, usize, String)> = file
+        .sections()
+        .filter_map(|section| {
+            let (start, size) = section.file_range()?;
+            let name = section.name().unwrap_or("a section without a name");
+            let start = usize::try_from(start).ok()?;
+            Some((start, usize::try_from(size).ok()?, name.to_owned()))
+        })
+        .collect();
+    sections.sort();
+    let segments: Vec<(usize, String)> = file
+        .segments()
+        .filter_map(|segment| {
+            let start = usize::try_from(segment.file_range().0).ok()?;
+            Some((start, segment.name().ok().flatten()?.to_owned()))
+        })
+        .collect();
+    // The bytes between two sections: headers, padding, and what only a
+    // segment has, such as the symbols and the signature of a Mach-O file.
+    let between = |start: usize, after: Option<&str>| match (
+        after,
+        segments.iter().find(|(from, _)| *from == start),
+    ) {
+        (None, _) => "the headers".to_owned(),
+        (Some(_), Some((_, segment))) => format!("the segment {segment}"),
+        (Some(section), None) => format!("what follows {section}"),
+    };
+    let mut parts = vec![Part::new(WHOLE, bytes)];
+    let mut at = 0;
+    let mut after = None;
+    for (start, size, name) in &sections {
+        if *start > at {
+            let gap = bytes.get(at..*start).unwrap_or_default();
+            parts.push(Part::new(between(at, after), gap));
+        }
+        let from = at.max(*start);
+        let end = start.saturating_add(*size).min(bytes.len());
+        if let Some(contents) = bytes.get(from..end) {
+            parts.push(Part::new(name, contents));
+            at = end;
+        }
+        after = Some(name.as_str());
+    }
+    if at < bytes.len() {
+        let rest = bytes.get(at..).unwrap_or_default();
+        parts.push(Part::new(between(at, after), rest));
+    }
+    Ok(parts)
+}
+
+/// The text of `parts`: a line of the hash, the size and the name for each.
+#[must_use]
+pub fn write(parts: &[Part]) -> String {
+    let mut out = String::new();
+    for part in parts {
+        let _ = writeln!(out, "{} {} {}", part.hash, part.size, part.name);
+    }
+    out
+}
+
+/// The parts that [`write`] wrote as `text`.
+///
+/// # Errors
+///
+/// Names a line that is none of it, and says so when the first part is not
+/// the whole file.
+pub fn read(text: &str) -> Result<Vec<Part>, String> {
+    let parts = text
+        .lines()
+        .map(|line| {
+            let mut words = line.splitn(3, ' ');
+            let (hash, size, name) = (words.next(), words.next(), words.next());
+            hash.zip(size.and_then(|size| size.parse().ok()))
+                .zip(name)
+                .map(|((hash, size), name)| Part {
+                    name: name.to_owned(),
+                    size,
+                    hash: hash.to_owned(),
+                })
+                .ok_or_else(|| format!("`{line}` is no part of an executable"))
+        })
+        .collect::<Result<Vec<Part>, String>>()?;
+    if parts.first().is_some_and(|part| part.name == WHOLE) {
+        Ok(parts)
+    } else {
+        Err("the parts of an executable do not begin with the whole file".to_owned())
+    }
+}
+
+/// Where `a` and `b`, the parts of two executables, differ first, and
+/// `None` when they are the same bytes.
+#[must_use]
+pub fn difference(a: &[Part], b: &[Part]) -> Option<String> {
+    if a == b {
+        return None;
+    }
+    // The whole file differs whenever a part does.
+    let (a, b) = (
+        a.get(1..).unwrap_or_default(),
+        b.get(1..).unwrap_or_default(),
+    );
+    for at in 0..a.len().max(b.len()) {
+        match (a.get(at), b.get(at)) {
+            (Some(x), Some(y)) if x == y => {}
+            (Some(x), Some(y)) if x.name == y.name && x.size == y.size => {
+                return Some(format!("{} ({} bytes in both)", x.name, x.size));
+            }
+            (Some(x), Some(y)) if x.name == y.name => {
+                return Some(format!("{} ({} and {} bytes)", x.name, x.size, y.size));
+            }
+            (x, y) => {
+                let name = |part: Option<&Part>| {
+                    part.map_or_else(
+                        || "the end of the file".to_owned(),
+                        |part| part.name.clone(),
+                    )
+                };
+                return Some(format!("{} in one is {} in the other", name(x), name(y)));
+            }
+        }
+    }
+    Some(WHOLE.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The parts of this test's executable hold every byte of it once, and a
+    /// changed byte is found in its section.
+    // @decisions: D-3246
+    #[test]
+    fn cross_parts_of_an_executable() {
+        let bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+        let parts = of_bytes(&bytes).unwrap();
+        assert_eq!(parts[0].size, bytes.len());
+        let sum: usize = parts.iter().skip(1).map(|part| part.size).sum();
+        assert_eq!(sum, bytes.len());
+        assert_eq!(read(&write(&parts)).unwrap(), parts);
+        assert_eq!(difference(&parts, &parts), None);
+
+        let file = object::File::parse(&*bytes).unwrap();
+        let text = file
+            .sections()
+            .find(|section| matches!(section.name(), Ok(".text" | "__text")))
+            .unwrap();
+        let (start, _) = text.file_range().unwrap();
+        let mut changed = bytes.clone();
+        changed[usize::try_from(start).unwrap()] ^= 1;
+        let said = difference(&parts, &of_bytes(&changed).unwrap()).unwrap();
+        assert!(
+            said.contains("text (") && said.ends_with(" bytes in both)"),
+            "{said}"
+        );
+    }
+
+    /// The files beside an executable are parts of it.
+    // @decisions: D-3246
+    #[test]
+    fn cross_parts_beside_the_executable() {
+        let scratch = crate::cache::FreshDir::create("cheby-parts").unwrap();
+        let program = scratch.path().join("app");
+        fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let alone = of(&program).unwrap();
+        fs::write(scratch.path().join("app.pdb"), "pdb").unwrap();
+        let dwarf = scratch.path().join("app.dSYM/Contents/Resources");
+        fs::create_dir_all(&dwarf).unwrap();
+        fs::write(dwarf.join("app"), "dwarf").unwrap();
+        let all = of(&program).unwrap();
+        let (executable, beside) = all.split_at(alone.len());
+        assert_eq!(executable, alone);
+        let names: Vec<&str> = beside.iter().map(|part| part.name.as_str()).collect();
+        assert_eq!(names, ["the PDB", ".dSYM/Contents/Resources/app"]);
+    }
+
+    // @decisions: D-3246
+    #[test]
+    fn cross_parts_that_differ() {
+        let parts = |parts: &[(&str, &str)]| {
+            let whole: String = parts.iter().map(|(_, bytes)| *bytes).collect();
+            let mut out = vec![Part::new(WHOLE, whole.as_bytes())];
+            out.extend(
+                parts
+                    .iter()
+                    .map(|(name, bytes)| Part::new(*name, bytes.as_bytes())),
+            );
+            out
+        };
+        let one = parts(&[(".text", "code"), (".data", "words")]);
+        for (other, expected) in [
+            (
+                parts(&[(".text", "cope"), (".data", "swords")]),
+                ".text (4 bytes in both)",
+            ),
+            (
+                parts(&[(".text", "code"), (".data", "swords")]),
+                ".data (5 and 6 bytes)",
+            ),
+            (
+                parts(&[(".text", "code"), (".bss", "")]),
+                ".data in one is .bss in the other",
+            ),
+            (
+                parts(&[(".text", "code")]),
+                ".data in one is the end of the file in the other",
+            ),
+        ] {
+            assert_eq!(difference(&one, &other).as_deref(), Some(expected));
+        }
+        for text in ["", "0 1", "00 4 .text\n"] {
+            assert!(read(text).is_err(), "{text:?}");
+        }
+    }
+}

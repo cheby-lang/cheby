@@ -28,6 +28,9 @@
 //! - `check-determinism`: checks that outputs are the same byte for byte
 //!   from different paths (D-264), executables of `cheby build` included
 //!   (D-934).
+//! - `same-bytes`: checks that the executables which several hosts built for
+//!   one platform are the same byte for byte, from the hashes that the
+//!   `@cross` trials leave (D-2491, D-3246; [`same_bytes`]).
 //! - `check-native-libs`: checks the runtime archive's system-library list
 //!   in `cheby_link` against `rustc --print native-static-libs` and opens
 //!   each recorded file (D-933, D-943), and on Linux the stubs' table
@@ -119,6 +122,7 @@ mod model_guard;
 mod native_build;
 mod native_libs;
 mod playground;
+mod same_bytes;
 mod sanitize;
 mod test;
 mod tla;
@@ -296,6 +300,9 @@ enum Cmd {
     /// Render nextest's `JUnit` report as an HTML page and a Markdown summary
     /// (D-1559)
     JunitReport(junit::Args),
+    /// Compare the executables that several hosts built for each platform
+    /// (D-2491, D-3246)
+    SameBytes(same_bytes::Args),
     /// Run a sanitizer job of nightly.yml or the jobs of miri.yml, or some of
     /// its steps, on the pinned nightly (D-721, D-862, D-1322)
     Sanitize(sanitize::Args),
@@ -364,6 +371,7 @@ fn main() -> ExitCode {
         Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
+        Cmd::SameBytes(args) => same_bytes::run(&root, &args),
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
         Cmd::Tla(args) => tla::run(&root, &args),
         Cmd::ModelGuard(args) => model_guard::run(&root, &args),

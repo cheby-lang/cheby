@@ -50,7 +50,10 @@
 //!    moment its `skip-run` goes. Examples with `skip-run` are only
 //!    checked, never built into executables.
 //!    The runtime archive is built with `cheby` ([`crate::build_cheby`],
-//!    D-929).
+//!    D-929). The second build of an example without C code names this host
+//!    with `--platform`, and the first does not (D-3249): that is the part of
+//!    the same bytes from every host (D-2491) that one host can compare. The
+//!    rest is `cargo xtask same-bytes`.
 //! 5. The warm rebuild (D-972, D-268): once the two caches are compared,
 //!    every example is checked again with `cheby check` on the first
 //!    build's cache and copy, and a runnable example is run again with
@@ -140,7 +143,8 @@ pub(crate) fn run(root: &Path, lines: usize, filter: Option<&str>) -> Result<(),
     );
     println!(
         "executables: {executables} executables of runnable examples, debug and release, built \
-         twice with `cheby build` from two paths into two fresh caches under one basename; \
+         twice with `cheby build` from two paths into two fresh caches under one basename, once \
+         with this host as `--platform` where no C code is in them; \
          executables or refusals and std's export records compared"
     );
     println!(
@@ -174,6 +178,9 @@ struct Project {
     /// A runnable example's run (D-1164): built with `cheby build` and run
     /// with `cheby run`.
     run: Option<Run>,
+    /// The host, where the second of the two builds of an executable names
+    /// it with `--platform` (D-3249).
+    named: Option<cheby_driver::Platform>,
     /// Whether an example has tests, which `cheby test` runs.
     tests: bool,
     /// Whether the example waits for real time (D-725): built after the
@@ -208,6 +215,7 @@ impl Project {
             dir: ex.dir.clone(),
             example: true,
             run,
+            named: cheby_driver::Platform::host().filter(|_| ex.runs_from_elsewhere()),
             tests: has_tests(ex)?,
             timing: ex.config.timing,
         })
@@ -220,6 +228,7 @@ impl Project {
             dir,
             example: false,
             run: None,
+            named: None,
             tests: false,
             timing: false,
         }
@@ -346,8 +355,11 @@ fn build_project(ctx: &Ctx<'_>, project: &Project) -> Result<Outcome, String> {
         build.arg("bench-build").args(jobs_args(jobs)).arg(&copy);
         record(build, &copy, &out.join("all"), &out.join("all.out"), false)?;
         if let Some(run) = &project.run {
+            let host = project.named.filter(|_| label == BUILDS[1].0);
             for profile in PROFILES {
-                build_executable(ctx.cheby, &copy, &cache, base, profile, label, name, jobs)?;
+                build_executable(
+                    ctx.cheby, &copy, &cache, base, profile, label, name, jobs, host,
+                )?;
             }
             let cmd = run_command(ctx.cheby, &cache, jobs, run);
             record_output(cmd, &copy, run.stdin.as_deref(), &out.join("run.out"))?;
@@ -615,6 +627,7 @@ fn build_executable(
     label: &str,
     name: &str,
     jobs: Option<usize>,
+    platform: Option<cheby_driver::Platform>,
 ) -> Result<(), String> {
     let exe = executable_path(base, profile, label, name);
     let dir = exe.parent().unwrap_or(base);
@@ -623,6 +636,7 @@ fn build_executable(
         .args(jobs_args(jobs))
         .args(["--color=never", "build"])
         .args(profile.flags)
+        .args(platform.map(|platform| format!("--platform={platform}")))
         .arg("-o")
         .arg(&exe)
         .current_dir(copy)
