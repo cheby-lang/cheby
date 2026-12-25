@@ -1101,6 +1101,14 @@ mod tests {
         assert_eq!(reference.get("restarted"), Some(&json!(0)));
     }
 
+    /// What `command`, a `python3`, printed, or `None` without Python.
+    /// Windows without it has a `python3` that only names the Microsoft
+    /// Store and exits with 9009, "command not found".
+    fn run_python(command: &mut Command) -> Option<std::process::Output> {
+        let out = command.output().ok()?;
+        (!cfg!(windows) || out.status.code() != Some(9009)).then_some(out)
+    }
+
     /// `.github/scripts/bench_oqp11.py` on fixture files: the OQ-P11 and
     /// restart tables and the cold columns render (0), a file without any
     /// is 1, a usage error 2, and a row with a run that started again is
@@ -1113,18 +1121,13 @@ mod tests {
         let render = |value: &Value| -> Option<(i32, String)> {
             let file = tmp.path().join("in.json");
             std::fs::write(&file, value.to_string()).unwrap_or_else(|e| panic!("{e}"));
-            let out = Command::new("python3")
-                .arg("-I")
-                .arg(&script)
-                .args(["--title", "fixture"])
-                .arg(&file)
-                .output()
-                .ok()?;
-            // Windows without Python has a `python3` that only names the
-            // Microsoft Store and exits with 9009, "command not found".
-            if cfg!(windows) && out.status.code() == Some(9009) {
-                return None;
-            }
+            let out = run_python(
+                Command::new("python3")
+                    .arg("-I")
+                    .arg(&script)
+                    .args(["--title", "fixture"])
+                    .arg(&file),
+            )?;
             Some((
                 out.status.code().unwrap_or(-1),
                 String::from_utf8_lossy(&out.stdout).into_owned(),

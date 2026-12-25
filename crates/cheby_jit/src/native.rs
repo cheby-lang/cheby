@@ -240,6 +240,7 @@ mod loader {
         // never freed, so it stays valid; `name` is a valid NUL-terminated
         // string; `GetProcAddress` only looks the name up.
         let address = unsafe { GetProcAddress(module, name.as_ptr().cast()) };
+        #[expect(clippy::as_conversions, reason = "a function's address")]
         address.map(|function| function as *const u8)
     }
 

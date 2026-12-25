@@ -6087,4 +6087,8 @@ Goal: settle what W1 needs so that `cheby run` runs generated code on Windows.
 - **D-3144 Windows runs the tests of generated code that starts no fiber**: From W1 on, the tests of `cheby_jit` are built on Windows, and D-641's attribute stands only on tests that need a later package: fibers, the stubs of the entry check, `std::digest`, native code, git dependencies or executables. Its reason names what is missing. The harnesses still skip programs there until W7, since most of the examples start fibers. Why: a test that passes guards the JIT while the runtime is ported, and a reason that names the package says when the attribute goes. Rejected: keeping every attribute until W7, which would port the runtime over an unguarded JIT. Refines D-641.
 - **D-3145 The dumps name a module's file with `-` for `::`**: `CHEBY_DUMP_DIR` writes the MIR of `std::map` to `mir/std-map.mir`, on every platform. Why: Windows allows no `:` in a file's name, and no module path has a `-`, so two modules never share a file. Rejected: the dot of the interfaces' files, since the tests of `a` and the module `a::tests` would both be `a.tests.mir`; another name on Windows alone. Refines D-551.
 
+Open:
+
+- C's `long` has 32 bits on Windows, so a declaration of `labs` with `I64` is wrong there. W7 looks at the examples and tests that bind it.
+
 Plan: `docs/plan/architecture.md`, `docs/plan/testing.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
