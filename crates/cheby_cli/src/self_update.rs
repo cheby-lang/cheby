@@ -11,6 +11,11 @@
 //! fetches (D-1876). The new binary is unpacked into a directory beside the
 //! old one, checked against `SHA256SUMS` and its own `--version`, and
 //! renamed over the old one, so a failure at any step leaves it in place.
+//!
+//! Windows does not replace a program that runs, but it renames one, so the
+//! old binary goes aside first ([`swap`], D-3243).
+
+mod swap;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,6 +69,17 @@ pub(crate) fn hold_packs(packs: &'static [cheby_driver::packs::Pack]) {
         nightly: channel == Channel::Nightly,
         packs,
     });
+}
+
+/// Deletes the binaries that updates of this released `cheby` left beside it,
+/// which only Windows has (D-3243).
+pub(crate) fn sweep_released() {
+    if cfg!(windows)
+        && Current::running().channel.is_some()
+        && let Ok(exe) = std::env::current_exe()
+    {
+        swap::sweep(&exe);
+    }
 }
 
 /// What the command line asked for: a channel, or one stable release.
@@ -129,8 +145,14 @@ pub(crate) fn update(
     let Some(installed) = current.channel else {
         return Err(
             "this `cheby` was built from source, and only a released `cheby` updates itself; \
-             build the new version the same way, or install a release with `install.sh`"
-                .to_owned(),
+             build the new version the same way, or install a release with `"
+                .to_owned()
+                + if cfg!(windows) {
+                    "install.ps1"
+                } else {
+                    "install.sh"
+                }
+                + "`",
         );
     };
     let channel = request
@@ -189,8 +211,12 @@ pub(crate) fn update(
     let unpacked = work.path.join("unpacked");
     fs::create_dir(&unpacked)
         .map_err(|e| format!("cannot create `{}`: {e}", unpacked.display()))?;
+    // With relative names, since GNU tar reads `D:\…` as a remote host's file.
     let mut tar = Command::new("tar");
-    tar.arg("-xzf").arg(&archive).arg("-C").arg(&unpacked);
+    tar.current_dir(&work.path)
+        .arg("-xzf")
+        .arg(&asset)
+        .args(["-C", "unpacked"]);
     run_tool(tar, "tar", "unpack the release")?;
     let new = new_binary(&unpacked)?;
     let mut version = Command::new(&new);
@@ -202,7 +228,11 @@ pub(crate) fn update(
             "the new `cheby` prints `{printed}`, not the release's `{wanted}`"
         ));
     }
-    fs::rename(&new, &exe).map_err(|e| format!("cannot replace `{}`: {e}", exe.display()))?;
+    if cfg!(windows) {
+        swap::replace(&new, &exe)?;
+    } else {
+        fs::rename(&new, &exe).map_err(|e| format!("cannot replace `{}`: {e}", exe.display()))?;
+    }
     Ok(Outcome::Updated {
         from: current.version_line.clone(),
         to: wanted,
@@ -229,11 +259,12 @@ fn new_binary(unpacked: &Path) -> Result<PathBuf, String> {
     let [dir] = entries.as_slice() else {
         return Err("the release's archive does not hold one directory".to_owned());
     };
-    let binary = dir.join("bin").join("cheby");
+    let name = format!("cheby{}", std::env::consts::EXE_SUFFIX);
+    let binary = dir.join("bin").join(&name);
     if binary.is_file() {
         Ok(binary)
     } else {
-        Err("the release's archive holds no `bin/cheby`".to_owned())
+        Err(format!("the release's archive holds no `bin/{name}`"))
     }
 }
 
@@ -291,7 +322,7 @@ impl WorkDir {
     fn new(parent: &Path) -> Result<Self, String> {
         static N: AtomicU64 = AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let path = parent.join(format!(".cheby-update-{}-{n}", std::process::id()));
+        let path = parent.join(format!("{}{}-{n}", swap::WORK, std::process::id()));
         fs::create_dir(&path).map_err(|e| {
             format!(
                 "cannot create `{}` to download the release: {e}",
@@ -308,10 +339,9 @@ impl Drop for WorkDir {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -326,10 +356,6 @@ mod tests {
     struct TestDir(PathBuf);
 
     impl TestDir {
-        #[expect(
-            clippy::unwrap_used,
-            reason = "a test helper: a failed setup fails the test"
-        )]
         fn new(name: &str) -> Self {
             static N: AtomicU64 = AtomicU64::new(0);
             let n = N.fetch_add(1, Ordering::Relaxed);
@@ -339,7 +365,7 @@ mod tests {
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
-            Self(dir.canonicalize().unwrap())
+            Self(cheby_pkg::canonicalize(&dir).unwrap())
         }
     }
 
@@ -351,29 +377,21 @@ mod tests {
 
     /// Writes a release whose `cheby` is a script that prints `prints`
     /// into `<root>/<dir>/`, with `version.txt` holding `line`.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a test helper: a failed setup fails the test"
-    )]
     fn release(root: &Path, dir: &str, line: &str, prints: &str) {
         let out = root.join(dir);
         fs::create_dir_all(&out).unwrap();
         let staging = root.join(format!("staging-{}", dir.replace('/', "-")));
         let top = format!("cheby-0.2.0-{TARGET}");
-        let bin = staging.join(&top).join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let script = bin.join("cheby");
-        fs::write(&script, format!("#!/bin/sh\necho '{prints}'\n")).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let program = format!("{top}/bin/cheby{}", std::env::consts::EXE_SUFFIX);
+        cheby_test_support::release::write_cheby(&staging.join(program), prints).unwrap();
         let asset = format!("cheby-{TARGET}.tar.gz");
+        // GNU tar reads `D:\…` as a remote host's file.
         let status = Command::new("tar")
-            .arg("-czf")
-            .arg(out.join(&asset))
-            .arg("-C")
-            .arg(&staging)
-            .arg(&top)
+            .current_dir(&staging)
+            .args(["-czf", &asset, &top])
             .status()
             .unwrap();
+        fs::rename(staging.join(&asset), out.join(&asset)).unwrap();
         assert!(status.success());
         let bytes = fs::read(out.join(&asset)).unwrap();
         let sum = cheby_pkg::sha256_hex(&bytes);
@@ -381,14 +399,10 @@ mod tests {
         fs::write(out.join("version.txt"), format!("{line}\n")).unwrap();
     }
 
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a test helper: a failed setup fails the test"
-    )]
     fn installed(root: &Path) -> PathBuf {
         let bin = root.join("home/bin");
         fs::create_dir_all(&bin).unwrap();
-        let exe = bin.join("cheby");
+        let exe = bin.join(format!("cheby{}", std::env::consts::EXE_SUFFIX));
         fs::write(&exe, "old").unwrap();
         exe
     }
@@ -402,7 +416,7 @@ mod tests {
     }
 
     fn url(root: &Path) -> String {
-        format!("file://{}", root.display())
+        cheby_test_support::release::file_url(root)
     }
 
     // @decisions: D-2122
@@ -427,8 +441,11 @@ mod tests {
         let output = Command::new(&exe).arg("--version").output().unwrap();
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), NEW);
         // The work directory is gone.
-        let left: Vec<_> = fs::read_dir(exe.parent().unwrap()).unwrap().collect();
-        assert_eq!(left.len(), 1);
+        let left = fs::read_dir(exe.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .find(|name| name.starts_with(super::swap::WORK));
+        assert_eq!(left, None);
     }
 
     #[test]

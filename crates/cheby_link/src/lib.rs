@@ -97,6 +97,7 @@ pub mod pdb;
 mod pdb_tests;
 pub mod program;
 pub mod shlib;
+pub mod strip;
 pub mod stubs;
 pub mod windows;
 #[cfg(test)]

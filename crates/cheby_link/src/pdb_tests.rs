@@ -16,8 +16,10 @@ use std::ffi::OsStr;
 use std::io::Cursor;
 use std::path::Path;
 
+use ::object::pe;
 use ::object::read::coff::CoffFile;
-use ::object::read::{Object as _, ObjectSymbol as _};
+use ::object::read::pe::PeFile64;
+use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
 use ::object::write;
 use ::object::{
     BinaryFormat, Endianness, RelocationEncoding, RelocationFlags, RelocationKind, SymbolFlags,
@@ -38,7 +40,11 @@ use crate::object::replay_with;
 use crate::object_tests::{code_model_unit, coff_record};
 use crate::program::{PROGRAM_OBJECT_NAME, program_object};
 use crate::program_tests::{entries, spec};
+use crate::strip::strip_archive;
 use crate::{debuggers, dwarf_full_tests, pdb};
+
+/// The directory of the build that made an [`archive`], in the members' names.
+const BUILD_DIR: &str = r"C:\bld\";
 
 /// An archive of `members`, with the index that `lld-link` reads.
 pub(crate) fn archive(members: &[(&[u8], &[&str])]) -> Vec<u8> {
@@ -71,7 +77,7 @@ pub(crate) fn archive(members: &[(&[u8], &[&str])]) -> Vec<u8> {
         for _ in *names {
             index.extend(u32::try_from(at).unwrap().to_be_bytes());
         }
-        let body = member(&format!("{number}.obj/"), data);
+        let body = member(&format!("{BUILD_DIR}{number}.obj/"), data);
         at += body.len();
         bodies.extend(body);
     }
@@ -85,8 +91,8 @@ pub(crate) fn archive(members: &[(&[u8], &[&str])]) -> Vec<u8> {
     out
 }
 
-/// An object whose `mainCRTStartup` jumps to `main`, with `CodeView` that
-/// has the path of a machine.
+/// An object whose `mainCRTStartup` jumps to `main`, with its unwind data and
+/// with `CodeView` that has the path of a machine.
 fn start() -> Vec<u8> {
     let mut object = write::Object::new(BinaryFormat::Coff, arch(), Endianness::Little);
     let text = object.section_id(write::StandardSection::Text);
@@ -110,6 +116,7 @@ fn start() -> Vec<u8> {
     };
     symbol("mainCRTStartup", write::SymbolSection::Section(text), at);
     let main = symbol("main", write::SymbolSection::Undefined, 0);
+    let start = symbol("start", write::SymbolSection::Section(text), at);
     object
         .add_relocation(
             text,
@@ -125,6 +132,42 @@ fn start() -> Vec<u8> {
             },
         )
         .unwrap();
+    let mut section = |name: &[u8], data: &[u8]| {
+        let id = object.add_section(
+            Vec::new(),
+            name.to_vec(),
+            ::object::SectionKind::ReadOnlyData,
+        );
+        object.append_section_data(id, data, 4);
+        id
+    };
+    // The whole of the function, with nothing to undo.
+    let (pdata, typ) = if cfg!(target_arch = "aarch64") {
+        let packed = [0, 0, 0, 0, 0b101, 0, 0, 0];
+        (section(b".pdata", &packed), pe::IMAGE_REL_ARM64_ADDR32NB)
+    } else {
+        let entry = [0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+        (section(b".pdata", &entry), pe::IMAGE_REL_AMD64_ADDR32NB)
+    };
+    let mut places = vec![(0, start)];
+    if !cfg!(target_arch = "aarch64") {
+        let xdata = section(b".xdata", &[1, 0, 0, 0]);
+        places.push((4, start));
+        places.push((8, object.section_symbol(xdata)));
+    }
+    for (offset, symbol) in places {
+        object
+            .add_relocation(
+                pdata,
+                write::Relocation {
+                    offset,
+                    symbol,
+                    addend: 0,
+                    flags: RelocationFlags::Coff { typ },
+                },
+            )
+            .unwrap();
+    }
     // S_OBJNAME in a subsection of symbols.
     let path = b"C:\\build\\machine.obj\0\0\0";
     let len = u32::try_from(path.len() + 8).unwrap();
@@ -157,6 +200,17 @@ fn build_calling(
     record: &CodeRecord,
     level: DebugInfo,
     callee: Option<&str>,
+) -> (Vec<u8>, Vec<u8>) {
+    build_against(dir, record, level, callee, |archive| archive)
+}
+
+/// [`build_calling`] against what `packaged` makes of the runtime archive.
+fn build_against(
+    dir: &Path,
+    record: &CodeRecord,
+    level: DebugInfo,
+    callee: Option<&str>,
+    packaged: impl Fn(Vec<u8>) -> Vec<u8>,
 ) -> (Vec<u8>, Vec<u8>) {
     let module = replay_with(record, windows_isa(), "app", level).unwrap();
     let split = record
@@ -191,7 +245,10 @@ fn build_calling(
     let library = dir.join("runtime.lib");
     std::fs::write(
         &library,
-        archive(&[(&runtime, &names), (&start, &["mainCRTStartup"])]),
+        packaged(archive(&[
+            (&runtime, &names),
+            (&start, &["mainCRTStartup"]),
+        ])),
     )
     .unwrap();
     let objects = [
@@ -339,6 +396,7 @@ fn build_twice(record: &CodeRecord, level: DebugInfo) -> Vec<u8> {
             lld.parent().unwrap().to_str().unwrap(),
             "cheby-objects",
             "machine.obj",
+            BUILD_DIR,
         ] {
             let found = bytes.windows(path.len()).any(|w| w == path.as_bytes());
             assert!(!found, "{path}");
@@ -494,24 +552,52 @@ fn pdb_file_names() {
     }
 }
 
-/// An archive without `CodeView`, or with members that are no objects, is
-/// left as it is, and only the kind's letter of a section's name changes.
-// @decisions: D-3213
+/// An archive that `cargo xtask dist` stripped links to the same executable
+/// and PDB as the one it was made from: the lines and the variables are those
+/// of the program's own objects, and the runtime's functions keep their names
+/// and their unwind data.
+// @decisions: D-3213, D-3222, D-3241
 #[test]
-fn pdb_archive_without_codeview() {
-    let start = start();
-    let mut one = archive(&[(&start, &["mainCRTStartup"]), (b"text", &[])]);
-    let before = one.clone();
-    assert_eq!(pdb::without_codeview(&mut one), Ok(true));
-    let changed: Vec<(u8, u8)> = before
-        .iter()
-        .zip(&one)
-        .filter(|(a, b)| a != b)
-        .map(|(a, b)| (*a, *b))
-        .collect();
-    assert_eq!(changed, [(b'S', b'X')]);
-    // Nothing is left to do, so a link takes the archive as it is.
-    assert_eq!(pdb::without_codeview(&mut one), Ok(false));
-    let mut none = archive(&[(b"text", &[])]);
-    assert_eq!(pdb::without_codeview(&mut none), Ok(false));
+fn pdb_of_a_stripped_archive() {
+    let record = record();
+    let callee = record.symbol_at(record.functions[0].symbol).unwrap();
+    let (raw, packaged) = (TestDir::new("pdb-raw"), TestDir::new("pdb-packaged"));
+    let link = |dir: &TestDir, packaged: fn(Vec<u8>) -> Vec<u8>| {
+        let (level, name) = (DebugInfo::Full, Some(callee.name.as_str()));
+        build_against(dir.path(), &record, level, name, packaged)
+    };
+    let from_raw = link(&raw, |archive| archive);
+    let (exe, pdb) = link(&packaged, |archive| {
+        let stripped = strip_archive(&archive).unwrap().unwrap();
+        // Nothing is left to do, so the link takes the archive as it is.
+        assert_eq!(strip_archive(&stripped).unwrap(), None);
+        stripped
+    });
+    assert!(exe == from_raw.0 && pdb == from_raw.1, "the links differ");
+
+    let file: PeFile64<'_> = PeFile64::parse(&*exe).unwrap();
+    let start = file.entry() - file.relative_address_base();
+    let start = u32::try_from(start).unwrap();
+    let entry = if cfg!(target_arch = "aarch64") { 8 } else { 12 };
+    let unwind = file.section_by_name(".pdata").unwrap();
+    let mut described = unwind
+        .data()
+        .unwrap()
+        .chunks_exact(entry)
+        .map(|entry| u32::from_le_bytes(entry[..4].try_into().unwrap()));
+    assert!(described.any(|address| address == start), "{start:#x}");
+
+    let mut pdb = PDB::open(Cursor::new(&*pdb)).unwrap();
+    let globals = pdb.global_symbols().unwrap();
+    let mut symbols = globals.iter();
+    let mut names = Vec::new();
+    while let Some(symbol) = symbols.next().unwrap() {
+        if let Ok(SymbolData::Public(public)) = symbol.parse() {
+            names.push(public.name.to_string().into_owned());
+        }
+    }
+    assert!(
+        names.iter().any(|name| name == "mainCRTStartup"),
+        "{names:?}"
+    );
 }

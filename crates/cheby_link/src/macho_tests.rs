@@ -592,13 +592,13 @@ fn lld_uuid(exe: &[u8], name: &str) -> [u8; 16] {
 }
 
 /// One relocation of a test object: `(offset, type, PC-relative, target)`.
-type Reloc = (u64, macho::RelocationType, bool, &'static str);
+pub(crate) type Reloc = (u64, macho::RelocationType, bool, &'static str);
 
 /// An arm64 Mach-O object with `text` as `__TEXT,__text`, the global
 /// functions `defs` at their offsets, `cstring` as `__TEXT,__cstring`
 /// under the local `l_greeting`, and `relocs`, each against a name this
 /// object defines or imports.
-fn arm64_object(
+pub(crate) fn arm64_object(
     text: &[u8],
     defs: &[(&str, u64)],
     cstring: Option<&[u8]>,

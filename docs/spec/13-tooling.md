@@ -83,7 +83,7 @@ A completion reports no error. When the package cannot be read, it offers nothin
 
 `cheby self update [--stable | --nightly] [--version <version>]` replaces the running `cheby` with a released toolchain: the newest release of its own channel, stable or nightly, the newest release of the channel that `--stable` or `--nightly` names, or the stable release `<version>`. When that release is the one running, it says so and changes nothing. A failed download, a release that does not match its checksum and a binary that cannot be replaced are tool errors, and each leaves the running toolchain in place. Only a released toolchain updates itself: in a toolchain built from source, the command is a tool error (D-2122).
 
-_Note:_ the reference implementation downloads releases from the repository's GitHub Releases with the `curl` found on `PATH`, unpacks them with the `tar` found on `PATH`, and checks them against the release's `SHA256SUMS` (D-2114, D-2122).
+_Note:_ the reference implementation downloads releases from the repository's GitHub Releases with the `curl` found on `PATH`, unpacks them with the `tar` found on `PATH`, and checks them against the release's `SHA256SUMS` (D-2114, D-2122). Windows does not replace a program that runs, so the old binary is renamed there, and a later `cheby` deletes it (D-3243).
 
 Every command takes a global `--color=auto|always|never` flag, which says whether diagnostics and other errors are colored ([§13.8](#138-diagnostics-and-warnings)) (D-467).
 

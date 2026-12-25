@@ -16,11 +16,25 @@ On macOS on Apple silicon, or on Linux on x86-64 or aarch64 with glibc 2.36 or n
 curl -fsSL https://github.com/cheby-lang/cheby/releases/latest/download/install.sh | sh
 ```
 
-Releases start with v0.1.0. The script puts `cheby` into `~/.cheby/bin` and adds that directory to `PATH` in your shell's startup file. Pass options after `sh -s --`: `--nightly` installs the newest nightly, `--version 0.1.0` that release, and `--no-modify-path` leaves the startup file alone. Later, `cheby self update` replaces the binary with the newest release of its channel.
+On Windows 10 version 1803 or newer, or on Windows 11, on x64 or arm64, in PowerShell:
 
-`cheby build` needs nothing else installed. Only a package with C code, its own or a dependency's, needs a C compiler: on macOS, install Xcode's command line tools with `xcode-select --install`. On Linux, install `gcc` or `clang`.
+```powershell
+irm https://github.com/cheby-lang/cheby/releases/latest/download/install.ps1 | iex
+```
 
-Every archive on the [releases page](https://github.com/cheby-lang/cheby/releases) is listed in the release's `SHA256SUMS` and has a build-provenance attestation, which `gh attestation verify cheby-aarch64-apple-darwin.tar.gz --repo cheby-lang/cheby` checks. macOS quarantines a `cheby` downloaded with a browser; `xattr -d com.apple.quarantine cheby` clears that.
+Releases start with v0.1.0. The script puts `cheby` into `~/.cheby/bin` and adds that directory to `PATH`, in your shell's startup file or, on Windows, in your user environment. Pass options after `sh -s --`: `--nightly` installs the newest nightly, `--version 0.1.0` that release, and `--no-modify-path` leaves `PATH` alone. In PowerShell the options are `-Nightly`, `-Version 0.1.0` and `-NoModifyPath`:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/cheby-lang/cheby/releases/latest/download/install.ps1))) -Nightly
+```
+
+Later, `cheby self update` replaces the binary with the newest release of its channel.
+
+`cheby build` needs nothing else installed. Only a package with C code, its own or a dependency's, needs a C compiler: on macOS, install Xcode's command line tools with `xcode-select --install`. On Linux, install `gcc` or `clang`. On Windows, install Visual Studio's Build Tools with the C++ workload and build in its developer prompt.
+
+An executable for Windows needs libraries of Microsoft. The first such build, on any system, asks you to accept Microsoft's licence terms and downloads them from Microsoft.
+
+Every archive on the [releases page](https://github.com/cheby-lang/cheby/releases) is listed in the release's `SHA256SUMS` and has a build-provenance attestation, which `gh attestation verify cheby-aarch64-apple-darwin.tar.gz --repo cheby-lang/cheby` checks. macOS quarantines a `cheby` downloaded with a browser; `xattr -d com.apple.quarantine cheby` clears that. On Windows, `Unblock-File cheby.exe` does the same.
 
 To build from source with Rust:
 
@@ -28,7 +42,7 @@ To build from source with Rust:
 cargo install --git https://github.com/cheby-lang/cheby --locked --features bundled-runtime cheby_cli
 ```
 
-To uninstall, delete `~/.cheby` and the line that `install.sh` added to your shell's startup file.
+To uninstall, delete `~/.cheby` and the line that `install.sh` added to your shell's startup file, or on Windows the entry in your user `PATH`.
 
 ## A taste
 
@@ -98,7 +112,7 @@ The [overview](docs/spec/01-overview.md) lists what Cheby has, what it deliberat
 | [`runtime-js/`](runtime-js/)                      | The JavaScript runtime                                  |
 | [`tests/`](tests/)                                | Conformance, UI, REPL and language server harnesses     |
 | [`xtask/`](xtask/)                                | Developer commands, run as `cargo xtask`                |
-| [`dist/`](dist/)                                  | `install.sh` and the notices' configuration of releases |
+| [`dist/`](dist/)                                  | The installers and the configuration of the notices     |
 
 ## Shell completion
 

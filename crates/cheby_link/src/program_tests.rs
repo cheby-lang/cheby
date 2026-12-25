@@ -1017,3 +1017,95 @@ fn program_stubs_link_and_reach_unresolved() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The program object and the runtime archive of a link for macOS, on any
+/// host: `cheby_rt_main` returns 7, and the archive defines the runtime ID's
+/// symbol only when `with_id`.
+fn macos_program(with_id: bool) -> (Vec<u8>, Vec<u8>) {
+    let no_records: Vec<String> = Vec::new();
+    let mut thunks = entries(&[0]);
+    for function in &mut thunks.functions {
+        function.bytes = vec![0xc0, 0x03, 0x5f, 0xd6];
+    }
+    let isa = isa::isa_for("aarch64-apple-darwin").unwrap();
+    let program = program_object(isa, &spec(&no_records), &thunks).unwrap();
+    // mov w0, #7; ret
+    let text: Vec<u8> = [0x5280_00e0_u32, 0xd65f_03c0]
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect();
+    let id = format!("_{}", abi::sym::RUNTIME_ID_SYMBOL);
+    let mut defined = vec!["_cheby_rt_main"];
+    if with_id {
+        defined.push(&id);
+    }
+    let symbols: Vec<(&str, u64)> = defined.iter().map(|&name| (name, 0)).collect();
+    let member = crate::macho_tests::arm64_object(&text, &symbols, None, &[]);
+    let archive = crate::macho_tests::gnu_archive(&[("rt.o", &member, &defined)]);
+    (program, archive)
+}
+
+/// A link for macOS refuses, on every host, what only the runtime or
+/// another module can define: the runtime ID that the archive lacks, and a
+/// runtime function that live code calls. The stub of `libSystem` is made of
+/// the names that the link leaves open, and must not offer these as the
+/// system's (D-930, D-3198). A name that only dead code uses stops nothing.
+// @decisions: D-930, D-3198
+#[test]
+fn link_program_for_macos_refuses_what_the_runtime_lacks() {
+    let dir = crate::macho_tests::TestDir::new("runtime-id");
+    let lld = crate::macho_tests::rust_lld();
+    let output = dir.path().join("prog");
+    let link = |archive: &[u8], objects: &[(String, Vec<u8>)]| {
+        let path = dir.path().join("librt.a");
+        std::fs::write(&path, archive).unwrap();
+        crate::link::link_with(
+            &crate::link::LinkJob {
+                objects,
+                c_objects: &[],
+                libraries: &[],
+                archive: &path,
+                system: &[],
+                output: &output,
+                lld: &lld,
+                debug: None,
+            },
+            crate::link::LldLine::MachO,
+        )
+    };
+    let refused = |result: Result<(), LinkError>, name: &str| {
+        let LinkError::LldFailed { output: text, .. } = result.unwrap_err() else {
+            panic!("not a failed link");
+        };
+        let wanted = format!("undefined symbol: {name}");
+        assert!(text.contains(&wanted), "{text}");
+        assert!(!output.exists());
+    };
+    let (program, stale) = macos_program(false);
+    let (_, good) = macos_program(true);
+    let program = ("cb$program".to_owned(), program);
+    refused(
+        link(&stale, std::slice::from_ref(&program)),
+        &format!("_{}", abi::sym::RUNTIME_ID_SYMBOL),
+    );
+
+    // A `main` that calls what the archive has not, and a function that
+    // nothing calls and that does the same: `bl <callee>; ret`.
+    let calls = |name: &str, callee: &'static str| {
+        let text: Vec<u8> = [0x9400_0000_u32, 0xd65f_03c0]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        let relocs = [(0, macho::ARM64_RELOC_BRANCH26, true, callee)];
+        crate::macho_tests::arm64_object(&text, &[(name, 0)], None, &relocs)
+    };
+    for callee in ["_cheby_rt_gone", "_cb$gone"] {
+        refused(
+            link(&good, &[("app".to_owned(), calls("_main", callee))]),
+            callee,
+        );
+    }
+    let dead = ("app".to_owned(), calls("_dead", "_cheby_rt_gone"));
+    link(&good, &[dead, program]).unwrap();
+    assert!(output.exists());
+}

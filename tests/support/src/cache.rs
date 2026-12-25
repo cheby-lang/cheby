@@ -38,10 +38,12 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 
 /// A directory that did not exist before [`FreshDir::create_in`] made it,
 /// readable, writable and searchable by its owner only (on Unix), and
-/// deleted with everything in it when the value is dropped.
+/// deleted with everything in it when the value is dropped, unless
+/// [`FreshDir::keep`] was called.
 #[derive(Debug)]
 pub struct FreshDir {
     path: PathBuf,
+    kept: bool,
 }
 
 impl FreshDir {
@@ -74,7 +76,7 @@ impl FreshDir {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = parent.join(format!("{prefix}-{pid}-{n}"));
             match owner_only_dir(&path) {
-                Ok(()) => return Ok(Self { path }),
+                Ok(()) => return Ok(Self { path, kept: false }),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     last_error = Some(e);
                 }
@@ -93,10 +95,20 @@ impl FreshDir {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Leaves the directory on disk: whoever reads it deletes it. Forgetting
+    /// the value would do that too, but would leak its path, which
+    /// `LeakSanitizer` reports.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
 }
 
 impl Drop for FreshDir {
     fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
         // Best effort: a directory left behind costs only disk space, and
         // its name is this process's own.
         let _ = std::fs::remove_dir_all(&self.path);

@@ -96,6 +96,27 @@
 //! criterion. It runs in the `timing` group of a `timing` example (D-725,
 //! D-888), is never blessed, and is ignored under `CHEBY_BLESS=1` (D-853).
 //!
+//! The release profile (D-3196): every example that is run also has the
+//! trials `<name>@release` and `<name>::test@release`, which add
+//! `--release` to the base trials' commands, and `<name>@aot@release`, the
+//! `@aot` trial of an executable that `cheby build --release` built. They
+//! expect what the debug trials do, since a program does the same in both
+//! profiles (D-1771), and nothing blesses them. Their milestone is M6 or the
+//! example's, whichever is later. On JS the bundle trial builds with
+//! `--release`.
+//!
+//! Builds for other platforms (D-3197, `cheby_test_support::cross`): every
+//! example that is run and has no C code has a trial
+//! `<name>@cross=<platform>` for each platform, which builds it with `cheby
+//! build --platform` and leaves the executable in the directory that
+//! `CHEBY_CROSS_BUILD` names, and a trial `<name>@cross-run=<host>` for each
+//! platform as the host, which runs what that host left for this platform
+//! in the directory that `CHEBY_CROSS_RUN` names, as the `@aot` trial runs
+//! its own. Without the variable they are ignored. So are the builds for
+//! Windows where `CHEBY_WINDOWS_LIBS` names no libraries for it, and the
+//! runs of a pair that was not built. CI's jobs `cross-build` and
+//! `cross-run` run them. Their milestone is M6 too.
+//!
 //! JS (D-2286, `cheby_test_support::js`): every example that is run also has
 //! the trials `<name>@js` and `<name>::test@js`, which run `cheby run
 //! --target js` and `cheby test --target js` on `node`, or on the host that
@@ -143,12 +164,15 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::Duration;
 
+use cheby_driver::Platform;
 use cheby_test_support::cache::{FreshDir, HarnessCache};
+use cheby_test_support::cross::{self, Exchange};
 use cheby_test_support::example::{self, Example};
 use cheby_test_support::git_fixture::Repositories;
 use cheby_test_support::js::{self, JsHost};
-use cheby_test_support::milestone::{Expectation, Setting, Verdicts};
+use cheby_test_support::milestone::{Expectation, Milestone, Setting, Verdicts};
 use cheby_test_support::threads::{self, Variant};
+use cheby_test_support::ui::{RELEASE_FLAG, RELEASE_MILESTONE, release_trial_name};
 use cheby_test_support::{aot, bless_enabled, golden, process, repo_root, session};
 use libtest_mimic::{Arguments, Trial};
 
@@ -226,6 +250,24 @@ fn main() -> ExitCode {
             js_trials(ex, host.unwrap_or(JsHost::Node), current, &verdicts, &run)
                 .map(|trial| trial.with_ignored_flag(ignored)),
         );
+    }
+    let release = Run {
+        variant: Variant::Unset,
+        timeout,
+        cache: Arc::clone(&cache),
+    };
+    for ex in examples.iter().filter(|ex| !ex.config.skip_run) {
+        trials.extend(
+            release_trials(ex, current, &verdicts, aot::variants(&variants), &release)
+                .map(|trial| trial.with_ignored_flag(bless)),
+        );
+    }
+    match cross_trials(&examples, current, &verdicts, &variants, &release) {
+        Ok(cross) => trials.extend(cross),
+        Err(message) => {
+            eprintln!("conformance harness: {message}");
+            return ExitCode::from(2);
+        }
     }
     let list = args.list;
     let conclusion = libtest_mimic::run(&args, trials);
@@ -354,7 +396,7 @@ fn aot_trial(
     let expectation = current.expectation(milestone);
     let name = aot::trial_name(&ex.name);
     Trial::test(name.clone(), move || {
-        let result = check_executable(&ex, &variants, &base);
+        let result = check_executable(&ex, &[], &variants, &base);
         verdicts.judge(&name, milestone, expectation, result)?;
         Ok(())
     })
@@ -362,10 +404,205 @@ fn aot_trial(
     .with_ignored_flag(bless)
 }
 
-/// Builds the example with `cheby build -o` into a temporary directory
-/// that is removed at the end, and runs the executable at each of
-/// `variants` (`aot::check`).
-fn check_executable(ex: &Example, variants: &[Variant], base: &Run) -> Result<(), String> {
+/// The trials of the release profile (D-3196): the run and `::test` trials
+/// of `ex` with `--release`, and its `@aot` trial of a release build, at
+/// `variants`.
+fn release_trials(
+    ex: &Example,
+    current: Setting,
+    verdicts: &Verdicts,
+    variants: Vec<Variant>,
+    run: &Run,
+) -> [Trial; 3] {
+    let milestone = ex.config.milestone.max(RELEASE_MILESTONE);
+    [
+        later_trial(
+            release_trial_name(&ex.name),
+            milestone,
+            current,
+            verdicts,
+            {
+                let (ex, run) = (ex.clone(), run.clone());
+                move || check_run(&ex, &[RELEASE_FLAG], &run)
+            },
+        ),
+        later_trial(
+            release_trial_name(&format!("{}::test", ex.name)),
+            milestone,
+            current,
+            verdicts,
+            {
+                let (ex, run) = (ex.clone(), run.clone());
+                move || check_tests(&ex, &[RELEASE_FLAG], &run)
+            },
+        ),
+        later_trial(
+            release_trial_name(&aot::trial_name(&ex.name)),
+            milestone,
+            current,
+            verdicts,
+            {
+                let (ex, run) = (ex.clone(), run.clone());
+                move || check_executable(&ex, &[RELEASE_FLAG], &variants, &run)
+            },
+        ),
+    ]
+}
+
+/// A trial of `milestone` that `check` decides.
+fn later_trial(
+    name: String,
+    milestone: Milestone,
+    current: Setting,
+    verdicts: &Verdicts,
+    check: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Trial {
+    let expectation = current.expectation(milestone);
+    let verdicts = verdicts.clone();
+    Trial::test(name.clone(), move || {
+        verdicts.judge(&name, milestone, expectation, check())?;
+        Ok(())
+    })
+    .with_kind(expectation.kind())
+}
+
+/// The `@cross` and `@cross-run` trials of `examples` (D-3197,
+/// `cheby_test_support::cross`). The pairs that are off are ignored here,
+/// and nowhere else.
+///
+/// # Errors
+///
+/// A variable that names a relative path, and a host that is no platform.
+fn cross_trials(
+    examples: &[Example],
+    current: Setting,
+    verdicts: &Verdicts,
+    variants: &[Variant],
+    run: &Run,
+) -> Result<Vec<Trial>, String> {
+    let build = Exchange::from_env(cross::BUILD_ENV)?;
+    let runs = Exchange::from_env(cross::RUN_ENV)?;
+    let Some(here) = Platform::host() else {
+        return Ok(Vec::new());
+    };
+    let libs = std::env::var_os(cross::WINDOWS_LIBS_ENV).map(PathBuf::from);
+    let mut trials = Vec::new();
+    for other in Platform::ALL {
+        let builds = !other.is_windows() || cross::has_windows_libs(libs.as_deref(), other.name());
+        let handed = runs
+            .as_ref()
+            .is_some_and(|exchange| exchange.has(other.name(), here.name()));
+        if build.is_some() && !builds {
+            eprintln!("conformance harness: no builds for {other}: no libraries of Microsoft");
+        }
+        if runs.is_some() && !handed {
+            eprintln!("conformance harness: {other} built nothing for {here}");
+        }
+        for ex in examples.iter().filter(|ex| ex.runs_from_elsewhere()) {
+            let milestone = ex.config.milestone.max(RELEASE_MILESTONE);
+            let trial = |name, check: Check, on: bool| {
+                later_trial(name, milestone, current, verdicts, check).with_ignored_flag(!on)
+            };
+            let (example, base, exchange) = (ex.clone(), run.clone(), build.clone());
+            trials.push(trial(
+                cross::build_trial_name(&ex.name, other.name()),
+                Box::new(move || {
+                    let exchange = exchange.ok_or("CHEBY_CROSS_BUILD is not set")?;
+                    build_for(&example, here, other, &exchange, &base)
+                }),
+                build.is_some() && builds,
+            ));
+            let (example, base, exchange) = (ex.clone(), run.clone(), runs.clone());
+            let variants = aot::variants(variants);
+            trials.push(trial(
+                cross::run_trial_name(&ex.name, other.name()),
+                Box::new(move || {
+                    let exchange = exchange.ok_or("CHEBY_CROSS_RUN is not set")?;
+                    run_from(&example, other, here, &exchange, &variants, &base)
+                }),
+                handed,
+            ));
+        }
+    }
+    Ok(trials)
+}
+
+/// What a trial runs.
+type Check = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+/// Builds `ex` on `host` for `platform` and hands the executable over.
+fn build_for(
+    ex: &Example,
+    host: Platform,
+    platform: Platform,
+    exchange: &Exchange,
+    base: &Run,
+) -> Result<(), String> {
+    let (host, platform) = (host.name(), platform.name());
+    exchange.clear(host, platform, &ex.name)?;
+    let out_dir = FreshDir::create(&format!("cheby-cross-{}", ex.name))?;
+    let executable = out_dir.path().join(&ex.name);
+    let output = executable.to_string_lossy().into_owned();
+    let env = ex.run_args(&ex.goldens()?)?.env;
+    let args = ["build", "--platform", platform, "-o", &output];
+    let build = cheby(&ex.dir, &args, &env, None, base)?;
+    if !aot::built(&build) {
+        return Err(format!(
+            "`cheby build --platform {platform}` failed ({})\nstdout:\n{}\nstderr:\n{}",
+            build.describe_status(),
+            build.stdout,
+            build.stderr
+        ));
+    }
+    exchange.put(host, platform, &ex.name, &executable, &build)
+}
+
+/// Runs the executable of `ex` that `host` built for `here` at each of
+/// `variants`.
+fn run_from(
+    ex: &Example,
+    host: Platform,
+    here: Platform,
+    exchange: &Exchange,
+    variants: &[Variant],
+    base: &Run,
+) -> Result<(), String> {
+    let out_dir = FreshDir::create(&format!("cheby-cross-run-{}", ex.name))?;
+    let executable = out_dir.path().join(&ex.name);
+    let build = exchange.take(host.name(), here.name(), &ex.name, &executable)?;
+    run_executable(ex, &executable, variants, base, |_| Ok(build))
+}
+
+/// Builds the example with `cheby build -o` and `flags` into a temporary
+/// directory that is removed at the end, and runs the executable at each of
+/// `variants`.
+fn check_executable(
+    ex: &Example,
+    flags: &[&str],
+    variants: &[Variant],
+    base: &Run,
+) -> Result<(), String> {
+    // Per trial, so no trial writes into `docs/examples/` and two trials
+    // never share an output; dropped, with the executable, at the end.
+    let out_dir = FreshDir::create(&format!("cheby-aot-{}", ex.name))?;
+    let executable = out_dir.path().join(&ex.name);
+    let output = executable.to_string_lossy().into_owned();
+    let args = [&["build"], flags, &["-o", &output]].concat();
+    // The base trial's child environment, with the example's `env`.
+    run_executable(ex, &executable, variants, base, |env| {
+        cheby(&ex.dir, &args, env, None, base)
+    })
+}
+
+/// Runs `build` with the example's environment, then `executable` at each of
+/// `variants`, and compares with the goldens (`aot::check`).
+fn run_executable(
+    ex: &Example,
+    executable: &Path,
+    variants: &[Variant],
+    base: &Run,
+    build: impl FnOnce(&[(String, String)]) -> Result<process::RunOutput, String>,
+) -> Result<(), String> {
     let goldens = ex.goldens()?;
     let expected_stdout = goldens
         .stdout
@@ -376,29 +613,15 @@ fn check_executable(ex: &Example, variants: &[Variant], base: &Run) -> Result<()
         stderr: goldens.stderr.as_deref().unwrap_or(""),
         exit: goldens.exit.unwrap_or(0),
     };
-    // Per trial, so no trial writes into `docs/examples/` and two trials
-    // never share an output; dropped, with the executable, at the end.
-    let out_dir = FreshDir::create(&format!("cheby-aot-{}", ex.name))?;
-    let executable = out_dir.path().join(&ex.name);
-    let output = executable.to_string_lossy().into_owned();
     let stdin = goldens.stdin.as_deref().map(str::as_bytes);
     // D-1027: `{http_fixture}` expanded, for the build's environment too.
     let run_args = ex.run_args(&goldens)?;
     aot::check(
         &expected,
         variants,
-        // The base trial's child environment, with the example's `env`.
-        || {
-            cheby(
-                &ex.dir,
-                &["build", "-o", &output],
-                &run_args.env,
-                None,
-                base,
-            )
-        },
+        || build(&run_args.env),
         |variant| {
-            let mut cmd = Command::new(&executable);
+            let mut cmd = Command::new(executable);
             cmd.args(&run_args.args).current_dir(&ex.dir);
             child_env(&mut cmd, &run_args.env, variant, base);
             process::run(cmd, stdin, base.timeout)
