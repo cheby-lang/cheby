@@ -9,7 +9,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::immediates::{Ieee32, Ieee64, Imm64};
 use cranelift_codegen::ir::{
     self, BlockArg, ExtFuncData, ExternalName, FuncRef, GlobalValue, GlobalValueData, InstBuilder,
-    MemFlagsData, SigRef, Signature, StackSlot, TrapCode, UserExternalName, Value, types,
+    MemFlagsData, Opcode, SigRef, Signature, StackSlot, TrapCode, UserExternalName, Value, types,
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch};
 use cranelift_module::{DataId, FuncId};
@@ -21,8 +21,7 @@ use cheby_mir::{
 };
 use cheby_runtime::abi;
 
-use crate::decls::Decls;
-use crate::mangle::{self, Kind};
+use crate::decls::{ConstObject, Decls};
 use crate::runtime::RuntimeFunc;
 use crate::sig::{self, WORD, repr_type};
 use crate::{CallMode, CodegenCx, CodegenError, CodegenOptions};
@@ -1023,6 +1022,41 @@ impl Translator<'_, '_> {
             })
     }
 
+    /// `value` as the value of `local`, so that a debugger finds it (D-3228).
+    ///
+    /// Cranelift computes a pure instruction inside the one that uses its
+    /// result where the machine can: a comparison becomes part of the branch
+    /// on it, and no register ever holds the `Bool`. The result of a cast
+    /// between equal types is the value itself, with no instruction, but the
+    /// value behind it is computed where it stands. So the debug profile
+    /// casts what a source binding holds. It goes by the local's name and
+    /// not by the recorded variables, which change no code (D-2645).
+    fn kept_whole(&mut self, local: Local, value: Value) -> Result<Value, CodegenError> {
+        if self.opts.profile != cheby_mir::Profile::Debug || self.func.local(local)?.name.is_none()
+        {
+            return Ok(value);
+        }
+        let dfg = &self.b.func.dfg;
+        let Some(inst) = dfg.value_def(value).inst() else {
+            return Ok(value);
+        };
+        let op = dfg.insts[inst].opcode();
+        let constant = matches!(
+            op,
+            Opcode::Iconst | Opcode::F32const | Opcode::F64const | Opcode::SymbolValue
+        );
+        let whole = op == Opcode::Bitcast
+            || op.is_call()
+            || op.can_load()
+            || op.can_trap()
+            || op.other_side_effects();
+        if constant || whole {
+            return Ok(value);
+        }
+        let ty = dfg.value_type(value);
+        Ok(self.b.ins().bitcast(ty, MemFlagsData::new(), value))
+    }
+
     /// Makes `value` the value of `local`, which has no value yet and is
     /// declared with `value`'s type.
     pub(crate) fn bind(&mut self, local: Local, value: Value) -> Result<(), CodegenError> {
@@ -1032,6 +1066,7 @@ impl Translator<'_, '_> {
                 "MIR local {local:?} of type {ty} defined by a value of another type"
             )));
         }
+        let value = self.kept_whole(local, value)?;
         let slot = usize::try_from(local.as_u32())
             .ok()
             .and_then(|n| self.values.get_mut(n))
@@ -1321,43 +1356,6 @@ impl Translator<'_, '_> {
                     )));
                 }
             }
-            Const::Str(id) => self.string(*id)?,
-            Const::Nil => self.static_object(abi::sym::STATIC_NIL)?,
-            Const::EmptyList => self.static_object(abi::sym::STATIC_EMPTY_LIST)?,
-            Const::BuiltinDesc(desc) => {
-                self.static_object(&crate::decls::builtin_desc_symbol(*desc))?
-            }
-            Const::StaticCtor(def) => {
-                // A builtin constructor's static is the runtime's, reached
-                // through its import word (D-913); a user one's is
-                // generated, and colocated.
-                if let Some(id) =
-                    crate::layout::builtin_layout_id(&cheby_mir::LayoutRef::Ctor(*def))
-                {
-                    let symbol = abi::sym::static_ctor(id).ok_or_else(|| {
-                        CodegenError::ice(format!("the builtin constructor {def:?} is not nullary"))
-                    })?;
-                    self.static_object(symbol)?
-                } else {
-                    let data = self.decls.ctor_object(*def)?;
-                    self.data_address(data)
-                }
-            }
-            Const::FnValue(def) => {
-                let symbol = mangle::item(Kind::FnVal, &self.decls.def_name(self.unit, *def)?);
-                let data = self.decls.static_object(&symbol)?;
-                self.data_address(data)
-            }
-            Const::Static(id) => {
-                let object = self
-                    .unit
-                    .static_object(*id)
-                    .ok_or_else(|| CodegenError::ice(format!("unknown static {id:?}")))?;
-                let data = self
-                    .decls
-                    .static_object(&self.decls.static_symbol(object))?;
-                self.data_address(data)
-            }
             Const::Code(key) => {
                 // D-453: a code word is `address | 1`, so freeing skips it
                 // like a tagged integer; functions are aligned to 16.
@@ -1370,7 +1368,18 @@ impl Translator<'_, '_> {
             // D-692: the fiber's context, passed to a `@std_context`
             // kernel (D-745).
             Const::Ctx => self.ctx()?,
-            Const::ErrNil => self.static_object(abi::sym::STATIC_ERR_NIL)?,
+            Const::Str(_)
+            | Const::Nil
+            | Const::EmptyList
+            | Const::ErrNil
+            | Const::BuiltinDesc(_)
+            | Const::StaticCtor(_)
+            | Const::FnValue(_)
+            | Const::Static(_) => match self.decls.constant_object(self.unit, self.func.key, c)? {
+                Some(ConstObject::Generated(data)) => self.data_address(data),
+                Some(ConstObject::Imported(word)) => self.import_address(word),
+                None => return Err(CodegenError::ice(format!("{c:?} is no static object"))),
+            },
         })
     }
 

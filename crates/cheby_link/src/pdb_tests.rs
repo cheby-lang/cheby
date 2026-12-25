@@ -22,8 +22,8 @@ use ::object::read::pe::PeFile64;
 use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
 use ::object::write;
 use ::object::{
-    BinaryFormat, Endianness, RelocationEncoding, RelocationFlags, RelocationKind, SymbolFlags,
-    SymbolKind, SymbolScope,
+    BinaryFormat, Endianness, RelocationEncoding, RelocationFlags, RelocationKind, SectionIndex,
+    SymbolFlags, SymbolKind, SymbolScope,
 };
 
 use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData, TypeData};
@@ -34,6 +34,7 @@ use cheby_codegen_clif::{SourceRow, mangle};
 use crate::coff_tests::{arch, entries_calling, runtime, windows_isa};
 use crate::dsym::DebugRecords;
 use crate::dwarf::DebugInfo;
+use crate::dwarf_full_tests::constants_record;
 use crate::link::{LinkJob, LldLine, link_with};
 use crate::macho_tests::{TestDir, rust_lld};
 use crate::object::replay_with;
@@ -460,6 +461,56 @@ fn pdb_full() {
             "    8..12 src\\main.cheby:4",
             "    20..32 src\\main.cheby:4",
         ]
+    );
+}
+
+/// D-3227: the static that stands for a variable that is a constant names
+/// memory of the executable that holds its value, a string's the address of
+/// the string.
+// @decisions: D-3227
+#[test]
+fn pdb_constants() {
+    let mut record = constants_record();
+    for symbol in &mut record.symbols {
+        symbol.linkage = SymbolLinkage::Hidden;
+    }
+    let dir = TestDir::new("pdb-constants");
+    let (exe, pdb) = build(dir.path(), &record, DebugInfo::Full);
+    let exe = PeFile64::parse(&*exe).unwrap();
+    let mut pdb = PDB::open(Cursor::new(&pdb)).unwrap();
+    let debug = pdb.debug_information().unwrap();
+    let app = debug.modules().unwrap().next().unwrap().unwrap();
+    let info = pdb.module_info(&app).unwrap().unwrap();
+    let mut found = Vec::new();
+    let mut symbols = info.symbols().unwrap();
+    while let Some(symbol) = symbols.next().unwrap() {
+        if let SymbolData::Data(data) = symbol.parse().unwrap() {
+            let section = usize::from(data.offset.section);
+            let section = exe.section_by_index(SectionIndex(section)).unwrap();
+            let at = section.address() + u64::from(data.offset.offset);
+            let bytes = section.data_range(at, 8).unwrap().unwrap();
+            let value = u64::from_le_bytes(bytes.try_into().unwrap());
+            assert!(!data.global);
+            found.push((data.name.to_string().into_owned(), value));
+        }
+    }
+    let text = found.iter().find(|(name, _)| name == "text").unwrap().1;
+    let bytes = exe
+        .sections()
+        .find_map(|section| section.data_range(text, 8).unwrap())
+        .unwrap();
+    assert_eq!(bytes, dwarf_full_tests::TEXT);
+    let expected = [
+        ("small", 7),
+        ("minus", u64::MAX),
+        ("half", 0.5_f64.to_bits()),
+        ("yes", 1),
+        ("text", text),
+        ("none", dwarf_full_tests::WORD),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(name, value)| (name.to_owned(), value))
     );
 }
 
