@@ -13,17 +13,15 @@
     reason = "test helpers: a failed setup step fails the test"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
 use cheby_test_support::cache::{FreshDir, HarnessCache};
-use cheby_test_support::process;
+use cheby_test_support::{debugger, process};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(120);
-/// The first run of `cdb` reads the system's libraries.
-const CDB_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The probe: `main` calls `scaled` at line 6, and `scaled` has its
 /// parameters and locals live at line 14.
@@ -130,40 +128,6 @@ fn build_pdb_has_no_path_of_the_build() {
     }
 }
 
-/// The `cdb` of the Debugging Tools for Windows, which come with the Windows
-/// SDK. A machine without it skips what needs it, and says so. CI's machines
-/// must have it, so its absence there is a failure.
-fn cdb() -> Option<PathBuf> {
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x64"
-    };
-    let kits = ["ProgramFiles(x86)", "ProgramFiles"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .map(|dir| {
-            Path::new(&dir)
-                .join("Windows Kits\\10\\Debuggers")
-                .join(arch)
-        });
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = kits.chain(std::env::split_paths(&path)).collect();
-    let cdb = dirs
-        .iter()
-        .map(|dir| dir.join("cdb.exe"))
-        .find(|cdb| cdb.is_file());
-    if cdb.is_none() {
-        let missing = format!(
-            "no cdb.exe on this machine: the Debugging Tools for Windows ({arch}) are neither in \
-             `Windows Kits\\10\\Debuggers\\{arch}` nor on PATH"
-        );
-        assert!(std::env::var_os("CI").is_none(), "{missing}");
-        eprintln!("skipped: {missing}");
-    }
-    cdb
-}
-
 /// Runs `commands` in `cdb` on `exe` and gives what it printed. The program
 /// has one worker, so the fiber of `main` stays on one thread. `cdb` looks
 /// for symbols beside the executable alone, never on a server.
@@ -178,7 +142,7 @@ fn run_cdb(cdb: &Path, exe: &Path, commands: &[&str]) -> String {
         .env("CHEBY_THREADS", "1")
         .env_remove("_NT_SYMBOL_PATH")
         .env_remove("_NT_ALT_SYMBOL_PATH");
-    let out = process::run(cmd, None, CDB_TIMEOUT).unwrap();
+    let out = process::run(cmd, None, debugger::TIMEOUT).unwrap();
     format!("{}\n{}", out.stdout, out.stderr)
 }
 
@@ -189,7 +153,7 @@ fn run_cdb(cdb: &Path, exe: &Path, commands: &[&str]) -> String {
 // @decisions: D-2480, D-3210, D-3211
 #[test]
 fn build_pdb_cdb_shows_the_stack() {
-    let Some(cdb) = cdb() else {
+    let Some(cdb) = debugger::cdb() else {
         return;
     };
     let tmp = FreshDir::create("cheby-build-pdb").unwrap();
@@ -217,7 +181,7 @@ fn build_pdb_cdb_shows_the_stack() {
 // @decisions: D-2480, D-3215
 #[test]
 fn build_pdb_cdb_prints_locals() {
-    let Some(cdb) = cdb() else {
+    let Some(cdb) = debugger::cdb() else {
         return;
     };
     let tmp = FreshDir::create("cheby-build-pdb").unwrap();
@@ -269,7 +233,7 @@ fn main() {
 // @decisions: D-2481, D-3217, D-3219, D-3220
 #[test]
 fn build_pdb_cdb_shows_values() {
-    let Some(cdb) = cdb() else {
+    let Some(cdb) = debugger::cdb() else {
         return;
     };
     let tmp = FreshDir::create("cheby-build-pdb").unwrap();
