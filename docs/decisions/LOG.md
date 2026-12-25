@@ -6388,3 +6388,15 @@ Open:
 - Whether both jobs pass on Windows: the first run of CI tells.
 
 Plan: `.github/workflows/ci.yml` names the platforms. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, a name that glibc lacks on aarch64
+
+Goal: make `names.txt` hold on the glibc that the release is built with.
+
+- **D-3231 `__send` is not a function of glibc on aarch64**: `names.txt` lists `__send` for x86-64 alone. Why: the release's first dry run checked the list against glibc 2.28 on aarch64, whose `libc.so.6` has no `__send`, while the glibc 2.39 of CI's runner has it at `GLIBC_2.17`. A program that bound it would be refused by some of the glibcs that its version promises. It is an internal name, and C programs call `send`, which every glibc has. Rejected: checking the list only on glibc 2.36 and later, which hides the same fault in a name that programs use. Refines D-3185.
+
+Open:
+
+- Nothing is open.
+
+Plan: no change. Spec: no change. No new diagnostic code. Tree-sitter: no change.

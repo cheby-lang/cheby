@@ -6,7 +6,7 @@
 # checks the column of the host.
 
 [c 2.2.5 -]
-__arch_prctl arch_prctl ioperm iopl mcount modify_ldt
+__arch_prctl __send arch_prctl ioperm iopl mcount modify_ldt
 
 [c 2.2.5 2.17]
 _Exit _IO_adjust_column _IO_adjust_wcolumn _IO_default_doallocate _IO_default_finish
@@ -49,7 +49,7 @@ __newlocale __nl_langinfo_l __nss_configure_lookup __nss_hostname_digits_dots __
 __overflow __pipe __poll __pread64 __printf_fp __profile_frequency __pwrite64 __rawmemchr __read
 __res_init __res_nclose __res_ninit __res_randomid __res_state __sbrk __sched_get_priority_max
 __sched_get_priority_min __sched_getparam __sched_getscheduler __sched_setscheduler __sched_yield
-__select __send __setmntent __setpgid __sigaction __signbit __signbitf __signbitl __sigpause
+__select __setmntent __setpgid __sigaction __signbit __signbitf __signbitl __sigpause
 __sigsetjmp __sigsuspend __statfs __stpcpy __stpncpy __strcasecmp __strcasecmp_l __strcasestr
 __strcoll_l __strdup __strerror_r __strfmon_l __strncasecmp_l __strndup __strsep_g
 __strtod_internal __strtod_l __strtof_internal __strtof_l __strtok_r __strtol_internal __strtol_l
