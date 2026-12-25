@@ -348,12 +348,7 @@ fn tlc(
     let status = Command::new("java")
         .args(["-XX:+UseParallelGC", "-cp"])
         .arg(jar)
-        .args([
-            "tlc2.TLC",
-            "-workers",
-            &workers.to_string(),
-            "-metadir",
-        ])
+        .args(["tlc2.TLC", "-workers", &workers.to_string(), "-metadir"])
         .arg(&metadir)
         .arg("-config")
         .arg(&check.cfg)
