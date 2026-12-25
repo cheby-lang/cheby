@@ -130,7 +130,7 @@ pub fn replay_with(
     // D-938: a record with positions gets its line tables; the split moved
     // no function.
     if record.source.is_some() {
-        crate::dwarf::write(&mut product, record, &funcs, debug)?;
+        crate::dwarf::write(&mut product, &split.record, &funcs, debug)?;
     }
     let mut bytes = product
         .emit()

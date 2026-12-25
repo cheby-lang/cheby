@@ -1147,6 +1147,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3255 | D4: an executable for Windows holds its PDB's name, so its own name shows in its bytes    |
 | D-3256 | L7: what a CI job downloads is outside `target/`, whose cache restores empty directories  |
 | D-3257 | L7: CI requires the `@cross` trials, and a summary says why pending tests failed          |
+| D-3261 | A constant address in DWARF is counted from the pointer in the module record              |
 
 ## Open questions
 

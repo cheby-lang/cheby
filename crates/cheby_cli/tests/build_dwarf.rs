@@ -763,7 +763,7 @@ fn lldb_prints_variables(lldb: &Path, exe: &str) {
 /// with full debug info brings the formatters, and one without does not; gdb
 /// and lldb, each when the machine has it with Python, print the locals of
 /// [`VALUES`] as the program itself prints them.
-// @decisions: D-2481, D-3217, D-3218, D-3220, D-3221, D-3227, D-3228
+// @decisions: D-2481, D-3217, D-3218, D-3220, D-3221, D-3227, D-3228, D-3261
 #[test]
 fn build_dwarf_debuggers_print_values() {
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();

@@ -36,8 +36,8 @@ use cranelift_codegen::binemit::Reloc;
 
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDebug, RecordFunction,
-    RecordReloc, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
+    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDataReloc, RecordDebug,
+    RecordFunction, RecordReloc, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
     SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
@@ -321,12 +321,34 @@ fn object_of(record: &CodeRecord) -> Vec<u8> {
         })
         .collect();
     let constants = obj.section_id(StandardSection::ReadOnlyData);
+    let pointers = obj.section_id(StandardSection::ReadOnlyDataWithRel);
     for data in &record.data {
+        let section = if data.relocs.is_empty() {
+            constants
+        } else {
+            pointers
+        };
         let id = ids[usize::try_from(data.symbol).unwrap()];
         let RecordContents::Bytes(bytes) = &data.contents else {
             panic!("{data:?}");
         };
-        obj.add_symbol_data(id, constants, bytes, data.align.unwrap());
+        let at = obj.add_symbol_data(id, section, bytes, data.align.unwrap());
+        for reloc in &data.relocs {
+            obj.add_relocation(
+                section,
+                Relocation {
+                    offset: at + u64::from(reloc.offset),
+                    symbol: ids[usize::try_from(reloc.symbol).unwrap()],
+                    addend: reloc.addend,
+                    flags: RelocationFlags::MachO {
+                        r_type: macho::ARM64_RELOC_UNSIGNED,
+                        r_pcrel: false,
+                        r_length: 3,
+                    },
+                },
+            )
+            .unwrap();
+        }
         // No code here names it, as a program's does.
         let SymbolFlags::MachO { n_desc, .. } = obj.symbol_flags_mut(id) else {
             panic!("not a Mach-O symbol");
@@ -365,6 +387,8 @@ const ORPHAN: &str = "cb$drop$orphan";
 /// A data object of `app`, and its place among the record's symbols.
 const TEXT: &str = "cb$str$app$0";
 const TEXT_SYMBOL: u32 = 6;
+/// The module record of `app`, the symbol after it.
+const MODULE: &str = "cb$mod$app";
 
 /// The modules of the test program. `app`'s `main` calls `scaled`, which
 /// calls `std::io`'s `println` and `app`'s own copy of a local function;
@@ -432,6 +456,24 @@ fn modules() -> Vec<(&'static str, CodeRecord)> {
         align: Some(8),
         contents: RecordContents::Bytes(b"a string".to_vec()),
         relocs: Vec::new(),
+    });
+    // Its module record, with one string and no table else.
+    app.symbols.push(RecordSymbol {
+        name: MODULE.to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: SymbolLinkage::Hidden,
+    });
+    let mut bytes = vec![0; 128 + 8];
+    bytes[0] = 8;
+    app.data.push(RecordData {
+        symbol: TEXT_SYMBOL + 1,
+        align: Some(8),
+        contents: RecordContents::Bytes(bytes),
+        relocs: vec![RecordDataReloc {
+            offset: 8,
+            symbol: TEXT_SYMBOL + 1,
+            addend: 128,
+        }],
     });
     let io = record(
         "std/io.cheby",
@@ -716,7 +758,7 @@ fn dsym_is_the_same_from_every_directory() {
 /// dropped (D-2922, D-2923); two functions of one name are each their own
 /// module's; and full debug info has the inlined call and the variables at
 /// linked addresses, and line tables neither.
-// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925, D-3227
+// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925, D-3227, D-3261
 #[test]
 fn dsym_describes_the_linked_program() {
     let dir = TestDir::new("dsym-units");
@@ -799,10 +841,20 @@ fn dsym_describes_the_linked_program() {
         ]
     );
 
-    // A constant is where the linker put it (D-3227).
-    let text = symbol(TEXT);
-    let place = [&[0x03][..], &text[0].to_le_bytes(), &[0x9f]].concat();
-    assert_eq!(text.len(), 1);
+    // A constant is as far from the module record's strings as the linker
+    // put it, and the record's pointer names the strings (D-3227, D-3261).
+    let (text, module) = (symbol(TEXT), symbol(MODULE));
+    assert_eq!((text.len(), module.len()), (1, 1));
+    let place = [
+        &[0x03][..],
+        &(module[0] + 8).to_le_bytes(),
+        &[0x06, 0x03],
+        &text[0].to_le_bytes(),
+        &[0x22, 0x03],
+        &(module[0] + 128).to_le_bytes(),
+        &[0x1c, 0x9f],
+    ]
+    .concat();
     assert!(dsym.windows(place.len()).any(|bytes| bytes == place));
 
     // Line tables only, over the `.dSYM` of the build before.

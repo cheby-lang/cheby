@@ -140,6 +140,7 @@ pub(crate) fn write(
         full,
         &starts,
         &data,
+        pointer(record),
     )?;
     let relocate_offsets = object.format() == BinaryFormat::Elf;
     let mut sections = Sections::new(RelocWriter::new(endian, relocate_offsets));
@@ -183,6 +184,41 @@ pub(crate) struct LinkedRecord<'a> {
     /// The address of each data object there, by its symbol's index. A
     /// variable in one that is missing has no place.
     pub data: BTreeMap<u32, u64>,
+    /// What [`pointer()`] gives for the record as its object has it.
+    pub pointer: Option<Pointer>,
+}
+
+/// A word of a record's data that holds the address of a place in it: the
+/// loader writes it, so a debugger's expression learns from it how far the
+/// executable lies from the addresses that the linker gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pointer {
+    /// The symbol of the data object with the word, and the word's offset.
+    symbol: u32,
+    offset: u64,
+    /// The symbol whose address it holds, and the addend.
+    target: u32,
+    addend: u64,
+}
+
+/// The first pointer into itself that the module record of `record` has,
+/// that to its strings. The program's image names every module record, so no
+/// linker drops it. `record` is as `crate::gc` leaves it, which moves the
+/// strings.
+pub(crate) fn pointer(record: &CodeRecord) -> Option<Pointer> {
+    record.data.iter().find_map(|data| {
+        let symbol = record.symbol_at(data.symbol)?;
+        if !symbol.name.starts_with("cb$mod$") {
+            return None;
+        }
+        let word = data.relocs.iter().find(|r| r.symbol == data.symbol)?;
+        Some(Pointer {
+            symbol: data.symbol,
+            offset: u64::from(word.offset),
+            target: word.symbol,
+            addend: u64::try_from(word.addend).ok()?,
+        })
+    })
 }
 
 /// The DWARF of a whole program at its linked addresses (D-2923): one
@@ -216,6 +252,7 @@ pub(crate) fn linked(
         record,
         addresses,
         data,
+        pointer,
     } in records
     {
         let Some(source) = record.source.as_deref() else {
@@ -256,6 +293,7 @@ pub(crate) fn linked(
             full,
             &starts,
             &|symbol| data.get(&symbol).copied().map(Address::Constant),
+            *pointer,
         )?;
     }
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
@@ -323,7 +361,8 @@ fn address_ranges(info: &[u8], code: &[Vec<(u64, u64)>]) -> Result<Vec<u8>, Link
 /// its subprograms, with full debug info's inlined calls and variables
 /// when `full` is set (D-2645). `starts[k]` is where
 /// `record.functions[k]` lies; a function without one is left out. `data`
-/// is where the data object of a symbol does.
+/// is where the data object of a symbol does, and `pointer` a word of the
+/// program that a constant's place reads (D-3261).
 ///
 /// # Errors
 ///
@@ -336,6 +375,7 @@ fn fill_unit(
     full: Option<Full>,
     starts: &[Option<Start>],
     data: &dyn Fn(u32) -> Option<Address>,
+    pointer: Option<Pointer>,
 ) -> Result<(), LinkError> {
     let (program, file, ranges) = line_program(record, source, starts);
     unit.line_program = program;
@@ -398,6 +438,10 @@ fn fill_unit(
             file,
             frame: full.frame,
             data,
+            moved: pointer.and_then(|pointer| {
+                let word = Start(data(pointer.symbol)?).at(pointer.offset);
+                Some((word, Start(data(pointer.target)?).at(pointer.addend)))
+            }),
             types: Vec::new(),
             origins: Vec::new(),
         };
@@ -518,6 +562,9 @@ struct FullCx<'a> {
     frame: Option<Register>,
     /// The address of the data object of a symbol of the record.
     data: &'a dyn Fn(u32) -> Option<Address>,
+    /// The address of a word of the program, and the address that the word
+    /// holds, both as the linker gave them.
+    moved: Option<(Address, Address)>,
     /// The type entries made so far, by name.
     types: Vec<(String, Option<Repr>, UnitEntryId)>,
     /// The abstract subprogram of each inlined function, by name.
@@ -560,8 +607,7 @@ impl FullCx<'_> {
                         let Some(address) = (self.data)(symbol) else {
                             continue;
                         };
-                        data.op_addr(address);
-                        data.op(gimli::DW_OP_stack_value);
+                        self.address_of(&mut data, address);
                     }
                     VarLoc::Word(symbol) => {
                         let Some(address) = (self.data)(symbol) else {
@@ -594,6 +640,26 @@ impl FullCx<'_> {
                 );
             }
         }
+    }
+
+    /// The value of a variable that is the address `object` (D-3261). LLDB
+    /// moves an address with the executable only where it reads memory, so
+    /// the value is what a word of the program holds, plus the distance from
+    /// the place that the word names to `object`. GDB moves both ends of
+    /// the distance, which leaves it as it is. A record without such a word
+    /// has the plain address, which GDB alone understands.
+    fn address_of(&self, data: &mut Expression, object: Address) {
+        if let Some((word, holds)) = self.moved {
+            data.op_addr(word);
+            data.op_deref();
+            data.op_addr(object);
+            data.op(gimli::DW_OP_plus);
+            data.op_addr(holds);
+            data.op(gimli::DW_OP_minus);
+        } else {
+            data.op_addr(object);
+        }
+        data.op(gimli::DW_OP_stack_value);
     }
 
     /// The type entry of `var` (D-2646): a `DW_TAG_typedef` named by the
