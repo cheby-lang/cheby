@@ -1082,6 +1082,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3167 | A package's DLL exports names from a list                                                 |
 | D-3168 | Files of loaded DLLs stay                                                                 |
 | D-3169 | The tests of C code find Visual Studio, and SQLite is Windows's own                       |
+| D-3170 | Windows on aarch64 runs programs: its switch, the stubs, and Armv8.0                      |
 
 ## Open questions
 

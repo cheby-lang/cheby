@@ -474,11 +474,7 @@ fn the_slow_path_leaves_0_when_it_raises() {
 /// The allocation's stub leaves the object in the control block, and the
 /// free's, the drop's and the reuse count's leave the domain as it was.
 #[test]
-#[cfg(all(
-    any(target_arch = "aarch64", target_arch = "x86_64"),
-    not(miri),
-    not(all(target_arch = "aarch64", windows))
-))]
+#[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
 fn the_slow_path_stubs_preserve_every_register() {
     use crate::unwind::entry_slow::tests::{Regs, call_saving};
 

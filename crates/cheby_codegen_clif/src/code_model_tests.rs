@@ -392,14 +392,9 @@ fn code_model_text_is_pc_relative_to_generated_symbols() {
     }
     for symbol in [
         // A runtime function, twice: the entry check's slow path and the
-        // allocation's. Windows on arm64 has no stub for the second yet
-        // (D-3148) and calls the allocator itself.
+        // allocation's.
         "cb$imp$cheby_rt_stack_slow",
-        if cfg!(all(windows, target_arch = "aarch64")) {
-            "cb$imp$cheby_rt_alloc"
-        } else {
-            "cb$imp$cheby_rt_alloc_slow"
-        },
+        "cb$imp$cheby_rt_alloc_slow",
         // `@blocking`'s runtime function and the shim's address.
         "cb$imp$cheby_rt_blocking_call",
         "cb$blk$cheby_test_blocking",
@@ -933,11 +928,11 @@ fn built_targets() -> Vec<&'static str> {
 }
 
 /// The entry check's slow paths save every register (`cheby_runtime::panic`)
-/// and are called with `preserve_all` on x86-64, and on aarch64 outside
-/// Windows, so the Floats a self tail call's loop carries stay in
-/// registers: the loop's function has no frame below its frame record,
-/// no spill slot and no saved register, in both profiles. Called with the
-/// C convention, as on Windows on aarch64, the same loop keeps them in spill slots,
+/// and are called with `preserve_all` on every target, so the Floats a
+/// self tail call's loop carries stay in registers: the loop's function has
+/// no frame below its frame record, no spill slot and no saved register, in
+/// both profiles. Called with the
+/// C convention, as under Miri, the same loop keeps them in spill slots,
 /// since the call clobbers every vector register, but on x86-64 Windows,
 /// whose convention keeps ten of them ([`WIN64`]).
 #[test]
@@ -945,15 +940,12 @@ fn a_float_loop_keeps_its_floats_in_registers() {
     let targets = built_targets();
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
-        let plain = triple == "aarch64-pc-windows-msvc";
         for opt in [OptLevel::None, OptLevel::Speed] {
             let isa = || isa::isa_with(triple, opt).unwrap();
             let (text, frame, _) = float_loop(isa(), opt, true, false);
             let context = format!("{triple} at {opt:?}");
-            assert_eq!(text.contains("preserve_all"), !plain, "{context}:\n{text}");
-            if !plain {
-                assert_eq!(frame, 0, "{context}: a frame of {frame} bytes\n{text}");
-            }
+            assert!(text.contains("preserve_all"), "{context}:\n{text}");
+            assert_eq!(frame, 0, "{context}: a frame of {frame} bytes\n{text}");
             let (text, frame, _) = float_loop(isa(), opt, false, false);
             assert!(!text.contains("preserve_all"), "{context}:\n{text}");
             if triple != WIN64 {
@@ -979,19 +971,18 @@ fn float_spill(line: &str) -> bool {
 }
 
 /// An allocation of a cached size is inline (`crate::alloc_inline`), and
-/// its slow path is a stub called with `preserve_all` on x86-64,
-/// and on aarch64 outside Windows, so a loop that boxes a `Float` and allocates a
-/// tuple at every step makes no call on the hit path and keeps its Floats
+/// its slow path is a stub called with `preserve_all` on every target
+/// (D-3170), so a loop that boxes a `Float` and allocates a tuple at every step makes no call on the hit path and keeps its Floats
 /// in registers: no frame below its frame record, in both profiles. Every
 /// call it has is to a stub. Where the stubs are called with the C
-/// convention, as on Windows on aarch64, the loop calls the allocation helpers and
+/// convention, as under Miri, the loop calls the allocation helpers and
 /// keeps its Floats in spill slots.
+// @decisions: D-3170
 #[test]
 fn an_allocating_float_loop_keeps_its_floats_in_registers() {
     let targets = built_targets();
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
-        let plain = triple == "aarch64-pc-windows-msvc";
         for opt in [OptLevel::None, OptLevel::Speed] {
             let isa = || isa::isa_with(triple, opt).unwrap();
             let (text, frame, code) = float_loop(isa(), opt, true, true);
@@ -1003,11 +994,6 @@ fn an_allocating_float_loop_keeps_its_floats_in_registers() {
                 .lines()
                 .filter(|line| line.trim_start().starts_with("sig") && line.contains("->"))
                 .collect();
-            if plain {
-                assert!(!text.contains("preserve_all"), "{context}:\n{text}");
-                assert!(!helpers.is_empty(), "{context}:\n{text}");
-                continue;
-            }
             assert!(
                 helpers.is_empty() && text.contains("preserve_all"),
                 "{context}: an allocation helper's call\n{text}"

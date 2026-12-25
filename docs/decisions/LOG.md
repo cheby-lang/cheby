@@ -6229,3 +6229,15 @@ Open:
 - In a REPL session on Windows, an entry with a new `@external` cannot bind a name of a library that no module of the package binds: the package's DLL does not export it (D-3167).
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §12.5.4. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, Windows on aarch64
+
+Goal: settle what programs need to run on Windows on aarch64, which no machine at hand can run (W13).
+
+- **D-3170 Windows on aarch64 runs programs as the other platforms do**: Its context switch saves what AAPCS64's does and, as the x86-64 one on Windows, the four fields of the thread block that describe the stack, which `x18` points to (D-3146). The runtime's stubs are those of aarch64 elsewhere, so the slow paths save every register and a backtrace has its start (D-1040). The feature sets of D-1104 stay for good: x86-64-v2 and Armv8.0. CI's job on `windows-11-arm` runs every test, as the other jobs do. Why: Windows's convention for aarch64 is AAPCS64 with `x18` taken, and generated code never uses `x18`, so nothing else differs. Windows 10 runs on Armv8.0 processors, and Windows 11 asks for the instructions of x86-64-v2. Rejected: Armv8.1 for its atomic instructions, which would shut out the first machines and help reference counts of shared objects alone. Refines D-676 and D-1104, and ends D-3148's rule for CI.
+
+Open:
+
+- None.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.

@@ -1,4 +1,4 @@
-//! No switch: Windows on aarch64 until W13, and every architecture without one
+//! No switch: every architecture without one
 //! (D-676, D-3148). `Runtime::new` checks [`SUPPORTED`] and fails; calling
 //! either function ends the process.
 

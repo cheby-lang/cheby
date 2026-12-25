@@ -502,7 +502,7 @@ impl FiberSched {
         // SAFETY: forwarded from the caller: only the retiring worker uses
         // the cell now.
         let slot = unsafe { (*self.slot.get()).take() };
-        #[cfg(all(windows, target_arch = "x86_64"))]
+        #[cfg(windows)]
         let slot = slot.map(|mut slot| {
             // SAFETY: as above, for the saved registers: the fiber's last
             // switch wrote them to its stack, which nothing used since.

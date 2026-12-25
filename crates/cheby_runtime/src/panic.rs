@@ -115,7 +115,7 @@ impl fmt::Display for PanicReport {
 /// `ctx` is the running entry's context (or null outside any entry, which
 /// ends the process), and `message` and `location` are 0 or live objects;
 /// the caller is generated code whose frame record is at `x29`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_panic(
@@ -187,18 +187,14 @@ pub unsafe extern "C" fn cheby_rt_panic(
     )
 }
 
-/// The plain entry under Miri and on Windows on aarch64 (D-1040): its
+/// The plain entry under Miri (D-1040): its
 /// backtrace has no start.
 ///
 /// # Safety
 ///
 /// `ctx` is the running entry's context (or null outside any entry, which
 /// ends the process), and `message` and `location` are 0 or live objects.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_panic(
     ctx: *mut ExecCtx,
@@ -270,7 +266,7 @@ pub(crate) unsafe fn report_of(kind: u32, message: Word, location: Word) -> Pani
 /// The text runs with `x29` at the stub's frame record and `sp` right
 /// below it; it leaves `sp` 656 bytes lower. [`restore_all_aarch64`]
 /// undoes it.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 macro_rules! save_all_aarch64 {
     () => {
         concat!(
@@ -303,12 +299,12 @@ macro_rules! save_all_aarch64 {
         )
     };
 }
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 pub(crate) use save_all_aarch64;
 
 /// The registers [`save_all_aarch64`] saved, loaded back, and `sp` back
 /// at the stub's frame record.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 macro_rules! restore_all_aarch64 {
     () => {
         concat!(
@@ -341,7 +337,7 @@ macro_rules! restore_all_aarch64 {
         )
     };
 }
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 pub(crate) use restore_all_aarch64;
 
 /// Defines the body of a stub that saves every register. The stub's caller
@@ -477,7 +473,7 @@ mod found {
 /// pushes a frame record of its own (`x29`, `x30`), saves the registers
 /// below it, and calls the body with the arguments still in `x0` and
 /// `x1`, the caller's `x29` (from the record) in `x2` and `x30` in `x3`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
@@ -523,17 +519,13 @@ pub unsafe extern "sysv64" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: W
     )
 }
 
-/// The entry check's slow path (above), a plain function under Miri and on
-/// Windows on aarch64 (D-1040): a stack overflow's backtrace has no start.
+/// The entry check's slow path (above), a plain function under Miri
+/// (D-1040): a stack overflow's backtrace has no start.
 ///
 /// # Safety
 ///
 /// As above.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
     // SAFETY: forwarded from the caller; 0 and 0 name no frame.
@@ -617,7 +609,7 @@ pub const LARGE_FRAME_MARGIN: u64 = 64 << 10;
 /// and return address to [`stack_slow_frame_from`]. AAPCS64: the
 /// arguments stay in `x0`-`x2`; the caller's `x29` goes to `x3`, `x30` to
 /// `x4`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
@@ -668,17 +660,13 @@ pub unsafe extern "sysv64" fn cheby_rt_stack_slow_frame(
     )
 }
 
-/// A large function's slow path (above), a plain function under Miri and
-/// on Windows on aarch64 (D-1040).
+/// A large function's slow path (above), a plain function under Miri
+/// (D-1040).
 ///
 /// # Safety
 ///
 /// As for [`cheby_rt_stack_slow`].
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
     ctx: *mut ExecCtx,

@@ -256,8 +256,7 @@ pub enum RuntimeError {
     /// without `error: `, as [`RuntimeError::InvalidThreads`]'s is D-658's;
     /// the host prints it and exits with 1.
     InvalidBacktrace(String),
-    /// This platform has no fiber switch: Windows on aarch64 until W13, and
-    /// the browser (D-3147).
+    /// This platform has no fiber switch, as the browser has none (D-3147).
     Unsupported,
     /// No stack slot could be taken for a root fiber.
     Stack(StackError),

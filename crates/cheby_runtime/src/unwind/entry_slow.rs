@@ -43,7 +43,7 @@ use crate::abi::{Word, unwind_flag};
 use crate::backtrace::{Start, start_at};
 use crate::ctx::ExecCtx;
 use crate::panic::{fatal, stack_slow_at, stack_slow_frame_at};
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 use crate::panic::{restore_all_aarch64, save_all_aarch64};
 #[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
@@ -69,7 +69,7 @@ use crate::rc;
 /// As for [`crate::panic::cheby_rt_stack_slow`]; `p0` to `p3` are each
 /// 0, a tagged integer or a reference the caller owns, and a function
 /// with fewer counted parameters passes 0 for the rest.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
@@ -130,17 +130,13 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_unwind(
     )
 }
 
-/// The releasing slow path (above), a plain function under Miri and on
-/// Windows on aarch64 (D-1040).
+/// The releasing slow path (above), a plain function under Miri
+/// (D-1040).
 ///
 /// # Safety
 ///
 /// As above.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
     ctx: *mut ExecCtx,
@@ -196,7 +192,7 @@ crate::panic::stub_body! {
 ///
 /// As for [`cheby_rt_stack_slow_unwind`]; the frame size at
 /// [`crate::abi::CTX_FRAME_SIZE`] is the caller's.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
@@ -259,16 +255,12 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_frame_unwind(
 }
 
 /// A large function's releasing slow path (above), a plain function under
-/// Miri and on Windows on aarch64 (D-1040).
+/// Miri (D-1040).
 ///
 /// # Safety
 ///
 /// As for the AAPCS64 stub.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
     ctx: *mut ExecCtx,
@@ -637,11 +629,7 @@ pub(crate) mod tests {
     /// (`crate::panic::save_all_x86_64`) `x` is `rax`, `rcx`, `rdx`,
     /// `rsi`, `rdi` and `r8`-`r11`, and `q` is `xmm0`-`xmm15` as pairs of
     /// words.
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     #[repr(C, align(16))]
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) struct Regs {
@@ -650,16 +638,16 @@ pub(crate) mod tests {
     }
 
     /// The number of general registers in [`Regs`].
-    #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
     const GENERAL: usize = 18;
 
     /// The number of words of vector registers in [`Regs`].
-    #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
     const VECTOR_WORDS: usize = 64;
 
     /// Where in [`Regs::x`] the C convention's integer arguments go:
     /// `x0`-`x7`.
-    #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
     const ARGUMENTS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
     /// The number of general registers in [`Regs`].
@@ -675,11 +663,7 @@ pub(crate) mod tests {
     #[cfg(all(target_arch = "x86_64", not(miri)))]
     const ARGUMENTS: [usize; 6] = [4, 3, 2, 1, 5, 6];
 
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     impl Regs {
         /// Every word a distinct pattern.
         pub(crate) fn patterned() -> Self {
@@ -703,7 +687,7 @@ pub(crate) mod tests {
     ///
     /// `stub` is one of the slow paths' stubs, and the arguments `input`
     /// passes in registers are ones it accepts.
-    #[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+    #[cfg(all(target_arch = "aarch64", not(miri)))]
     pub(crate) unsafe fn call_saving(stub: usize, input: &Regs) -> Regs {
         let mut output = Regs {
             x: [0; GENERAL],
@@ -871,11 +855,7 @@ pub(crate) mod tests {
 
     /// The address of the slow path's stub `case` names, the frame size it
     /// is given, and whether it releases words.
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     #[expect(clippy::as_conversions, reason = "functions' addresses")]
     fn stub_of(case: usize) -> (usize, Option<u64>, bool) {
         use crate::panic::{cheby_rt_stack_slow, cheby_rt_stack_slow_frame};
@@ -901,11 +881,7 @@ pub(crate) mod tests {
     /// the plain large frame's stub (the releasing one reads it from the
     /// control block), and for a releasing stub `words` followed by 0 up
     /// to four.
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     fn saving_input(
         ctx: &ExecCtx,
         case: usize,
@@ -948,11 +924,7 @@ pub(crate) mod tests {
     /// the one the stub was given after a cancellation or an overflow.
     // @decisions: D-3149
     #[test]
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     fn entry_slow_stubs_preserve_every_register() {
         for case in 0..4 {
             let (_, size, releases) = stub_of(case);
@@ -971,11 +943,7 @@ pub(crate) mod tests {
 
     /// One case of [`entry_slow_stubs_preserve_every_register`]: the stub
     /// `case` with `n` counted words, left by `way`.
-    #[cfg(all(
-        any(target_arch = "aarch64", target_arch = "x86_64"),
-        not(miri),
-        not(all(target_arch = "aarch64", windows))
-    ))]
+    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), not(miri)))]
     fn check_stub_registers(case: usize, n: usize, way: &'static str) {
         const LOCATION: &str = "a.cheby:7:3";
         let problems = Problems::default();

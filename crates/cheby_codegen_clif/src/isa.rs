@@ -141,8 +141,8 @@ const AARCH64_V8_0: &[(&str, &str)] = &[
 ///
 /// macOS is aarch64 only (D-892): macOS on x86-64 is not here.
 ///
-/// D-1104: the two Windows targets use x86-64-v2 and
-/// Armv8.0 until M6 settles their sets (D-935).
+/// The two Windows targets use x86-64-v2 and Armv8.0, as Linux does
+/// (D-1104, D-3170).
 const TARGETS: &[(&str, &[(&str, &str)])] = &[
     ("x86_64-unknown-linux-gnu", X86_64_V2),
     ("x86_64-pc-windows-msvc", X86_64_V2),

@@ -110,7 +110,7 @@ fn million_switches() {
 
 /// Test-only helpers that fill every callee-saved register with a
 /// pattern, switch, and report what the registers hold afterwards.
-#[cfg(all(target_arch = "aarch64", not(windows)))]
+#[cfg(target_arch = "aarch64")]
 mod regs {
     use super::Saved;
 
@@ -457,7 +457,7 @@ mod regs {
 
 /// Stand-ins where there is no switch; the tests that use them are
 /// ignored there.
-#[cfg(not(any(target_arch = "x86_64", all(target_arch = "aarch64", not(windows)))))]
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod regs {
     use super::Saved;
 
@@ -534,6 +534,7 @@ unsafe extern "C" fn filler(arg: *mut c_void) -> ! {
     }
 }
 
+// @decisions: D-3170
 #[test]
 fn switch_preserves_callee_saved() {
     let stack = slot(1 << 20);
@@ -809,9 +810,6 @@ fn saved_contexts_move_out() {
     assert!(Saved::EMPTY.is_empty());
     assert_eq!(
         SUPPORTED,
-        cfg!(any(
-            target_arch = "x86_64",
-            all(target_arch = "aarch64", not(windows))
-        ))
+        cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
     );
 }

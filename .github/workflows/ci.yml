@@ -22,8 +22,6 @@
 #   On Windows the tests of the sweeps are ignored
 #   (`#[cfg_attr(windows, ignore = …)]`) until M6's package W14 (D-1127,
 #   D-3144). Every other test runs there.
-#   Windows on aarch64 has no context switch until W13, so its job runs only
-#   the tests of the crates that run no program (D-3148, `tests` below).
 #   A few tests pin what Windows does not have, such as FIFOs, signals and
 #   the modes of files, and are built on Unix only.
 #   The harnesses follow tests/milestone (D-288); only the job `js` sets a
@@ -150,11 +148,7 @@ jobs:
           - { name: linux-aarch64, os: ubuntu-24.04-arm }
           - { name: macos-aarch64, os: macos-15, scale: 5 }
           - { name: windows-x86_64, os: windows-2025 }
-          - name: windows-aarch64
-            os: windows-11-arm
-            tests: >-
-              not test(/@js$/) and
-              not package(/^cheby_(runtime|jit|driver|repl|lsp|cli|rt_exe)$/)
+          - { name: windows-aarch64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -243,7 +237,7 @@ jobs:
         run: cargo xtask test --profile ci -E "$TESTS"
         shell: bash
         env:
-          TESTS: ${{ matrix.tests || 'not test(/@js$/)' }}
+          TESTS: not test(/@js$/)
           CHEBY_HARNESS_SCALE: ${{ matrix.scale || 1 }}
       - name: Upload the JUnit report
         if: success() || failure()

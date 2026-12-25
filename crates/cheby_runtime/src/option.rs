@@ -44,7 +44,7 @@ pub(crate) const COMPLETE: &[&str] = &["option"];
 ///
 /// `message` and `path` are live `String`s, borrowed; the caller is
 /// generated code whose frame record is at `x29`.
-#[cfg(all(target_arch = "aarch64", not(miri), not(windows)))]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_option_panic_at(
@@ -101,17 +101,13 @@ pub(crate) unsafe extern "C" fn cheby_option_panic_at(
     )
 }
 
-/// The plain entry under Miri and on Windows on aarch64 (D-1040): its
+/// The plain entry under Miri (D-1040): its
 /// backtrace has no start.
 ///
 /// # Safety
 ///
 /// `message` and `path` are live `String`s, borrowed.
-#[cfg(any(
-    miri,
-    not(any(target_arch = "aarch64", target_arch = "x86_64")),
-    all(target_arch = "aarch64", windows)
-))]
+#[cfg(any(miri, not(any(target_arch = "aarch64", target_arch = "x86_64"))))]
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn cheby_option_panic_at(
     message: Word,
