@@ -1085,6 +1085,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3170 | Windows on aarch64 runs programs: its switch, the stubs, and Armv8.0                      |
 | D-3171 | The cache's owner and access list on Windows                                              |
 | D-3172 | Sweeps of temporary directories on Windows                                                |
+| D-3200 | A blocking-pool job goes to the thread that became idle last, in a seat of its own        |
 
 ## Open questions
 

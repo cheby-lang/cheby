@@ -279,12 +279,10 @@ pub(crate) unsafe fn finalize_external(word: Word, release: &mut dyn FnMut(Word)
     if handle == 0 {
         return;
     }
-    // D-1307: on a
-    // thread acting for a job's parked fiber (a pool thread, or a worker
-    // running another fiber's job inline), the drop function waits for
-    // that fiber, which released the last reference through the job: the
-    // job keeps it with the handle, and the fiber runs it when the call
-    // returns ([`run_deferred_drops`]). The value's block is freed here,
+    // D-1307: on a pool thread, which acts for a job's parked fiber, the
+    // drop function waits for that fiber, which released the last reference
+    // through the job: the job keeps it with the handle, and the fiber runs
+    // it when the call returns ([`run_deferred_drops`]). The value's block is freed here,
     // charged to the job's domain (D-950).
     if let Some(job) = ffi_pool::current_job() {
         job.defer_drop(drop, handle);

@@ -41,25 +41,18 @@
 //!   job keeps it with its handle ([`FfiJob::defer_drop`], from
 //!   `ffi::finalize_external`), and the fiber runs it when the call
 //!   returns, before anything else (`ffi::run_deferred_drops`). A job that
-//!   a give-up or a halt abandoned on a pool thread or on another fiber's
-//!   worker never resumes its fiber, so its handles stay with it, unrun
-//!   (D-815).
+//!   a give-up or a halt abandoned on a pool thread never resumes its
+//!   fiber, so its handles stay with it, unrun (D-815).
 //!
-//! A call that runs inline on its own fiber (no runtime, a refused pool
-//! thread, a stop that gave up, D-692, D-815, D-817) needs no job: its
-//! fiber is current there, and `cheby.h` acts for it directly.
+//! A call that runs inline (no runtime, a refused pool thread, a stop that
+//! gave up, D-692, D-815, D-2655) runs on its own fiber, since no fiber
+//! runs another fiber's job (D-2655). It needs no job: its fiber is current
+//! there, and `cheby.h` acts for it directly (D-1268).
 //! D-1308: such a job is marked at its
 //! registration only during a halt, and a marked job that ran inline
 //! leaves the abandoned list once it is unregistered
 //! ([`release_if_ran_inline`]), since no pool thread acted for it.
-//! D-1268: after a refused pool thread, a fiber runs
-//! every queued job inline (D-817), other fibers' among them. For another
-//! fiber's job, [`run_as_job`] makes the running fiber stop being current
-//! for the length of the shim and installs the job, so the thread acts for
-//! the job's parked fiber exactly as a pool thread would: its values are
-//! charged to that fiber's domain, and a failed allocation is recorded in
-//! the job and raised on that fiber when it resumes, never on the fiber
-//! that ran it.
+//!
 //! The lock, the mark and teardown are modelled in loom in `ffi_models.rs`
 //! (`ffi_pool_model_*`).
 
@@ -86,7 +79,7 @@ pub(crate) struct FfiJob {
     /// `cheby_ffi_` calls.
     domain: Arc<Domain>,
     /// The address of the fiber's control block, which only identifies it
-    /// ([`run_as_job`]: is the fiber running the job its own?); 0 for none.
+    /// ([`run_as_job`]: a fiber runs no job but its own); 0 for none.
     owner: usize,
     /// Set by the pool thread when an allocation of the job failed
     /// (D-946); read by the fiber after its wake.
@@ -208,19 +201,14 @@ impl FfiJob {
 /// Runs `call`, a package `@blocking` call's shim, with this thread acting
 /// for the job's parked fiber (module documentation): `job` in the host
 /// slot and its domain as the host's current domain, both restored after,
-/// also if `call` unwinds. On a thread where the job's own fiber is
-/// current (the call runs inline, D-692, D-815, D-817) it runs `call` as
-/// it is: `cheby.h` finds that fiber itself. Where another fiber is
-/// current (it runs the queued jobs after a refused thread, D-817), that
-/// fiber stops being current until `call` returns, so the thread acts for
-/// the job's fiber as a pool thread does (D-1268).
+/// also if `call` unwinds. Where a fiber is current, the call runs inline,
+/// and that fiber is the job's own (D-692, D-815, D-2655): `call` runs as
+/// it is, and `cheby.h` finds the fiber itself.
 pub(crate) fn run_as_job<R>(job: &Arc<FfiJob>, call: impl FnOnce() -> R) -> R {
-    /// Restores the host slot's job and domain, then the fiber that was
-    /// current.
+    /// Restores the host slot's job and domain.
     struct Restore {
         job: Option<Arc<FfiJob>>,
         domain: Option<Arc<Domain>>,
-        fiber: *mut ExecCtx,
     }
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -229,34 +217,24 @@ pub(crate) fn run_as_job<R>(job: &Arc<FfiJob>, call: impl FnOnce() -> R) -> R {
             if let Some(domain) = self.domain.take() {
                 alloc::set_current_domain(domain);
             }
-            if !self.fiber.is_null() {
-                // SAFETY: the fiber that was current when `run_as_job`
-                // began: this code runs on its behalf on this thread, so
-                // it is live, and no other thread uses it meanwhile; the
-                // previous value, null, needs nothing.
-                unsafe { tls::set_current_fiber(self.fiber) };
-            }
         }
     }
     let current = tls::current_fiber();
-    if !current.is_null() && current.addr() == job.owner {
+    if !current.is_null() {
+        debug_assert_eq!(
+            current.addr(),
+            job.owner,
+            "a fiber ran another fiber's job (D-2655)"
+        );
         // D-1308: no pool thread acts for this job.
         job.ran_inline.store(true, Ordering::SeqCst);
         return call();
     }
-    let fiber = if current.is_null() {
-        current
-    } else {
-        // SAFETY: null is always allowed, and the previous fiber,
-        // `current`, is live: this code runs on its behalf on this thread.
-        unsafe { tls::set_current_fiber(std::ptr::null_mut()) }
-    };
     let previous = replace_job(Some(Arc::clone(job)));
     let domain = alloc::set_current_domain(Arc::clone(job.domain()));
     let restore = Restore {
         job: previous,
         domain: Some(domain),
-        fiber,
     };
     let result = call();
     drop(restore);

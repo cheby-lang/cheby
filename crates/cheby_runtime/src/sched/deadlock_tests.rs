@@ -375,7 +375,7 @@ fn deadlock_a_pending_timer_holds_detection_off_until_it_fires() {
 fn deadlock_a_pending_pool_job_holds_detection_off() {
     let runtime = detecting(2);
     let domain = Domain::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let gate = Gate::new();
     let job = Arc::clone(&gate);
     let root = testing::start_root_with(&runtime, &config(&domain, EntryMode::Run), move |me| {
@@ -528,7 +528,7 @@ fn deadlock_near_miss_walks_no_live_stack() {
         .eager_detection
         .store(true, Ordering::SeqCst);
     let domain = Domain::new();
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let rounds = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&rounds);
     let root = testing::start_root_with(&runtime, &config(&domain, EntryMode::Test), move |me| {
@@ -861,8 +861,8 @@ fn deadlock_after_a_stuck_group_in_the_repl() {
     let domain = Domain::new();
     let repl = config(&domain, EntryMode::Repl);
     let counts = runtime.shared.domains.of(&domain);
-    let pool = Pool::private(2, Duration::from_secs(10));
-    let refusing = Pool::private(1, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
+    let refusing = Pool::private(Duration::from_secs(10));
     refusing.refuse_threads(true);
     let (parked, inline, later) = (Gate::new(), Gate::new(), Gate::new());
     let stuck = DetachedGroup::new();
@@ -928,7 +928,7 @@ fn deadlock_a_stuck_wake_during_the_collect_step_gives_the_report_up() {
     let runtime = detecting(3);
     let domain = Domain::new();
     let repl = config(&domain, EntryMode::Repl);
-    let pool = Pool::private(2, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     let gate = Gate::new();
     let dropped = Arc::new(AtomicBool::new(false));
     let stuck = DetachedGroup::new();

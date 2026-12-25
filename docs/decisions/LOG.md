@@ -6254,3 +6254,15 @@ Open:
 - None.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §13.12.4. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the pool without a cap
+
+Goal: settle what H3.3 and H3.4 leave open: how a job reaches an idle thread, and which checks of the model stay (D-2654 to D-2657).
+
+- **D-3200 A job goes to the thread that became idle last**: Each idle pool thread waits in a seat of its own, a lock and a condition variable, and the pool's lock guards the list of the seats and the thread count. A submitter takes the newest seat out of the list and puts its job there. With no seat it counts a thread, starts it with the job, and takes the count back when the system refuses it. A thread whose 10 s ran out takes its own seat out and ends; when a submitter took the seat first, a job is on its way there, and the thread waits for it. So whoever takes a seat out of the list, under the pool's lock, settles what its thread does next, and no job goes to a thread that ends. There is no queue left. Why: without a cap, the threads of a burst must end once it is over (D-2654), and a condition variable that every idle thread shares wakes the one that waited longest. At ten calls a second a hundred threads of a burst would each get a job every 10 s, and none would ever end. The newest thread also has the warmest caches. The cost was measured with fibers that each read a small file in a loop, on 8 cores that ran other builds, as the best of 25 runs for 8 and 16 fibers and of 13 for the rest: 24 µs a call against 26 µs for one fiber, 4.8 against 4.5 µs for 8, 4.0 against 3.4 µs for 16, and 3.0 against 3.3 µs for 64. The middle sizes pay since a thread that finishes a job no longer takes the next one from a queue, so each job wakes a thread. Rejected: a shared queue of jobs that each have an idle thread to take them, which is correct but keeps the threads of a burst; a shared condition variable that wakes the last waiter, which none does; and letting a thread that finishes a job take one from another's seat, a second taker for each seat to save one wake. Refines D-2654.
+
+Open:
+
+- A process at the end of its address space or of its memory maps, rather than of its threads, may lose a pool thread after the system started it: Rust's standard library then ends the process with `failed to allocate an alternative stack`, or an allocation of the thread's start fails. In a probe under `ulimit -v`, 16 of 180 limits ended so and the others were refusals (D-2655). It is a fatal error with a message, never a hang, and any thread of a program can meet it. A limit on threads, such as `ulimit -u` or a container's, is always a refusal.
+
+Plan: `docs/plan/m6-v1.md`, `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: §10.9 and §12.7 follow with H3.4. No new diagnostic code. Tree-sitter: no change.

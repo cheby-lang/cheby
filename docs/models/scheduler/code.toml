@@ -124,9 +124,12 @@ code = [
   "crates/cheby_runtime/src/sched/deadlock.rs: DomainCounts::pool_submitted",
   "crates/cheby_runtime/src/pool/mod.rs: Pool::submit",
   "crates/cheby_runtime/src/pool/mod.rs: Pool::start_thread",
+  "crates/cheby_runtime/src/pool/mod.rs: Work::offer",
+  "crates/cheby_runtime/src/pool/mod.rs: Work::refused",
+  "crates/cheby_runtime/src/pool/mod.rs: Seat::fill",
   "crates/cheby_runtime/src/pool/mod.rs: run_job",
 ]
-note = "D-670, D-814 to D-817, D-857."
+note = "D-670, D-814 to D-816, D-857, and D-2654 and D-2655, which the code follows with `Fix`. A seat that a submitter took is a job in `pool.q`: the queue is then never longer than the idle threads are many, and `ThTake` is a thread that finds the job in its seat. Which idle thread gets a job (D-3200) is the model's free choice."
 
 [[group]]
 actions = ["InlineWait"]
@@ -172,6 +175,10 @@ note = "D-860: the count falls after the wakes."
 actions = ["ThTake", "ThExit", "ThRun", "ThWake", "ThPush", "ThRelease"]
 code = [
   "crates/cheby_runtime/src/pool/mod.rs: Pool::serve",
+  "crates/cheby_runtime/src/pool/mod.rs: Work::rest",
+  "crates/cheby_runtime/src/pool/mod.rs: Work::leave",
+  "crates/cheby_runtime/src/pool/mod.rs: Seat::job_within",
+  "crates/cheby_runtime/src/pool/mod.rs: Seat::job",
   "crates/cheby_runtime/src/pool/mod.rs: run_job",
   "crates/cheby_runtime/src/sched/blocking.rs: Completion::complete",
   "crates/cheby_runtime/src/sched/blocking.rs: wakes_nothing",

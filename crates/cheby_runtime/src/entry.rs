@@ -729,7 +729,7 @@ pub struct RunConfig {
     /// the run's runtime holds as [`Runtime::attach`] does: released once
     /// every thread of the runtime is joined, and kept (leaked) when a
     /// worker whose fiber is blocked inline in a system call (the blocking
-    /// pool could start no thread, D-817) is never
+    /// pool could start no thread, D-2655) is never
     /// joined (D-786), since that worker returns into the code when the
     /// call returns (D-708, I-6). A pool job holds its own clones of the
     /// tokens (D-818). `None` for code that lives for the

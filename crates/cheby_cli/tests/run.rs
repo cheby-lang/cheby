@@ -1648,7 +1648,7 @@ const SIGNALLING_READER: &str = "//! A detached reader signals `main`, then bloc
 /// read returned. The reader now parks on the blocking pool and its worker
 /// runs `main`, at every thread count, one included (D-683); a reader
 /// blocked inline, after a refused pool thread, still hands `main` to
-/// another worker first (D-817).
+/// another worker first (D-2655).
 #[test]
 fn a_reader_that_wakes_main_then_blocks_hands_main_off() {
     for threads in ["1", "2", "4"] {

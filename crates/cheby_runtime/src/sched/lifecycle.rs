@@ -44,7 +44,7 @@
 //! through (D-667), so none returns `Err` to user code. A detached spawn
 //! into a closing group starts cancelled and never calls its function
 //! (D-800). A fiber blocked in a system call (file IO, `@blocking`, or
-//! standard input read inline, D-817), waiting on the blocking pool with D-786's
+//! standard input read inline, D-2655), waiting on the blocking pool with D-786's
 //! mark set or running the call inline, cannot be stopped: the teardown
 //! skips it and counts it (D-786, D-814), and with it the
 //! fibers of the same member's subtree that wait for it, such as a
