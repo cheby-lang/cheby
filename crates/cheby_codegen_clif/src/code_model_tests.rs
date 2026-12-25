@@ -392,9 +392,14 @@ fn code_model_text_is_pc_relative_to_generated_symbols() {
     }
     for symbol in [
         // A runtime function, twice: the entry check's slow path and the
-        // allocation's.
+        // allocation's. Windows on arm64 has no stub for the second yet
+        // (D-3148) and calls the allocator itself.
         "cb$imp$cheby_rt_stack_slow",
-        "cb$imp$cheby_rt_alloc_slow",
+        if cfg!(all(windows, target_arch = "aarch64")) {
+            "cb$imp$cheby_rt_alloc"
+        } else {
+            "cb$imp$cheby_rt_alloc_slow"
+        },
         // `@blocking`'s runtime function and the shim's address.
         "cb$imp$cheby_rt_blocking_call",
         "cb$blk$cheby_test_blocking",

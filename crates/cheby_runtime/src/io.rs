@@ -866,10 +866,7 @@ pub(crate) fn give_back_stdin() {
 
 /// Moves standard input's position back by `back` bytes, where it can seek.
 #[cfg(unix)]
-fn move_stdin_back(back: i64) -> bool {
-    let Ok(back) = libc::off_t::try_from(back) else {
-        return false;
-    };
+fn move_stdin_back(back: libc::off_t) -> bool {
     // SAFETY: `lseek` on descriptor 0 takes no pointer; a descriptor that
     // cannot seek fails with `ESPIPE` and is left as it was.
     unsafe { libc::lseek(0, back.saturating_neg(), libc::SEEK_CUR) >= 0 }
