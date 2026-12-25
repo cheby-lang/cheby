@@ -1123,6 +1123,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
 | D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
 | D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
+| D-3233 | `cargo xtask nights` counts the green nights in a row on `main`, which the exit reads     |
 | D-3232 | CI on Linux and macOS and the release workflow accept Microsoft's terms                   |
 
 ## Open questions

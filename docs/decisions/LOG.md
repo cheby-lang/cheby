@@ -6475,3 +6475,15 @@ Open:
 - CI has not yet linked an archive that `cargo xtask dist` stripped with debug info on Windows. The test `pdb_of_a_stripped_archive` links one with a runtime of stubs on every host.
 
 Plan: `docs/plan/architecture.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the count of green nights
+
+Goal: give H7 and the exit the number that D-2488 asks for.
+
+- **D-3233 `cargo xtask nights` counts the green nights**: The command reads with `gh` the scheduled runs of `nightly.yml` and `miri.yml` on `main`, and counts for each the runs from the newest back to the first that did not end in success. The number of nights is the smaller of the two. `--since DAY` leaves out the runs before the third checkpoint, from which the exit counts, and `--require 30` fails below thirty. A cancelled run ends the streak as a failed one does, and a run that still goes on says nothing. A run that was started again counts with its last result, and the report names it, so that a person judges whether the first attempt failed for a reason that a new one hides. Why: the runs on GitHub are the evidence, so a count beside them could only be wrong. Rejected: a file in the repository that each night's run changes, a commit to `main` a day; counting a run that was started again as red, since a runner that GitHub takes away would cost a month. Refines D-2488.
+
+Open:
+
+- Nothing is open.
+
+Plan: `docs/plan/m6-v1.md` §6.4. Spec: no change. No new diagnostic code. Tree-sitter: no change.
