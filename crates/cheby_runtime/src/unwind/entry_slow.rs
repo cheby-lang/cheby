@@ -48,6 +48,10 @@ use crate::panic::{restore_all_aarch64, save_all_aarch64};
 #[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
 use crate::rc;
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+use crate::seh::{open_frame_aarch64, seh};
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+use crate::seh::{open_frame_x86_64, seh};
 
 /// The entry check's slow path for a function with at most four counted
 /// parameters (D-775). Runs [`crate::panic::cheby_rt_stack_slow`]'s work;
@@ -81,14 +85,14 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_unwind(
     p3: Word,
 ) {
     core::arch::naked_asm!(
-        "stp x29, x30, [sp, #-16]!",
-        "mov x29, sp",
+        open_frame_aarch64!("cheby_rt_stack_slow_unwind"),
         save_all_aarch64!(),
         "mov x6, x29",
         "bl {body}",
         restore_all_aarch64!(),
         "ldp x29, x30, [sp], #16",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_unwind_from,
     )
 }
@@ -116,8 +120,7 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_unwind(
     p3: Word,
 ) {
     core::arch::naked_asm!(
-        "push rbp",
-        "mov rbp, rsp",
+        open_frame_x86_64!("cheby_rt_stack_slow_unwind"),
         save_all_x86_64!(),
         "sub rsp, 8",
         "push rbp",
@@ -126,6 +129,7 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_unwind(
         restore_all_x86_64!(),
         "pop rbp",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_unwind_from,
     )
 }
@@ -204,14 +208,14 @@ pub(crate) unsafe extern "C" fn cheby_rt_stack_slow_frame_unwind(
     p3: Word,
 ) {
     core::arch::naked_asm!(
-        "stp x29, x30, [sp, #-16]!",
-        "mov x29, sp",
+        open_frame_aarch64!("cheby_rt_stack_slow_frame_unwind"),
         save_all_aarch64!(),
         "mov x6, x29",
         "bl {body}",
         restore_all_aarch64!(),
         "ldp x29, x30, [sp], #16",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_frame_unwind_from,
     )
 }
@@ -240,8 +244,7 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_frame_unwind(
     p3: Word,
 ) {
     core::arch::naked_asm!(
-        "push rbp",
-        "mov rbp, rsp",
+        open_frame_x86_64!("cheby_rt_stack_slow_frame_unwind"),
         save_all_x86_64!(),
         "sub rsp, 8",
         "push rbp",
@@ -250,6 +253,7 @@ pub(crate) unsafe extern "sysv64" fn cheby_rt_stack_slow_frame_unwind(
         restore_all_x86_64!(),
         "pop rbp",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_frame_unwind_from,
     )
 }

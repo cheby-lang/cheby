@@ -33,7 +33,9 @@
 //!   [`LLD_REMOVED_VARS`] removed, and writes into the staged output
 //!   below, as `cc` does.
 //!
-//! `lld` alone on Windows, always: [`crate::windows`] has its line.
+//! `lld` alone on Windows, always: [`crate::windows`] has its line. It writes
+//! the executable's PDB too ([`crate::pdb`], D-3211), staged and moved into
+//! place as a `.dSYM` is.
 //!
 //! `cc`, otherwise, with D-1112's line:
 //!
@@ -113,7 +115,7 @@ use crate::glibc::{self, Arch, Library};
 use crate::linker::Flavor;
 use crate::own_dir::{create_private, is_own_directory, process_alive};
 use crate::stubs::{self, StubEntry};
-use crate::{LinkError, crt, macho, native_libs, windows};
+use crate::{LinkError, crt, macho, native_libs, pdb, windows};
 
 /// The environment variables removed from `cc`'s environment (D-933).
 pub const REMOVED_VARS: [&str; 5] = ["CC", "LD", "CFLAGS", "LDFLAGS", "MACOSX_DEPLOYMENT_TARGET"];
@@ -155,8 +157,9 @@ pub struct LinkJob<'a> {
     /// `cc`'s own linker (D-2601, D-2602).
     pub lld: Option<&'a Path>,
     /// What the `.dSYM` of an executable for macOS is written from
-    /// (D-2920), or `None` for a link that writes none. A link for Linux
-    /// writes none either way: its executable carries the objects' DWARF.
+    /// (D-2920), or `None` for a link that writes none. A link for Windows
+    /// writes its PDB with it, from the objects alone (D-3211). A link for
+    /// Linux writes neither: its executable carries the objects' DWARF.
     pub debug: Option<DebugRecords<'a>>,
 }
 
@@ -656,8 +659,14 @@ pub fn link_with(job: &LinkJob<'_>, alone: Option<(LldLine, &Path)>) -> Result<(
                 macho::lld_command(lld, job, &objects.path, &staged, &names, &stub_files)
             }
             LldLine::Coff => {
+                let mut inputs = pdb::Inputs::new(&objects.path)?;
+                inputs.archive(job.archive)?;
                 let native = windows::native_libraries(job).map_err(LinkError::Io)?;
-                windows::lld_command(lld, job, &objects.path, &staged, &native)
+                for library in native.iter().chain(job.system) {
+                    inputs.library(library)?;
+                }
+                let debug = job.debug.is_some();
+                windows::lld_command(lld, &objects.path, name, &inputs.names, debug)
             }
         };
         let output = cmd.output().map_err(|e| LinkError::NoLld {
@@ -714,7 +723,7 @@ fn write_objects(
 
 /// Moves the linked executable `staged` to the output of `job`, with its
 /// `.dSYM` when the link is for macOS and the job has the records for one
-/// (D-2920, D-2921). `line` is that of an `lld` alone, and without one `cc`
+/// (D-2920, D-2921), or its PDB when the link is for Windows (D-3211). `line` is that of an `lld` alone, and without one `cc`
 /// linked for the host. The linker's map file is in the directory `objects`.
 fn finish(
     job: &LinkJob<'_>,
@@ -729,6 +738,23 @@ fn finish(
     if let Some(debug) = job.debug.filter(|_| macos) {
         let bundle = dsym::write(staged, &objects.join(MAP_FILE), debug, object_file)?;
         return dsym::install(staged, &bundle, job.output);
+    }
+    if line == Some(LldLine::Coff) {
+        // D-3213: the linker wrote both into the objects' directory, which
+        // may be on another file system.
+        let copy = |to: &Path| {
+            let from = objects.join(to.file_name().unwrap_or_default());
+            std::fs::copy(&from, to)
+                .map(|_| ())
+                .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", to.display())))
+        };
+        copy(staged)?;
+        if job.debug.is_some() {
+            let name = pdb::file_name(staged.file_name().unwrap_or_default());
+            let companion = staged.with_file_name(name);
+            copy(&companion)?;
+            return dsym::install(staged, &companion, job.output);
+        }
     }
     std::fs::rename(staged, job.output)
         .map_err(|e| LinkError::Io(format!("cannot write `{}`: {e}", job.output.display())))

@@ -532,6 +532,7 @@ fn code_model_check_rejects_absolute_libcall_and_imported_targets() {
         cheby_abi: true,
         srclocs: Vec::new(),
         value_labels: None,
+        unwind: Vec::new(),
     };
     let pc = text_kinds()[0];
     let data = ModuleRelocTarget::user(1, generated.as_u32());
@@ -635,7 +636,8 @@ fn isa_fixed_flags_are_a_constant_of_the_target() {
 }
 
 /// The shared flags of D-913: no PIC, no colocated libcalls, frame
-/// pointers, no unwind info, no optimization (D-259).
+/// pointers, no unwind info but on Windows (D-3210), no optimization
+/// (D-259).
 // @decisions: D-259
 #[test]
 fn isa_fixed_shared_flags_follow_the_code_model() {
@@ -644,7 +646,7 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
     assert!(!flags.is_pic());
     assert!(!flags.use_colocated_libcalls());
     assert!(flags.preserve_frame_pointers());
-    assert!(!flags.unwind_info());
+    assert_eq!(flags.unwind_info(), cfg!(windows));
     assert_eq!(flags.enable_probestack(), cfg!(windows));
     assert_eq!(
         flags.opt_level(),
@@ -671,6 +673,8 @@ fn isa_fixed_windows_targets_probe_large_frames() {
         };
         let flags = isa.flags();
         assert_eq!(flags.enable_probestack(), probes, "{triple}");
+        // D-3210: what the unwind data is made from.
+        assert_eq!(flags.unwind_info(), probes, "{triple}");
         if probes {
             assert_eq!(1_u32 << flags.probestack_size_log2(), 4096, "{triple}");
             assert_eq!(

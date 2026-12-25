@@ -30,6 +30,8 @@ caf = "caf"
 fo = "fo"
 hel = "hel"
 tru = "tru"
+# Structured exception handling, as the assembler's directives name it.
+seh = "seh"
 # Plurals in names.
 befores = "befores"
 datas = "datas"

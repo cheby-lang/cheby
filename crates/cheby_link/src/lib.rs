@@ -50,6 +50,9 @@ use cheby_codegen_clif::record::RecordError;
 mod access;
 pub mod archive;
 pub mod cc;
+mod codeview;
+#[cfg(test)]
+mod codeview_tests;
 mod coff;
 #[cfg(test)]
 mod coff_tests;
@@ -80,6 +83,9 @@ mod msvc_tests;
 pub mod native_libs;
 pub mod object;
 pub mod own_dir;
+pub mod pdb;
+#[cfg(test)]
+mod pdb_tests;
 pub mod program;
 pub mod shlib;
 pub mod stubs;

@@ -22,8 +22,8 @@
 //! Every test links against the runtime archive next to `cheby`
 //! (`cargo build -p cheby_rt_exe` first, D-929); every `cheby` gets a
 //! fresh `CHEBY_CACHE` (D-1128) and writes with `-o` into a temporary
-//! directory. An executable for Windows has no debug info yet
-//! (D-2480), so the file holds no test there.
+//! directory. An executable for Windows has a PDB instead (D-2480), which
+//! `build_pdb.rs` tests.
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![expect(

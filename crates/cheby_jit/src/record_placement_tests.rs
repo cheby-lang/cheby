@@ -122,6 +122,7 @@ fn padded(record: &CodeRecord, path: &str, pad: usize) -> CodeRecord {
     let mut out = record.clone();
     // It is in the order of the functions.
     out.debug = cheby_codegen_clif::record::RecordDebug::default();
+    out.unwind = cheby_codegen_clif::record::RecordUnwind::default();
     let at_of = |item: &str| {
         let symbol = format!("cb$fn${path}${item}");
         out.functions

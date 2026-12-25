@@ -37,7 +37,7 @@ use cranelift_codegen::binemit::Reloc;
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
     CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol,
-    RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::LinkError;
@@ -284,6 +284,7 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
         source: Some(source.to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&debug),
+        unwind: RecordUnwind::default(),
     }
 }
 

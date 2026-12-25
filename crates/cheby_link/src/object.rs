@@ -85,9 +85,9 @@ pub fn replay_with(
     // sections the linker drops with their functions (`crate::gc`).
     let split = crate::gc::split(record, name)?;
     if let Some(arch) = coff_arch(&isa) {
-        // D-2480: no DWARF, whatever `debug` asks for.
+        // D-2480: `CodeView` instead of DWARF.
         let record = split.as_ref().map_or(record, |split| &split.record);
-        return crate::coff::module(record, split.as_ref(), arch, name);
+        return crate::coff::module(record, split.as_ref(), arch, name, debug);
     }
     let Some(split) = split else {
         let mut module = new_module(isa, name)?;

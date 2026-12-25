@@ -23,7 +23,10 @@
 //!   variables of its debug code with their types and locations, from
 //!   which `cheby_link` writes full debug info when a build asks for it.
 //!   Nothing else reads it, so a record keeps it encoded, in one piece
-//!   ([`RecordDebug`], D-3103).
+//!   ([`RecordDebug`], D-3103);
+//! - each function's unwind data, for Windows alone
+//!   ([`crate::windows_unwind`], D-3210), in one piece too
+//!   ([`RecordUnwind`]).
 //!
 //! Nothing in a record is an address, an absolute path, a hash-map order
 //! or an id other than a declaration index, so its bytes follow from the
@@ -44,6 +47,7 @@
 //! | functions | `u32` count, then each: symbol `u32`, align `u64`, code (`u32` length, bytes), relocations, positions |
 //! | data      | `u32` count, then each: symbol `u32`, align `u64` (0: none), contents, relocations                    |
 //! | debug     | `u32` length, then the debug info of every function in their order, or no byte when none has any       |
+//! | unwind    | `u32` length, then for every function in their order a `u32` length and its unwind data, or no byte   |
 //!
 //! A symbol's kind is 0 for a function, 1 for read-only data and 2 for
 //! writable data; its linkage 0 `Local`, 1 `Hidden`, 2 `Import`, 3
@@ -57,7 +61,7 @@
 //! object's contents are 0 then its bytes (`u32` length, bytes), or 1
 //! then the zero-filled size (`u64`); its relocations are a `u32` count,
 //! then each: offset `u32`, symbol `u32`, addend `i64`, every one an
-//! absolute pointer-sized word. Nothing follows the debug info.
+//! absolute pointer-sized word. Nothing follows the unwind data.
 //!
 //! A function's debug info is three tables, each a `u32` count, with every
 //! number below unsigned LEB128 and every text a `u32` length and UTF-8
@@ -74,7 +78,8 @@
 //! Version 2 (D-938) added the source and the positions; version 1, which
 //! had neither, is refused like every other ([`RecordError::Version`]).
 //! Version 4 added the profile, and version 5 the debug info, which
-//! version 6 moved behind the data (D-3103).
+//! version 6 moved behind the data (D-3103). Version 7 added the unwind
+//! data (D-3210).
 //!
 //! [`CodeRecord::decode`] reads exactly this form and never panics
 //! (D-422): every length and count is checked against the bytes that
@@ -82,7 +87,8 @@
 //! as [`RecordingModule::finish`] checks a fresh record, so
 //! `encode(decode(b)) == b` for every `b` it accepts. It takes the debug
 //! info as it is: [`CodeRecord::function_debug`], which a build with full
-//! debug info calls, reads and checks it.
+//! debug info calls, reads and checks it. So does
+//! [`CodeRecord::function_unwind`] for the unwind data.
 
 use std::fmt;
 
@@ -104,8 +110,9 @@ pub use cheby_mir::Repr;
 /// is refused, never read. Version 2 holds the source positions of D-938.
 /// Version 3 (D-1041) holds the module records' function names. Version 4
 /// holds the profile. Version 5 holds each function's debug info (D-2645,
-/// D-2646), and version 6 holds it in one piece (D-3103).
-pub const RECORD_VERSION: u32 = 6;
+/// D-2646), and version 6 holds it in one piece (D-3103). Version 7 holds
+/// the unwind data of code for Windows (D-3210).
+pub const RECORD_VERSION: u32 = 7;
 
 /// The first bytes of an encoded record.
 const MAGIC: [u8; 4] = *b"cbcr";
@@ -327,6 +334,33 @@ impl RecordDebug {
     }
 }
 
+/// The unwind data of a record's functions for Windows (D-3210), encoded:
+/// only the link of an executable reads it, through
+/// [`CodeRecord::function_unwind`]. Empty on every other target.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordUnwind(Vec<u8>);
+
+impl RecordUnwind {
+    /// The unwind data of `functions`, one for each function of a record, in
+    /// the record's order, as [`crate::windows_unwind`] gives it.
+    #[must_use]
+    pub fn of<T: AsRef<[u8]>>(functions: &[T]) -> Self {
+        let mut out = Writer(Vec::new());
+        if functions.iter().any(|f| !f.as_ref().is_empty()) {
+            for function in functions {
+                out.blob(function.as_ref());
+            }
+        }
+        Self(out.0)
+    }
+
+    /// Whether no function has any.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// A call that release inlining replaced with its callee's body (D-2607),
 /// as a record keeps it for debug info.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -451,6 +485,9 @@ pub struct CodeRecord {
     /// the calls inlined into each and their code, and its variables. Empty
     /// for code without positions. [`CodeRecord::function_debug`] reads it.
     pub debug: RecordDebug,
+    /// The unwind data of each function for Windows, encoded (D-3210), and
+    /// empty for another target.
+    pub unwind: RecordUnwind,
 }
 
 /// Why a record could not be made, read or replayed.
@@ -510,6 +547,8 @@ pub struct RecordingModule {
     functions: Vec<RecordFunction>,
     /// The debug info of each of `functions`.
     debug: Vec<FunctionDebug>,
+    /// The unwind data of each of `functions` (D-3210).
+    unwind: Vec<Vec<u8>>,
     /// The index in `functions` of the function each symbol names, by
     /// symbol index.
     function_of: Vec<Option<usize>>,
@@ -547,6 +586,7 @@ impl RecordingModule {
             datas: Vec::new(),
             functions: Vec::new(),
             debug: Vec::new(),
+            unwind: Vec::new(),
             function_of: Vec::new(),
             data: Vec::new(),
             failed: None,
@@ -602,6 +642,24 @@ impl RecordingModule {
         Ok(())
     }
 
+    /// Gives the function `func`, defined already, its unwind data for
+    /// Windows (D-3210), as [`crate::DefinedCode::unwind`] holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Malformed`] if `func` is not a function the record
+    /// defines.
+    pub fn set_unwind(&mut self, func: FuncId, unwind: Vec<u8>) -> Result<(), RecordError> {
+        let place = self
+            .defined_at(func)
+            .and_then(|at| self.unwind.get_mut(at))
+            .ok_or(RecordError::Malformed(
+                "unwind data of an undefined function",
+            ))?;
+        *place = unwind;
+        Ok(())
+    }
+
     /// The index in `functions` of `func`, when it is defined.
     fn defined_at(&self, func: FuncId) -> Option<usize> {
         let symbol = self.func_symbol(func)?;
@@ -627,6 +685,7 @@ impl RecordingModule {
             source: self.source,
             profile: self.profile,
             debug: RecordDebug::of(&self.debug),
+            unwind: RecordUnwind::of(&self.unwind),
         };
         record.check()?;
         record.check_debug(&self.debug)?;
@@ -894,6 +953,7 @@ impl Module for RecordingModule {
             *at = Some(self.functions.len());
         }
         self.debug.push(FunctionDebug::default());
+        self.unwind.push(Vec::new());
         self.functions.push(RecordFunction {
             symbol,
             align: alignment,
@@ -1039,6 +1099,12 @@ pub(crate) fn record_into(
         }
         if any {
             module.set_source(Some(source));
+        }
+    }
+    // D-3210: every function's, with a source or without.
+    for defined in &code.defined {
+        if !defined.unwind.is_empty() {
+            module.set_unwind(defined.id, defined.unwind.clone())?;
         }
     }
     let mut index = crate::jit_unit::index_of(&module, &parts)?;
@@ -1301,6 +1367,34 @@ impl CodeRecord {
         Ok(out)
     }
 
+    /// The unwind data of each function for Windows (D-3210), in the order
+    /// of [`CodeRecord::functions`], empty for a function without any, read
+    /// and checked here and not by [`CodeRecord::decode`]. Never panics
+    /// (D-422).
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError::Malformed`] when it is not what [`RecordUnwind::of`]
+    /// writes for the record's functions.
+    pub fn function_unwind(&self) -> Result<Vec<&[u8]>, RecordError> {
+        if self.unwind.is_empty() {
+            return Ok(vec![&[]; self.functions.len()]);
+        }
+        let mut input = Reader(&self.unwind.0);
+        let mut out = Vec::with_capacity(self.functions.len());
+        for _ in &self.functions {
+            let unwind = input.blob()?;
+            if !unwind.len().is_multiple_of(4) {
+                return Err(RecordError::Malformed("unwind data of an odd length"));
+            }
+            out.push(unwind);
+        }
+        if !input.0.is_empty() {
+            return Err(RecordError::Malformed("bytes after the unwind data"));
+        }
+        Ok(out)
+    }
+
     /// Checks the debug info `debug` of each function against its code
     /// ([`check_debug`]).
     fn check_debug(&self, debug: &[FunctionDebug]) -> Result<(), RecordError> {
@@ -1373,6 +1467,7 @@ impl CodeRecord {
             }
         }
         out.blob(&self.debug.0);
+        out.blob(&self.unwind.0);
         out.0
     }
 
@@ -1445,32 +1540,10 @@ impl CodeRecord {
         }
         let mut data = Vec::new();
         for _ in 0..input.u32()? {
-            let symbol = input.u32()?;
-            let align = match input.u64()? {
-                0 => None,
-                align => Some(align),
-            };
-            let contents = match input.u8()? {
-                0 => RecordContents::Bytes(input.blob()?.to_vec()),
-                1 => RecordContents::Zeros(input.u64()?),
-                _ => return Err(RecordError::Malformed("an unknown kind of contents")),
-            };
-            let mut relocs = Vec::new();
-            for _ in 0..input.u32()? {
-                relocs.push(RecordDataReloc {
-                    offset: input.u32()?,
-                    symbol: input.u32()?,
-                    addend: input.i64()?,
-                });
-            }
-            data.push(RecordData {
-                symbol,
-                align,
-                contents,
-                relocs,
-            });
+            data.push(input.data()?);
         }
         let debug = RecordDebug(input.blob()?.to_vec());
+        let unwind = RecordUnwind(input.blob()?.to_vec());
         if !input.0.is_empty() {
             return Err(RecordError::Malformed("bytes after the record"));
         }
@@ -1481,6 +1554,7 @@ impl CodeRecord {
             source,
             profile,
             debug,
+            unwind,
         };
         record.check()?;
         Ok(record)
@@ -1719,6 +1793,34 @@ impl Writer {
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
+    /// One data object.
+    fn data(&mut self) -> Result<RecordData, RecordError> {
+        let symbol = self.u32()?;
+        let align = match self.u64()? {
+            0 => None,
+            align => Some(align),
+        };
+        let contents = match self.u8()? {
+            0 => RecordContents::Bytes(self.blob()?.to_vec()),
+            1 => RecordContents::Zeros(self.u64()?),
+            _ => return Err(RecordError::Malformed("an unknown kind of contents")),
+        };
+        let mut relocs = Vec::new();
+        for _ in 0..self.u32()? {
+            relocs.push(RecordDataReloc {
+                offset: self.u32()?,
+                symbol: self.u32()?,
+                addend: self.i64()?,
+            });
+        }
+        Ok(RecordData {
+            symbol,
+            align,
+            contents,
+            relocs,
+        })
+    }
+
     fn take(&mut self, len: usize) -> Result<&'a [u8], RecordError> {
         if len > self.0.len() {
             return Err(RecordError::Malformed("the record ends early"));

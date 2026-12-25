@@ -253,7 +253,8 @@ enum Command {
         #[arg(long)]
         release: bool,
         /// For `native`: write full debug info, the inlined calls and, without `--release`, the
-        /// parameters and locals with their types; line tables are always written (D-2644)
+        /// parameters and locals with their types; line tables are always written, on Windows into
+        /// a PDB beside the executable (D-2644)
         #[arg(long)]
         debug_info: bool,
     },

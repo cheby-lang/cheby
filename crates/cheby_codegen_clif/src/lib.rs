@@ -147,6 +147,9 @@ pub mod sig;
 mod unit;
 mod unwind;
 mod values;
+pub mod windows_unwind;
+#[cfg(test)]
+mod windows_unwind_tests;
 
 #[cfg(test)]
 mod modrec_names_tests;
@@ -398,6 +401,8 @@ pub struct DefinedCode {
     /// scopes and their code, and its variables; empty for code without
     /// MIR positions.
     pub debug: record::FunctionDebug,
+    /// Its unwind data for Windows ([`windows_unwind`]).
+    pub unwind: Vec<u8>,
 }
 
 /// One row of a function's line table (D-938): the code from `offset` on,
@@ -752,6 +757,7 @@ fn defined_code<M: Module>(
         positions,
         name: None,
         debug,
+        unwind: code.unwind.clone(),
     })
 }
 
@@ -927,6 +933,8 @@ pub struct CompiledFunction {
     /// index with its ranges, sorted by index, each local's ranges by
     /// start; `None` when translation labeled nothing, as in release code.
     pub value_labels: Option<Vec<(u32, Vec<record::VarRange>)>>,
+    /// Its unwind data for Windows ([`windows_unwind`]).
+    pub unwind: Vec<u8>,
 }
 
 impl std::fmt::Debug for CompiledFunction {
@@ -940,6 +948,7 @@ impl std::fmt::Debug for CompiledFunction {
             .field("cheby_abi", &self.cheby_abi)
             .field("srclocs", &self.srclocs.len())
             .field("value_labels", &self.value_labels.as_ref().map(Vec::len))
+            .field("unwind", &self.unwind.len())
             .finish()
     }
 }
@@ -1071,6 +1080,7 @@ pub fn compile_function(
         .values_labels
         .is_some()
         .then(|| value_label_ranges(isa, &compiled.value_labels_ranges));
+    let unwind = windows_unwind::windows_unwind(isa, compiled);
     Ok(CompiledFunction {
         bytes,
         align,
@@ -1080,5 +1090,6 @@ pub fn compile_function(
         cheby_abi,
         srclocs,
         value_labels,
+        unwind,
     })
 }

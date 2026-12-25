@@ -26,6 +26,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("blocking_io", TOOLCHAIN),
     ("build", TOOLCHAIN),
     ("build_dwarf", TOOLCHAIN),
+    ("build_pdb", TOOLCHAIN),
     ("build_sweep", TOOLCHAIN),
     ("cache", TOOLCHAIN),
     ("cache_stress", TOOLCHAIN),

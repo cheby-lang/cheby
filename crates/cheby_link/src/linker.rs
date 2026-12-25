@@ -197,3 +197,24 @@ pub fn command(lld: &Path, flavor: Flavor) -> Command {
     cmd.args(["-flavor", flavor.option()]);
     cmd
 }
+
+/// [`command`] for COFF that tells `lld` a bare name as its own, since
+/// `lld-link` writes that into a PDB (D-3213). Windows finds the program of a
+/// bare name in the `PATH` that the command sets, which `lld` does not read.
+#[must_use]
+pub fn nameless_command(lld: &Path) -> Command {
+    #[cfg(windows)]
+    if let (Some(dir), Some(name)) = (lld.parent(), lld.file_name()) {
+        let mut cmd = command(Path::new(name), Flavor::Coff);
+        cmd.env("PATH", dir);
+        return cmd;
+    }
+    let cmd = command(lld, Flavor::Coff);
+    #[cfg(unix)]
+    let cmd = {
+        let mut cmd = cmd;
+        std::os::unix::process::CommandExt::arg0(&mut cmd, Flavor::Coff.program());
+        cmd
+    };
+    cmd
+}

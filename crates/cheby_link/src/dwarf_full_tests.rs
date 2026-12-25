@@ -25,8 +25,8 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar,
-    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol,
+    RecordUnwind, RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::object::{DebugInfo, replay, replay_with};
@@ -60,7 +60,7 @@ fn scope(name: &str, parent: u32, call: Option<&str>) -> RecordScope {
 
 /// `f` (64 bytes) with three variables and two nested inline scopes, and
 /// `g` (32 bytes) inlining `app::check` too, in `src/main.cheby`.
-fn record() -> CodeRecord {
+pub(crate) fn record() -> CodeRecord {
     let symbol = |name: &str| RecordSymbol {
         name: name.to_owned(),
         kind: RecordKind::Function,
@@ -126,6 +126,7 @@ fn record() -> CodeRecord {
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&[f, g]),
+        unwind: RecordUnwind::default(),
     }
 }
 

@@ -747,7 +747,7 @@ const fn base_type(repr: Repr) -> (&'static str, gimli::DwAte, u8) {
 /// The code of each inline scope of a function of `len` bytes, by scope:
 /// the code whose scope is it or one inside it, as sorted ranges apart,
 /// adjacent ones joined.
-fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
+pub(crate) fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
     let mut ranges: Vec<Vec<(u32, u32)>> = vec![Vec::new(); debug.scopes.len()];
     let mut start = 0_u32;
     let mut scope = 0_u32;

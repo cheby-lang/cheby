@@ -3,14 +3,15 @@
 //! themselves are `cheby build`'s tests, since they need Microsoft's
 //! libraries.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::link::LinkJob;
 use crate::windows::{RESPONSE_FILE, lld_command, object_file, response};
 
 /// A job with no object.
-fn job(system: &[PathBuf]) -> LinkJob<'_> {
-    LinkJob {
+#[cfg(windows)]
+fn job(system: &[PathBuf]) -> crate::link::LinkJob<'_> {
+    crate::link::LinkJob {
         objects: &[],
         c_objects: &[],
         libraries: &[],
@@ -23,22 +24,23 @@ fn job(system: &[PathBuf]) -> LinkJob<'_> {
 }
 
 /// The whole line: the driver, the flags, the runtime's own C functions, the
-/// output, the objects' list, the archive and Microsoft's libraries. No
-/// variable that `lld-link` reads reaches it.
-// @decisions: D-3163, D-3158
+/// output, its PDB, the objects' list, the archive and Microsoft's
+/// libraries, each by a relative name. No variable that `lld-link` reads
+/// reaches it.
+// @decisions: D-3163, D-3158, D-3211, D-3213
 #[test]
 fn windows_line() {
-    let system = [
-        PathBuf::from("/ms/libcmt.lib"),
-        PathBuf::from("/ms/kernel32.lib"),
-    ];
-    let command = lld_command(
-        Path::new("/bin/lld"),
-        &job(&system),
-        Path::new("/objects"),
-        Path::new("/out/staged/app.exe"),
-        &[PathBuf::from("/sdk/winmm.lib")],
-    );
+    let inputs = ["libs/0.cheby_rt_exe.lib", "libs/1.libcmt.lib"].map(PathBuf::from);
+    let line = |debug| {
+        lld_command(
+            Path::new("/bin/lld"),
+            Path::new("/objects"),
+            OsStr::new("app.exe"),
+            &inputs,
+            debug,
+        )
+    };
+    let command = line(true);
     let args: Vec<&str> = command
         .get_args()
         .map(|arg| arg.to_str().unwrap())
@@ -54,13 +56,21 @@ fn windows_line() {
             "/subsystem:console",
             "/opt:ref,noicf",
             "/alternatename:arc4random_uniform=cheby_rt_arc4random_uniform",
-            "/out:/out/staged/app.exe",
+            "/out:app.exe",
+            "/debug",
+            "/pdbaltpath:%_PDB%",
+            "/pdbsourcepath:.",
+            "/pdb:app.pdb",
             "@cb$objects.rsp",
-            "/rt/cheby_rt_exe.lib",
-            "/sdk/winmm.lib",
-            "/ms/libcmt.lib",
-            "/ms/kernel32.lib",
+            "libs/0.cheby_rt_exe.lib",
+            "libs/1.libcmt.lib",
         ]
+    );
+    let plain = line(false);
+    assert!(
+        plain
+            .get_args()
+            .all(|arg| !arg.to_str().unwrap().contains("debug"))
     );
     assert_eq!(command.get_current_dir(), Some(Path::new("/objects")));
     for var in ["LINK", "_LINK_", "LIB", "LLD_REPRODUCE"] {

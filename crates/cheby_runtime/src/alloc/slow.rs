@@ -31,6 +31,10 @@ use crate::panic::fatal;
 use crate::panic::{restore_all_aarch64, save_all_aarch64};
 #[cfg(all(target_arch = "x86_64", not(miri)))]
 use crate::panic::{restore_all_x86_64, save_all_x86_64};
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+use crate::seh::{open_frame_aarch64, seh};
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+use crate::seh::{open_frame_x86_64, seh};
 
 /// Defines the stub `$name`, which saves every register around a call of
 /// `$body` with its arguments unchanged: AAPCS64 and System V x86-64
@@ -51,13 +55,13 @@ macro_rules! saving_stub {
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "C" fn $name($($arg: $ty),*) {
             core::arch::naked_asm!(
-                "stp x29, x30, [sp, #-16]!",
-                "mov x29, sp",
+                open_frame_aarch64!(stringify!($name)),
                 save_all_aarch64!(),
                 "bl {body}",
                 restore_all_aarch64!(),
                 "ldp x29, x30, [sp], #16",
                 "ret",
+                seh!(".seh_endproc"),
                 body = sym $body,
             )
         }
@@ -77,13 +81,13 @@ macro_rules! saving_stub {
         #[unsafe(no_mangle)]
         pub(crate) unsafe extern "sysv64" fn $name($($arg: $ty),*) {
             core::arch::naked_asm!(
-                "push rbp",
-                "mov rbp, rsp",
+                open_frame_x86_64!(stringify!($name)),
                 save_all_x86_64!(),
                 "call {body}",
                 restore_all_x86_64!(),
                 "pop rbp",
                 "ret",
+                seh!(".seh_endproc"),
                 body = sym $body,
             )
         }

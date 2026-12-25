@@ -119,7 +119,7 @@ pub(crate) fn write(
 }
 
 /// Moves the executable `staged` to `output` and its `.dSYM`, `bundle`,
-/// beside it (D-2921). Whatever is at the `.dSYM`'s path goes first, into
+/// beside it under its own name (D-2921), or its PDB as such (D-3211). Whatever is at the `.dSYM`'s path goes first, into
 /// the staging directory, which the link deletes, so an executable never
 /// stands beside the `.dSYM` of an earlier build. When the executable
 /// cannot be moved, the earlier `.dSYM` is put back.
@@ -131,7 +131,7 @@ pub(crate) fn install(staged: &Path, bundle: &Path, output: &Path) -> Result<(),
     let io = |path: &Path, e: std::io::Error| {
         LinkError::Io(format!("cannot write `{}`: {e}", path.display()))
     };
-    let place = output.with_file_name(bundle_name(output.file_name().unwrap_or_default()));
+    let place = output.with_file_name(bundle.file_name().unwrap_or_default());
     let mut old = bundle.as_os_str().to_owned();
     old.push(".old");
     let old = PathBuf::from(old);

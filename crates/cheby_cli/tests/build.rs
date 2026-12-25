@@ -196,7 +196,8 @@ fn build_default_output() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     written.sort();
-    // D-2920: a macOS executable has its `.dSYM` beside it.
+    // D-2920, D-3211: a macOS executable has its `.dSYM` beside it, and a
+    // Windows one its PDB.
     let expected: &[&str] = if cfg!(target_os = "macos") {
         &[
             "app",
@@ -205,7 +206,12 @@ fn build_default_output() {
             "app.dSYM",
         ]
     } else if cfg!(windows) {
-        &["app-tools-migrate.exe", "app.exe"]
+        &[
+            "app-tools-migrate.exe",
+            "app-tools-migrate.pdb",
+            "app.exe",
+            "app.pdb",
+        ]
     } else {
         &["app", "app-tools-migrate"]
     };

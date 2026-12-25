@@ -22,19 +22,21 @@ use ::object::{
 use cheby_codegen_clif::record::{CodeRecord, RecordReloc, RecordSymbol, SymbolLinkage};
 use cheby_codegen_clif::{isa, mangle};
 
+use crate::dwarf::DebugInfo;
 use crate::linker::{Flavor, command};
 use crate::macho_tests::{TestDir, rust_lld};
 use crate::object::replay;
 use crate::object_tests::{code_model_unit, coff_record};
+use crate::pdb_tests::with_lines;
 use crate::program::program_object;
 use crate::program_tests::{entries, spec};
 use crate::{coff, gc};
 
-fn windows_isa() -> cranelift_codegen::isa::OwnedTargetIsa {
+pub(crate) fn windows_isa() -> cranelift_codegen::isa::OwnedTargetIsa {
     isa::isa_for(&format!("{}-pc-windows-msvc", std::env::consts::ARCH)).unwrap()
 }
 
-const fn arch() -> Architecture {
+pub(crate) const fn arch() -> Architecture {
     if cfg!(target_arch = "aarch64") {
         Architecture::Aarch64
     } else {
@@ -45,12 +47,13 @@ const fn arch() -> Architecture {
 /// Every definition of a module's object is a COMDAT of its own that
 /// refuses a second one, and a section's symbol comes before the name it
 /// defines, or the linker takes no leader. The names are the record's,
-/// whole, and a name longer than a header's 8 bytes keeps its text.
-// @decisions: D-3160
+/// whole, and a name longer than a header's 8 bytes keeps its text. Only the
+/// module's own `CodeView` is in no group (D-3212).
+// @decisions: D-3160, D-3212
 #[test]
 fn coff_each_definition_is_a_group() {
     let unit = code_model_unit();
-    let record = coff_record(&unit);
+    let record = with_lines(coff_record(&unit));
     let bytes = replay(&record, windows_isa(), &unit.path).unwrap();
     let file: CoffFile<'_> = CoffFile::parse(&*bytes).unwrap();
     assert_eq!(file.architecture(), arch());
@@ -83,11 +86,20 @@ fn coff_each_definition_is_a_group() {
         .collect();
     assert_eq!(leaders, defined);
     assert!(defined.iter().any(|name| name.len() > 8));
+    let mut alone = Vec::new();
     for section in file.sections() {
-        assert!(grouped.contains(&section.index().0), "{:?}", section.name());
+        let name = section.name().unwrap();
         // D-2480: a Windows executable carries no DWARF.
-        assert!(!section.name().unwrap().starts_with(".debug"));
+        assert!(!name.starts_with(".debug_"));
+        if !grouped.contains(&section.index().0) {
+            alone.push(name);
+        }
     }
+    assert_eq!(alone, [".debug$S", ".debug$T"]);
+    let count = |name: &str| file.sections().filter(|s| s.name() == Ok(name)).count();
+    assert_eq!(count(".debug$S"), record.functions.len() + 1);
+    assert_eq!(count(".pdata"), record.functions.len());
+    assert_eq!(count(".xdata"), record.functions.len());
 }
 
 /// A module of more sections than a header counts gets one per kind, all
@@ -96,17 +108,30 @@ fn coff_each_definition_is_a_group() {
 #[test]
 fn coff_too_many_sections_share() {
     let unit = code_model_unit();
-    let record = coff_record(&unit);
+    let record = with_lines(coff_record(&unit));
     let split = gc::split(&record, &unit.path).unwrap().unwrap();
     let write = |limit| {
-        coff::module_within(&split.record, Some(&split), arch(), &unit.path, limit).unwrap()
+        coff::module_within(
+            &split.record,
+            Some(&split),
+            arch(),
+            &unit.path,
+            DebugInfo::Lines,
+            limit,
+        )
+        .unwrap()
     };
     let apart = write(usize::MAX);
     assert_eq!(apart, replay(&record, windows_isa(), &unit.path).unwrap());
     let shared = write(8);
     let file: CoffFile<'_> = CoffFile::parse(&*shared).unwrap();
     assert_eq!(file.comdats().count(), 0);
-    let mut names: Vec<&str> = file.sections().map(|s| s.name().unwrap()).collect();
+    // A `.debug$S` starts with a signature, so each stays its own.
+    let mut names: Vec<&str> = file
+        .sections()
+        .map(|s| s.name().unwrap())
+        .filter(|name| *name != ".debug$S")
+        .collect();
     let entries = file.section_by_name(gc::COFF_SECTION).unwrap();
     assert_eq!(
         entries.size(),
@@ -119,7 +144,7 @@ fn coff_too_many_sections_share() {
 }
 
 /// The entries record of a program whose `main` calls `callee`.
-fn entries_calling(callee: &str) -> CodeRecord {
+pub(crate) fn entries_calling(callee: &str) -> CodeRecord {
     let mut record = entries(&[]);
     record.symbols.push(RecordSymbol {
         name: callee.to_owned(),
@@ -157,7 +182,7 @@ fn entries_calling(callee: &str) -> CodeRecord {
 
 /// An object that defines every name `objects` leave undefined, each as a
 /// function that returns 0: the runtime of these links.
-fn runtime(objects: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn runtime(objects: &[&[u8]]) -> Vec<u8> {
     let mut defined = BTreeSet::new();
     let mut undefined = BTreeSet::new();
     for bytes in objects {
@@ -224,12 +249,46 @@ fn kept(exe: &[u8]) -> Vec<[u8; 40]> {
     entries.as_chunks::<40>().0.to_vec()
 }
 
+/// Every function of the entries `found` has its unwind data in the table
+/// that Windows searches, which the linker sorted (D-3210).
+fn unwinds(file: &PeFile64<'_>, found: &[[u8; 40]]) {
+    let base = file.relative_address_base();
+    let table = file.section_by_name(".pdata").unwrap();
+    let size = usize::try_from(table.size()).unwrap();
+    let words: Vec<u64> = table.data().unwrap()[..size]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u64::from(u32::from_le_bytes(*word)))
+        .collect();
+    let width = if cfg!(target_arch = "aarch64") { 2 } else { 3 };
+    let starts: Vec<u64> = words.chunks(width).map(|entry| entry[0]).collect();
+    assert!(starts.is_sorted());
+    for entry in found {
+        let code = u64::from_le_bytes(entry[..8].try_into().unwrap()) - base;
+        let len = u64::from(u32::from_le_bytes(entry[8..12].try_into().unwrap()));
+        let at = starts.binary_search(&code).unwrap();
+        let words = &words[at * width..][..width];
+        let data = file.section_by_name(".rdata").unwrap();
+        let place = usize::try_from(words[width - 1] + base - data.address()).unwrap();
+        let first = &data.data().unwrap()[place..place + 4];
+        if width == 3 {
+            assert_eq!(words[1], code + len);
+            assert_eq!(first[0], 1, "the version");
+        } else {
+            let header = u32::from_le_bytes(first.try_into().unwrap());
+            assert_eq!(u64::from(header & 0x3_ffff) * 4, len);
+        }
+    }
+}
+
 /// `lld-link` takes the objects of a module and of the program: it finds
 /// every name, keeps a module's functions with their entries when the
 /// program reaches them, and drops both when it does not. A kept entry
 /// points at the function's code, carries its record's tag, and points at
-/// its call sites. Two links write the same bytes.
-// @decisions: D-3160, D-456, D-914
+/// its call sites. Two links write the same bytes. Unwind data goes with its
+/// function.
+// @decisions: D-3160, D-456, D-914, D-3210
 #[test]
 fn coff_links_and_drops_what_nothing_reaches() {
     let unit = code_model_unit();
@@ -290,6 +349,7 @@ fn coff_links_and_drops_what_nothing_reaches() {
         );
     }
     assert!(found.iter().any(|entry| sites(entry) > 0));
+    unwinds(&file, &found);
 
     let unreached = build(&entries(&[]));
     assert_eq!(kept(&unreached), Vec::<[u8; 40]>::new());

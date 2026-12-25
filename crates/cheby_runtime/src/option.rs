@@ -92,11 +92,15 @@ pub(crate) unsafe extern "C" fn cheby_option_panic_at(
     column: i64,
 ) -> Word {
     core::arch::naked_asm!(
+        crate::seh::seh!(".seh_proc cheby_option_panic_at"),
         "sub rsp, 40",
+        crate::seh::seh!(".seh_stackalloc 40"),
+        crate::seh::seh!(".seh_endprologue"),
         "mov qword ptr [rsp + 32], rbp",
         "call {body}",
         "add rsp, 40",
         "ret",
+        crate::seh::seh!(".seh_endproc"),
         body = sym panic_at_from,
     )
 }
