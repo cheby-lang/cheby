@@ -135,6 +135,7 @@ cargo xtask check-examples        # cheby check in every example
 # cheby fmt's form in std and the examples
 cargo run --locked -q -p cheby_cli -- fmt --check $(git ls-files 'std/*.cheby' 'docs/examples/*/src/*.cheby')
 cargo xtask check-determinism     # same outputs across thread counts and paths
+cargo xtask same-bytes DIR        # the executables of the @cross trials, the same from every host
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items --locked
 typos                             # spelling (_typos.toml)
 taplo fmt --check                 # TOML formatting (.taplo.toml)
