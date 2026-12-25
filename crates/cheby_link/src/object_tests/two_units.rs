@@ -329,10 +329,14 @@ fn link_replay_two_units() {
         }
         for name in &generated {
             let object_name = format.object_name(name);
-            let in_a = a_file
+            let Some(in_a) = a_file
                 .symbols()
                 .find(|s| s.name() == Ok(object_name.as_str()))
-                .unwrap();
+            else {
+                // A COFF object names only what it refers to (D-3160).
+                assert_eq!(format, Format::Coff, "{name} is not in a's object");
+                continue;
+            };
             assert!(in_a.is_undefined(), "{format:?}: {name} in a");
             let in_b = b_file
                 .symbols()

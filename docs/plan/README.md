@@ -1072,6 +1072,7 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3157 | CP1 does not stop the Windows lane                                                        |
 | D-3158 | The runtime gives Windows `arc4random_uniform`                                            |
 | D-3159 | JavaScript on Windows                                                                     |
+| D-3160 | COFF objects: a COMDAT per definition, and tagged entries between two marks               |
 
 ## Open questions
 

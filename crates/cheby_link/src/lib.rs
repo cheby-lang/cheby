@@ -3,7 +3,8 @@
 //!
 //! - Each module's code record (`cheby_codegen_clif::record`, D-914) is
 //!   replayed into one relocatable object ([`object::replay`]): ELF for
-//!   Linux targets, Mach-O for macOS. Replay is serialization, never a
+//!   Linux targets, Mach-O for macOS, COFF for Windows (`coff.rs`,
+//!   D-3160). Replay is serialization, never a
 //!   second code generation, so an executable runs the bytes `cheby run`
 //!   runs (ADR-0047). A record with source positions also gets DWARF line
 //!   tables (`dwarf.rs`, D-938), which Linux executables keep and macOS
@@ -47,6 +48,9 @@ use cheby_codegen_clif::record::RecordError;
 
 pub mod archive;
 pub mod cc;
+mod coff;
+#[cfg(test)]
+mod coff_tests;
 pub mod crt;
 pub mod dsym;
 #[cfg(test)]

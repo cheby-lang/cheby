@@ -19,7 +19,8 @@
 //!   that holds its kept entries, which the linker defines (the record's
 //!   own weak `__start_cbf_<key>` and `__stop_cbf_<key>` on ELF, tag 0; the
 //!   shared `section$start$__DATA$cb_fns` and `section$end$…` on Mach-O,
-//!   with the record's tag), so the records stay read-only; then the
+//!   with the record's tag, and this object's own marks `cb$fns$start` and
+//!   `cb$fns$end` with it on COFF), so the records stay read-only; then the
 //!   constants table's bytes ([`ProgramSpec::constants`], D-979), pointed
 //!   at the same way;
 //! - the C `int main(int argc, char **argv)`, the program's only exported
@@ -43,24 +44,30 @@
 //!   (D-532). A program without stubs gets none of this, not even the
 //!   import word.
 //!
+//! An object for Windows (D-3160) also holds the marks around every module's
+//! entries that the bounds name. It is built as a code record, which
+//! `crate::coff` writes, since `cranelift-object` writes no arm64 COFF.
+//!
 //! The module records `cb$mod$<path>` are imports: each module's object
 //! defines its own hidden (D-917). Nothing in the object depends on a path
 //! or on the output's name; its file symbol is [`PROGRAM_OBJECT_NAME`].
 
+use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::{AbiParam, InstBuilder as _, MemFlagsData, Signature, types};
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{DataDescription, DataId, FuncOrDataId, Linkage, Module, ModuleRelocTarget};
-use cranelift_object::ObjectModule;
+use cranelift_module::{
+    DataDescription, DataId, FuncId, FuncOrDataId, Linkage, Module, ModuleReloc, ModuleRelocTarget,
+};
 
 use cheby_codegen_clif::mangle;
-use cheby_codegen_clif::record::{CodeRecord, SymbolKind, SymbolLinkage};
+use cheby_codegen_clif::record::{CodeRecord, RecordingModule, SymbolKind, SymbolLinkage};
 use cheby_runtime::abi;
 #[cfg(not(target_family = "wasm"))]
 use cheby_runtime::image::ProgramImage;
 
 use crate::LinkError;
-use crate::object::{check_record, emit, new_module, object_error, replay_into};
+use crate::object::{check_record, coff_arch, emit, new_module, object_error, replay_into};
 
 /// The program object's file symbol, which no module path can spell (`$`
 /// never occurs in one).
@@ -167,8 +174,43 @@ pub fn program_object(
     } else {
         object::BinaryFormat::Elf
     };
+    if let Some(arch) = coff_arch(&isa) {
+        let mut module = RecordingModule::new(OwnedTargetIsa::clone(&isa));
+        fill(&mut module, object::BinaryFormat::Coff, spec, entries)?;
+        let record = module.finish()?;
+        check_record(&record, &isa)?;
+        return crate::coff::program(&record, arch, PROGRAM_OBJECT_NAME);
+    }
     let mut module = new_module(isa, PROGRAM_OBJECT_NAME)?;
-    replay_into(&mut module, entries)?;
+    let symbols = fill(&mut module, format, spec, entries)?;
+    if symbols.is_empty() {
+        return emit(module);
+    }
+    let mut product = module.finish();
+    for (name, id) in symbols {
+        let symbol = product.data_symbol(id);
+        let symbol = product.object.symbol_mut(symbol);
+        // The linker's own names, without Mach-O's `_` prefix; weak on ELF,
+        // so the bounds of a section the linker dropped whole are 0 and
+        // the table is empty.
+        symbol.name = name.into_bytes();
+        if format == object::BinaryFormat::Elf {
+            symbol.weak = true;
+        }
+    }
+    product.emit().map_err(|e| LinkError::Object(e.to_string()))
+}
+
+/// Defines in `module` what the program object holds (module
+/// documentation), and returns the imports of the bounds of the records'
+/// entries, by name.
+fn fill(
+    module: &mut impl Module,
+    format: object::BinaryFormat,
+    spec: &ProgramSpec<'_>,
+    entries: &CodeRecord,
+) -> Result<std::collections::BTreeMap<String, DataId>, LinkError> {
+    replay_into(module, entries)?;
     let image = module
         .declare_data(mangle::PROGRAM_IMAGE, Linkage::Local, false, false)
         .map_err(object_error)?;
@@ -183,7 +225,7 @@ pub fn program_object(
     // D-1253: the bounds of each record's entries' section, which the
     // linker defines; their names are set raw once the object is finished.
     // Two records may not share a key (ELF: their section) or a tag
-    // (Mach-O: their entries' mark in the shared section).
+    // (Mach-O and COFF: their entries' mark in the shared section).
     let mut keys = std::collections::BTreeSet::new();
     let mut tags = std::collections::BTreeSet::new();
     let mut symbols: std::collections::BTreeMap<String, DataId> = std::collections::BTreeMap::new();
@@ -215,33 +257,46 @@ pub fn program_object(
         };
         bounds.push((start, end, crate::gc::image_tag(format, name)));
     }
-    define_image(&mut module, image, spec, &records, &bounds)?;
-    let rt_main = import_word(&mut module, RT_MAIN, true)?;
-    let runtime_id = import_word(&mut module, abi::sym::RUNTIME_ID_SYMBOL, false)?;
-    define_main(&mut module, image, rt_main, runtime_id)?;
+    define_image(module, image, spec, &records, &bounds)?;
+    let rt_main = import_word(module, RT_MAIN, true)?;
+    let runtime_id = import_word(module, abi::sym::RUNTIME_ID_SYMBOL, false)?;
+    define_main(module, image, rt_main, runtime_id)?;
     // After everything else, so a program without stubs keeps its bytes.
     if !spec.stubs.is_empty() {
-        let unresolved = import_word(&mut module, abi::sym::UNRESOLVED, true)?;
+        let unresolved = import_word(module, abi::sym::UNRESOLVED, true)?;
         for name in spec.stubs {
-            define_stub(&mut module, name, unresolved)?;
+            define_stub(module, name, unresolved)?;
         }
     }
-    if symbols.is_empty() {
-        return emit(module);
-    }
-    let mut product = module.finish();
-    for (name, id) in symbols {
-        let symbol = product.data_symbol(id);
-        let symbol = product.object.symbol_mut(symbol);
-        // The linker's own names, without Mach-O's `_` prefix; weak on ELF,
-        // so the bounds of a section the linker dropped whole are 0 and
-        // the table is empty.
-        symbol.name = name.into_bytes();
-        if format == object::BinaryFormat::Elf {
-            symbol.weak = true;
-        }
-    }
-    product.emit().map_err(|e| LinkError::Object(e.to_string()))
+    Ok(symbols)
+}
+
+/// Compiles `ctx` and defines `id` as its code, as
+/// `Module::define_function` does, which a recording module refuses.
+fn define(
+    module: &mut impl Module,
+    id: FuncId,
+    ctx: &mut cranelift_codegen::Context,
+) -> Result<(), LinkError> {
+    ctx.compile(module.isa(), &mut ControlPlane::default())
+        .map_err(|e| LinkError::Object(e.inner.to_string()))?;
+    let code = ctx
+        .compiled_code()
+        .ok_or_else(|| LinkError::Object("a function without code".into()))?;
+    let relocs: Vec<ModuleReloc> = code
+        .buffer
+        .relocs()
+        .iter()
+        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &ctx.func, id))
+        .collect();
+    module
+        .define_function_bytes(
+            id,
+            u64::from(code.buffer.min_alignment),
+            code.buffer.data(),
+            &relocs,
+        )
+        .map_err(object_error)
 }
 
 /// D-943's stubs are sorted and distinct, and none names a generated
@@ -270,7 +325,7 @@ fn check_stubs(stubs: &[String]) -> Result<(), LinkError> {
 /// Defines the stub `name` (module documentation): global with hidden
 /// visibility, it loads `cheby_rt_unresolved` from the import word
 /// `unresolved`, calls it without arguments and returns its result.
-fn define_stub(module: &mut ObjectModule, name: &str, unresolved: DataId) -> Result<(), LinkError> {
+fn define_stub(module: &mut impl Module, name: &str, unresolved: DataId) -> Result<(), LinkError> {
     let pointer = module.target_config().pointer_type();
     let mut signature = Signature::new(module.isa().default_call_conv());
     signature.returns.push(AbiParam::new(types::I64));
@@ -303,7 +358,7 @@ fn define_stub(module: &mut ObjectModule, name: &str, unresolved: DataId) -> Res
         b.ins().return_(&[result]);
         b.finalize(module.target_config());
     }
-    module.define_function(stub, &mut ctx).map_err(object_error)
+    define(module, stub, &mut ctx)
 }
 
 /// The entries record defines `spec.entry`, and every definition of it
@@ -332,7 +387,7 @@ fn check_entries(entries: &CodeRecord, spec: &ProgramSpec<'_>) -> Result<(), Lin
 }
 
 /// The function `name` the replayed entries unit defines, if it does.
-fn defined_function(module: &ObjectModule, name: &str) -> Option<FuncOrDataId> {
+fn defined_function(module: &impl Module, name: &str) -> Option<FuncOrDataId> {
     match module.get_name(name) {
         Some(id @ FuncOrDataId::Func(_)) => Some(id),
         _ => None,
@@ -343,7 +398,7 @@ fn defined_function(module: &ObjectModule, name: &str) -> Option<FuncOrDataId> {
 /// module records, the table of function bounds (`bounds`: each record's
 /// start and end symbols and its tag, D-1253), then the constants table.
 fn define_image(
-    module: &mut ObjectModule,
+    module: &mut impl Module,
     image: DataId,
     spec: &ProgramSpec<'_>,
     records: &[DataId],
@@ -474,7 +529,7 @@ fn put(bytes: &mut [u8], offset: usize, value: &[u8]) -> Result<(), LinkError> {
 /// local import word `cb$imp$<symbol>`: an 8-byte read-only word that one
 /// absolute data relocation fills (D-913).
 fn import_word(
-    module: &mut ObjectModule,
+    module: &mut impl Module,
     symbol: &str,
     function: bool,
 ) -> Result<DataId, LinkError> {
@@ -509,7 +564,7 @@ fn import_word(
 /// `cheby_rt_main(argc, argv, &cb$image)` through its import word and
 /// returns its status (D-925).
 fn define_main(
-    module: &mut ObjectModule,
+    module: &mut impl Module,
     image: DataId,
     rt_main: DataId,
     runtime_id: DataId,
@@ -563,8 +618,5 @@ fn define_main(
         b.ins().return_(&[status]);
         b.finalize(module.target_config());
     }
-    module
-        .define_function(main, &mut ctx)
-        .map_err(object_error)?;
-    Ok(())
+    define(module, main, &mut ctx)
 }

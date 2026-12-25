@@ -1,8 +1,8 @@
 //! Replay tests `link_replay_*` (D-915): code records of hand-built units
-//! replayed into ELF and Mach-O objects for the host architecture (D-936),
-//! read back with the `object` crate. Mach-O is replayed on aarch64 hosts
-//! only: macOS is aarch64 only (D-892), so on an x86-64 host the tests
-//! cover ELF alone.
+//! replayed into ELF, Mach-O and COFF objects for the host architecture
+//! (D-936), read back with the `object` crate. Mach-O is replayed on aarch64
+//! hosts only: macOS is aarch64 only (D-892), so on an x86-64 host the tests
+//! cover ELF and COFF.
 //!
 //! The MIR builders are copied from `cheby_codegen_clif`'s tests, which
 //! another crate cannot reach (plan §2.4).
@@ -17,7 +17,7 @@
 )]
 
 use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
-use ::object::{RelocationFlags, SectionKind, SymbolScope, elf, macho};
+use ::object::{RelocationFlags, SectionKind, SymbolScope, elf, macho, pe};
 
 use cheby_codegen_clif::record::{
     CodeRecord, RecordError, RecordReloc, SymbolLinkage, record_unit,
@@ -42,16 +42,16 @@ mod two_units;
 enum Format {
     Elf,
     MachO,
+    Coff,
 }
 
 impl Format {
-    /// The formats replay writes for the host architecture: ELF, and
-    /// Mach-O on aarch64 hosts only, since macOS is aarch64 only (D-892):
-    /// on an x86-64 host these tests cover ELF alone.
+    /// The formats replay writes for the host architecture: ELF, COFF, and
+    /// Mach-O on aarch64 hosts only, since macOS is aarch64 only (D-892).
     const ALL: &[Self] = if cfg!(target_arch = "aarch64") {
-        &[Self::Elf, Self::MachO]
+        &[Self::Elf, Self::MachO, Self::Coff]
     } else {
-        &[Self::Elf]
+        &[Self::Elf, Self::Coff]
     };
 
     /// The host architecture's triple of this format (D-936: only the
@@ -61,6 +61,7 @@ impl Format {
         match self {
             Self::Elf => format!("{arch}-unknown-linux-gnu"),
             Self::MachO => format!("{arch}-apple-darwin"),
+            Self::Coff => format!("{arch}-pc-windows-msvc"),
         }
     }
 
@@ -72,7 +73,7 @@ impl Format {
     /// underscore.
     fn object_name(self, name: &str) -> String {
         match self {
-            Self::Elf => name.to_owned(),
+            Self::Elf | Self::Coff => name.to_owned(),
             Self::MachO => format!("_{name}"),
         }
     }
@@ -145,7 +146,7 @@ fn function(
 /// its slot, and returns `Pair("hi", Nil)`; `app::g()` returns `Nil`
 /// (`cheby_codegen_clif`'s code-model unit).
 #[expect(clippy::too_many_lines, reason = "one hand-built MIR unit")]
-fn code_model_unit() -> MirModule {
+pub(crate) fn code_model_unit() -> MirModule {
     let (f, g, pair, pair_type) = (def(1, 0), def(1, 1), def(1, 2), def(1, 3));
     let f_body = function(
         FnKey::Item(f),
@@ -281,8 +282,9 @@ fn replayed(unit: &MirModule, format: Format) -> (CodeRecord, Vec<u8>) {
 
 /// Every symbol of `record` in the object `bytes` with its recorded
 /// linkage: `Local` a local symbol, `Hidden` a global hidden one (ELF
-/// `STV_HIDDEN`, Mach-O private extern), `Import` undefined; nothing is
-/// exported.
+/// `STV_HIDDEN`, Mach-O private extern, COFF external), `Import` undefined;
+/// nothing is exported. A COFF object leaves out an import that no
+/// relocation names, which `lld-link` would ask for (D-3160).
 fn check_linkage(record: &CodeRecord, bytes: &[u8], format: Format) {
     let file = ::object::File::parse(bytes).unwrap();
     assert_eq!(
@@ -290,11 +292,31 @@ fn check_linkage(record: &CodeRecord, bytes: &[u8], format: Format) {
         match format {
             Format::Elf => ::object::BinaryFormat::Elf,
             Format::MachO => ::object::BinaryFormat::MachO,
+            Format::Coff => ::object::BinaryFormat::Coff,
         }
     );
     let mut seen = 0;
-    for symbol in &record.symbols {
+    let referred: std::collections::BTreeSet<u32> = record
+        .functions
+        .iter()
+        .flat_map(|f| f.relocs.iter().map(|r| r.symbol))
+        .chain(
+            record
+                .data
+                .iter()
+                .flat_map(|d| d.relocs.iter().map(|r| r.symbol)),
+        )
+        .collect();
+    for (index, symbol) in (0_u32..).zip(&record.symbols) {
         let wanted = format.object_name(&symbol.name);
+        if format == Format::Coff
+            && symbol.linkage == SymbolLinkage::Import
+            && !referred.contains(&index)
+        {
+            assert!(file.symbols().all(|s| s.name() != Ok(wanted.as_str())));
+            seen += 1;
+            continue;
+        }
         let found = file
             .symbols()
             .find(|s| s.name() == Ok(wanted.as_str()))
@@ -313,6 +335,9 @@ fn check_linkage(record: &CodeRecord, bytes: &[u8], format: Format) {
                         assert_eq!(st_other.0 & 3, elf::STV_HIDDEN.0, "{wanted}");
                     }
                     ::object::SymbolFlags::MachO { .. } => {}
+                    ::object::SymbolFlags::Coff { storage_class, .. } => {
+                        assert_eq!(storage_class, pe::IMAGE_SYM_CLASS_EXTERNAL, "{wanted}");
+                    }
                     other => panic!("{other:?}"),
                 }
             }
@@ -370,6 +395,17 @@ fn link_replay_macho_keeps_names_and_linkage() {
     }
 }
 
+/// A record replays into COFF for the host architecture's Windows triple,
+/// every symbol with its recorded linkage.
+// @decisions: D-3160
+#[test]
+fn link_replay_coff_keeps_names_and_linkage() {
+    for unit in units() {
+        let (record, bytes) = replayed(&unit, Format::Coff);
+        check_linkage(&record, &bytes, Format::Coff);
+    }
+}
+
 /// Whether a relocation in text is PC-relative, as D-913 allows there:
 /// calls, pages and page offsets on aarch64, `rel32` on x86-64.
 fn pc_relative(flags: RelocationFlags) -> bool {
@@ -387,6 +423,13 @@ fn pc_relative(flags: RelocationFlags) -> bool {
             r_type,
             macho::ARM64_RELOC_PAGE21 | macho::ARM64_RELOC_PAGEOFF12 | macho::ARM64_RELOC_BRANCH26
         ),
+        RelocationFlags::Coff { typ } if cfg!(target_arch = "aarch64") => matches!(
+            typ,
+            pe::IMAGE_REL_ARM64_PAGEBASE_REL21
+                | pe::IMAGE_REL_ARM64_PAGEOFFSET_12A
+                | pe::IMAGE_REL_ARM64_BRANCH26
+        ),
+        RelocationFlags::Coff { typ } => typ == pe::IMAGE_REL_AMD64_REL32,
         _ => false,
     }
 }
@@ -460,7 +503,7 @@ fn link_replay_is_byte_stable() {
 }
 
 /// Replay refuses, without panicking, a malformed record, a relocation of
-/// another architecture, and a target whose objects M3 does not write.
+/// another architecture and an absolute one in text.
 #[test]
 fn link_replay_refuses_what_it_cannot_write() {
     let format = Format::Elf;
@@ -505,10 +548,6 @@ fn link_replay_refuses_what_it_cannot_write() {
         replay(&absolute, format.isa(), "app"),
         Err(LinkError::Record(RecordError::Malformed(_)))
     ));
-    let windows = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
-    let result = replay(&record, isa::isa_for(&windows).unwrap(), "app");
-    assert!(matches!(result, Err(LinkError::Object(_))), "{result:?}");
-    assert!(result.unwrap_err().to_string().contains("windows"));
 }
 
 /// A huge alignment is refused as malformed, never passed to the object
@@ -610,11 +649,12 @@ impl Mutator {
 /// gets a planted huge alignment's chance through the mutator's values.
 #[test]
 fn link_replay_mutated_records_never_panic() {
-    let format = if cfg!(target_os = "macos") {
-        Format::MachO
-    } else {
-        Format::Elf
-    };
+    for &format in Format::ALL {
+        mutate_records(format);
+    }
+}
+
+fn mutate_records(format: Format) {
     let seeds: Vec<Vec<u8>> = units()
         .iter()
         .map(|unit| record_for(unit, format).encode())
@@ -629,7 +669,7 @@ fn link_replay_mutated_records_never_panic() {
             Some(replay(&record, format.isa(), "app").is_ok())
         });
         let Ok(outcome) = outcome else {
-            panic!("mutation {i} panicked: {bytes:?}");
+            panic!("{format:?}: mutation {i} panicked: {bytes:?}");
         };
         if let Some(ok) = outcome {
             decoded += 1;
@@ -638,5 +678,13 @@ fn link_replay_mutated_records_never_panic() {
     }
     // Code bytes and addends are free: many mutations still decode, and
     // most of those replay.
-    assert!(decoded > 100 && replayed > 100, "{decoded} {replayed}");
+    assert!(
+        decoded > 100 && replayed > 100,
+        "{format:?}: {decoded} {replayed}"
+    );
+}
+
+/// The record of `unit` for Windows, for `coff_tests`.
+pub(crate) fn coff_record(unit: &MirModule) -> CodeRecord {
+    record_for(unit, Format::Coff)
 }

@@ -11,7 +11,7 @@
 //! - `cheby_rt_const_missing(ctx, slot)`: what a `LoadConst` calls when
 //!   it finds its slot empty. During constant evaluation it runs that
 //!   constant's initializer on the current entry under the constant's own
-//!   seed ([`entry::with_seed`](crate::entry::with_seed)), stores the
+//!   seed ([`crate::entry::with_seed`]), stores the
 //!   result in the slot and returns it borrowed (lazy forcing, D-535). A
 //!   constant met while in progress panics `ConstCycle` (E0069), and one
 //!   that already failed ends the reader too, without a report of its own.

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use ::object::read::{Object as _, ObjectSection as _, ObjectSymbol as _};
+use ::object::read::{Object as _, ObjectComdat as _, ObjectSection as _, ObjectSymbol as _};
 use ::object::{RelocationTarget, SectionFlags};
 
 use cheby_codegen_clif::mangle;
@@ -99,7 +99,10 @@ fn link_gc_split_moves_every_entry_and_keeps_names() {
 /// whose first relocation names the function and whose `pad` word holds
 /// the record's tag; on ELF a `cbf_<key>` section of its own,
 /// `SHF_LINK_ORDER`, whose `sh_link` is its function's section, every
-/// function in a section of its own.
+/// function in a section of its own; on COFF a `.cbfns$m` section of its
+/// own, associative to its function's, with the record's tag.
+// @decisions: D-3160
+#[expect(clippy::too_many_lines, reason = "one case per object format")]
 #[test]
 fn link_gc_entries_are_tied_to_their_functions() {
     for &format in Format::ALL {
@@ -109,6 +112,7 @@ fn link_gc_entries_are_tied_to_their_functions() {
         let section_name = match format {
             Format::MachO => gc::MACHO_SECTION.to_owned(),
             Format::Elf => gc::section(&split.key),
+            Format::Coff => gc::COFF_SECTION.to_owned(),
         };
         let file = ::object::File::parse(&*bytes).unwrap();
         let entries: Vec<_> = file
@@ -152,6 +156,29 @@ fn link_gc_entries_are_tied_to_their_functions() {
                             .unwrap()
                             .to_owned(),
                     );
+                }
+            }
+            Format::Coff => {
+                assert_eq!(entries.len(), split.chunks.len());
+                let mut groups = BTreeMap::new();
+                for comdat in file.comdats() {
+                    for section in comdat.sections() {
+                        groups.insert(section.0, comdat.symbol());
+                    }
+                }
+                for section in &entries {
+                    let data = section.data().unwrap();
+                    assert_eq!(data.len(), 40);
+                    assert_eq!(data[20..24], split.tag.to_le_bytes());
+                    let (_, reloc) = section.relocations().min_by_key(|(o, _)| *o).unwrap();
+                    let RelocationTarget::Symbol(symbol) = reloc.target() else {
+                        panic!("a relocation without a symbol");
+                    };
+                    let target = file.symbol_by_index(symbol).unwrap();
+                    targets.push(target.name().unwrap().to_owned());
+                    // The function leads the group, and lies in it.
+                    assert_eq!(groups[&section.index().0], symbol);
+                    assert_eq!(groups[&target.section_index().unwrap().0], symbol);
                 }
             }
             Format::Elf => {
