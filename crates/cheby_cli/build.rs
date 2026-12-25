@@ -295,7 +295,7 @@ fn runtime_archive(
             )
             .into());
         }
-        let copy = out_dir.join("libcheby_rt_exe.a");
+        let copy = out_dir.join(archive_file(&settings.target));
         fs::write(&copy, &bytes)?;
         let copy = copy
             .to_str()
@@ -378,7 +378,16 @@ fn nested_runtime_build(
     Ok(target_dir
         .join(&settings.target)
         .join(if release { "release" } else { "debug" })
-        .join("libcheby_rt_exe.a"))
+        .join(archive_file(&settings.target)))
+}
+
+/// Cargo's name for the archive on `target`.
+fn archive_file(target: &str) -> &'static str {
+    if target.contains("-windows-msvc") {
+        "cheby_rt_exe.lib"
+    } else {
+        "libcheby_rt_exe.a"
+    }
 }
 
 /// The variable that names the `lld` the feature `bundled-linker` embeds

@@ -11,19 +11,7 @@ use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 
 use super::*;
 use crate::cache::{BuildId, CacheLog, Store};
-
-/// The toolchain's `rust-lld`, beside its `libLLVM`.
-pub(crate) fn rust_lld() -> PathBuf {
-    let out = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    let libdir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
-    let lld = libdir.parent().unwrap().join("bin/rust-lld");
-    assert!(lld.is_file(), "{}", lld.display());
-    lld
-}
+use crate::whole_tests::rust_lld;
 
 /// The runtime archive beside the target directory's `cheby`, as
 /// `whole_tests` finds it, registered as the embedded one, so the build

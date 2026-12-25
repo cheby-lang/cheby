@@ -123,7 +123,6 @@ fn with_app(name: &str, extra: &str) -> Packages {
 /// dependency's warnings are not shown (D-1868).
 // @decisions: D-1856, D-1868
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn every_command_reads_path_dependencies() {
     let packages = with_app("commands", "");
     packages.prints("app", &["check", "--deny-warnings"], "");
@@ -241,7 +240,6 @@ const POINTS: &str = "//! Points.\n\n/// A point.\npub exposed type Point {\n  P
 /// of one name: their `dyn` values are never equal, and each is equal to
 /// itself (D-1313, D-1857, D-1863).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn packages_of_one_name_stay_apart() {
     let manifest =
         |version: &str, rest: &str| format!("name = \"points\"\nversion = \"{version}\"\n{rest}");
@@ -411,7 +409,6 @@ fn native_code_of_two_majors() {
 /// not resolve or check fails only the dependency's own (D-1894).
 // @decisions: D-1894
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn the_tests_of_a_dependency_are_its_own() {
     let packages = with_app("broken_tests", "");
     let shape = format!(
@@ -450,7 +447,6 @@ fn the_tests_of_a_dependency_are_its_own() {
 /// (D-2506).
 // @decisions: D-2498
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_dependency_declares_its_own_capabilities() {
     let packages = with_app("capabilities", "");
     let shape = format!(

@@ -1871,7 +1871,6 @@ fn e0076(stderr: &str) -> Option<String> {
 /// fresh cache (D-1128); until K5b caches results, the two orders are the
 /// two command orders.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn const_verdict_near_the_memory_limit_is_one_across_commands() {
     for (n, over) in [(VERDICT_UNDER, false), (VERDICT_OVER, true)] {
         let main = format!(
@@ -2589,7 +2588,6 @@ fn run_with_stats(name: &str, source: &str, release: bool, dump: Option<&Path>) 
 /// mask that disagreed with std's code would fail to resolve (D-917,
 /// D-1109).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn an_inlined_std_body_calls_a_borrowing_std_function() {
     let source = format!("{LOG_THROUGH_INLINED_BODIES}{LOG_PADDING}");
     let dump = package("log_inlined_dump", &[]).join("dump");
@@ -2761,7 +2759,6 @@ fn main() {
 /// (no duplicate symbol, and every local copy of a shared symbol the same,
 /// D-918) and prints what the debug run prints.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_release_executable_of_two_modules_inlined_across_links() {
     let files = [
         MANIFEST,
@@ -3207,10 +3204,6 @@ fn release_reads_scalar_constants_as_their_values() {
 /// constants' slots as before, and the release executable, which folds
 /// them, prints what the debug run prints.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code and builds executables; Windows support is M6 (D-545, D-935)"
-)]
 fn the_consts_lever_off_reads_slots_and_executables_fold() {
     let dir = folded_package("folded_constants_off");
     let cache = fresh_cache();

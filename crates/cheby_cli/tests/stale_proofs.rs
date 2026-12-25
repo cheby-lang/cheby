@@ -1248,7 +1248,6 @@ builds! {
     a_change_brings_the_check_back_native_release: Build { release: true, ..NATIVE };
     a_change_brings_the_check_back_js: JS;
     a_change_brings_the_check_back_js_release: Build { release: true, ..JS };
-    #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
     a_change_brings_the_check_back_executable:
         Build { release: true, executable: true, ..NATIVE };
     a_change_brings_the_check_back_js_program:

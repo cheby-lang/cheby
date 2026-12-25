@@ -117,9 +117,13 @@ fn built(root: &Path, tmp: &Path, name: &str) -> (RunOutput, PathBuf) {
     (out, exe)
 }
 
-/// Runs `sh -c <script>` with `$0` set to `program`.
+/// Runs `sh -c <script>` with `$0` set to `program`; on Windows with Git's
+/// `sh` (D-3154).
 fn shell(program: &Path, script: &str, dir: &Path, cache: &HarnessCache) -> RunOutput {
-    let mut cmd = Command::new("/bin/sh");
+    let mut cmd = Command::new("sh");
+    if let Some(path) = process::path_with_unix_tools() {
+        cmd.env("PATH", path);
+    }
     cmd.arg("-c")
         .arg(script)
         .arg(program)
@@ -140,7 +144,6 @@ fn assert_same(build: &RunOutput, exe: &RunOutput, run: &RunOutput) {
 /// 001 as an executable prints `Hello, world!` and exits 0, as `cheby
 /// run` does (D-924's slice).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_001_runs() {
     let tmp = FreshDir::create("cheby-build-001").unwrap();
     let root = tmp.path().join("hello_world");
@@ -159,9 +162,10 @@ fn build_001_runs() {
 
 /// Without `-o`, the executable is `build/native/<package>`, or
 /// `build/native/<module path with :: replaced by ->` for a module path
-/// (D-937), and nothing else is written into the package.
+/// (D-937), with `.exe` on Windows, which `-o` does not add (D-3163), and
+/// nothing else is written into the package.
+// @decisions: D-3163
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_default_output() {
     let tmp = FreshDir::create("cheby-build-default").unwrap();
     let root = package(
@@ -200,6 +204,8 @@ fn build_default_output() {
             "app-tools-migrate.dSYM",
             "app.dSYM",
         ]
+    } else if cfg!(windows) {
+        &["app-tools-migrate.exe", "app.exe"]
     } else {
         &["app", "app-tools-migrate"]
     };
@@ -217,7 +223,6 @@ const STREAMS: &str = "//! Writes one line to each output stream.\n\nimport std:
 /// under `cheby run` (D-474, D-925): the program exits with 0.
 // @decisions: D-925
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_closed_streams() {
     let tmp = FreshDir::create("cheby-build-streams").unwrap();
     let root = package(tmp.path(), "streams", STREAMS);
@@ -240,7 +245,6 @@ fn build_closed_streams() {
 /// with status 1, as `cheby run` does (D-306, D-925: `SIGPIPE` is
 /// ignored, so the write fails with `EPIPE`).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_early_closing_reader() {
     let tmp = FreshDir::create("cheby-build-pipe").unwrap();
     let root = package(
@@ -262,7 +266,6 @@ fn build_early_closing_reader() {
 /// A panic in an executable prints the two lines of §11.6 and exits with
 /// 101, as under `cheby run` (D-926).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_panic() {
     let tmp = FreshDir::create("cheby-build-panic").unwrap();
     let root = package(
@@ -293,7 +296,6 @@ fn build_panic() {
 /// command that builds it (D-929); nothing is written.
 // @decisions: D-1114
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_missing_archive() {
     let tmp = FreshDir::create("cheby-build-noarchive").unwrap();
     let root = tmp.path().join("hello_world");
@@ -400,7 +402,7 @@ fn build_without_a_working_cc() {
 /// compiler takes, the executable is the same bytes.
 // @decisions: D-933
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn build_ignores_the_environments_compiler() {
     let tmp = FreshDir::create("cheby-build-env").unwrap();
     let root = package_files(
@@ -708,7 +710,6 @@ fn build_without_xcode() {
 /// archive's tool error, before anything links (D-930).
 // @decisions: D-1114
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_stale_archive() {
     let tmp = FreshDir::create("cheby-build-stale").unwrap();
     let root = tmp.path().join("hello_world");
@@ -745,7 +746,6 @@ fn build_stale_archive() {
 /// ended when constants reached executables as images, D-979): the
 /// executable prints the constant as `cheby run` does (D-1025).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_constants_reach_executables() {
     let tmp = FreshDir::create("cheby-build-const").unwrap();
     let root = package(
@@ -768,7 +768,6 @@ fn build_constants_reach_executables() {
 /// installation gives both the one collection. The executable prints what
 /// `cheby run` prints.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_constants_shared_map_is_one_collection() {
     let tmp = FreshDir::create("cheby-build-const-shared").unwrap();
     let root = package(
@@ -815,7 +814,6 @@ fn main() {
 /// `SortedMap`'s hooks first, and builds the set of records with the hooks'
 /// hashes (D-196).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_constants_user_record_with_std_hooks() {
     let tmp = FreshDir::create("cheby-build-const-hooks").unwrap();
     let root = package(
@@ -869,13 +867,23 @@ fn waiting_program(constant: bool) -> String {
     )
 }
 
-/// The resident memory of process `pid` in KiB: `VmRSS` on Linux, `ps`
-/// elsewhere.
+/// The resident memory of process `pid` in KiB: `VmRSS` on Linux,
+/// `tasklist`'s last column on Windows, `ps` elsewhere.
 fn resident_kib(pid: u32) -> u64 {
     if cfg!(target_os = "linux") {
         let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
         let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();
         line.split_whitespace().nth(1).unwrap().parse().unwrap()
+    } else if cfg!(windows) {
+        let out = Command::new("tasklist")
+            .args(["/fo", "csv", "/nh", "/fi", &format!("PID eq {pid}")])
+            .output()
+            .unwrap();
+        // A number with the separators of the system's language, then `K`.
+        let line = String::from_utf8_lossy(&out.stdout).into_owned();
+        let memory = line.trim().rsplit("\",\"").next().unwrap();
+        let digits: String = memory.chars().filter(char::is_ascii_digit).collect();
+        digits.parse().unwrap()
     } else {
         let out = Command::new("ps")
             .args(["-o", "rss=", "-p", &pid.to_string()])
@@ -929,7 +937,6 @@ fn held_kib(exe: &Path) -> u64 {
 /// held 6 times as much; the bound of 3 leaves room for the platforms'
 /// resident-memory accounting.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_constants_cost_about_their_value() {
     let tmp = FreshDir::create("cheby-build-const-memory").unwrap();
     let constant = package(tmp.path(), "constant", &waiting_program(true));
@@ -949,7 +956,6 @@ const SHAPES: &str = "//! Prints the area of a square.\n\nimport std::io\n\ntype
 /// A program whose code uses a user type builds (D-919, D-920): its
 /// executable prints `9` and exits 0, as `cheby run` does (D-1025).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_user_types_run() {
     let tmp = FreshDir::create("cheby-build-types").unwrap();
     let root = package(tmp.path(), "shapes", SHAPES);
@@ -967,7 +973,6 @@ fn build_user_types_run() {
 /// byte-identical executables; the module records hold no layout id
 /// (D-915, D-920).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_user_types_twice_identical() {
     let tmp = FreshDir::create("cheby-build-types-twice").unwrap();
     let a = package(&tmp.path().join("a"), "shapes", SHAPES);
@@ -990,7 +995,6 @@ fn build_user_types_twice_identical() {
 /// `==` and used as the key of a `std::map` (hashing by type key, D-559):
 /// the executable prints what `cheby run` prints (D-1025).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_user_types_print_and_compare() {
     let tmp = FreshDir::create("cheby-build-types-print").unwrap();
     let root = package(
@@ -1048,7 +1052,6 @@ fn main() {
 /// caches, under one basename gives byte-identical executables.
 // @decisions: D-934
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_twice_identical() {
     let tmp = FreshDir::create("cheby-build-twice").unwrap();
     let a = tmp.path().join("a/hello_world");
@@ -1071,7 +1074,6 @@ fn build_twice_identical() {
 /// D-934 on a warm cache: 001 built, then built again on the same cache,
 /// whose front records hit, gives the same executable.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_warm_identical() {
     let tmp = FreshDir::create("cheby-build-warm").unwrap();
     let root = tmp.path().join("hello_world");
@@ -1109,7 +1111,6 @@ fn build_warm_identical() {
 /// command, may differ too, and everything before the signature is
 /// compared.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_other_basename() {
     let tmp = FreshDir::create("cheby-build-basename").unwrap();
     let root = tmp.path().join("hello_world");
@@ -1290,7 +1291,6 @@ fn three_modules(dir: &Path) -> PathBuf {
 /// module set holds `count` only, D-1259, and `label` is edited), and its
 /// executable prints the edit.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_one_body_edit_rebuilds_one_module() {
     let tmp = FreshDir::create("cheby-build-cache-edit").unwrap();
     let root = three_modules(tmp.path());
@@ -1323,7 +1323,6 @@ fn build_cache_one_body_edit_rebuilds_one_module() {
 /// run` after `cheby build` misses nothing either.
 // @decisions: D-1285
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_after_run_reads_runs_records() {
     let tmp = FreshDir::create("cheby-build-cache-run").unwrap();
     let root = three_modules(tmp.path());
@@ -1384,7 +1383,6 @@ fn build_on(root: &Path, exe: &Path, cache: &HarnessCache) -> RunOutput {
 /// a build after `cheby run` reads its checked records and misses none, and
 /// both executables print what `cheby run` prints.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_cache_poisoned_build_reads_runs_records() {
     let tmp = FreshDir::create("cheby-build-cache-poison").unwrap();
     let root = copy_of_001(tmp.path());
@@ -1457,7 +1455,6 @@ fn runs_and_prints(root: &Path, args: &[&str], cache: &HarnessCache, expected: &
 /// entry is lowered against one, so a private `main`'s module is checked
 /// on every command. The third step reads the facts `cheby run` wrote.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_private_main_runs_and_builds_cold_and_warm() {
     let tmp = FreshDir::create("cheby-build-private-main").unwrap();
     let root = package(tmp.path(), "app", PRIVATE_MAIN);
@@ -1472,7 +1469,6 @@ fn a_private_main_runs_and_builds_cold_and_warm() {
 
 /// The same for the `main` of a module that is not the root.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_private_main_of_a_module_path_runs_and_builds_cold_and_warm() {
     let tmp = FreshDir::create("cheby-build-private-module-main").unwrap();
     let root = package(tmp.path(), "app", "fn main() {\n}\n");
@@ -1655,7 +1651,6 @@ fn has_no_main_on_native(root: &Path, cache: &HarnessCache, path: &[&str], shown
 
 /// Each way of writing a `main` of `js`, and of `native` beside them.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_main_of_another_target_is_no_main() {
     let body = "fn main() {\n  io::println(\"hello\")\n}\n";
     for (n, (inner, outer)) in [
@@ -1715,7 +1710,6 @@ test \"on native\" {
 
 /// `main` of `native` runs, written either way.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_main_of_native_is_the_main() {
     let body = "fn main() {\n  io::println(\"hello\")\n}\n";
     for (n, (inner, outer)) in [("", "@target(native)\n"), ("@!target(native)\n", "")]
@@ -1747,7 +1741,7 @@ fn copy_of_001(dir: &Path) -> PathBuf {
 /// unreached symbol, and the executable links and prints what `cheby run`
 /// prints.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn build_cache_native_objects_from_the_cache() {
     let tmp = FreshDir::create("cheby-build-cache-native").unwrap();
     let root = package_files(
@@ -1800,6 +1794,29 @@ fn main() {
     assert_same(&build, &ran, &run);
 }
 
+/// [`built`], with the symbol table that [`kept_functions`] and
+/// [`runtime_functions_marked`] read. An executable for Windows has none
+/// (D-2480), so the linker of the build there is a batch file that asks
+/// `lld` for one and changes nothing else.
+fn built_with_symbols(root: &Path, tmp: &Path, name: &str) -> (RunOutput, PathBuf) {
+    if !cfg!(windows) {
+        return built(root, tmp, name);
+    }
+    // `cargo xtask test` names one (D-3165).
+    let lld = std::env::var("CHEBY_LLD").unwrap();
+    let wrapper = tmp.join(format!("{name}-lld.cmd"));
+    std::fs::write(&wrapper, format!("@\"{lld}\" %* /debug:symtab\r\n")).unwrap();
+    let exe = tmp.join("exe").join(name);
+    let out = cheby(
+        root,
+        &["build", "-o", exe.to_str().unwrap()],
+        &fresh_cache(),
+        &[("CHEBY_LLD", wrapper.to_str().unwrap())],
+    );
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    (out, exe)
+}
+
 /// The names of the generated functions an executable keeps (`cb$…` text
 /// symbols, without Mach-O's underscore).
 fn kept_functions(exe: &Path) -> Vec<String> {
@@ -1844,7 +1861,6 @@ pub fn after(n: Int) -> Int {
 /// call-site table of the kept function still locates its frame, so a
 /// failed assertion in it reports its location as `cheby run` does.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn link_gc_drops_unreached_functions_and_keeps_locations() {
     let tmp = FreshDir::create("cheby-build-link-gc").unwrap();
     let root = package_files(
@@ -1869,7 +1885,7 @@ fn main() {
             ("util.cheby", GC_UTIL),
         ],
     );
-    let (build, exe) = built(&root, tmp.path(), "app");
+    let (build, exe) = built_with_symbols(&root, tmp.path(), "app");
     let kept = kept_functions(&exe);
     let has = |item: &str| kept.iter().any(|n| n.ends_with(&format!("$util${item}")));
     assert!(has("check"), "{kept:?}");
@@ -1889,7 +1905,6 @@ fn main() {
 /// another type. Each object holds its own copy of the descriptor
 /// (D-918).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn dyn_values_of_two_objects_are_equal_in_an_executable() {
     const KINDS: &str = "//! Shared.\n\n/// Everything.\ninterface Any\n\n/// One field.\ntype Point {\n  x: Int,\n}\n";
     const SIDE: &str = "//! Converts here.\n\nimport dynid::kinds\n\n/// Declared in both.\ntype Own {\n  x: Int,\n}\n\n/// A shared type.\nfn make(x: Int) -> dyn kinds::Any {\n  let b: dyn kinds::Any = kinds::Point { x }\n  b\n}\n\n/// This module's type.\nfn own(x: Int) -> dyn kinds::Any {\n  let b: dyn kinds::Any = Own { x }\n  b\n}\n\n/// An empty list: only the descriptor differs.\nfn list() -> dyn kinds::Any {\n  let xs: List<Own> = []\n  let b: dyn kinds::Any = xs\n  b\n}\n";
@@ -2082,7 +2097,7 @@ fn case_code_names_include_back_references() {
 /// code of controlled cases, and holds the scheduler's workers, so the
 /// symbol table was read.
 fn assert_no_case_code(root: &Path, tmp: &Path, name: &str) {
-    let (_, exe) = built(root, tmp, name);
+    let (_, exe) = built_with_symbols(root, tmp, name);
     let scheduler = runtime_functions_marked(&exe, |symbol| symbol.contains("5sched6worker"));
     assert!(
         !scheduler.is_empty(),
@@ -2110,7 +2125,6 @@ fn assert_no_case_code(root: &Path, tmp: &Path, name: &str) {
 /// an address that common code's symbol shares is left out already
 /// ([`runtime_functions_marked`]).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_no_case_code_without_property() {
     let tmp = FreshDir::create("cheby-build-no-case").unwrap();
     let root = tmp.path().join("hello_world");
@@ -2133,7 +2147,6 @@ const KERNELS_MAIN: &str = "//! Reaches the kernels of fibers, channels, selecto
 /// instantiation that would fail it is handled by D-2236, as
 /// [`build_links_no_case_code_without_property`] says.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_no_case_code_from_any_kernel() {
     let tmp = FreshDir::create("cheby-build-no-case-kernels").unwrap();
     let mut roots = vec![(
@@ -2177,11 +2190,10 @@ const PROPERTY_MAIN: &str = "//! A property whose cases spawn a fiber that sleep
 /// fibers and timers reaches the case code through the table, links it,
 /// and runs as `cheby run` does.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_case_code_with_property() {
     let tmp = FreshDir::create("cheby-build-case").unwrap();
     let root = package(tmp.path(), "sleepers", PROPERTY_MAIN);
-    let (build, exe) = built(&root, tmp.path(), "sleepers");
+    let (build, exe) = built_with_symbols(&root, tmp.path(), "sleepers");
     let case = runtime_functions_marked(&exe, names_case_code);
     assert!(!case.is_empty(), "no code of controlled cases");
     let ran = process::run(Command::new(&exe), None, TIMEOUT).unwrap();
@@ -2205,11 +2217,10 @@ const PROPERTY_NET_MAIN: &str = "//! A property, and a listener outside it, run 
 /// marks of [`names_case_code`] cover it, with the module's own name in its
 /// symbols.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_links_case_network_with_property() {
     let tmp = FreshDir::create("cheby-build-case-net").unwrap();
     let root = package_with(tmp.path(), "listener", &["net-listen"], PROPERTY_NET_MAIN);
-    let (_, exe) = built(&root, tmp.path(), "listener");
+    let (_, exe) = built_with_symbols(&root, tmp.path(), "listener");
     let network = runtime_functions_marked(&exe, |name| {
         names_case_code(name) && name.contains("4case3net")
     });

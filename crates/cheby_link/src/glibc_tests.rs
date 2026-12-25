@@ -522,6 +522,7 @@ fn lld_line_links_and_runs_without_cc() {
         c_objects: &[],
         libraries: &[],
         archive: &archive,
+        system: &[],
         output: &output,
         lld: Some(&lld),
         debug: None,
@@ -584,6 +585,7 @@ fn lld_line_is_chosen_and_spelled() {
             c_objects: &[],
             libraries,
             archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
+            system: &[],
             output: std::path::Path::new("/out/app"),
             lld,
             debug: None,
@@ -593,9 +595,11 @@ fn lld_line_is_chosen_and_spelled() {
     let libraries = vec!["sqlite3".to_owned()];
     let lld = std::path::Path::new("/cache/v1/linker/0/ld.lld");
     assert_eq!(link::without_cc(&job(&objects, None, &[])), None);
+    // Every link for Windows is `lld` alone (D-3163).
+    let always = cfg!(windows).then_some(link::LldLine::Coff);
     assert_eq!(
         link::without_cc(&job(&objects, Some(lld), &libraries)),
-        None
+        always
     );
     let expected = if link::SANITIZER_RUNTIME.is_none() {
         link::LldLine::host()

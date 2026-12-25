@@ -42,7 +42,7 @@
 //! itself, so a test can pin what `cheby build` reports (E0053 at build
 //! time, `13-tooling/build/missing_symbol`, D-943). Such a test is never
 //! blessed: `CHEBY_BLESS=1` ignores it, and its goldens are written by
-//! hand. It is ignored on Windows until M6's W11 (D-935). `cheby build` needs
+//! hand. `cheby build` needs
 //! the runtime archive next to `cheby` (`cargo build -p cheby_rt_exe`,
 //! which nextest does not run); a missing or stale archive fails the
 //! test with the build's tool error and never skips it (D-929, D-930).
@@ -95,7 +95,7 @@ use cheby_test_support::js::{self, JsHost};
 use cheby_test_support::milestone::{Expectation, POISON_ENV, Setting, Verdicts};
 use cheby_test_support::threads::RC_ENV;
 use cheby_test_support::ui::{self, Layout, Mode, REUSE_REPORT_FLAG, RunCommand, RunInput, UiTest};
-use cheby_test_support::{aot, bless_enabled, golden, platform, process, repo_root};
+use cheby_test_support::{aot, bless_enabled, golden, process, repo_root};
 use libtest_mimic::{Arguments, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -135,9 +135,6 @@ fn main() -> ExitCode {
     };
     let bless = bless_enabled();
     eprintln!("UI harness: {}", cache.describe());
-    if let Some(reason) = platform::executable_skip_reason() {
-        eprintln!("UI harness: tests with `// @command: build` are ignored: {reason}");
-    }
 
     if let Err(reason) = &js {
         eprintln!("UI harness: the `@js` trials are ignored: {reason}");
@@ -147,8 +144,7 @@ fn main() -> ExitCode {
         .iter()
         .filter(|test| test.header.release)
         .map(|test| {
-            let skipped = test.waits_for_native()
-                || (test.builds_an_executable() && platform::executables_skipped());
+            let skipped = test.waits_for_native();
             release_trial(test.clone(), current, &verdicts, &cache, timeout)
                 .with_ignored_flag(bless || skipped)
         })
@@ -173,8 +169,7 @@ fn main() -> ExitCode {
             // D-1141: a build test is never blessed, so `cargo
             // xtask bless` ignores it, as it ignores the `@aot` trials
             // (D-853, D-1025), and its goldens are written by hand.
-            let skipped = test.waits_for_native()
-                || (test.builds_an_executable() && (bless || platform::executables_skipped()));
+            let skipped = test.waits_for_native() || (test.builds_an_executable() && bless);
             Trial::test(name.clone(), move || {
                 let bless = bless && expectation != Expectation::Fail;
                 let result = run_test(&test, None, bless, &cache, timeout);

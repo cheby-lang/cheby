@@ -142,6 +142,7 @@ fn macho_line_is_spelled() {
         c_objects: &[],
         libraries: &[],
         archive: Path::new("/rt/libcheby_rt_exe.a"),
+        system: &[],
         output: Path::new("/out/app"),
         lld: Some(lld),
         debug: None,
@@ -213,6 +214,7 @@ fn macho_line_is_chosen_on_macos() {
             c_objects: &[],
             libraries,
             archive: Path::new("/rt/libcheby_rt_exe.a"),
+            system: &[],
             output: Path::new("/out/app"),
             lld: Some(Path::new("/cache/v1/linker/0/ld64.lld")),
             debug: None,
@@ -225,7 +227,8 @@ fn macho_line_is_chosen_on_macos() {
     if macos && link::SANITIZER_RUNTIME.is_none() {
         assert_eq!(link::without_cc(&job(&objects, &[])), Some(LldLine::MachO));
     }
-    assert_eq!(link::without_cc(&job(&objects, &libraries)), None);
+    let always = cfg!(windows).then_some(LldLine::Coff);
+    assert_eq!(link::without_cc(&job(&objects, &libraries)), always);
 }
 
 /// The names a link imports: what the objects and the archive's members
@@ -303,6 +306,7 @@ fn macho_lld_links_without_xcode() {
                 c_objects: &[],
                 libraries: &[],
                 archive: &archive,
+                system: &[],
                 output: &output,
                 lld: Some(&lld),
                 debug: None,

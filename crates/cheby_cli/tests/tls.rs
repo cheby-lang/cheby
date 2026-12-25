@@ -26,7 +26,6 @@ fn tls_https_get_without_the_test_root_is_a_tls_failure() {
 /// runtime archive reads `CHEBY_RT_TEST_TLS_ROOT` as `cheby run` does: with
 /// the test root it trusts the test CA, and the body arrives.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn tls_executable_with_the_test_root_reads_the_body() {
     https::executable_with_the_test_root();
 }
@@ -35,7 +34,6 @@ fn tls_executable_with_the_test_root_reads_the_body() {
 /// `webpki-roots`: it connects, its handshake fails, and the server reads
 /// no request.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn tls_executable_without_the_test_root_is_a_tls_failure() {
     https::executable_without_the_test_root();
 }

@@ -141,7 +141,6 @@ fn cheby_new_library_checks_and_is_formatted() {
 /// writes nothing (D-1852).
 // @decisions: D-1875
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn cheby_new_library_tests_and_builds() {
     let work = fresh();
     cheby(work.path(), &["new", "--library", "geometry"]);

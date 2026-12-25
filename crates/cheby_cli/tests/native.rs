@@ -116,7 +116,7 @@ fn native_pkg_runs_under_run_test_and_the_repl() {
 /// what `cheby run` prints; two builds from two package paths under one
 /// basename are byte for byte identical.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_executable() {
     let tmp = FreshDir::create("cheby-native-exe").unwrap();
     let first = twice_package(&tmp.path().join("one"), "app");
@@ -139,7 +139,7 @@ fn native_pkg_executable() {
 /// forwarder alone, linked with them: libm's `cbrt` under `cheby run` and
 /// in an executable.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_libraries_only() {
     let tmp = FreshDir::create("cheby-native-libs").unwrap();
     let root = package(
@@ -176,7 +176,7 @@ fn native_pkg_libraries_only() {
 /// reached one only, decided before anything runs or links, the symbol its
 /// C code defines found in its shared library.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_pkg_missing_symbols_same_under_run_and_build() {
     let tmp = FreshDir::create("cheby-native-missing").unwrap();
     let root = package(
@@ -418,7 +418,7 @@ fn values_package(dir: &Path) -> PathBuf {
 /// runtime archive's definitions), and nothing leaks (the debug leak
 /// check, D-710).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_ffi_values_round_trip() {
     let tmp = FreshDir::create("cheby-native-ffi-values").unwrap();
     let root = values_package(tmp.path());
@@ -439,7 +439,7 @@ fn native_ffi_values_round_trip() {
 /// runtime's stream, in order with `io::println` under `cheby run`, in an
 /// executable, and inside `cheby test`'s capture of the test that wrote it.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_ffi_output_order() {
     let tmp = FreshDir::create("cheby-native-ffi-order").unwrap();
     let root = values_package(tmp.path());
@@ -567,7 +567,7 @@ fn blocking_package(dir: &Path) -> PathBuf {
 /// a value of an external type made on the pool is wrapped and dropped on
 /// the fiber; the same under `cheby run` and in an executable.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_blocking_builds_values_on_the_pool() {
     let tmp = FreshDir::create("cheby-native-blocking").unwrap();
     let root = blocking_package(tmp.path());
@@ -708,7 +708,7 @@ fn registry_case(attrs: &str, built: &[&str]) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "ELF's __start_/__stop_ and -z start-stop-gc are Linux's (D-1288); executables on Windows are M6 (D-935)"
+    ignore = "ELF's __start_/__stop_ and -z start-stop-gc are Linux's (D-1288)"
 )]
 fn native_start_stop_section_without_retain_may_be_dropped() {
     registry_case("used, ", &["entries: 0\n", "entries: 3\n"]);
@@ -721,7 +721,7 @@ fn native_start_stop_section_without_retain_may_be_dropped() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "ELF's __start_/__stop_ and -z start-stop-gc are Linux's (D-1288); executables on Windows are M6 (D-935)"
+    ignore = "ELF's __start_/__stop_ and -z start-stop-gc are Linux's (D-1288)"
 )]
 fn native_start_stop_section_with_retain_is_kept() {
     registry_case("used, retain, ", &["entries: 3\n"]);
@@ -826,7 +826,7 @@ fn run_kept_sender(dir: &Path, main: &str) -> [RunOutput; 2] {
 /// `Err(Nil)` (`ffi_pool_job_std_handle_on_the_pool_finalizer_thread` reads
 /// the thread); the same under `cheby run` and in an executable.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_blocking_release_of_a_sender_closes_its_channel() {
     let tmp = FreshDir::create("cheby-native-sender-release").unwrap();
     for ran in run_kept_sender(tmp.path(), RELEASED_SENDER_MAIN) {
@@ -840,7 +840,7 @@ fn native_blocking_release_of_a_sender_closes_its_channel() {
 /// and the program ends in a deadlock, so `Err(Nil)` there comes from the
 /// release.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_blocking_kept_sender_ends_in_a_deadlock() {
     let tmp = FreshDir::create("cheby-native-sender-kept").unwrap();
     for ran in run_kept_sender(tmp.path(), KEPT_SENDER_MAIN) {

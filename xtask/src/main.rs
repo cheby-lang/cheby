@@ -113,6 +113,7 @@ mod dist;
 mod doctor;
 mod examples;
 mod junit;
+mod link_env;
 mod lld;
 mod model_guard;
 mod native_libs;

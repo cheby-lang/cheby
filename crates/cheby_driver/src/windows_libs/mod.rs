@@ -35,13 +35,18 @@ use crate::{Cache, Error};
 
 mod list;
 mod sha512;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;
 pub mod zip;
 
 /// The variable that accepts Microsoft's licence terms in a script, with
 /// the value [`ACCEPT`] (D-3133).
 pub const LICENSE_VAR: &str = "CHEBY_MICROSOFT_LICENSE";
+
+/// The hidden variable that names a directory with the libraries in it, as
+/// the cache's `v1/windows/` keeps them with the record of the acceptance
+/// (D-3165). A build then takes them from there and fetches nothing.
+pub const LIBS_VAR: &str = "CHEBY_WINDOWS_LIBS";
 
 /// The one value of [`LICENSE_VAR`].
 pub const ACCEPT: &str = "accept";
@@ -61,6 +66,7 @@ pub const LIBRARIES: &[&str] = &[
     "ntdll.lib",
     "advapi32.lib",
     "userenv.lib",
+    "bcrypt.lib",
 ];
 
 /// The text of the pinned list.
@@ -85,6 +91,18 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// The architecture of the Windows that `cheby` runs on.
+    #[must_use]
+    pub const fn host() -> Option<Self> {
+        if cfg!(all(windows, target_arch = "x86_64")) {
+            Some(Self::X86_64)
+        } else if cfg!(all(windows, target_arch = "aarch64")) {
+            Some(Self::Aarch64)
+        } else {
+            None
+        }
+    }
+
     /// The platform's name (§13.1).
     #[must_use]
     pub const fn platform(self) -> &'static str {
@@ -154,6 +172,9 @@ impl std::fmt::Debug for Request<'_> {
 pub fn windows_libs(cache: &Cache, arch: Arch) -> Result<WindowsLibs, Error> {
     let list = List::parse(PINNED)
         .map_err(|e| Error::new(format!("the list of Microsoft's packages is damaged: {e}")))?;
+    if let Some(dir) = std::env::var_os(LIBS_VAR).filter(|dir| !dir.is_empty()) {
+        return named(&list, arch, Path::new(&dir));
+    }
     let mut ask = ask_on_terminal;
     let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
     locate(Request {
@@ -164,6 +185,31 @@ pub fn windows_libs(cache: &Cache, arch: Arch) -> Result<WindowsLibs, Error> {
         ask: if terminal { Some(&mut ask) } else { None },
         options: HTTPS,
     })
+}
+
+/// The libraries for `arch` in `dir`, which [`LIBS_VAR`] names.
+///
+/// # Errors
+///
+/// A relative path, terms without a record there, and a missing library.
+pub fn named(list: &List, arch: Arch, dir: &Path) -> Result<WindowsLibs, Error> {
+    if !dir.is_absolute() {
+        return Err(Error::new(format!(
+            "{LIBS_VAR} must be an absolute path, but it is `{}`",
+            dir.display()
+        )));
+    }
+    accepted(dir, &list.terms)
+        .then(|| kept(list, arch, dir))
+        .flatten()
+        .ok_or_else(|| {
+            Error::new(format!(
+                "{LIBS_VAR} names `{}`, which does not hold the libraries of Microsoft that this \
+                 `cheby` links for {} with a record of their accepted terms",
+                dir.display(),
+                arch.platform()
+            ))
+        })
 }
 
 /// Prints `question` on standard error and reads a line of standard input.

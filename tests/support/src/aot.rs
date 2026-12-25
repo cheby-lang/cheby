@@ -24,7 +24,7 @@
 //! example's own otherwise ([`milestone`]). It runs alone in nextest's
 //! `timing` group for a `timing` example (D-725, D-888, D-1555), is never
 //! blessed and is ignored under
-//! `CHEBY_BLESS=1` (D-853), and is ignored on Windows until M6 (D-935). It
+//! `CHEBY_BLESS=1` (D-853). It
 //! never skips because the runtime archive is missing (D-929): a missing
 //! or stale archive is `cheby build`'s tool error, which is the trial's
 //! result, so `cargo build -p cheby_rt_exe` comes before the harnesses.

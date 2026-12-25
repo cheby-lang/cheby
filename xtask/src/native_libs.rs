@@ -27,7 +27,8 @@
 //!    `libiconv.2.dylib` every name of libiconv's interface, so that no
 //!    executable fails to load for a name its stub claims.
 //!
-//! On Windows it prints that executables are M6's (D-935) and passes.
+//! On Windows it only opens the files: a link there takes the libraries of
+//! Microsoft that `cargo xtask windows-link` checks (D-3136).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,17 +36,19 @@ use std::process::Command;
 use cheby_link::native_libs;
 
 pub(crate) fn run(root: &Path, archive: Option<&Path>) -> Result<(), String> {
-    if cfg!(windows) {
-        println!("check-native-libs: executables on Windows are M6 (D-935); nothing to check");
-        return Ok(());
-    }
     let mut failures: usize = 0;
-    let printed = printed_libs(root)?;
+    let printed = if cfg!(windows) {
+        Vec::new()
+    } else {
+        printed_libs(root)?
+    };
     let recorded: Vec<String> = native_libs::native_libs()
         .iter()
         .map(|lib| lib.name.to_owned())
         .collect();
-    if printed == recorded {
+    if cfg!(windows) {
+        println!("note  native-static-libs: `cargo xtask windows-link` checks them");
+    } else if printed == recorded {
         println!("ok    native-static-libs: {}", printed.join(" "));
     } else {
         failures = failures.saturating_add(1);

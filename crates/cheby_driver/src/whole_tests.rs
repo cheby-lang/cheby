@@ -35,6 +35,22 @@ fn package(name: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
+/// The toolchain's `rust-lld`, beside its `libLLVM`.
+pub(crate) fn rust_lld() -> PathBuf {
+    let out = std::process::Command::new("rustc")
+        .args(["--print", "target-libdir"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let libdir = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let lld = libdir
+        .parent()
+        .unwrap()
+        .join(format!("bin/rust-lld{}", std::env::consts::EXE_SUFFIX));
+    assert!(lld.is_file(), "{}", lld.display());
+    lld
+}
+
 /// The front end of the package at `dir`, which has no error.
 fn front(dir: &Path) -> (Frontend, CheckOutput) {
     let mut out = CheckOutput::default();
@@ -569,7 +585,6 @@ fn unreached_e0053_set_is_d510s_on_the_ffi_packages() {
 /// test's target directory (`cargo build -p cheby_rt_exe` first, D-929),
 /// prints what `cheby run` prints, and exports no stub.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn unreached_build_links_and_hides_the_stub() {
     use ::object::read::{Object as _, ObjectSymbol as _};
 
@@ -628,13 +643,24 @@ fn unreached_build_links_and_hides_the_stub() {
         .join("cheby");
     let archive = cheby_link::archive::find_archive(None, &target).unwrap();
     cheby_link::archive::check_runtime_id(&archive).unwrap();
+    // On Windows a link takes an `lld` and Microsoft's libraries (D-3163,
+    // D-3165).
+    let lld = cfg!(windows).then(rust_lld);
+    let system = crate::windows_libs::Arch::host().map_or_else(Vec::new, |arch| {
+        use crate::windows_libs::{LIBS_VAR, List, PINNED, named};
+        let libs = std::env::var_os(LIBS_VAR).expect("`cargo xtask test` names the libraries");
+        named(&List::parse(PINNED).unwrap(), arch, Path::new(&libs))
+            .unwrap()
+            .files()
+    });
     cheby_link::link::link(&cheby_link::link::LinkJob {
         objects: &built.objects,
         c_objects: &[],
         libraries: &[],
         archive: &archive,
+        system: &system,
         output: &exe,
-        lld: None,
+        lld: lld.as_deref(),
         debug: None,
     })
     .unwrap();

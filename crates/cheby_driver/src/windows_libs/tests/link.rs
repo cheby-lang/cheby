@@ -3,8 +3,6 @@
 //! import libraries that name a few system functions, and a C runtime that
 //! is one start function. A Windows machine has to run what comes out.
 
-#![cfg(any(target_os = "linux", target_os = "macos"))]
-
 use cheby_link::linker::{Flavor, command};
 use object::read::pe::{ImageNtHeaders as _, PeFile64};
 use object::write::{Object, Relocation, StandardSection, Symbol, SymbolSection};
@@ -14,7 +12,7 @@ use object::{
 };
 
 use super::*;
-use crate::linker_tests::rust_lld;
+use crate::whole_tests::rust_lld;
 
 /// An object that defines the function `name` as `code`, with relocations
 /// at an offset, of a COFF type, to an undefined name.
@@ -179,6 +177,7 @@ fn made_up(arch: Arch, name: &str) -> Vec<u8> {
         "libcmt.lib" => library(&[(vec!["mainCRTStartup"], start(arch))]),
         "kernel32.lib" => imports("KERNEL32.dll", &["ExitProcess", "GetStdHandle"]),
         "ntdll.lib" => imports("ntdll.dll", &["NtCreateNamedPipeFile"]),
+        "bcrypt.lib" => imports("bcrypt.dll", &["BCryptGenRandom"]),
         "advapi32.lib" => imports("ADVAPI32.dll", &["OpenProcessToken"]),
         "userenv.lib" => imports("USERENV.dll", &["GetUserProfileDirectoryW"]),
         _ => library(&[(
@@ -211,7 +210,7 @@ fn windows_link_is_the_same_from_every_cache() {
             fs::write(root.0.join("main.obj"), main_object(arch)).unwrap();
             let out = command(&lld, Flavor::Coff)
                 .current_dir(&root.0)
-                .args(["/nologo", "/nodefaultlib", "/Brepro", "/subsystem:console"])
+                .args(cheby_link::windows::FLAGS)
                 .args(["/entry:mainCRTStartup", "/out:main.exe", "main.obj"])
                 .args(libs.files())
                 .output()

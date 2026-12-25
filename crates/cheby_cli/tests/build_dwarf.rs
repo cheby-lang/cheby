@@ -196,7 +196,6 @@ impl Dwarf {
 // @decisions: D-938
 #[test]
 #[cfg(target_os = "linux")]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_dwarf_linux_line_tables() {
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
     let (a, b) = (
@@ -229,7 +228,6 @@ fn build_dwarf_linux_line_tables() {
 // @decisions: D-1289
 #[test]
 #[cfg(target_os = "linux")]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_dwarf_linux_dropped_functions() {
     use object::{Object as _, ObjectSection as _};
 
@@ -479,7 +477,6 @@ fn run_tool(tool: &Path, args: &[&str]) -> RunOutput {
 /// and are not verified otherwise.
 #[test]
 #[cfg(target_os = "linux")]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn build_dwarf_linux_full_debug_info() {
     let tmp = FreshDir::create("cheby-build-dwarf").unwrap();
     let root = probe_package(tmp.path());

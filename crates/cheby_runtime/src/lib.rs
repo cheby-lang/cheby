@@ -95,10 +95,8 @@ pub mod property;
 mod random;
 pub mod rc;
 pub mod reuse;
-#[cfg(unix)]
 pub mod rt_main;
 #[cfg(test)]
-#[cfg(unix)]
 mod rt_main_tests;
 mod runtime_id;
 #[cfg(test)]

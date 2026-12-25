@@ -1073,6 +1073,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3158 | The runtime gives Windows `arc4random_uniform`                                            |
 | D-3159 | JavaScript on Windows                                                                     |
 | D-3160 | COFF objects: a COMDAT per definition, and tagged entries between two marks               |
+| D-3161 | mimalloc names no C runtime on Windows, and nothing of the C++ library                    |
+| D-3162 | `bcrypt.lib` is the eighth library of a link for Windows                                  |
+| D-3163 | `cheby build` on Windows links with `lld` alone, and names the file `.exe`                |
+| D-3164 | E0053 on Windows asks the DLLs behind the libraries of the link                           |
+| D-3165 | `CHEBY_WINDOWS_LIBS` names fetched libraries, for the tests and CI                        |
 
 ## Open questions
 

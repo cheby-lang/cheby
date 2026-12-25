@@ -1,6 +1,6 @@
 # cheby_rt_exe
 
-The runtime archive of executables (D-928). Built only as a staticlib, `libcheby_rt_exe.a`, it is `cheby_runtime` with mimalloc as Rust's global allocator (D-890), which `cheby build` links into every executable (D-929).
+The runtime archive of executables (D-928). Built only as a staticlib, `libcheby_rt_exe.a`, on Windows `cheby_rt_exe.lib`, it is `cheby_runtime` with mimalloc as Rust's global allocator (D-890), which `cheby build` links into every executable (D-929).
 
 ## Place in the pipeline
 
@@ -20,7 +20,7 @@ Everything else an executable needs from the runtime lives in `cheby_runtime`, s
 
 `src/global.rs` checks that blocks of sizes around mimalloc's limits are aligned, keep their bytes through a `realloc` and come zeroed from `alloc_zeroed`, for alignments from 1 to 4096 bytes.
 
-`tests/archive.rs` reads the archive from the profile directory of its own target directory with the `object` crate and checks that every name `cheby_runtime::symbols()` returns, `cheby_rt_main` and `abi::sym::RUNTIME_ID_SYMBOL` are defined global symbols of it (D-932, D-930). A missing or stale archive fails the test with a message that names `cargo build -p cheby_rt_exe`; it never skips (D-929). On Windows it is ignored until M6 (D-935).
+`tests/archive.rs` reads the archive from the profile directory of its own target directory with the `object` crate and checks that every name `cheby_runtime::symbols()` returns, `cheby_rt_main` and `abi::sym::RUNTIME_ID_SYMBOL` are defined global symbols of it (D-932, D-930). A missing or stale archive fails the test with a message that names `cargo build -p cheby_rt_exe`; it never skips (D-929). On Windows it also checks that the archive takes nothing from a C runtime's DLL or the C++ library (D-3161).
 
 ## Read more
 

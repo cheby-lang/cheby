@@ -55,11 +55,24 @@ fn main() {
         build.cpp(true);
         build.std("c++17");
         build.flag_if_supported("/Zc:__cplusplus");
+        // Cheby: the object calls the C runtime by its plain names (`/MT`)
+        // and names no library of it (`/Zl`), so it links with the static
+        // one in executables and with the dynamic one. See CHEBY.md.
+        build.static_crt(true);
+        build.flag("/Zl");
 
         let wrapper =
             PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set")).join("mimalloc-static.cc");
         let include = static_source.to_string_lossy().replace('\\', "/");
-        fs::write(&wrapper, format!("#include \"{include}\"\n"))
+        // Cheby: nothing calls mimalloc's `new`, whose handler is the only
+        // name it takes from the C++ library. See CHEBY.md.
+        let source = format!(
+            "#include <new>\n\
+             namespace std {{ static new_handler cheby_no_new_handler() noexcept {{ return nullptr; }} }}\n\
+             #define get_new_handler cheby_no_new_handler\n\
+             #include \"{include}\"\n"
+        );
+        fs::write(&wrapper, source)
             .expect("failed to write mimalloc C++ wrapper");
         build.file(wrapper);
     } else {

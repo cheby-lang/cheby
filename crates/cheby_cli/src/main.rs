@@ -11,7 +11,7 @@
 //!   executable for the host (D-937, D-936), linked with `cc` against the
 //!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
 //!   builds (D-929); with `--target js` it writes a directory of ES modules
-//!   (D-2255). Windows executables come in M6 (D-935).
+//!   (D-2255).
 //! - `cheby run --target js [--host node|bun]` runs the program on a
 //!   JavaScript host from `PATH` (D-2260).
 //! - `cheby check --target native|js` checks the code as it runs on that
@@ -1949,8 +1949,7 @@ struct BuildArgs {
 /// from the current directory. The default target is `native` when the
 /// manifest allows it; a target the manifest leaves out is `cheby check`'s
 /// tool error (D-550); `--target js` writes a directory of ES modules
-/// (D-2255) or one module with `--bundle` (D-2256), and `--target native`
-/// is "not available yet (M6)" on Windows (D-935).
+/// (D-2255) or one module with `--bundle` (D-2256).
 /// Warnings go to standard error before the link, and `--deny-warnings`
 /// stops the build after them (D-549); success prints nothing else. The
 /// build reads and writes the cache's front records (D-955) and trims the
@@ -1978,11 +1977,6 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     // D-2644: full debug info is DWARF, which only native code has.
     if args.debug_info && is_js {
         return out.error("`--debug-info` needs `--target native`");
-    }
-    if cfg!(windows) && !is_js {
-        return out.error(
-            "`cheby build --target native` is not available yet on Windows (planned for M6)",
-        );
     }
     let output = match args.output {
         Some(path) if path.is_relative() => match std::env::current_dir() {

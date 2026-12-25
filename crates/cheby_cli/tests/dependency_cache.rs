@@ -412,7 +412,6 @@ fn line(run: &RunOutput) -> &str {
 /// changed (D-1896). Without this, the tests below hold for a compiler that
 /// caches no dependency.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn warm_commands_reuse_dependencies() {
     let world = by_path("reuse");
     let log = |args: &[&str], off: bool| world.log(args, off);
@@ -673,7 +672,6 @@ fn check_edits(world: &World, edits: &[Edit]) {
 
 /// Edits of bodies, constants and positions in dependencies.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_bodies() {
     check_edits(&by_path("bodies"), BODY_EDITS);
 }
@@ -694,7 +692,6 @@ fn library(name: &str) -> World {
 /// A library's build fills the records that its next build and `cheby run`
 /// read (D-1899): they compile nothing.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn library_builds_reuse_records() {
     let world = library("library_reuse");
     let code = |args: &[&str]| -> Vec<String> {
@@ -734,7 +731,6 @@ fn library_builds_reuse_records() {
 /// Edits of a library's bodies, and what its build, and `cheby run` of a
 /// module of it, then give (D-1852, D-1899).
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_bodies_of_a_library() {
     let world = library("library_bodies");
     // A library's own tests are checked in its build.
@@ -774,7 +770,6 @@ fn edits_of_bodies_of_a_library() {
 
 /// Edits of what a library's other modules see.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_interfaces_of_a_library() {
     // A root package's modules see package-visible items of each other, so
     // one edit builds here.
@@ -796,14 +791,12 @@ fn edits_of_interfaces_of_a_library() {
 
 /// Edits of what other modules see of dependencies, and errors in them.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_interfaces() {
     check_edits(&by_path("interfaces"), INTERFACE_EDITS);
 }
 
 /// Edits of manifests: versions, keys, names, targets and limits.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_manifests() {
     let world = by_path("manifests");
     let first = world.agree("the first build");
@@ -879,7 +872,6 @@ fn edits_of_manifests() {
 
 /// Modules and packages that come, go and move.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_of_the_set_of_modules() {
     let world = by_path("modules");
     let first = world.agree("the first build");
@@ -944,7 +936,7 @@ fn edits_of_the_set_of_modules() {
 
 /// C sources and headers of dependencies, and symbols that come and go.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn edits_of_native_code() {
     let world = by_path("native_code");
     world.edit(
@@ -998,7 +990,6 @@ fn edits_of_native_code() {
 
 /// Versions, moved tags and overrides of git packages.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn changes_of_git_packages() {
     let world = by_path("git");
     let at = |tag: &str| UNITS_MAIN.replace("x * 3", tag);
@@ -1066,7 +1057,6 @@ impl Random {
 /// Modules that call each other, in two packages, under edits in any order
 /// that are not undone.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn edits_in_any_order() {
     const MODULES: u64 = 4;
     let world = World::new("random");

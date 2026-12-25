@@ -440,6 +440,7 @@ fn link_program(dir: &Path, name: &str, level: DebugInfo) -> (Vec<u8>, Vec<u8>) 
         c_objects: &[],
         libraries: &[],
         archive: &archive,
+        system: &[],
         output: &output,
         lld: Some(&lld),
         debug: Some(DebugRecords {
@@ -863,6 +864,7 @@ fn dsym_failure_changes_nothing() {
         c_objects: &[],
         libraries: &[],
         archive: &archive,
+        system: &[],
         output: &dir.path().join("prog"),
         lld: Some(&lld),
         debug: Some(DebugRecords {

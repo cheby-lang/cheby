@@ -630,6 +630,7 @@ fn build_executable(
         )
         .env_remove("CHEBY_DUMP_DIR")
         .env_remove("CHEBY_RELEASE_OFF")
+        .envs(crate::link_env::of_run().iter().cloned())
         .output()
         .map_err(|e| format!("cannot run `cheby build`: {e}"))?;
     let text = format!(

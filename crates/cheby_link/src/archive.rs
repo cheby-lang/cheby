@@ -1,4 +1,4 @@
-//! The runtime archive `libcheby_rt_exe.a` (D-928): where `cheby build`
+//! The runtime archive [`ARCHIVE_FILE`] (D-928): where `cheby build`
 //! finds it (D-929) and whether it was built from the runtime this
 //! compiler was built with (D-930).
 
@@ -13,8 +13,12 @@ use cheby_runtime::abi;
 
 use crate::LinkError;
 
-/// The archive's file name.
-pub const ARCHIVE_FILE: &str = "libcheby_rt_exe.a";
+/// The archive's file name, as cargo names a static library on the host.
+pub const ARCHIVE_FILE: &str = if cfg!(windows) {
+    "cheby_rt_exe.lib"
+} else {
+    "libcheby_rt_exe.a"
+};
 
 /// The hidden variable that names the archive instead (D-929).
 pub const ARCHIVE_VAR: &str = "CHEBY_RT_ARCHIVE";

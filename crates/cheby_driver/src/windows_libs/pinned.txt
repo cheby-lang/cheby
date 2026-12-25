@@ -14,6 +14,7 @@ file 311908 kernel32.lib c/um/x64/kernel32.Lib
 file 517236 ntdll.lib c/um/x64/ntdll.lib
 file 178306 advapi32.lib c/um/x64/AdvAPI32.Lib
 file 19480 userenv.lib c/um/x64/UserEnv.Lib
+file 14576 bcrypt.lib c/um/x64/bcrypt.lib
 package windows-aarch64 48504922 sha256:ba1aeca6d6470d2b3b318ec7bffb3e61f9a736cfb76d8a7d18e004a8e7c26651 https://download.visualstudio.microsoft.com/download/pr/67cf767c-5e71-47c2-a54a-cd5631e28942/ba1aeca6d6470d2b3b318ec7bffb3e61f9a736cfb76d8a7d18e004a8e7c26651/Microsoft.VC.14.44.17.14.CRT.ARM64.Desktop.base.vsix
 file 18717300 libcmt.lib Contents/VC/Tools/MSVC/14.44.35207/lib/arm64/libcmt.lib
 file 4738304 libvcruntime.lib Contents/VC/Tools/MSVC/14.44.35207/lib/arm64/libvcruntime.lib
@@ -23,3 +24,4 @@ file 652320 kernel32.lib c/um/arm64/kernel32.Lib
 file 1089480 ntdll.lib c/um/arm64/ntdll.lib
 file 372828 advapi32.lib c/um/arm64/AdvAPI32.Lib
 file 39578 userenv.lib c/um/arm64/UserEnv.Lib
+file 29124 bcrypt.lib c/um/arm64/bcrypt.lib

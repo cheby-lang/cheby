@@ -2,7 +2,7 @@
 
 A copy of [`libmimalloc-sys`](https://crates.io/crates/libmimalloc-sys) 0.1.49, as published,
 which the workspace uses through `[patch.crates-io]` (D-2143, D-2144). It differs from the published crate
-in two lines.
+in three places.
 
 `build.rs` builds mimalloc with `MI_MAX_ALIGN_SIZE=8`. With mimalloc's default of 16, every request
 of three, five or seven words takes the next even size class. A Cheby object needs only word
@@ -18,6 +18,13 @@ starts with the arena's own data, so no block ever starts at its first slice and
 bin. Once a second chunk held a small page, new small pages went to the fresh memory of that
 chunk, and the pages a large free emptied in the first chunk stayed unused but resident.
 
+On Windows, `build.rs` compiles mimalloc with `/MT` and `/Zl`, so the object calls the functions of
+the C runtime by their plain names and asks for no library. The runtime archive then links with the
+static C runtime in an executable, and with the dynamic one in `cheby` (D-3161). The source is also
+compiled without `std::get_new_handler`, the one name it took from the C++ library, for a `new` that
+Cheby never calls.
+
 To upgrade: copy the new published crate over this directory, without `.cargo-ok`,
-`.cargo_vcs_info.json` and `Cargo.lock`, then make both changes again, unless mimalloc has fixed
-the second. `cheby_rt_exe`'s `tests/mimalloc.rs` fails if either is missing.
+`.cargo_vcs_info.json` and `Cargo.lock`, then make the three changes again, unless mimalloc has
+fixed the second. `cheby_rt_exe`'s `tests/mimalloc.rs` fails if one of the first two is missing, and
+`tests/archive.rs` fails on Windows if the third is.

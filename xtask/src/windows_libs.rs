@@ -12,6 +12,8 @@
 //!   Microsoft's licence terms, as `cheby build` does, before it downloads
 //!   anything. Then it fetches every package of the new list, as `cheby
 //!   build` will, into `target/windows-libs/`.
+//! - `--pinned` leaves the whole list as it is, and fetches what it pins
+//!   for the Windows that the command runs on (D-3165).
 //! - `--sdk-only` leaves the rows of the C runtime as they are, and
 //!   downloads no package.
 //!
@@ -56,6 +58,9 @@ pub(crate) struct Args {
     /// Keep the rows of the C runtime, and download no package
     #[arg(long)]
     sdk_only: bool,
+    /// Leave the list as it is, and fetch what it pins for this Windows
+    #[arg(long, conflicts_with_all = ["sdk", "toolset", "sdk_only"])]
+    pinned: bool,
 }
 
 /// Runs the command.
@@ -63,6 +68,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let path = root.join(LIST);
     let old = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let old = List::parse(&old)?;
+    if args.pinned {
+        return fetch_pinned(root, &old);
+    }
     let mut list = List::default();
     let mut sdk = Vec::new();
     for arch in [Arch::X86_64, Arch::Aarch64] {
@@ -121,6 +129,26 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         println!("{}: fetched into {}", arch.platform(), found.dir.display());
     }
+    Ok(())
+}
+
+/// Fetches what `list` pins for the host into `target/windows-libs/`, where
+/// `cargo xtask test` finds it (D-3165), once the terms are accepted.
+fn fetch_pinned(root: &Path, list: &List) -> Result<(), String> {
+    let arch = Arch::host().ok_or("only Windows links with Microsoft's libraries here")?;
+    let dir = root.join("target").join("windows-libs");
+    let mut prompt = libs::ask_on_terminal;
+    let terminal = io::stdin().is_terminal() && io::stderr().is_terminal();
+    let found = libs::locate(Request {
+        list,
+        arch,
+        dir: &dir,
+        variable: std::env::var_os(LICENSE_VAR),
+        ask: if terminal { Some(&mut prompt) } else { None },
+        options: HTTPS,
+    })
+    .map_err(|e| e.to_string())?;
+    println!("{}: in {}", arch.platform(), found.dir.display());
     Ok(())
 }
 

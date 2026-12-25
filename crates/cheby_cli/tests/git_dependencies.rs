@@ -205,7 +205,6 @@ fn at(tag: &str) -> String {
 /// network (D-1881, D-1882).
 // @decisions: D-1882
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_package_is_added_and_used_offline() {
     let world = with_shapes("add");
     world.app("", MAIN);
@@ -342,7 +341,6 @@ fn a_panic_names_the_url() {
 /// compare equal (D-192, D-238, D-1313).
 // @decisions: D-192
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn versions_and_majors() {
     let world = with_shapes("versions");
     world.commit(
@@ -469,10 +467,6 @@ fn checksums_are_verified() {
     make_writable(&file);
     std::fs::write(&file, text.replace("100", "666")).unwrap();
     for command in ["check", "run", "test", "build", "fetch"] {
-        // Windows has no executables until M6 (D-935).
-        if cfg!(windows) && command == "build" {
-            continue;
-        }
         world.fails(&[command], &[mismatch, "cheby fetch"]);
     }
     std::fs::write(&file, &text).unwrap();

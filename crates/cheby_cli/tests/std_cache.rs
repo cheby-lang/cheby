@@ -327,7 +327,6 @@ fn std_cache_error_against_std_is_reported_from_source() {
 /// (`CHEBY_DUMP_DIR`, D-965); the first run evaluates the key and the
 /// warm one takes it from its entry; and `cheby test` passes.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn std_cache_priv_constant_logs_on_every_path() {
     let s = Scratch::new("logs");
     let app = s.package("app", LOGS);
@@ -519,7 +518,6 @@ fn main() {
 /// executables are the same bytes, and they print what the debug build
 /// prints.
 #[test]
-#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn std_cache_release_clones_the_same_with_and_without_the_record() {
     let s = Scratch::new("clones");
     let app = s.package("app", CLONES);

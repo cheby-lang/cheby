@@ -445,9 +445,7 @@ impl UiTest {
     }
 
     /// Whether the test builds an executable with `cheby build`
-    /// (`// @command: build`, D-1026), so that it is ignored where
-    /// executables are not built ([`crate::platform::executables_skipped`],
-    /// D-935) and never blessed.
+    /// (`// @command: build`, D-1026), so that it is never blessed.
     #[must_use]
     pub fn builds_an_executable(&self) -> bool {
         self.header.command == RunCommand::Build
