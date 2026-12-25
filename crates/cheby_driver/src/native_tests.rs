@@ -29,7 +29,7 @@ impl Dir {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Self(std::fs::canonicalize(&dir).unwrap())
+        Self(cheby_package::canonicalize(&dir).unwrap())
     }
 
     fn path(&self) -> &Path {

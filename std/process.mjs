@@ -33,6 +33,9 @@ import { Alive, done, Opened, StreamInput, StreamOutput, Waiters } from "../runt
 const fs = $builtin("fs");
 const net = $builtin("net");
 
+/** Children on Windows start by its own rules (D-3152). */
+const isWindows = !$isBrowser && $builtin("os").platform() === "win32";
+
 /** Ends the program as a termination does (D-709, D-1022), or fails a case (D-2056). */
 export const sys_exit = (status) =>
   $world.current === null ? $exit(status) : $world.current.exit(status);
@@ -58,7 +61,10 @@ const opened = new Opened();
 
 /** `Err` for the error `e` of a pipe. The host's pipes are sockets. */
 const pipeFailure = (e) =>
-  e.code === "EPIPE" || e.code === "ECONNRESET" ? failure(BROKEN_PIPE) : otherFailure(e);
+  // Windows calls a pipe whose reader is gone the end of the file.
+  e.code === "EPIPE" || e.code === "ECONNRESET" || e.code === "EOF"
+    ? failure(BROKEN_PIPE)
+    : otherFailure(e);
 
 /** What the child wrote to the file `fd`, whose offset it left at the end. */
 const contents = (fd) => {
@@ -279,11 +285,23 @@ const start = (program, args, dir, clearEnv, env, streams, caller) => {
 
   const variables = clearEnv ? {} : { ...$environment() };
   for (const [name, value] of edits) {
-    if (value === undefined) delete variables[name];
-    else variables[name] = value;
+    const known = nameIn(variables, name);
+    if (value === undefined) delete variables[known];
+    else variables[known] = value;
   }
-  const path = resolve(program, variables);
+  if (isWindows && clearEnv && !edits.some(([name]) => isRoot(name))) {
+    // Windows's own libraries fail to load without it.
+    const root = $environment().SystemRoot;
+    if (root !== undefined) variables.SystemRoot = root;
+  }
+  const path = isWindows ? resolveOnWindows(program, variables) : resolve(program, variables);
   if (typeof path !== "string") return path;
+  if (isWindows && dir.t === 0) {
+    // The host says of every directory that will not do that the program is missing.
+    const found = fs.statSync(dir.f0, { throwIfNoEntry: false });
+    if (found === undefined) return failure(NOT_FOUND);
+    if (!found.isDirectory()) return streamFailure({ code: "ENOTDIR" });
+  }
 
   const captured = [];
   const stdio = [];
@@ -314,14 +332,15 @@ const start = (program, args, dir, clearEnv, env, streams, caller) => {
   const options = { argv0: program, env: variables, stdio, windowsHide: true };
   if (dir.t === 0) options.cwd = dir.f0;
   if (errCode === AS_STDOUT && outCode === PIPED) {
-    connected((e, ours, theirs) => {
+    (isWindows ? connectedOnWindows : connected)((e, ours, theirs) => {
       if (e !== null) {
         tell(streamFailure(e));
         return;
       }
       stdio[1] = stdio[2] = theirs;
       launch(path, given, options, captured, ours, tell);
-      theirs.destroy();
+      if (isWindows) fs.closeSync(theirs);
+      else theirs.destroy();
     });
   } else {
     launch(path, given, options, captured, null, tell);
@@ -343,7 +362,9 @@ const launch = (path, args, options, captured, merged, tell) => {
   };
   let process;
   try {
-    process = $builtin("child_process").spawn(path, args, options);
+    process = isWindows
+      ? spawnOnWindows(path, args, options)
+      : $builtin("child_process").spawn(path, args, options);
   } catch (e) {
     if (e.code === undefined) throw e;
     // A script without `#!`, which the shell runs. Node's own start knows it.
@@ -354,6 +375,86 @@ const launch = (path, args, options, captured, merged, tell) => {
   }
   if (process.pid === undefined) process.once("error", fail);
   else tell($f($ok(new Child(process, merged ?? process.stdout, captured))));
+};
+
+/**
+ * The name under which `variables` holds the variable `name`: Windows
+ * matches names without regard to case.
+ */
+const nameIn = (variables, name) =>
+  isWindows
+    ? (Object.keys(variables).find((known) => known.toUpperCase() === name.toUpperCase()) ?? name)
+    : name;
+
+const isRoot = (name) => name.toUpperCase() === "SYSTEMROOT";
+
+/**
+ * `resolve` on Windows: `PATH` holds `;`, a name may lack its `.com` or
+ * `.exe`, and no file has a permission to be run.
+ */
+const resolveOnWindows = (program, variables) => {
+  const { resolve: join, extname, delimiter } = $builtin("path");
+  const at = (path) =>
+    (extname(path) === "" ? [] : [path])
+      .concat(path + ".com", path + ".exe")
+      .find((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+  if (/[/\\:]/.test(program)) return at(join(program)) ?? failure(NOT_FOUND);
+  const root = $environment().SystemRoot ?? "C:\\Windows";
+  const places = variables[nameIn(variables, "PATH")] ?? join(root, "System32") + delimiter + root;
+  for (const place of places.split(delimiter)) {
+    // A directory with a `;` in its name stands in quotes.
+    const dir = place.replaceAll('"', "");
+    const path = dir === "" ? undefined : at(join(dir, program));
+    if (path !== undefined) return path;
+  }
+  return failure(NOT_FOUND);
+};
+
+/**
+ * `text` in quotes for one line of arguments, by the rules of Microsoft's C
+ * runtime: a backslash is itself, but before a quote, or the closing one, it
+ * is written twice.
+ */
+const quoted = (text) =>
+  '"' + text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1") + '"';
+
+/** An argument that every program takes as it is without quotes. */
+const PLAIN = /^[^\s"*?[\]{}'~@`]+$/;
+
+/**
+ * `text` for `cmd.exe`, as native's: in quotes unless every character is
+ * harmless, a quote written twice, and no `%` that starts a variable.
+ */
+const quotedForBatch = (text) => {
+  if (/^[\w#$*+\-./:?@\\]+$/.test(text) && !text.endsWith("\\")) return text;
+  const inner = text
+    .replace(/(\\*)"/g, '$1$1""')
+    .replace(/(\\+)$/, "$1$1")
+    .replaceAll("%", "%%cd:~,%");
+  return '"' + inner + '"';
+};
+
+/**
+ * Starts `path` on Windows, which gives a program one line of arguments.
+ * The host would leave marks such as `*` outside quotes, where many programs
+ * expand them, and starts no batch file by itself.
+ */
+const spawnOnWindows = (path, args, options) => {
+  const { spawn } = $builtin("child_process");
+  const own = { ...options, windowsVerbatimArguments: true };
+  if (/\.(bat|cmd)$/i.test(path)) {
+    if (args.some((arg) => /[\r\n]/.test(arg))) {
+      throw Object.assign(new Error("batch file arguments are invalid"), { code: "EINVAL" });
+    }
+    const line = [quoted(path), ...args.map(quotedForBatch)].join(" ");
+    const { ComSpec } = $environment();
+    return spawn(ComSpec ?? "cmd.exe", ["/e:ON", "/v:OFF", "/d", "/c", '"' + line + '"'], {
+      ...own,
+      argv0: "cmd.exe",
+    });
+  }
+  const line = args.map((arg) => (PLAIN.test(arg) ? arg : quoted(arg)));
+  return spawn(path, line, { ...own, argv0: quoted(options.argv0) });
 };
 
 /** The path of `program` for the environment `variables`, or an `Err`. */
@@ -457,6 +558,31 @@ const connected = (tell) => {
       theirs = socket;
       ready();
     });
+  });
+};
+
+/**
+ * `connected` on Windows: `theirs` is a descriptor of a named pipe's other
+ * end, whose reads and writes wait as a program expects of its streams.
+ */
+const connectedOnWindows = (tell) => {
+  const path = "\\\\.\\pipe\\" + $builtin("path").basename(temporary("pipe"));
+  let theirs = null;
+  const server = net.createServer({ pauseOnConnect: true, allowHalfOpen: true }, (socket) => {
+    server.close();
+    tell(null, socket, theirs);
+  });
+  server.once("error", (e) => {
+    server.close();
+    tell(e, null, null);
+  });
+  server.listen(path, () => {
+    try {
+      theirs = fs.openSync(path, "r+");
+    } catch (e) {
+      server.close();
+      tell(e, null, null);
+    }
   });
 };
 

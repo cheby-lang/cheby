@@ -207,7 +207,6 @@ Every setting sits in one `cheby` object, so `analysis.debounceMs` is written `{
 ### Known issues
 
 - An unpaired `"` while typing marks string errors down the rest of the file until it is closed.
-- On Windows, constants are not evaluated until M6, so hover shows no values and the back-end diagnostics of `cheby check` do not appear.
 
 ## License
 

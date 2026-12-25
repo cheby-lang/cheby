@@ -447,10 +447,6 @@ test "adds \"two\"" {
     /// item's name, and nothing else but record fields, on every module of
     /// every example (X §5.1).
     #[test]
-    #[cfg_attr(
-        windows,
-        ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-    )]
     fn the_outline_equals_the_item_list_on_all_examples() {
         let globals = Arc::new(Globals::new());
         let mut modules = 0_usize;

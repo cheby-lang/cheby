@@ -171,7 +171,7 @@ fn falls_back(command: &str) {
 }
 
 /// `cheby check` evaluates constants with the JIT once the front end
-/// reports no error, so it is skipped on Windows until M6 (D-545).
+/// reports no error.
 // @decisions: D-1126
 #[test]
 fn cache_unwritable_check_falls_back() {

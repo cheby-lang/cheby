@@ -228,7 +228,7 @@ fn list_end(
 ///
 /// The effect check comes first, so constant evaluation reaching `scope`
 /// is E0077 (D-537) before anything is open. `scope_open` may raise only
-/// out of memory and, in a case of a property on the thread backend, the
+/// out of memory and, in a case of a property in an isolated entry, the
 /// uncontrolled panic of a timed open (D-1969, D-2036), both before
 /// anything is open. The body's call consumes
 /// `body` and one count of `scope`, even when it unwinds; `scope_close`

@@ -2890,7 +2890,6 @@ mod stuck_tests {
 }
 
 #[cfg(test)]
-#[cfg(unix)]
 mod runner_tests {
     //! The parallel runner (D-723): retries of a start refused a stack
     //! (D-836), the bound read at each start
@@ -3208,7 +3207,8 @@ mod runner_tests {
              let assert Ok(n) = channel::receive(rx)\n  \
              assert channel::send(tx, n) == Ok(Nil)\n}}\n\n\
              test \"b runs until a has ended\" {{\n  assert wait_for_marker(12000)\n}}\n",
-            marker = marker.display(),
+            // Cheby reads a `\\` as an escape, and Windows takes `/` too.
+            marker = marker.display().to_string().replace('\\', "/"),
         );
         let (dir, program) = program_declaring(
             "deadlock",

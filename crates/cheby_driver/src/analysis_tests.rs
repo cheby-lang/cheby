@@ -380,10 +380,6 @@ fn compare(root: &Path, live: Live, session: &mut Session) -> Result<Compared, S
 /// and every `check-fail` UI test. What check's back end adds after its
 /// front end, the constants' diagnostics, is left out.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "check() evaluates constants with JIT code; Windows support is M6 (D-545)"
-)]
 fn live_matches_check() {
     let mut packages: Vec<(PathBuf, Option<Temp>)> =
         examples().into_iter().map(|dir| (dir, None)).collect();

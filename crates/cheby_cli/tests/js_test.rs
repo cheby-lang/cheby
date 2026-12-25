@@ -2,7 +2,6 @@
 //! host processes on fresh packages. `CHEBY_JS_HOST` chooses the host, and
 //! without it the tests need `node`: on a machine that has none they say so
 //! and pass.
-#![cfg(not(windows))]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failed setup step fails the test"

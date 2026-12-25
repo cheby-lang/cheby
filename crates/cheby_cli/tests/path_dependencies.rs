@@ -1,9 +1,5 @@
 //! Path dependencies end to end (D-1856 to D-1871): the built binary on
 //! small packages next to each other, each test in a directory of its own.
-//!
-//! Programs do not run on Windows until M6, so this file is not built
-//! there (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -127,6 +123,7 @@ fn with_app(name: &str, extra: &str) -> Packages {
 /// dependency's warnings are not shown (D-1868).
 // @decisions: D-1856, D-1868
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn every_command_reads_path_dependencies() {
     let packages = with_app("commands", "");
     packages.prints("app", &["check", "--deny-warnings"], "");
@@ -244,6 +241,7 @@ const POINTS: &str = "//! Points.\n\n/// A point.\npub exposed type Point {\n  P
 /// of one name: their `dyn` values are never equal, and each is equal to
 /// itself (D-1313, D-1857, D-1863).
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn packages_of_one_name_stay_apart() {
     let manifest =
         |version: &str, rest: &str| format!("name = \"points\"\nversion = \"{version}\"\n{rest}");
@@ -330,6 +328,7 @@ fn native_library(packages: &Packages, name: &str, symbol: &str, n: u32) {
 /// The C of each package is compiled in that package, and the program's has
 /// all of it, in the JIT and in executables (D-940, D-941, D-1888).
 #[test]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_code_of_several_packages() {
     let packages = Packages::new("native", &[]);
     native_library(&packages, "one", "one_number", 1);
@@ -377,6 +376,7 @@ fn native_code_of_several_packages() {
 /// either (D-1857, D-1890).
 // @decisions: D-1890
 #[test]
+#[cfg_attr(windows, ignore = "[native] on Windows is M6 (D-1202)")]
 fn native_code_of_two_majors() {
     let packages = Packages::new("native_majors", &[]);
     for (dir, version, n) in [("one", "1.0.0", 1), ("two", "2.0.0", 2)] {
@@ -411,6 +411,7 @@ fn native_code_of_two_majors() {
 /// not resolve or check fails only the dependency's own (D-1894).
 // @decisions: D-1894
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn the_tests_of_a_dependency_are_its_own() {
     let packages = with_app("broken_tests", "");
     let shape = format!(
@@ -449,6 +450,7 @@ fn the_tests_of_a_dependency_are_its_own() {
 /// (D-2506).
 // @decisions: D-2498
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_dependency_declares_its_own_capabilities() {
     let packages = with_app("capabilities", "");
     let shape = format!(

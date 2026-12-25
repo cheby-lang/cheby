@@ -276,7 +276,6 @@ Inside a case of a property test the functions of this module work on listeners 
 - **Deadlocks.** A fiber that waits in [`accept`](#accept), `connect`, `read_bytes`, `write_bytes` or [`shutdown_write`](#shutdown_write) and can never be woken is blocked, also when it waits behind another fiber's write, and has its line in the report of a deadlocked case, because nothing outside the case can wake it. These waits are never waits on the system (D-1838, D-2223).
 - **TLS.** The TLS connect of `std::http` takes the decision of a connect and then fails with an error for which `http::is_tls` holds. It needs no listener and sends nothing, since nothing in a case speaks TLS (D-2226).
 - **Handles.** A `Listener` or a `Connection` made outside the case panics when it is used inside (D-1840). A tail call to an operation on one, such as `read_bytes` or [`close`](#close), keeps its caller's frame, since none calls a function value, so the panic names the call (D-2076).
-- **The thread backend.** On the thread backend, which Windows uses until M6, a case has no network: a `listen` or `connect` in a case panics with `a case opened a socket, and controlled cases are not built yet`, and the case fails ([`std::property`](property.md), D-2215).
 
 On native targets the simulation is code of controlled cases in the runtime, which these kernels reach only inside a case, so a program that runs no property links none of it (D-2092, D-2222). On JS it is `runtime-js/casenet.mjs`, which only a program with a property loads (D-1842).
 

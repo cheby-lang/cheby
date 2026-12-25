@@ -99,9 +99,6 @@ pub struct Args {
 /// the server is gone (A §11.5).
 pub const WATCHDOG_EXIT: u8 = 3;
 
-/// The reason of the constants section on Windows (D-1414).
-const WINDOWS: &str = "constants are not evaluated on Windows until M6 (D-1414)";
-
 /// Runs the child: one JSON document on stdout (module docs).
 pub fn main(args: Args) -> ExitCode {
     watch_stdin();
@@ -155,12 +152,6 @@ pub(crate) fn answer(args: Args) -> Envelope {
         });
     }
     match args.want.as_str() {
-        "constants" if cfg!(windows) => ok_with(Sections {
-            constants: Some(Section::Skipped {
-                reason: WINDOWS.to_owned(),
-            }),
-            ownership: None,
-        }),
         "constants" => job(args, BackendJob::Constants),
         "ownership" => job(args, BackendJob::Ownership),
         other => refusal(Status::InternalError {
@@ -359,18 +350,6 @@ mod tests {
     fn ownership_runs_on_every_platform() {
         let envelope = answer(args(wire::SCHEMA, "ownership"));
         assert_eq!(envelope.status, Status::NoPackage);
-    }
-
-    /// D-1414: on Windows the child evaluates nothing.
-    #[test]
-    #[cfg(windows)]
-    fn windows_skips_constants() {
-        let envelope = answer(args(wire::SCHEMA, "constants"));
-        assert_eq!(envelope.status, Status::Ok);
-        assert!(matches!(
-            envelope.sections.constants,
-            Some(Section::Skipped { .. })
-        ));
     }
 
     #[test]

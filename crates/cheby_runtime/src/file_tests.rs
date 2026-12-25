@@ -129,10 +129,6 @@ fn kind<T: std::fmt::Debug>(result: Work<T>) -> Option<i64> {
 /// `create` truncates.
 // @decisions: D-992
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_round_trip_through_one_buffer() {
     for threads in THREADS {
         let dir = scratch(&format!("round-trip-{threads}"));
@@ -182,6 +178,10 @@ fn file_kernel_round_trip_through_one_buffer() {
     }
 }
 
+/// The kind of an open below a plain file: Windows says that the path is not
+/// there.
+const THROUGH_A_FILE: i64 = if cfg!(windows) { 1 } else { 6 };
+
 /// D-981, `file.md`: the failures map to their kinds on every platform:
 /// a missing path 1, something that exists 4, a directory where a file was
 /// expected 5 (opened for reading, created, removed as a file), a file
@@ -189,10 +189,6 @@ fn file_kernel_round_trip_through_one_buffer() {
 /// path through it), a directory with entries 7, a closed handle 12, a
 /// handle in the wrong mode and a path with U+0000 13.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_errors_map_to_their_kinds() {
     let dir = scratch("errors");
     let kinds: Arc<Mutex<Kinds>> = Arc::default();
@@ -265,7 +261,7 @@ fn file_kernel_errors_map_to_their_kinds() {
         ("open a directory", Some(5)),
         ("create a directory", Some(5)),
         ("create_new existing", Some(4)),
-        ("open through a file", Some(6)),
+        ("open through a file", Some(THROUGH_A_FILE)),
         ("open with nul", Some(13)),
         ("list missing", Some(1)),
         ("list a file", Some(6)),
@@ -363,10 +359,6 @@ fn file_kernel_links_are_never_followed() {
 /// size in bytes, whether the path is a file or a directory, and a
 /// modification time after 2020; a name that is not UTF-8 is kind 3.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_lists_sorted_names_and_reads_info() {
     let dir = scratch("listing");
     fs::write(dir.join("b.txt"), "héllo").unwrap();
@@ -407,10 +399,9 @@ fn file_kernel_lists_sorted_names_and_reads_info() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// D-983, D-714, D-692: `std::file` works in an entry without a scheduler,
-/// as every entry on Windows is until M6: its jobs run inline, and a file
-/// is created, written, closed, read back, listed and removed. No runtime
-/// starts, so this test runs on Windows too.
+/// D-983, D-714, D-692: `std::file` works in an entry without a scheduler:
+/// its jobs run inline, and a file is created, written, closed, read back,
+/// listed and removed.
 #[test]
 fn file_kernel_works_without_a_scheduler() {
     let dir = scratch("no-scheduler");
@@ -474,10 +465,6 @@ fn file_kernel_times_before_1970_count_down() {
 /// the end.
 // @decisions: D-995
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_reads_refill_once_per_buffer() {
     let dir = scratch("buffered");
     let path = at(&dir, "lines.txt");
@@ -555,10 +542,6 @@ fn cancel_while_held(me: &ExecCtx, scope: Word, fiber: Word, hook: &JobHook, slo
 /// resumes only after the job returned, then raises, and the whole of
 /// the data is in the file. At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_its_job() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-write-{threads}"));
@@ -604,10 +587,6 @@ fn file_kernel_cancelled_write_waits_for_its_job() {
 /// job returned; the file was created, and the handle released.
 // @decisions: D-983
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_an_open() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-open-{threads}"));
@@ -640,10 +619,6 @@ fn file_kernel_cancelled_write_waits_for_an_open() {
 /// D-670, D-983, D-993: a fiber cancelled during a close resumes only
 /// after the job returned, and the handle is closed.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_write_waits_for_a_close() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-close-{threads}"));
@@ -693,10 +668,6 @@ fn file_kernel_cancelled_write_waits_for_a_close() {
 /// and gets its line, and the read after it the next one: no line is lost
 /// or read twice. At one and four workers.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_refill_leaves_its_line_for_the_next_read() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-refill-{threads}"));
@@ -783,10 +754,6 @@ fn refilled(state: &FileState) {
 /// again would get that line. The read after it does.
 // @decisions: D-1209
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_cancelled_refill_leaves_the_end_for_the_next_read() {
     for threads in THREADS {
         let dir = scratch(&format!("cancelled-refill-end-{threads}"));
@@ -849,10 +816,6 @@ fn file_kernel_cancelled_refill_leaves_the_end_for_the_next_read() {
 /// directory otherwise; [`TestRoot`] is `cheby-test-<16 hex digits>`, and
 /// it is removed with what it holds when the last guard goes.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_temp_dirs_live_under_the_run_root() {
     let root = TestRoot::create().unwrap();
     let shared = TestRoot::create().unwrap();
@@ -909,10 +872,6 @@ fn file_kernel_temp_dirs_live_under_the_run_root() {
 /// and the wrong direction is kind 13. Releasing the stream handles closes
 /// no descriptor: standard error still takes a write.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_handles_print_refuse_equality_and_close_alone() {
     let dir = scratch("handles");
     let path = at(&dir, "handle.txt");
@@ -1039,10 +998,6 @@ fn pair_of(word: Word) -> (i64, String) {
 /// D-311: through the kernel, a line that is not UTF-8 is kind 3 and is
 /// consumed, so the next read gets the line after it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn file_kernel_read_line_consumes_a_line_that_is_not_utf8() {
     let dir = scratch("utf8");
     let path = at(&dir, "mixed.txt");
@@ -1095,10 +1050,6 @@ fn file_kernel_read_line_consumes_a_line_that_is_not_utf8() {
 /// turn, then as bytes, and writes what it read through a `stdout()`
 /// handle and `io::print` in turn.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_child() {
     if std::env::var_os("CHEBY_RT_TEST_FILE_STDIN").is_none() {
         return;
@@ -1166,10 +1117,6 @@ fn std_stream_child() {
 // @decisions: D-1071
 #[test]
 #[cfg_attr(miri, ignore = "starts a process")]
-#[cfg_attr(
-    windows,
-    ignore = "runs JIT-compiled code; Windows support is M6 (D-545)"
-)]
 fn std_stream_stdin_mixes_with_io_read_line() {
     use std::process::{Command, Stdio};
     let mut child = Command::new(std::env::current_exe().unwrap())

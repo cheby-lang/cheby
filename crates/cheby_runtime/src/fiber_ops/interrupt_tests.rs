@@ -379,8 +379,8 @@ fn until_interrupted_no_signal_reaches_a_scope_under_cheby_test() {
 /// The isolated entry's state, for [`isolated`].
 static ISOLATED: parking_lot::Mutex<Option<(bool, State, bool)>> = parking_lot::Mutex::new(None);
 
-/// An entry thunk run without a runtime, as an isolated entry (D-713) and,
-/// until M6, every entry on Windows: opens a scope, arms it and closes it.
+/// An entry thunk run without a runtime, as an isolated entry (D-713): opens
+/// a scope, arms it and closes it.
 unsafe extern "C" fn isolated(ctx: *mut ExecCtx) -> u64 {
     // SAFETY: the entry's live context.
     let me = unsafe { &*ctx };

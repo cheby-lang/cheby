@@ -13,14 +13,12 @@
 //! proved package and of every row before: the files are changed, the program
 //! runs, and then the change is undone and it runs again. `cheby build` runs
 //! the rows of [`LINKED`].
-#![cfg(unix)]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failed step fails the test"
 )]
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -28,6 +26,9 @@ use std::time::Duration;
 use cheby_test_support::cache::{CACHE_ENV, FreshDir};
 use cheby_test_support::js::JsHost;
 use cheby_test_support::process::{self, RunOutput};
+
+/// The program that runs the solver's script (`process::shell_script`).
+const SOLVER: &str = if cfg!(windows) { "z3.cmd" } else { "z3" };
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
 const TIMEOUT: Duration = Duration::from_secs(600);
@@ -1017,8 +1018,7 @@ impl Shop {
             "#!/bin/sh\ninput=$(cat)\ncase \"$input\" in\n  *:version*) printf '(:version \
              \"%s\")\\nunsat\\n' '{version}' ;;\n  *'can hold'*) echo sat ;;\n  *) echo unsat ;;\nesac\n"
         );
-        std::fs::write(&z3, script).unwrap();
-        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
+        process::shell_script(&z3, &script).unwrap();
         for package in ["tools", "shop"] {
             let out = shop.cheby(package, &["verify"]);
             assert_eq!(out.status, Some(0), "{package}: {}", out.stderr);
@@ -1061,7 +1061,7 @@ impl Shop {
             .args(args)
             .current_dir(self.dir.path().join(package))
             .env(CACHE_ENV, self.cache.path())
-            .env("CHEBY_Z3", self.dir.path().join("z3"));
+            .env("CHEBY_Z3", self.dir.path().join(SOLVER));
         process::run(cmd, None, TIMEOUT).unwrap()
     }
 
@@ -1230,11 +1230,12 @@ const LINKED: &[&str] = &[
 ];
 
 macro_rules! builds {
-    ($($name:ident: $build:expr;)*) => {
+    ($($(#[$attr:meta])* $name:ident: $build:expr;)*) => {
         $(
             // @decisions: D-2538, D-2558, D-2669, D-2670, D-2881, D-2883, D-2966, D-2967
             // @decisions: D-2990, D-2991, D-2993, D-2999, D-3076
             #[test]
+            $(#[$attr])*
             fn $name() {
                 table($build, &[], ROWS);
             }
@@ -1247,6 +1248,7 @@ builds! {
     a_change_brings_the_check_back_native_release: Build { release: true, ..NATIVE };
     a_change_brings_the_check_back_js: JS;
     a_change_brings_the_check_back_js_release: Build { release: true, ..JS };
+    #[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
     a_change_brings_the_check_back_executable:
         Build { release: true, executable: true, ..NATIVE };
     a_change_brings_the_check_back_js_program:
@@ -1326,7 +1328,7 @@ fn an_answer_is_of_one_solver() {
     let doubts = believes.replace("echo unsat", "echo unknown");
     assert_ne!(believes, doubts);
     let proofs = std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap();
-    std::fs::write(&z3, doubts).unwrap();
+    process::shell_script(&z3, &doubts).unwrap();
     for args in [&["verify", "--check"][..], &["verify"]] {
         let out = shop.cheby("shop", args);
         assert_eq!(out.status, Some(1), "{}", out.stderr);
@@ -1337,7 +1339,7 @@ fn an_answer_is_of_one_solver() {
 
     // The first solver writes the file again: a line's hash does not say which
     // solver answered (D-2558).
-    std::fs::write(&z3, believes).unwrap();
+    process::shell_script(&z3, &believes).unwrap();
     let out = shop.cheby("shop", &["verify"]);
     assert_eq!(out.status, Some(0), "{}", out.stderr);
     let again = std::fs::read_to_string(shop.dir.path().join(PROOFS)).unwrap();

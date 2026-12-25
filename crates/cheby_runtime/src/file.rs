@@ -54,8 +54,7 @@
 //!   `io`'s one standard-input reader, after a flush of standard output;
 //!   writes to `stdout()` go through standard output's buffer, then a
 //!   flush, and writes to `stderr()` at once (`io::write_std_stream`).
-//! - **Without a scheduler** (D-714, D-983): the jobs run inline, so
-//!   `std::file` works on Windows until M6.
+//! - **Without a scheduler** (D-714, D-983): the jobs run inline.
 //! - **Inside a case of a property** (D-1841, D-2041, D-2043, D-2055,
 //!   D-2057): every kernel but `sys_std_stream` is a decision point. At
 //!   its entry it checks the `File` it reads, which must have been made in

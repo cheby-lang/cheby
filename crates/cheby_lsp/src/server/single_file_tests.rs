@@ -53,10 +53,6 @@ fn doc_version(client: &mut Client, path: &Path) -> Value {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_clean_file_gets_an_empty_publish_with_its_version() {
     let dir = loose("single_clean", &[]);
     let file = dir.at("script.cheby");
@@ -70,10 +66,6 @@ fn loose_clean_file_gets_an_empty_publish_with_its_version() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_broken_file_gets_its_errors() {
     let dir = loose("single_broken", &[]);
     let file = dir.at("script.cheby");
@@ -95,10 +87,6 @@ fn loose_broken_file_gets_its_errors() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn loose_file_gets_no_w0005() {
     // The same text as a package's root module gets W0005.
     let package = Temp::package("single_w0005_pkg", &[("src/main.cheby", UNUSED)]);
@@ -116,10 +104,6 @@ fn loose_file_gets_no_w0005() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn not_a_module_gets_phase_a_only() {
     let package = Temp::package("single_not_module", &[("src/main.cheby", MAIN)]);
     let notes = package.at("notes.cheby");
@@ -144,10 +128,6 @@ fn not_a_module_gets_phase_a_only() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn closing_a_loose_file_sends_one_empty_publish_and_ends_its_session() {
     let dir = loose("single_close", &[]);
     let file = dir.at("script.cheby");
@@ -177,10 +157,6 @@ fn closing_a_loose_file_sends_one_empty_publish_and_ends_its_session() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn new_manifest_moves_a_loose_file_into_its_package_at_save() {
     let dir = loose(
         "single_join",
@@ -203,10 +179,6 @@ fn new_manifest_moves_a_loose_file_into_its_package_at_save() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn zed_loose_window_publishes_and_answers() {
     // Zed opens a file outside its worktree in a server of its own, rooted
     // at the file's directory, with no workspace folders (CP1).
@@ -226,10 +198,6 @@ fn zed_loose_window_publishes_and_answers() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn stray_manifest_is_never_published() {
     // A `cheby.toml` with no package of its own is no Cheby source, so no
     // single-file session parses it.
@@ -250,10 +218,6 @@ fn stray_manifest_is_never_published() {
 /// session of the same file, whose snapshots number from 1 again, gets a
 /// `cheby/idle` generation above every earlier one (D-1495).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn idle_generation_grows_across_a_session_that_ends() {
     let dir = loose("single_generation", &[]);
     let file = dir.at("script.cheby");
@@ -300,10 +264,6 @@ fn idle_generation_grows_across_a_session_that_ends() {
 /// `cheby fmt` formats it, with the enclosing package's imports in a block
 /// of their own, last (D-1953, D-2434).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn stray_file_is_formatted_with_the_enclosing_package_name() {
     let package = Temp::package("single_format", &[("src/main.cheby", MAIN)]);
     let file = package.at("scripts/tool.cheby");

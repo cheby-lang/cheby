@@ -49,9 +49,6 @@
 //! No `cheby repl` inherits `CHEBY_BACKTRACE` (D-1043,
 //! `cheby_test_support::process::clear_inherited`), so a developer's setting
 //! never changes a transcript.
-//!
-//! On Windows every transcript is ignored until M6 (D-545,
-//! `cheby_test_support::platform`).
 
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -61,9 +58,7 @@ use std::time::{Duration, Instant};
 
 use cheby_test_support::cache::HarnessCache;
 use cheby_test_support::milestone::{Expectation, Milestone, POISON_ENV, Setting, Verdicts};
-use cheby_test_support::{
-    bless_enabled, files_with_extension, golden, platform, process, repl, repo_root,
-};
+use cheby_test_support::{bless_enabled, files_with_extension, golden, process, repl, repo_root};
 use libtest_mimic::{Arguments, Failed, Trial};
 
 const CHEBY: &str = env!("CARGO_BIN_EXE_cheby");
@@ -98,9 +93,6 @@ fn main() -> ExitCode {
     };
     let bless = bless_enabled();
     eprintln!("REPL harness: {}", cache.describe());
-    if let Some(reason) = platform::run_skip_reason() {
-        eprintln!("REPL harness: transcripts are ignored: {reason}");
-    }
     let trials = transcripts
         .into_iter()
         .map(|path| {
@@ -132,7 +124,6 @@ fn main() -> ExitCode {
                     .map_err(Failed::from)
             })
             .with_kind(expectation.kind())
-            .with_ignored_flag(platform::runs_skipped())
         })
         .collect();
     let conclusion = libtest_mimic::run(&args, trials);

@@ -15,7 +15,7 @@
 //! `Scope`, which must have been made in the running case (D-2055,
 //! D-2063), and arms nothing, so no signal reaches a scope that a case
 //! opened. It is no decision point (D-2043). The check reads only the case
-//! word, so it runs on the thread backend too (D-2072).
+//! word, so it runs in an isolated entry too (D-2072).
 
 use crate::abi::Word;
 use crate::ctx::ExecCtx;

@@ -295,7 +295,10 @@ fn shown(snapshot: &Snapshot, root: &Path, target: &NavTarget) -> String {
         FileLocation::Package(path) | FileLocation::Dependency(path) => path
             .strip_prefix(root)
             .ok()
-            .or_else(|| path.strip_prefix(std::fs::canonicalize(root).ok()?).ok())
+            .or_else(|| {
+                path.strip_prefix(cheby_driver::canonicalize(root).ok()?)
+                    .ok()
+            })
             .expect("below the root")
             .components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())

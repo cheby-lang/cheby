@@ -5,14 +5,12 @@
 //!
 //! The solver is a script that proves everything, so a check that a build
 //! leaves out shows as a program that goes on with a broken contract.
-#![cfg(unix)]
 #![expect(
     clippy::unwrap_used,
     reason = "test helpers: a failed step fails the test"
 )]
 
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -26,6 +24,8 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 /// Packages with a cache and a solver of their own.
 struct Packages {
     dir: FreshDir,
+    /// The solver.
+    z3: PathBuf,
     cache: FreshDir,
 }
 
@@ -42,10 +42,10 @@ impl Packages {
              \"%s\")\\nunsat\\n' '{version}' ;;\n  *'can hold'*) echo sat ;;\n  *) echo unsat ;;\nesac\n"
         );
         let z3 = dir.path().join("z3");
-        std::fs::write(&z3, script).unwrap();
-        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let z3 = process::shell_script(&z3, &script).unwrap();
         Self {
             dir,
+            z3,
             cache: FreshDir::create("pairs-cache").unwrap(),
         }
     }
@@ -70,11 +70,11 @@ impl Packages {
             .args(args)
             .current_dir(self.dir.path().join(package))
             .env(CACHE_ENV, self.cache.path())
-            .env("CHEBY_Z3", self.dir.path().join("z3"));
+            .env("CHEBY_Z3", &self.z3);
         process::run(cmd, None, TIMEOUT).unwrap()
     }
 
-    fn proofs(&self, package: &str) -> std::path::PathBuf {
+    fn proofs(&self, package: &str) -> PathBuf {
         self.dir.path().join(package).join("cheby.proofs")
     }
 

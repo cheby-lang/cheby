@@ -1661,8 +1661,8 @@ fn net_kernels_serve_a_connection_of_the_case() {
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
-/// D-1969, D-2215: on the thread backend, which has no runtime and so no
-/// simulated network until M6, `net::listen`, `net::connect` and the TLS
+/// D-1969, D-2215: in an isolated entry, which has no runtime and so no
+/// simulated network, `net::listen`, `net::connect` and the TLS
 /// connect inside a case panic first, with the socket's text, before the
 /// scheduler rule, a name lookup or a socket. The mark and the ending are
 /// tested in `property_tests`.

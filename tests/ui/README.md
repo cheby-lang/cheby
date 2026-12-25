@@ -87,7 +87,7 @@ Run with `cargo xtask test -E 'binary_id(cheby_cli::ui)'` (D-1553).
 
 The language server harness (`cargo xtask test -E 'binary_id(cheby_cli::lsp)'`, [`tests/lsp/README.md`](../lsp/README.md)) reads the `.stderr` golden of every check test as the diagnostics `cheby lsp` must publish for the same package (D-1348). Each one is a trial `parity/ui/<chapter>/<name>` with the test's milestone. So a blessed `.stderr` change is checked by both harnesses.
 
-Parity compares severity, code, the first line of the message, the file and the start position. It leaves out run tests, tests with `@flags`, and goldens with an error that has no code. Until the server's constants child lands, it also ignores goldens with a back-end code (D-1349). On Windows a parity trial runs only when its golden holds a front-end error, as for the check test itself.
+Parity compares severity, code, the first line of the message, the file and the start position. It leaves out run tests, tests with `@flags`, and goldens with an error that has no code. Until the server's constants child lands, it also ignores goldens with a back-end code (D-1349).
 
 ## Milestones and strict runs
 

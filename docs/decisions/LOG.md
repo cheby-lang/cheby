@@ -6160,3 +6160,16 @@ Open:
 - A git tag whose name Windows allows in no file name, such as one with a quotation mark, cannot be fetched there, because git keeps a tag in a file. Git's newer storage of references would allow it.
 
 Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md` and the decision table of `docs/plan/README.md`. Spec: §13.4's note, `docs/stdlib/digest.md`, `docs/stdlib/uuid.md`. No new diagnostic code. Tree-sitter: no change.
+
+## 2026-12-25: M6, the tests come back on Windows
+
+Goal: settle what a C function of example 010, which the C library of Windows lacks, comes from, so that every example runs there (W7).
+
+- **D-3158 The runtime gives Windows `arc4random_uniform`**: On a system whose C library has no `arc4random_uniform`, an `@external` of that name binds a function of the runtime, which draws from the system's random source and rejects what would favor small results. The runtime holds a list of such functions, with this one name. A package's own library comes first, and a system that has the function keeps its own. Why: example 010 shows a call of a C function that needs no package of C code, and it must run on every platform of D-074 (D-892). Windows has no function of the kind in its C runtime: `rand_s` gives its result through a pointer, and the native ABI has no pointer to a number. Rejected: a C file in the example, which needs a compiler, while the example is the first program that a new user runs without one; `rand` with `srand`, whose fifteen bits and state per thread give another program on every system; an example that chooses by platform, which the language does not have. Refines D-943 and D-3142.
+
+Open:
+
+- An executable needs the same function at link time. W11 gives the linker the name, only where nothing else defines it.
+- Tests that pin symbolic links stay for Unix, since Windows lets a user make them only with a right that few have.
+
+Plan: `docs/plan/m6-windows.md`, `docs/plan/m6-v1.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: §12.5's note, §10.12 and §13.11 without the notes on Windows, `docs/stdlib/net.md` and `docs/stdlib/property.md` likewise. No new diagnostic code. Tree-sitter: no change.

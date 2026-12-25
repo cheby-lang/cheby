@@ -2,10 +2,6 @@
 //! and on small packages. Binding whatever the milestone: these must pass.
 //! In a debug build of the toolchain, status 0 also means the leak check
 //! found no live object at exit (it would give 102).
-//!
-//! Programs do not run on Windows until M6, so this file is not built
-//! there (D-545).
-#![cfg(not(windows))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1875,6 +1871,7 @@ fn e0076(stderr: &str) -> Option<String> {
 /// fresh cache (D-1128); until K5b caches results, the two orders are the
 /// two command orders.
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn const_verdict_near_the_memory_limit_is_one_across_commands() {
     for (n, over) in [(VERDICT_UNDER, false), (VERDICT_OVER, true)] {
         let main = format!(
@@ -2592,6 +2589,7 @@ fn run_with_stats(name: &str, source: &str, release: bool, dump: Option<&Path>) 
 /// mask that disagreed with std's code would fail to resolve (D-917,
 /// D-1109).
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn an_inlined_std_body_calls_a_borrowing_std_function() {
     let source = format!("{LOG_THROUGH_INLINED_BODIES}{LOG_PADDING}");
     let dump = package("log_inlined_dump", &[]).join("dump");
@@ -2763,6 +2761,7 @@ fn main() {
 /// (no duplicate symbol, and every local copy of a shared symbol the same,
 /// D-918) and prints what the debug run prints.
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_release_executable_of_two_modules_inlined_across_links() {
     let files = [
         MANIFEST,

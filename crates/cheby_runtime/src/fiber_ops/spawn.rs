@@ -12,8 +12,8 @@
 //!
 //! 0. inside a case of a property, checks that `owner` was made in the
 //!    case and decides, before the child exists (D-2041, D-2043, D-2055,
-//!    [`super::decision_point`]); on the thread backend, which has no
-//!    controlled cases until M6, it panics instead with `a case spawned a
+//!    [`super::decision_point`]); in an isolated entry, which has no
+//!    controlled cases, it panics instead with `a case spawned a
 //!    fiber, and controlled cases are not built yet` (D-2036, D-2071);
 //!    both before anything is allocated or reserved. On native the child
 //!    becomes a member of the case in `sched::create_fiber` (D-2040);

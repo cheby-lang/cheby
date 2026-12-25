@@ -226,7 +226,8 @@ impl Temp {
     }
 
     fn at(&self, file: &str) -> PathBuf {
-        self.0.join(file)
+        // In the form of a path that comes from a URI.
+        self.0.join(file).components().collect()
     }
 }
 
@@ -249,10 +250,6 @@ fn opened(name: &str, options: &Value) -> (Temp, Client, PathBuf) {
 /// not answered from the snapshot it arrived with (A §4). The edit's
 /// debounce never ends here, so only the request's flush starts the run.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn hover_waits_for_the_new_version() {
     let (_temp, mut client, main) = opened(
         "waits",
@@ -270,10 +267,6 @@ fn hover_waits_for_the_new_version() {
 /// A request whose text was replaced before any run read it is answered
 /// `ContentModified` once a run reads the newer text (D-1367).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn stale_request_gets_content_modified() {
     let (_temp, mut client, main) = opened("stale", &quick());
     client.hold(true);
@@ -289,10 +282,6 @@ fn stale_request_gets_content_modified() {
 /// A snapshot of version N answers a request parked at N, even when the
 /// document reached N + 1 while the run was on (A §4).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn snapshot_n_answers_request_n_after_edit() {
     let (_temp, mut client, main) = opened("snapshot_n", &quick());
     client.hold(true);
@@ -311,10 +300,6 @@ fn snapshot_n_answers_request_n_after_edit() {
 /// a document request on an unchanged document is answered at once from
 /// the snapshot it has (A §3.3).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn references_waits_for_all_open_docs() {
     let temp = Temp::package(
         "package",
@@ -349,10 +334,6 @@ fn references_waits_for_all_open_docs() {
 /// on the same text then gets its fallback with no run, since that run
 /// would fail again.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn failed_run_answers_fallback() {
     let temp = Temp::package("failed", "name = \n", &[("src/main.cheby", MAIN)]);
     let main = temp.at("src/main.cheby");
@@ -373,10 +354,6 @@ fn failed_run_answers_fallback() {
 /// that run gets its fallback, even when an edit came during the run, and
 /// the next run answers again (A §3.7, D-1362).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn panic_in_run_keeps_serving() {
     let (_temp, mut client, main) = opened("panic_run", &quick());
     client.hold(true);
@@ -406,10 +383,6 @@ fn panic_in_run_keeps_serving() {
 /// A text request reads the live text, so it is answered while no run can
 /// start (D-1367).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn text_request_never_waits() {
     let (temp, mut client, main) = opened("text", &quick());
     client.hold(true);
@@ -440,10 +413,6 @@ fn text_request_never_waits() {
 /// query threads go on: more panics than threads, then a request that
 /// works (A §3.7).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn panic_in_handler_answers_internal_error() {
     let (_temp, mut client, main) = opened("panic", &quick());
     let params = json!({ "textDocument": { "uri": uri(&main) } });
@@ -467,10 +436,6 @@ fn panic_in_handler_answers_internal_error() {
 
 /// A wait past `analysis.requestWaitMs` is `RequestFailed` (D-1367).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn wait_past_request_wait_ms_is_request_failed() {
     let (_temp, mut client, main) = opened("timeout", &quick());
     // The first run, which checks std, may take longer than the wait, so
@@ -499,10 +464,6 @@ fn wait_past_request_wait_ms_is_request_failed() {
 /// `$/cancelRequest` of a parked request answers it `RequestCancelled` at
 /// once (A §3.5).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn cancel_of_parked_request_answers_cancelled() {
     let (_temp, mut client, main) = opened("cancel_parked", &quick());
     client.hold(true);
@@ -517,10 +478,6 @@ fn cancel_of_parked_request_answers_cancelled() {
 /// `$/cancelRequest` of a request on the query pool sets its token, and
 /// the handler's next check ends it `RequestCancelled` (A §3.5).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn cancel_of_running_request_answers_cancelled() {
     let (_temp, mut client, main) = opened("cancel_running", &quick());
     let id = client.send(
@@ -538,10 +495,6 @@ fn cancel_of_running_request_answers_cancelled() {
 
 /// A handler's effects are sent before its response (plan §1.5).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn effects_arrive_before_the_response() {
     let (_temp, mut client, main) = opened("effects", &quick());
     let id = client.send_doc(&main);
@@ -557,10 +510,6 @@ fn effects_arrive_before_the_response() {
 /// `shutdown` answers every parked request `RequestCancelled` before its
 /// own answer (A §3.2).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn shutdown_cancels_parked_requests() {
     let (_temp, mut client, main) = opened("shutdown", &quick());
     client.hold(true);
@@ -583,10 +532,6 @@ fn shutdown_cancels_parked_requests() {
 /// 8, neither answers nor stales a request on the new version 0: requests
 /// name texts by edit stamp, not by version.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn reopened_document_waits_for_its_own_text() {
     let (_temp, mut client, main) = opened("reopen", &quick());
     // The job of version 8 starts at once; the hold keeps the next one.
@@ -604,10 +549,6 @@ fn reopened_document_waits_for_its_own_text() {
 /// (A §3.3), and a document outside every package, or a URI that names no
 /// file, gets the fallback.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn malformed_and_unrouted_requests() {
     let (temp, mut client, _main) = opened("params", &quick());
     let answer = client.request("cheby/testDoc", json!({ "textDocument": 3 }));
@@ -631,10 +572,6 @@ fn malformed_and_unrouted_requests() {
 /// URI that names no file, at once, and for a document whose run gave no
 /// snapshot, both while the request waited for that run and after it.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "builds JIT code paths; Windows waits for M6 (D-641)"
-)]
 fn an_error_fallback_is_answered_as_an_error() {
     let temp = Temp::package("no_analysis", "name = \n", &[("src/main.cheby", MAIN)]);
     let main = temp.at("src/main.cheby");

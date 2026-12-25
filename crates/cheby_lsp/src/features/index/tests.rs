@@ -221,10 +221,6 @@ const UNCLEAN: &[&str] = &["030_shop_service"];
 /// none is unknown in an example that checks. Only the examples of
 /// [`UNCLEAN`] may fail to check, and there only coverage holds.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn index_covers_every_identifier() {
     let mut total = Coverage::default();
     let mut failed: Vec<String> = Vec::new();
@@ -261,10 +257,6 @@ fn index_covers_every_identifier() {
 /// entry. Only `test` bodies, which std's base does not check (D-1370),
 /// may hold fields the index cannot place.
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn index_covers_every_identifier_of_std() {
     let base = StdBase::build(Arc::new(Globals::new())).expect("std checks");
     let analyzed = Analyzed::new(Arc::clone(base.snapshot()));
@@ -287,10 +279,6 @@ fn index_covers_every_identifier_of_std() {
 /// functions, so go to definition, references and rename see them (D-1599,
 /// D-1628, D-1647, D-1965, D-2024).
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 #[expect(
     clippy::too_many_lines,
     reason = "one row per attribute argument that the test follows"
@@ -745,10 +733,6 @@ fn clean_shapes(shapes_index: &ModuleIndex) {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn classification_on_clean_text() {
     let (_temp, analyzed) = shapes_package("clean", MAIN);
     assert!(
@@ -823,10 +807,6 @@ fn main() {
 ";
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn classification_on_a_type_error() {
     let (_temp, analyzed) = shapes_package("typed", TYPED);
     assert!(has_errors(&analyzed.snapshot), "the text has errors");
@@ -872,10 +852,6 @@ fn after(a: Int) -> Int {
 ";
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn classification_on_a_grammar_error() {
     let (_temp, analyzed) = shapes_package("broken", BROKEN);
     assert!(
@@ -901,10 +877,6 @@ fn classification_on_a_grammar_error() {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn scope_helpers() {
     let (_temp, analyzed) = shapes_package("scope", MAIN);
     let snapshot = &analyzed.snapshot;
@@ -978,10 +950,6 @@ fn first_item(analyzed: &Analyzed) -> cheby_driver::analysis::DefIndex {
 }
 
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "runs the front end, which needs JIT code; Windows is M6 (D-545, D-641)"
-)]
 fn printing_follows_the_reader() {
     let (_temp, analyzed) = shapes_package("print", MAIN);
     let snapshot = &analyzed.snapshot;

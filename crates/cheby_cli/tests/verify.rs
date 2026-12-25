@@ -15,7 +15,7 @@
     reason = "test helpers: a failed setup step fails the test"
 )]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -105,7 +105,6 @@ impl Package {
     }
 
     /// Replaces `from`, which must be there, with `to` in the file `path`.
-    #[cfg(unix)]
     fn edit(&self, path: &str, from: &str, to: &str) {
         let text = self.text(path);
         assert!(text.contains(from), "{text}");
@@ -205,7 +204,6 @@ fn a_solver_that_cannot_be_fetched_is_a_tool_error() {
 }
 
 /// The version that `cheby` pins, read from its source.
-#[cfg(unix)]
 fn pinned_version() -> String {
     include_str!("../src/verify/solver.rs")
         .lines()
@@ -216,20 +214,16 @@ fn pinned_version() -> String {
 }
 
 /// A script at `path` that answers the fixed query as Z3 `version` does.
-#[cfg(unix)]
-fn fake_z3(path: &Path, version: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::write(
+fn fake_z3(path: &Path, version: &str) -> PathBuf {
+    process::shell_script(
         path,
-        format!("#!/bin/sh\ncat > /dev/null\nprintf '(:version \"%s\")\\nunsat\\n' '{version}'\n"),
+        &format!("#!/bin/sh\ncat > /dev/null\nprintf '(:version \"%s\")\\nunsat\\n' '{version}'\n"),
     )
-    .unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    .unwrap()
 }
 
 /// A solver named by `CHEBY_Z3` is checked and then proves (D-2707).
 // @decisions: D-2707
-#[cfg(unix)]
 #[test]
 fn a_named_solver_is_checked_and_proves() {
     let package = Package::new(
@@ -239,8 +233,8 @@ fn a_named_solver_is_checked_and_proves() {
     let tools = FreshDir::create("cli-verify-z3").unwrap();
     let z3 = tools.path().join("z3");
     let version = pinned_version();
-    fake_z3(&z3, &version);
-    let z3_text = z3.display().to_string();
+    let program = fake_z3(&z3, &version);
+    let z3_text = program.display().to_string();
     let env = [("CHEBY_Z3", z3_text.as_str())];
     // Neither module has an obligation at the first level, so nothing
     // reaches the script past its check.
@@ -1274,20 +1268,18 @@ fn main() {
 /// `z3.answer` beside it, and adds a line to `z3.log` for each run. With
 /// `unsat` it proves what is false, so a build that leaves out a check
 /// shows it by going on.
-#[cfg(unix)]
 struct Credulous {
     dir: FreshDir,
+    z3: PathBuf,
 }
 
-#[cfg(unix)]
 impl Credulous {
     fn new() -> Self {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = FreshDir::create("cli-verify-credulous").unwrap();
         let z3 = dir.path().join("z3");
-        std::fs::write(
+        let z3 = process::shell_script(
             &z3,
-            format!(
+            &format!(
                 "#!/bin/sh\ninput=$(cat)\necho run >> \"$0.log\"\ncase \"$input\" in\n  \
                  *:version*) printf '(:version \"%s\")\\nunsat\\n' '{}' ;;\n  \
                  *'can hold'*) echo sat ;;\n  \
@@ -1296,8 +1288,7 @@ impl Credulous {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&z3, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let solver = Self { dir };
+        let solver = Self { dir, z3 };
         solver.answer("unsat");
         solver
     }
@@ -1310,7 +1301,7 @@ impl Credulous {
     fn verify(&self, package: &Package, args: &[&str]) -> (RunOutput, usize) {
         let log = self.dir.path().join("z3.log");
         let _ = std::fs::remove_file(&log);
-        let z3 = self.dir.path().join("z3").display().to_string();
+        let z3 = self.z3.display().to_string();
         let out = package.verify(args, &[("CHEBY_Z3", &z3)]);
         let runs = std::fs::read_to_string(&log).map_or(0, |text| text.lines().count());
         (out, runs)
@@ -1318,7 +1309,6 @@ impl Credulous {
 }
 
 /// A package whose one contract is broken: `least(0)` is not positive.
-#[cfg(unix)]
 const BROKEN: &str = "//! Prices.
 
 /// The least price from `n` up.
@@ -1329,7 +1319,6 @@ pub fn least(n: Int) -> Int
 }
 ";
 
-#[cfg(unix)]
 const BROKEN_MAIN: &str = "//! A package to verify.
 
 import std::io
@@ -1346,7 +1335,6 @@ test \"the least price\" {
 }
 ";
 
-#[cfg(unix)]
 fn broken() -> Package {
     package(
         "\n[verify]\nmodules = [\"app::billing\"]\n",
@@ -1357,7 +1345,6 @@ fn broken() -> Package {
 /// Whether the check of `least`'s clause runs in every kind of build: both
 /// targets, both profiles, `cheby test` and the REPL, each twice, so the
 /// second reads what the first left in the cache.
-#[cfg(unix)]
 #[track_caller]
 fn expect_check(package: &Package, runs: bool) {
     let executable = package.path().join("least");
@@ -1406,7 +1393,6 @@ fn expect_check(package: &Package, runs: bool) {
 }
 
 /// As [`expect_check`], in `cheby run` alone.
-#[cfg(unix)]
 #[track_caller]
 fn expect_check_in_run(package: &Package, runs: bool) {
     for args in [&["run"][..], &["run"], &["run", "--target", "js"]] {
@@ -1420,8 +1406,8 @@ fn expect_check_in_run(package: &Package, runs: bool) {
 /// or to the proof file brings it back in every one, through the build
 /// cache (D-2536, D-2551, D-2885).
 // @decisions: D-2536, D-2551, D-2558, D-2883, D-2885, D-2886
-#[cfg(unix)]
 #[test]
+#[cfg_attr(windows, ignore = "executables on Windows are M6 (D-935)")]
 fn a_proved_check_leaves_every_build_until_an_edit() {
     let package = broken();
     let solver = Credulous::new();
@@ -1492,7 +1478,6 @@ fn a_proved_check_leaves_every_build_until_an_edit() {
 /// `:reload` of an edited module brings its checks back in a session
 /// (D-2883).
 // @decisions: D-2551, D-2883
-#[cfg(unix)]
 #[test]
 fn a_session_checks_what_it_reloads() {
     use std::io::{BufRead as _, BufReader, Write as _};
@@ -1529,7 +1514,6 @@ fn a_session_checks_what_it_reloads() {
 /// A build reads the file of each dependency, whose hashes are those of the
 /// package built alone, and does not warn about it (D-2538, D-2881).
 // @decisions: D-2538, D-2881, D-2886
-#[cfg(unix)]
 #[test]
 fn the_lines_of_a_dependency_hold_where_it_is_used() {
     let library = package(
@@ -1597,7 +1581,6 @@ fn main() {
 /// its verdict rests on no earlier run. It writes nothing, and fails when
 /// the file would change (D-2354, D-2571, D-2669).
 // @decisions: D-2354, D-2571, D-2669, D-2670, D-2885, D-2892
-#[cfg(unix)]
 #[test]
 fn check_proves_again_and_compares_the_file() {
     let package = broken();
@@ -1654,7 +1637,6 @@ fn check_proves_again_and_compares_the_file() {
 /// line, no later run takes the answer, and `--check` fails with a message
 /// that names the guard (D-2879).
 // @decisions: D-2879, D-2885, D-3075
-#[cfg(unix)]
 #[test]
 fn the_time_guard_proves_nothing() {
     let package = broken();
@@ -1683,7 +1665,6 @@ fn the_time_guard_proves_nothing() {
 /// are and drops those of a module that is not verified any more, and the
 /// file goes with its last line (D-2571, D-2892).
 // @decisions: D-2571, D-2892
-#[cfg(unix)]
 #[test]
 fn a_run_keeps_the_lines_it_was_not_asked_about() {
     let rates = BROKEN.replace("least", "rate");
@@ -1927,7 +1908,6 @@ fn a_function_value_that_leaves_a_verified_module_stays_wrapped() {
 
     // A solver that proves everything: what it leaves out is all that a
     // proof may leave out.
-    #[cfg(unix)]
     {
         let (out, _) = Credulous::new().verify(&package, &[]);
         assert_eq!(out.status, Some(1), "{}{}", out.stdout, out.stderr);
@@ -2154,10 +2134,6 @@ fn expect_clauses_checked(package: &Package) {
         &["run", "--target", "js"],
         &["run", "--target", "js", "--release"],
     ] {
-        // JavaScript output needs `std::digest`, on Windows from M6 (D-2130).
-        if cfg!(windows) && args.contains(&"js") {
-            continue;
-        }
         let out = package.cheby(args, &[], None);
         assert_eq!(out.status, Some(0), "{args:?}: {}", out.stderr);
         assert_eq!(out.stdout, expected, "{args:?}");
@@ -2278,7 +2254,6 @@ fn main() {
 #[test]
 fn a_function_with_clauses_is_proved_as_a_value() {
     let package = package(VERIFIED, &[("main.cheby", VALUES)]);
-    #[cfg(unix)]
     {
         let _ = Credulous::new().verify(&package, &[]);
         let proofs = package.text("cheby.proofs");

@@ -97,9 +97,9 @@ pub mod windows_libs;
 
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
 pub use cheby_mir::Profile;
-pub use cheby_package::VerifyLevel;
 pub use cheby_package::{EXTENSION, is_valid_name, module_file, suggest_name};
 pub use cheby_package::{Kind, Target};
+pub use cheby_package::{VerifyLevel, canonicalize};
 pub use fix::{AppliedFix, apply_fixes};
 pub use js::{
     Host, JsEvaluator, JsOutput, JsProgram, PreparedJs, build_js, evaluate_constants_with,

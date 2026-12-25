@@ -140,8 +140,9 @@ pub(crate) fn runtime_symbol(name: &str) -> Option<*const u8> {
 }
 
 /// D-941's resolver: the address `symbol` resolves to in the runtime's
-/// symbols, then in `libraries` in order, then in the process; `None`
-/// when nothing defines it. The JIT binds a native symbol to the same
+/// symbols, then in `libraries` in order, then in the process, then among
+/// the C functions the runtime supplies (D-3158); `None` when nothing
+/// defines it. The JIT binds a native symbol to the same
 /// address, and the driver decides E0053 with it before anything runs
 /// (D-943).
 #[must_use]
@@ -152,7 +153,13 @@ pub fn resolve(symbol: &str, libraries: &[std::sync::Arc<NativeLibrary>]) -> Opt
     libraries
         .iter()
         .find_map(|library| library.lookup(symbol))
-        .or_else(|| loader::lookup_process(symbol))
+        .or_else(|| process_symbol(symbol))
+}
+
+/// The address of `symbol` in the process, or that of the runtime's own
+/// function for a C library that lacks it (D-3158).
+pub(crate) fn process_symbol(symbol: &str) -> Option<*const u8> {
+    loader::lookup_process(symbol).or_else(|| cheby_runtime::c_library::supplied(symbol))
 }
 
 #[cfg(unix)]
