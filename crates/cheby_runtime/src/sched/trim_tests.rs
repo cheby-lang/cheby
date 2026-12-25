@@ -151,7 +151,9 @@ fn an_idle_worker_empties_its_block_cache_and_collects_once() {
 /// `idle_trim`. The monitor's looks, 10 ms apart while a fiber runs and
 /// 100 ms apart while none does, all but never land in one of its short
 /// runs, so its worker is asked to trim and trims while the heartbeat goes
-/// on. Two requests to one worker are at least `idle_trim` apart, in the
+/// on. Windows wakes the monitor and the heartbeat at the same tick of its
+/// clock, 16 ms apart, so there many looks do land in a run, and the three
+/// trims may take seconds. Two requests to one worker are at least `idle_trim` apart, in the
 /// monitor's own look times.
 fn a_heartbeat_is_trimmed(threads: usize) {
     const IDLE_TRIM: Duration = Duration::from_millis(50);
@@ -159,7 +161,7 @@ fn a_heartbeat_is_trimmed(threads: usize) {
     let beats = root(&runtime, |me| {
         let start = Instant::now();
         let mut beats: u64 = 0;
-        while shared_of(me).probe.trims().len() < 3 && start.elapsed() < cap() {
+        while shared_of(me).probe.trims().len() < 3 && start.elapsed() < cap() * 6 {
             sleep(me, Duration::from_millis(5));
             churn(8);
             beats = beats.wrapping_add(1);
