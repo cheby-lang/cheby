@@ -666,13 +666,24 @@ struct TempDir {
 impl TempDir {
     fn new() -> Result<Self, Error> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
         let parent = std::env::temp_dir();
         cheby_link::link::sweep_dead(&parent, TEMP_PREFIX);
-        let path = parent.join(format!("{TEMP_PREFIX}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        create_dir(&path)?;
-        Ok(Self { path })
+        // A directory that is there already is another user's or a leftover,
+        // and no library is loaded from it.
+        loop {
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!("{TEMP_PREFIX}-{}-{n}", crate::process_id()));
+            match cheby_link::own_dir::create_private(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => {}
+                Err(e) => {
+                    return Err(Error::new(format!(
+                        "cannot create `{}`: {e}",
+                        path.display()
+                    )));
+                }
+            }
+        }
     }
 }
 

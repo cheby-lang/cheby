@@ -40,6 +40,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
+use cheby_link::own_dir::create_private;
+
 use super::writer::{EntryId, FileBytes, Submit, Writer};
 use super::{BuildId, Hash128, Key, StoreError};
 
@@ -840,18 +842,4 @@ fn create_private_dir(dir: &Path) -> Result<(), StoreError> {
         Err(_) if dir.is_dir() => Ok(()),
         made => made.map_err(|e| StoreError::io(dir, e)),
     }
-}
-
-/// Creates the directory `dir`, which only its owner can use.
-#[cfg(unix)]
-pub(crate) fn create_private(dir: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
-    fs::DirBuilder::new().mode(0o700).create(dir)
-}
-
-/// Creates the directory `dir`, which only its owner, the system and the
-/// administrators can use (D-3171).
-#[cfg(windows)]
-pub(crate) fn create_private(dir: &Path) -> io::Result<()> {
-    cheby_link::access::create_private(dir)
 }

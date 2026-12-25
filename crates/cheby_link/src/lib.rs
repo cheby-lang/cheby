@@ -47,7 +47,7 @@ use std::path::PathBuf;
 use cheby_codegen_clif::record::RecordError;
 
 #[cfg(windows)]
-pub mod access;
+mod access;
 pub mod archive;
 pub mod cc;
 mod coff;
@@ -79,6 +79,7 @@ pub mod msvc;
 mod msvc_tests;
 pub mod native_libs;
 pub mod object;
+pub mod own_dir;
 pub mod program;
 pub mod shlib;
 pub mod stubs;

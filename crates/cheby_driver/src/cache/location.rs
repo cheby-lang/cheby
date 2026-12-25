@@ -26,7 +26,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::store::{Store, create_private, create_private_dir_all};
+use cheby_link::own_dir::{create_private, is_own_directory, process_alive};
+
+use super::store::{Store, create_private_dir_all};
 use super::{BuildId, StoreError};
 
 /// The environment the location reads, passed as a value so that tests
@@ -214,8 +216,8 @@ impl Store {
 /// `base` are never touched, and every failure is ignored: the sweep only
 /// tidies up. A process in another pid namespace that shares `base` looks
 /// dead, and its store may go; its writes are best effort and its reads
-/// then miss (D-1129). On Windows [`cheby_link::access`] answers both
-/// questions (D-3172).
+/// then miss (D-1129). [`cheby_link::own_dir`] answers both questions
+/// (D-3172).
 fn sweep_dead_temporaries(base: &Path) {
     let Ok(entries) = fs::read_dir(base) else {
         return;
@@ -240,19 +242,6 @@ fn sweep_dead_temporaries(base: &Path) {
     }
 }
 
-#[cfg(windows)]
-use cheby_link::access::{is_own_directory, process_alive};
-
-/// Whether `path` is a directory, not a link to one, of the effective user.
-#[cfg(unix)]
-fn is_own_directory(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    // SAFETY: `geteuid` takes no arguments, cannot fail and touches no
-    // memory of ours.
-    let euid = unsafe { libc::geteuid() };
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == euid)
-}
-
 /// The process id in a temporary store's name `cheby-cache-<pid>-<n>`, or
 /// `None` for any other name.
 pub(crate) fn temporary_pid(name: &str) -> Option<u32> {
@@ -263,25 +252,6 @@ pub(crate) fn temporary_pid(name: &str) -> Option<u32> {
     } else {
         None
     }
-}
-
-/// Whether the process `pid` exists: `kill(pid, 0)` succeeds or fails
-/// with anything but `ESRCH`, such as `EPERM` for another user's process.
-/// A pid that `pid_t` cannot hold, or 0, counts as alive, so it is never
-/// swept.
-#[cfg(unix)]
-fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return true;
-    };
-    if pid <= 0 {
-        return true;
-    }
-    // SAFETY: signal 0 sends nothing: `kill` only checks that the process
-    // exists and may be signalled, and touches no memory of ours. `pid` is
-    // positive, so it names one process, never a process group.
-    let result = unsafe { libc::kill(pid, 0) };
-    result == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 /// Checks that only the effective user can write `root` (D-959).
@@ -304,7 +274,7 @@ pub(crate) fn check_root(root: &Path) -> Result<(), StoreError> {
 /// write `root` (D-3171).
 #[cfg(windows)]
 pub(crate) fn check_root(root: &Path) -> Result<(), StoreError> {
-    match cheby_link::access::write_problem(root) {
+    match cheby_link::own_dir::write_problem(root) {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(StoreError::UnsafeRoot {
             root: root.to_path_buf(),
@@ -312,6 +282,16 @@ pub(crate) fn check_root(root: &Path) -> Result<(), StoreError> {
         }),
         Err(e) => Err(StoreError::io(root, e)),
     }
+}
+
+/// The browser build of the compiler has no other users.
+#[cfg(not(any(unix, windows)))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the checks of Unix and Windows return errors"
+)]
+pub(crate) fn check_root(_root: &Path) -> Result<(), StoreError> {
+    Ok(())
 }
 
 /// What makes a root owned by `uid` with `mode` unsafe for the user
