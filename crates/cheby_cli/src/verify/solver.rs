@@ -35,7 +35,7 @@ pub(crate) const Z3_VERSION: &str = "5.5.0";
 /// The release that holds the assets of [`SUMS`]: `z3-<version>`, or
 /// `z3-<version>-<n>` for the `n`th build of the version (D-2705, D-3195). It
 /// changes together with the sums, once `release.yml` has published it.
-pub(crate) const Z3_RELEASE: &str = "z3-5.5.0";
+pub(crate) const Z3_RELEASE: &str = "z3-5.5.0-2";
 
 /// The variable that names a `z3` executable by an absolute path
 /// (D-2707).
