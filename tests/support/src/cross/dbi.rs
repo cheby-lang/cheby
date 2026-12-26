@@ -17,6 +17,8 @@ use super::pdb::{Reader, files, part};
 const NO_STREAM: u16 = u16::MAX;
 /// The size of a contribution.
 const CONTRIBUTION: usize = 28;
+/// Where the checksum of its data lies in a contribution.
+const CHECKSUM: usize = 20;
 /// The flag of a section that has no bytes in its object.
 const UNINITIALIZED: u32 = 0x80;
 /// The most contributions of a module, or values of a field, that a name has.
@@ -135,9 +137,9 @@ impl<'a> Lists<'a> {
 /// The modules in `stream`.
 pub(super) fn modules(stream: &[u8]) -> Option<Vec<Module>> {
     let mut list = Reader(Lists::read(stream)?.modules);
+    let len = list.0.len();
     let mut out = Vec::new();
     while !list.0.is_empty() {
-        let left = list.0.len();
         let entry = list.take(64)?;
         let mut from = Reader(entry);
         let number = from.u32()?;
@@ -163,13 +165,44 @@ pub(super) fn modules(stream: &[u8]) -> Option<Vec<Module>> {
             entry: entry.to_vec(),
             numbers,
         });
-        // An entry has a multiple of 4 bytes.
-        let odd = left.saturating_sub(list.0.len()) % 4;
-        list.take(if odd == 0 {
-            0
-        } else {
-            4_usize.saturating_sub(odd)
-        })?;
+        list.align(len)?;
+    }
+    Some(out)
+}
+
+/// Where the checksums of the data lie in `stream` for the contributions that
+/// have no data: the first contribution of a module in its entry, and those in
+/// the list of all of them.
+pub(super) fn checksums_of_no_data(stream: &[u8]) -> Option<Vec<usize>> {
+    let lists = Lists::read(stream)?;
+    let mut out = Vec::new();
+    let mut check = |at: usize, bytes: &[u8]| {
+        let one = Contribution::read(&mut Reader(bytes))?;
+        if one.field("size") == 0 || one.field("flags") & UNINITIALIZED != 0 {
+            out.push(at.checked_add(CHECKSUM)?);
+        }
+        Some(())
+    };
+    let modules_at = lists.header.len();
+    let mut list = Reader(lists.modules);
+    while !list.0.is_empty() {
+        let at = lists.modules.len().checked_sub(list.0.len())?;
+        // The number of the module, then the contribution.
+        let first = list.0.get(4..)?;
+        check(modules_at.checked_add(at)?.checked_add(4)?, first)?;
+        list.take(64)?;
+        let (_name, _object) = (list.text()?, list.text()?);
+        list.align(lists.modules.len())?;
+    }
+    let contributions_at = modules_at.checked_add(lists.modules.len())?;
+    let mut list = Reader(lists.contributions);
+    if !list.0.is_empty() {
+        list.take(4)?;
+    }
+    while !list.0.is_empty() {
+        let at = lists.contributions.len().checked_sub(list.0.len())?;
+        let bytes = list.take(CONTRIBUTION)?;
+        check(contributions_at.checked_add(at)?, bytes)?;
     }
     Some(out)
 }

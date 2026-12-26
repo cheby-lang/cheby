@@ -1151,6 +1151,8 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3258 | L7: an input of `lld-link` has no directory in its name, whose separator is the host's    |
 | D-3270 | L7: the comparison of executables takes a PDB apart and prints the names that differ      |
 | D-3271 | L7: the list of modules of a PDB is taken apart too, with its numbers in the names        |
+| D-3272 | L7: CI allows one difference of the Rust toolchain's `lld`, checksums of no data          |
+| D-3273 | L7: a release compares what its five archives build, with nothing allowed to differ       |
 | D-3262 | Every integer in natvis asks for its base, since `cdb` prints unsigned ones in base 16    |
 
 ## Open questions

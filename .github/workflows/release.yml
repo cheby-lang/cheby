@@ -60,6 +60,15 @@
 #   (D-3244). `cheby build` for Windows links Microsoft's libraries, whose
 #   terms the owner of the repository accepted for this job (D-3232):
 #   `ACCEPT_MICROSOFT_TERMS` below is the one place that turns it off.
+# - `builds` and `same-bytes`: an executable is the same bytes from every
+#   host, with the `lld` that each `cheby` holds and no exception (D-2491,
+#   D-3273). ci.yml checks every example, but with the `lld` of the Rust
+#   toolchain, and allows its one difference (D-3272). Here each of the five
+#   archives builds the examples of `EXAMPLES` in both profiles for all five
+#   platforms, with the packs of this run, and `cargo xtask same-bytes`
+#   compares them. Builds for Windows read Microsoft's libraries by the word of
+#   `ACCEPT_MICROSOFT_TERMS`, outside `target/`, and no job caches or uploads
+#   them (D-3232). A failure stops `publish`, and a dry run runs both jobs.
 # A manual dispatch with `mirror` set builds and publishes only Z3's
 # mirror, from any branch whose head ci.yml has passed, and makes no
 # toolchain release (D-2764).
@@ -104,6 +113,10 @@ env:
   # The owner of the repository accepted Microsoft's terms for this workflow on
   # 2026-12-25, as for ci.yml's jobs (D-3165, D-3232).
   ACCEPT_MICROSOFT_TERMS: "true"
+  # What `builds` builds and `same-bytes` compares: a small program, one with
+  # the HTTP client and TLS, and one that starts processes.
+  EXAMPLES: >-
+    --example 001_hello_world --example 031_web_scraper --example 036_process
 
 defaults:
   run:
@@ -1132,8 +1145,117 @@ jobs:
           if ($archives.Count -ne 2) { throw "there are $($archives.Count) packs for Windows" }
           foreach ($archive in $archives) { Assert-NoBuildPath $archive $windowsPath }
 
+  builds:
+    name: builds (${{ matrix.platform }})
+    needs: [plan, build]
+    strategy:
+      # Each host reports its own result.
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            platform: macos-aarch64
+            runner: macos-15
+          - target: x86_64-unknown-linux-gnu
+            platform: linux-x86_64
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+            runner: windows-2025
+          - target: aarch64-pc-windows-msvc
+            platform: windows-aarch64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      # For `xtask`, which runs the archive's `cheby` and lists the parts.
+      - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/download-artifact@v7
+        with:
+          name: dist-${{ matrix.target }}
+          path: ${{ runner.temp }}/releases/latest/download
+      # Where this `cheby` looks for its packs: the release it came with.
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pack-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/releases/download/${{ needs.plan.outputs.channel == 'stable' && needs.plan.outputs.tag || 'nightly' }}
+      - name: Microsoft's libraries (D-3165, D-3232)
+        if: env.ACCEPT_MICROSOFT_TERMS == 'true'
+        run: |
+          libs="$RUNNER_TEMP/windows-libs"
+          if [ "$RUNNER_OS" = Windows ]; then libs=$(cygpath -w "$libs"); fi
+          cargo xtask windows-libs --pinned --both --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
+      - name: Builds for every platform with the archive's cheby
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          temp=$RUNNER_TEMP
+          exe=
+          slash=
+          # `D:/a/_temp`: `tar` and `cheby` read it, and a `file` URL has one
+          # more slash before the drive.
+          if [ "$RUNNER_OS" = Windows ]; then
+            temp=$(cygpath -m "$temp")
+            exe=.exe
+            slash=/
+          fi
+          mkdir "$temp/toolchain" "$temp/same-bytes"
+          (cd "$temp/toolchain" && tar -xzf "../releases/latest/download/cheby-$TARGET.tar.gz")
+          cheby=$(echo "$temp"/toolchain/cheby-*/bin/cheby$exe)
+          [ "$("$cheby" --version)" = "$(cat "$temp/releases/latest/download/version.txt")" ]
+          export CHEBY_RELEASES_URL="file://$slash$temp/releases"
+          # The terms turned off leave out Windows here and in `same-bytes`.
+          platforms=
+          if [ "$ACCEPT_MICROSOFT_TERMS" != true ]; then
+            platforms="--platform macos-aarch64 --platform linux-x86_64 --platform linux-aarch64"
+          fi
+          # shellcheck disable=SC2086 # Lists of options.
+          cargo xtask same-bytes "$temp/same-bytes" --cheby "$cheby" $EXAMPLES $platforms
+      - uses: actions/upload-artifact@v7
+        with:
+          name: same-bytes-${{ matrix.platform }}
+          path: ${{ runner.temp }}/same-bytes
+          if-no-files-found: error
+          retention-days: 1
+
+  same-bytes:
+    needs: [plan, builds]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/c-compiler
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: same-bytes-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/same-bytes
+      # No `--toolchain-lld`: what a release builds has no exception (D-3273).
+      - name: The same bytes from every host (D-2491)
+        run: |
+          set -euo pipefail
+          platforms=
+          if [ "$ACCEPT_MICROSOFT_TERMS" != true ]; then
+            platforms="--platform macos-aarch64 --platform linux-x86_64 --platform linux-aarch64"
+          fi
+          # shellcheck disable=SC2086 # Lists of options.
+          cargo xtask same-bytes "$RUNNER_TEMP/same-bytes" $EXAMPLES $platforms | tee -a "$GITHUB_STEP_SUMMARY"
+
   publish:
-    needs: [plan, build, smoke, smoke-windows, z3-check]
+    needs: [plan, build, smoke, smoke-windows, same-bytes, z3-check]
     # Never in a dry run, whatever the jobs before it did, and never without
     # a tag to publish under, which a dry run does not have (D-3189). Each
     # job is named, since the implied `success()` also asks for the jobs
@@ -1143,7 +1265,7 @@ jobs:
       !cancelled() && !inputs.dry_run && needs.plan.outputs.tag != '' &&
       needs.plan.result == 'success' && needs.build.result == 'success' &&
       needs.smoke.result == 'success' && needs.smoke-windows.result == 'success' &&
-      needs.z3-check.result == 'success'
+      needs.same-bytes.result == 'success' && needs.z3-check.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

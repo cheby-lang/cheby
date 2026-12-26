@@ -30,9 +30,9 @@ use pdb2::{FallibleIterator as _, IdData, LineInfo, PDB, SymbolData, TypeData};
 
 use cheby_codegen_clif::record::{CodeRecord, SymbolLinkage};
 use cheby_codegen_clif::{SourceRow, mangle};
-use cheby_test_support::cross::parts::differences;
-use cheby_test_support::cross::pdb::of;
-use cheby_test_support::pe::same_but_for_the_name;
+use cheby_test_support::cross::parts::{self, Part, difference, differences, excused};
+use cheby_test_support::cross::pdb::{checksums_of_no_data, of};
+use cheby_test_support::pe::{name_dependent, same_but_for_the_name};
 
 use crate::coff_tests::{arch, entries_calling, runtime, windows_isa};
 use crate::dsym::DebugRecords;
@@ -790,6 +790,123 @@ fn pdb_parts_for_the_comparison() {
         let _ = of(&pdb[..len]);
     }
     assert!(of(&pdb[..4096]).is_err());
+}
+
+/// The parts of an executable that has `exe` and `pdb`.
+fn parts_of(exe: &[u8], pdb: &[u8]) -> Result<Vec<Part>, String> {
+    let dir = TestDir::new("pdb-pair");
+    std::fs::write(dir.path().join("app"), exe).unwrap();
+    std::fs::write(dir.path().join("app.pdb"), pdb).unwrap();
+    parts::of(&dir.path().join("app"))
+}
+
+/// `exe` and `pdb` as an `lld` would write them that gives sections without
+/// data the checksum `sum`, with `hash` as the first word of the PDB's hash.
+fn with_checksum(exe: &[u8], pdb: &[u8], sum: u32, hash: u32) -> (Vec<u8>, Vec<u8>) {
+    let (mut exe, mut pdb) = (exe.to_vec(), pdb.to_vec());
+    let places = checksums_of_no_data(&pdb).unwrap();
+    // Those of the zeroed data of `start`, and of its empty section.
+    assert!(places.len() >= 2, "{places:?}");
+    for place in places {
+        pdb[place].copy_from_slice(&sum.to_le_bytes());
+    }
+    let id = |bytes: &[u8]| {
+        let end = bytes.windows(8).position(|text| text == b"LLD PDB.");
+        end.unwrap() - 8
+    };
+    let hash = hash.to_le_bytes();
+    let stamps = name_dependent(&exe).unwrap();
+    for stamp in &stamps[..stamps.len() - 1] {
+        exe[stamp.clone()].copy_from_slice(&hash);
+    }
+    for bytes in [&mut exe, &mut pdb] {
+        let at = id(bytes);
+        bytes[at..at + 4].copy_from_slice(&hash);
+    }
+    // The PDB has the hash's first word once more, before a count.
+    let at = id(&pdb);
+    pdb[at - 8..at - 4].copy_from_slice(&hash);
+    (exe, pdb)
+}
+
+/// The one difference that the comparison allows between a Windows host and
+/// another: the checksums of sections without data, one of two values each,
+/// and the hashes that follow from them. One step beyond is a difference.
+// @decisions: D-3272
+#[test]
+fn pdb_checksums_of_no_data() {
+    let dir = TestDir::new("pdb-checksums");
+    let (exe, pdb) = build(dir.path(), &with_lines(record()), DebugInfo::Lines);
+    let (exe, pdb) = with_checksum(&exe, &pdb, 0, 1);
+    let windows = parts_of(&exe, &pdb).unwrap();
+    let (other_exe, other_pdb) = with_checksum(&exe, &pdb, u32::MAX, 2);
+    let other = parts_of(&other_exe, &other_pdb).unwrap();
+    let count = checksums_of_no_data(&pdb).unwrap().len();
+    assert!(difference(&windows, &other).is_some());
+    assert_eq!(excused(&windows, &other), Some(count));
+    // Not the other way round, and nothing where nothing differs.
+    assert_eq!(excused(&other, &windows), None);
+    assert_eq!(excused(&windows, &windows), None);
+    assert_eq!(excused(&other, &other), None);
+
+    // A third value.
+    let (exe_3, pdb_3) = with_checksum(&exe, &pdb, 1, 2);
+    assert_eq!(excused(&windows, &parts_of(&exe_3, &pdb_3).unwrap()), None);
+    // The two values, but for a section with data: the contribution before the
+    // last one of zeroed data in the list of all of them.
+    let place = checksums_of_no_data(&pdb).unwrap().pop().unwrap();
+    let at = place.start - 28;
+    let word = |at: usize| u32::from_le_bytes(pdb[at..at + 4].try_into().unwrap());
+    let (size, flags) = (word(at - 12), word(at - 8));
+    assert!(
+        size > 0 && flags & 0x80 == 0,
+        "size {size}, flags {flags:#x}"
+    );
+    let with_data = |pdb: &[u8], sum: u32| {
+        let mut pdb = pdb.to_vec();
+        pdb[at..at + 4].copy_from_slice(&sum.to_le_bytes());
+        pdb
+    };
+    let zero = parts_of(&exe, &with_data(&pdb, 0)).unwrap();
+    let ones = parts_of(&other_exe, &with_data(&other_pdb, u32::MAX)).unwrap();
+    assert_eq!(excused(&zero, &ones), None);
+    let zeros = parts_of(&other_exe, &with_data(&other_pdb, 0)).unwrap();
+    assert_eq!(excused(&zero, &zeros), Some(count));
+    // A byte of the PDB that is no checksum of no data and no hash, all over
+    // the file.
+    let allowed = {
+        let mut places = checksums_of_no_data(&other_pdb).unwrap();
+        let end = other_pdb.windows(8).position(|text| text == b"LLD PDB.");
+        let id = end.unwrap() - 8;
+        places.extend([id..id + 8, id - 8..id - 4]);
+        places
+    };
+    let mut tried = 0;
+    for at in (0..other_pdb.len()).step_by(61) {
+        if allowed.iter().any(|range| range.contains(&at)) {
+            continue;
+        }
+        let mut changed = other_pdb.clone();
+        changed[at] ^= 1;
+        let found = parts_of(&other_exe, &changed);
+        assert!(
+            found.is_err() || excused(&windows, &found.unwrap()).is_none(),
+            "byte {at} of the PDB"
+        );
+        tried += 1;
+    }
+    assert!(tried > 100);
+    // Each byte of the executable.
+    let stamps = name_dependent(&other_exe).unwrap();
+    for at in 0..other_exe.len() {
+        let mut changed = other_exe.clone();
+        changed[at] ^= 1;
+        let found = parts_of(&changed, &other_pdb);
+        assert!(
+            found.is_err() || excused(&windows, &found.unwrap()).is_none(),
+            "byte {at} of the executable, whose hashes are at {stamps:?}"
+        );
+    }
 }
 
 /// Under another name of the same length an executable differs only in the
