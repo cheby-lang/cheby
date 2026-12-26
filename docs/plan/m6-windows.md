@@ -6,11 +6,11 @@ dependencies and what "done" means are in [`m6-v1.md`](m6-v1.md). The rules for 
 
 ## Where M6 stands
 
-The Windows lane is done, its debuggers included, and everything is merged into `m6`. The rest of M6 needs no Windows host:
+The Windows lane is done, its debuggers included, and everything is merged into `main`. The rest of M6 needs no Windows host:
 CI's runners build and test both architectures.
 
-- L7 waits for the release workflow, which compares what the shipped `lld` links on all five hosts (D-3273).
-- H7's thirty nights count on `main` alone, once `m6` is merged there. X1, the exit, follows them.
+- L7 is done: the release workflow found the same bytes from all five hosts (D-3273).
+- H7's thirty nights count on `main` since 2026-12-26. X1, the exit, follows them.
 
 This file stays for a person who works on Cheby on Windows. The header of `.github/workflows/ci.yml` lists what CI leaves
 out there and why (D-3144, D-3148).
