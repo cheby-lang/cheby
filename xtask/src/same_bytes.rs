@@ -3,8 +3,8 @@
 //!
 //! `DIR` is the directory that the `@cross` trials of the conformance harness
 //! fill (`CHEBY_CROSS_BUILD`), merged from every host's. It holds the hashes
-//! of the parts of each example's executable, in debug and in release
-//! ([`cheby_test_support::cross::parts`]). For each platform the lists of
+//! of the parts of each example's executable, in debug, in release and for a few
+//! examples in the other builds of [`Build`] (D-3259, D-3275) ([`cheby_test_support::cross::parts`]). For each platform the lists of
 //! every host are compared with those of the first, and a difference is
 //! printed with the example, the two hosts and the first part that differs.
 //! For one executable of each pair every part that differs follows, with the
@@ -34,10 +34,9 @@ mod build;
 use std::path::PathBuf;
 
 use cheby_driver::Platform;
-use cheby_test_support::cross::Exchange;
 use cheby_test_support::cross::parts::{self, Part};
+use cheby_test_support::cross::{Build, Exchange};
 use cheby_test_support::example::{self, Example};
-use cheby_test_support::ui::release_trial_name;
 
 #[derive(clap::Args, Debug)]
 pub(crate) struct Args {
@@ -96,7 +95,7 @@ pub(crate) fn run(root: &std::path::Path, args: &Args) -> Result<(), String> {
     }
     let names: Vec<String> = examples
         .iter()
-        .flat_map(|ex| [ex.name.clone(), release_trial_name(&ex.name)])
+        .flat_map(|ex| Build::of(&ex.name).into_iter().map(|b| b.name(&ex.name)))
         .collect();
     let report = compare(&exchange, &platforms, &names, args.toolchain_lld)?;
     print!("{}", text(&report, platforms.len(), names.len()));

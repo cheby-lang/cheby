@@ -1153,6 +1153,10 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3271 | L7: the list of modules of a PDB is taken apart too, with its numbers in the names        |
 | D-3272 | L7: CI allows one difference of the Rust toolchain's `lld`, checksums of no data          |
 | D-3273 | L7: a release compares what its five archives build, with nothing allowed to differ       |
+| D-3259 | L7: builds with `--debug-info` are compared too, between two paths and between hosts      |
+| D-3274 | L7: `check-determinism` compares the JavaScript of each example that runs there           |
+| D-3275 | L7: a build without `-o` is compared between hosts, by the names of its files too         |
+| D-3276 | L7: a `@cross` build that is only compared has no poisoning checks, as a user's has none  |
 | D-3262 | Every integer in natvis asks for its base, since `cdb` prints unsigned ones in base 16    |
 
 ## Open questions

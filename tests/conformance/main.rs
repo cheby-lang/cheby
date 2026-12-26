@@ -113,7 +113,9 @@
 //! build --platform` and leaves the executable in the directory that
 //! `CHEBY_CROSS_BUILD` names, a trial `<name>@cross=<platform>@release`,
 //! which builds it in the release profile and leaves the hashes of the
-//! executable's parts (D-3246), and a trial `<name>@cross-run=<host>` for each
+//! executable's parts (D-3246), for a few examples the trials
+//! `…@debug-info` and `…@default-output`, which do so for a build with
+//! `--debug-info` and one without `-o` (D-3259, D-3275), and a trial `<name>@cross-run=<host>` for each
 //! platform as the host, which runs what that host left for this platform
 //! in the directory that `CHEBY_CROSS_RUN` names, as the `@aot` trial runs
 //! its own. Without the variable they are ignored. So are the builds for

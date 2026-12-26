@@ -30,6 +30,9 @@ const ONES: &str = "the PDB's checksums of no data that are 0xffffffff: ";
 const NEUTRAL_PDB: &str = "the PDB without its hash and with every checksum of no data 0";
 const NEUTRAL: &str = "the whole file without the hashes that follow from the PDB";
 
+/// What the name of a part starts with that stands for a file's name (D-3275).
+const FILE: &str = "the file ";
+
 /// A part of an executable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
@@ -65,7 +68,15 @@ pub fn of(path: &Path) -> Result<Vec<Part>, String> {
         name.push(suffix);
         PathBuf::from(name)
     };
-    let file = beside(".pdb");
+    // `cheby_link::pdb::file_name`: `app.pdb` for both `app.exe` and `app`.
+    let exe = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    let file = if exe {
+        path.with_extension("pdb")
+    } else {
+        beside(".pdb")
+    };
     if file.is_file() {
         let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let error = |e: String| format!("{}: {e}", file.display());
@@ -88,6 +99,39 @@ pub fn of(path: &Path) -> Result<Vec<Part>, String> {
             parts.push(Part::new(format!(".dSYM/{name}"), &bytes));
         }
     }
+    Ok(parts)
+}
+
+/// The parts of the one executable that `cheby build` wrote into `package`
+/// without `-o`, then a part without bytes for the name of each file under
+/// `build/` there (D-3275).
+///
+/// # Errors
+///
+/// No executable or more than one, and those of [`of()`].
+pub fn of_package(package: &Path) -> Result<Vec<Part>, String> {
+    let mut files = Vec::new();
+    files_under(&package.join("build"), "build/", &mut files)?;
+    files.sort();
+    let executables: Vec<&String> = files
+        .iter()
+        .filter(|file| {
+            let pdb = Path::new(file).extension().is_some_and(|e| e == "pdb");
+            !pdb && !file.contains(".dSYM/")
+        })
+        .collect();
+    let [executable] = executables.as_slice() else {
+        return Err(format!(
+            "{}: a build wrote {} executables: {files:?}",
+            package.display(),
+            executables.len()
+        ));
+    };
+    let mut parts = of(&package.join(executable))?;
+    let names = files
+        .iter()
+        .map(|file| Part::new(format!("{FILE}{file}"), &[]));
+    parts.extend(names);
     Ok(parts)
 }
 
@@ -213,7 +257,7 @@ pub fn read(text: &str) -> Result<Vec<Part>, String> {
 ///
 /// So this asks that the PDBs and the executables are the same bytes once
 /// these checksums and these hashes are 0, and that the Windows host wrote no
-/// `0xffffffff`. It can go when Rust builds its `lld` with one setting for
+/// `0xffffffff`, and that both wrote files of the same names (D-3275). It can go when Rust builds its `lld` with one setting for
 /// every host: `LLVM_ENABLE_ZLIB` in `src/bootstrap/src/core/build_steps/llvm.rs`.
 #[must_use]
 pub fn excused(windows: &[Part], other: &[Part]) -> Option<usize> {
@@ -225,8 +269,16 @@ pub fn excused(windows: &[Part], other: &[Part]) -> Option<usize> {
         let of = |parts: &[Part]| parts.iter().find(|part| part.name == name).cloned();
         of(windows).is_some_and(|part| of(other) == Some(part))
     };
+    let files = |parts: &[Part]| -> Vec<Part> {
+        let named = parts.iter().filter(|part| part.name.starts_with(FILE));
+        named.cloned().collect()
+    };
     let count = ones(other).filter(|count| *count > 0)?;
-    (ones(windows) == Some(0) && same(NEUTRAL_PDB) && same(NEUTRAL)).then_some(count)
+    (ones(windows) == Some(0)
+        && same(NEUTRAL_PDB)
+        && same(NEUTRAL)
+        && files(windows) == files(other))
+    .then_some(count)
 }
 
 /// The parts that hold a hash of the others or their places, so they differ
@@ -361,6 +413,10 @@ mod tests {
         // `cheby_link`'s tests take a PDB apart, which they link.
         fs::write(scratch.path().join("app.pdb"), "pdb").unwrap();
         assert!(of(&program).unwrap_err().contains("it is no PDB"));
+        // The PDB of `app.exe` has the same name (D-3163).
+        let windows = scratch.path().join("app.exe");
+        fs::copy(&program, &windows).unwrap();
+        assert!(of(&windows).unwrap_err().contains("it is no PDB"));
     }
 
     // @decisions: D-3246

@@ -1,23 +1,24 @@
-//! The trials of builds for other platforms (D-3197, D-3246,
-//! `cheby_test_support::cross`).
+//! The trials of builds for other platforms (D-3197, D-3246, D-3259,
+//! D-3275, `cheby_test_support::cross`).
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use cheby_driver::Platform;
 use cheby_test_support::aot;
 use cheby_test_support::cache::FreshDir;
-use cheby_test_support::cross::{self, Exchange};
+use cheby_test_support::cross::{self, Build, Exchange};
 use cheby_test_support::example::Example;
-use cheby_test_support::milestone::{Setting, Verdicts};
-use cheby_test_support::process::RunOutput;
+use cheby_test_support::milestone::{POISON_ENV, Setting, Verdicts};
+use cheby_test_support::process::{self, RunOutput};
 use cheby_test_support::threads::Variant;
-use cheby_test_support::ui::{RELEASE_FLAG, RELEASE_MILESTONE, release_trial_name};
+use cheby_test_support::ui::RELEASE_MILESTONE;
 use libtest_mimic::Trial;
 
-use super::{Run, cheby, later_trial, run_executable};
+use super::{CHEBY, Run, child_env, later_trial, run_executable};
 
-/// The `@cross`, `@cross@release` and `@cross-run` trials of `examples` (D-3197,
-/// `cheby_test_support::cross`). The pairs that are off are ignored here,
+/// The `@cross` trials of each [`Build`] of `examples` and their `@cross-run`
+/// trials (D-3197, `cheby_test_support::cross`). The pairs that are off are ignored here,
 /// and nowhere else.
 ///
 /// # Errors
@@ -53,24 +54,17 @@ pub(super) fn trials(
             let trial = |name, check: Check, on: bool| {
                 later_trial(name, milestone, current, verdicts, check).with_ignored_flag(!on)
             };
-            let (example, base, exchange) = (ex.clone(), run.clone(), build.clone());
-            trials.push(trial(
-                cross::build_trial_name(&ex.name, other.name()),
-                Box::new(move || {
-                    let exchange = exchange.ok_or("CHEBY_CROSS_BUILD is not set")?;
-                    build_for(&example, here, other, &exchange, &base)
-                }),
-                build.is_some() && builds,
-            ));
-            let (example, base, exchange) = (ex.clone(), run.clone(), build.clone());
-            trials.push(trial(
-                release_trial_name(&cross::build_trial_name(&ex.name, other.name())),
-                Box::new(move || {
-                    let exchange = exchange.ok_or("CHEBY_CROSS_BUILD is not set")?;
-                    release_for(&example, here, other, &exchange, &base)
-                }),
-                build.is_some() && builds,
-            ));
+            for kind in Build::of(&ex.name) {
+                let (example, base, exchange) = (ex.clone(), run.clone(), build.clone());
+                trials.push(trial(
+                    kind.name(&cross::build_trial_name(&ex.name, other.name())),
+                    Box::new(move || {
+                        let exchange = exchange.ok_or("CHEBY_CROSS_BUILD is not set")?;
+                        build_for(&example, kind, here, other, &exchange, &base)
+                    }),
+                    build.is_some() && builds,
+                ));
+            }
             let (example, base, exchange) = (ex.clone(), run.clone(), runs.clone());
             let variants = aot::variants(variants);
             trials.push(trial(
@@ -89,56 +83,64 @@ pub(super) fn trials(
 /// What a trial runs.
 type Check = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
-/// Builds `ex` on `host` for `platform` and hands the executable over, with
-/// its parts.
+/// Makes the build `kind` of `ex` on `host` for `platform` and hands its parts
+/// over (D-3246). A job runs the debug build, so that hands the executable over
+/// too.
 fn build_for(
     ex: &Example,
+    kind: Build,
     host: Platform,
     platform: Platform,
     exchange: &Exchange,
     base: &Run,
 ) -> Result<(), String> {
-    exchange.clear(host.name(), platform.name(), &ex.name)?;
-    let out_dir = FreshDir::create(&format!("cheby-cross-{}", ex.name))?;
-    let executable = out_dir.path().join(&ex.name);
-    let build = build(ex, platform, &[], &executable, base)?;
-    exchange.put_parts(host.name(), platform.name(), &ex.name, &executable)?;
-    exchange.put(host.name(), platform.name(), &ex.name, &executable, &build)
-}
-
-/// Builds `ex` in the release profile on `host` for `platform` and hands its
-/// parts over (D-3246). No job runs it, so the executable stays here.
-fn release_for(
-    ex: &Example,
-    host: Platform,
-    platform: Platform,
-    exchange: &Exchange,
-    base: &Run,
-) -> Result<(), String> {
-    let name = release_trial_name(&ex.name);
-    exchange.clear(host.name(), platform.name(), &name)?;
-    let out_dir = FreshDir::create(&format!("cheby-cross-release-{}", ex.name))?;
+    let name = kind.name(&ex.name);
+    let (from, to) = (host.name(), platform.name());
+    exchange.clear(from, to, &name)?;
+    let out_dir = FreshDir::create(&format!("cheby-cross-{name}"))?;
     // The name of the file is in an executable for macOS, so it is one for
-    // every host.
-    let executable = out_dir.path().join(&ex.name);
-    build(ex, platform, &[RELEASE_FLAG], &executable, base)?;
-    exchange.put_parts(host.name(), platform.name(), &name, &executable)
+    // every build and host.
+    let file = out_dir.path().join(&ex.name);
+    if kind == Build::DefaultOutput {
+        cross::copy_package(&ex.dir, &file)?;
+        build(ex, kind, &file, platform, &[], base)?;
+        return exchange.put_package(from, to, &name, &file);
+    }
+    let output = file.to_string_lossy();
+    let mut flags = vec!["-o", &*output];
+    flags.extend(kind.flag());
+    let built = build(ex, kind, &ex.dir, platform, &flags, base)?;
+    exchange.put_parts(from, to, &name, &file)?;
+    if kind == Build::Debug {
+        exchange.put(from, to, &name, &file, &built)?;
+    }
+    Ok(())
 }
 
-/// Builds `ex` for `platform` with `flags` as `executable`, and returns what
-/// `cheby build` printed.
+/// Makes the build `kind` of `ex` in `dir`, its own directory or a copy, for
+/// `platform` with `flags`, and returns what `cheby build` printed.
+///
+/// The debug build runs, so it has the checks of every trial's
+/// `CHEBY_RT_POISON=1` (D-544), which are code in the executable. The others are
+/// only compared, so they are what a user's `cheby build` writes (D-3276).
 fn build(
     ex: &Example,
+    kind: Build,
+    dir: &Path,
     platform: Platform,
     flags: &[&str],
-    executable: &Path,
     base: &Run,
 ) -> Result<RunOutput, String> {
-    let output = executable.to_string_lossy().into_owned();
     let env = ex.run_args(&ex.goldens()?)?.env;
     let platform = platform.name();
-    let args = [&["build", "--platform", platform, "-o", &output], flags].concat();
-    let build = cheby(&ex.dir, &args, &env, None, base)?;
+    let args = [&["build", "--platform", platform], flags].concat();
+    let mut command = Command::new(CHEBY);
+    command.arg("--color=never").args(&args).current_dir(dir);
+    child_env(&mut command, &env, base.variant, base);
+    if kind != Build::Debug {
+        command.env(POISON_ENV, "0");
+    }
+    let build = process::run(command, None, base.timeout)?;
     if !aot::built(&build) {
         return Err(format!(
             "`cheby build --platform {platform}` failed ({})\nstdout:\n{}\nstderr:\n{}",
