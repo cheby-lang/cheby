@@ -65,7 +65,8 @@
 #   D-3273). ci.yml checks every example, but with the `lld` of the Rust
 #   toolchain, and allows its one difference (D-3272). Here each of the five
 #   archives builds the examples of `EXAMPLES` in both profiles for all five
-#   platforms, with the packs of this run, and `cargo xtask same-bytes`
+#   platforms, one with `--debug-info` and one without `-o` too (D-3259,
+#   D-3275), with the packs of this run, and `cargo xtask same-bytes`
 #   compares them. Builds for Windows read Microsoft's libraries by the word of
 #   `ACCEPT_MICROSOFT_TERMS`, outside `target/`, and no job caches or uploads
 #   them (D-3232). A failure stops `publish`, and a dry run runs both jobs.
@@ -114,7 +115,8 @@ env:
   # 2026-12-25, as for ci.yml's jobs (D-3165, D-3232).
   ACCEPT_MICROSOFT_TERMS: "true"
   # What `builds` builds and `same-bytes` compares: a small program, one with
-  # the HTTP client and TLS, and one that starts processes.
+  # the HTTP client and TLS, and one that starts processes. The first is also
+  # built without `-o` and the second with `--debug-info`: `cross::Build`.
   EXAMPLES: >-
     --example 001_hello_world --example 031_web_scraper --example 036_process
 

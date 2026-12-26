@@ -75,11 +75,12 @@
 #   `skip-run` in its `test.toml`) is also built into an executable from
 #   the two paths under one basename, and the two executables are compared
 #   byte for byte; each one must build (D-934, D-1164). One of the two names
-#   its own platform with `--platform` (D-3249). The runtime archive
-#   is built before any executable (D-929). Every `.cheby` file of `std/`
-#   and of the examples' `src/` must be in `cheby fmt`'s form at its width
-#   of 100 columns: `cheby fmt --check` fails on any file it would change
-#   (D-1029, D-1252). This job runs it because it already builds
+#   its own platform with `--platform` (D-3249). Each is also built with
+#   `--debug-info` (D-3259), and for `js` where the example runs there
+#   (D-3274). The runtime archive is built before any executable (D-929).
+#   Every `.cheby` file of `std/` and of the examples' `src/` must be in
+#   `cheby fmt`'s form at its width of 100 columns: `cheby fmt --check` fails
+#   on any file it would change (D-1029, D-1252). This job runs it because it already builds
 #   `cheby_cli`. On Linux x86-64, macOS and Windows on both architectures
 #   (D-3199).
 # - `cross-archives`, `cross-build` and `cross-run`: every example without C
@@ -90,7 +91,8 @@
 #   though M6 is in progress (D-3257). What the jobs download is in
 #   `RUNNER_TEMP`, since `rust-cache` restores the directories of `target/`
 #   without their files (D-3256). Each host also builds the examples in the
-#   release profile and hands over the hashes of every executable's parts,
+#   release profile, a few of them with `--debug-info` and without `-o` too
+#   (D-3259, D-3275), and hands over the hashes of every executable's parts,
 #   and `cross-run` on Linux x86-64 checks that the hosts built the same
 #   bytes (D-2491, D-3246), which must hold but for one difference of the Rust
 #   toolchain's `lld` on Windows (D-3272). Every host builds for Windows

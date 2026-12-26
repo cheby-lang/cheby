@@ -12,16 +12,15 @@ use std::process::Command;
 
 use cheby_driver::Platform;
 use cheby_test_support::cache::FreshDir;
-use cheby_test_support::cross::Exchange;
+use cheby_test_support::cross::{Build, Exchange, copy_package};
 use cheby_test_support::example::Example;
 use cheby_test_support::process::RunOutput;
-use cheby_test_support::ui::{RELEASE_FLAG, release_trial_name};
 
 /// The variables that replace a part of a released `cheby`: its `lld`, the
 /// packs of the platforms, and the host's runtime archive.
 const REPLACING: [&str; 3] = ["CHEBY_LLD", "CHEBY_PACKS", "CHEBY_RT_ARCHIVE"];
 
-/// Builds each of `examples` in both profiles for each of `platforms` with
+/// Makes each build of `examples` ([`Build::of`]) for each of `platforms` with
 /// `cheby`, into `exchange`.
 pub(super) fn run(
     cheby: &Path,
@@ -34,19 +33,27 @@ pub(super) fn run(
     let cache = FreshDir::create("cheby-same-bytes-cache")?;
     for ex in examples {
         for &platform in platforms {
-            for flag in [None, Some(RELEASE_FLAG)] {
-                let name = match flag {
-                    None => ex.name.clone(),
-                    Some(_) => release_trial_name(&ex.name),
-                };
+            for kind in Build::of(&ex.name) {
+                let name = kind.name(&ex.name);
                 let out = FreshDir::create("cheby-same-bytes-build")?;
                 // The name of the file is an input of the build (D-934).
-                let executable = out.path().join(&ex.name);
-                exchange.clear(host.name(), platform.name(), &name)?;
-                let built = build(&cheby, ex, platform, flag, &executable, cache.path())?;
-                exchange.put_parts(host.name(), platform.name(), &name, &executable)?;
-                if flag.is_none() {
-                    exchange.put(host.name(), platform.name(), &name, &executable, &built)?;
+                let file = out.path().join(&ex.name);
+                let (host, to) = (host.name(), platform.name());
+                exchange.clear(host, to, &name)?;
+                let build = |dir: &Path, output: Option<&Path>| {
+                    build(&cheby, dir, platform, kind.flag(), output, cache.path())
+                        .map_err(|e| format!("{name}: {e}"))
+                };
+                if kind == Build::DefaultOutput {
+                    copy_package(&ex.dir, &file)?;
+                    build(&file, None)?;
+                    exchange.put_package(host, to, &name, &file)?;
+                } else {
+                    let said = build(&ex.dir, Some(&file))?;
+                    exchange.put_parts(host, to, &name, &file)?;
+                    if kind == Build::Debug {
+                        exchange.put(host, to, &name, &file, &said)?;
+                    }
                 }
                 println!("{name} for {platform}");
             }
@@ -64,19 +71,21 @@ pub(super) fn run(
     }
 }
 
+/// Builds the package `dir` with `flag` as `output`, or without `-o`.
 fn build(
     cheby: &Path,
-    ex: &Example,
+    dir: &Path,
     platform: Platform,
     flag: Option<&str>,
-    executable: &Path,
+    output: Option<&Path>,
     cache: &Path,
 ) -> Result<RunOutput, String> {
     let mut command = Command::new(cheby);
     command
-        .current_dir(&ex.dir)
-        .args(["build", "--platform", platform.name(), "-o"])
-        .arg(executable)
+        .current_dir(dir)
+        .args(["build", "--platform", platform.name()])
+        .args(output.map(|_| "-o"))
+        .args(output)
         .args(flag)
         .env("CHEBY_CACHE", cache);
     for name in REPLACING {
@@ -96,8 +105,7 @@ fn build(
         return Ok(output);
     }
     Err(format!(
-        "`cheby build --platform {platform}` of {} failed ({})\nstdout:\n{}\nstderr:\n{}",
-        ex.name,
+        "`cheby build --platform {platform}` failed ({})\nstdout:\n{}\nstderr:\n{}",
         output.describe_status(),
         output.stdout,
         output.stderr
