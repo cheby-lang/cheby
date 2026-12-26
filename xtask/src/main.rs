@@ -30,7 +30,8 @@
 //!   (D-934).
 //! - `same-bytes`: checks that the executables which several hosts built for
 //!   one platform are the same byte for byte, from the hashes that the
-//!   `@cross` trials leave (D-2491, D-3246; [`same_bytes`]).
+//!   `@cross` trials leave (D-2491, D-3246; [`same_bytes`]), and builds
+//!   examples for that with a released `cheby` (D-3273).
 //! - `check-native-libs`: checks the runtime archive's system-library list
 //!   in `cheby_link` against `rustc --print native-static-libs` and opens
 //!   each recorded file (D-933, D-943), and on Linux the stubs' table

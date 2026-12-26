@@ -92,7 +92,8 @@
 #   without their files (D-3256). Each host also builds the examples in the
 #   release profile and hands over the hashes of every executable's parts,
 #   and `cross-run` on Linux x86-64 checks that the hosts built the same
-#   bytes (D-2491, D-3246), which must hold. Every host builds for Windows
+#   bytes (D-2491, D-3246), which must hold but for one difference of the Rust
+#   toolchain's `lld` on Windows (D-3272). Every host builds for Windows
 #   too, with Microsoft's libraries, whose terms the owner of the repository
 #   accepted for these jobs (D-3232).
 # - `bench`: generates benchmark projects and reports, never enforces, the
@@ -739,10 +740,13 @@ jobs:
           CHEBY_PENDING: require
           TESTS: binary_id(cheby_cli::conformance) & test(/@cross-run=/)
       # Once: the hashes are the same everywhere. A pair that is missing fails
-      # it.
+      # it. The hosts link with the `lld` of their Rust toolchain, whose build
+      # for Windows has no zlib: `--toolchain-lld` allows what follows from
+      # that and nothing else, until Rust builds it alike for every host
+      # (D-3272). release.yml compares what the shipped `lld` links (D-3273).
       - name: The same bytes from every host (D-2491, D-3246)
         if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
-        run: cargo xtask same-bytes "$CHEBY_CROSS_RUN" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo xtask same-bytes "$CHEBY_CROSS_RUN" --toolchain-lld | tee -a "$GITHUB_STEP_SUMMARY"
 
   bench:
     runs-on: ubuntu-24.04

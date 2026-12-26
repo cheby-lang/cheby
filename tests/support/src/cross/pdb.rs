@@ -8,9 +8,12 @@
 //! a name that differs as it is.
 //!
 //! A PDB is a file of blocks. A directory names the blocks of each stream.
-//! Stream 1 names some streams, stream 3 lists the modules, and each module
-//! has a stream of symbol records.
+//! Stream 1 names some streams, stream 3 lists the modules ([`super::dbi`]), and
+//! each module has a stream of symbol records.
 
+use std::ops::Range;
+
+use super::dbi;
 use super::parts::Part;
 
 /// The name of the part that is the whole PDB.
@@ -25,33 +28,38 @@ const LINKER: &str = "* Linker *";
 const S_ENVBLOCK: u16 = 0x113d;
 /// The stream that holds the file names.
 const NAMES: &str = "/names";
-/// A module without symbols has this stream.
-const NO_STREAM: u16 = u16::MAX;
 
 /// Reads `bytes` from the front. Each method is `None` past the end.
-struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub(super) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (head, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(head)
     }
 
-    fn u16(&mut self) -> Option<u16> {
+    pub(super) fn u16(&mut self) -> Option<u16> {
         self.take(2)?.first_chunk().copied().map(u16::from_le_bytes)
     }
 
-    fn u32(&mut self) -> Option<u32> {
+    pub(super) fn u32(&mut self) -> Option<u32> {
         self.take(4)?.first_chunk().copied().map(u32::from_le_bytes)
     }
 
-    fn size(&mut self) -> Option<usize> {
+    pub(super) fn size(&mut self) -> Option<usize> {
         usize::try_from(self.u32()?).ok()
     }
 
+    /// Skips to a multiple of 4 bytes from the start of a list of `len` bytes.
+    pub(super) fn align(&mut self, len: usize) -> Option<()> {
+        let at = len.checked_sub(self.0.len())?;
+        self.take(at.checked_next_multiple_of(4)?.checked_sub(at)?)?;
+        Some(())
+    }
+
     /// The text up to the next zero, which is skipped.
-    fn text(&mut self) -> Option<String> {
+    pub(super) fn text(&mut self) -> Option<String> {
         let len = self.0.iter().position(|byte| *byte == 0)?;
         let text = String::from_utf8_lossy(self.take(len)?).into_owned();
         self.take(1)?;
@@ -67,7 +75,8 @@ impl<'a> Reader<'a> {
 pub fn of(bytes: &[u8]) -> Result<Vec<Part>, String> {
     let streams = streams(bytes).ok_or("it is no PDB, or its directory is cut off")?;
     let mut parts = Vec::new();
-    let modules = modules(&streams).ok_or("its list of modules is cut off")?;
+    let list = streams.get(3).map_or(&[][..], Vec::as_slice);
+    let modules = dbi::modules(list).ok_or("its list of modules is cut off")?;
     for module in &modules {
         if module.name == LINKER {
             let symbols = module.symbols(&streams).unwrap_or_default();
@@ -80,7 +89,7 @@ pub fn of(bytes: &[u8]) -> Result<Vec<Part>, String> {
     }
     let mut seen = Vec::new();
     for module in &modules {
-        seen.push(usize::from(module.stream));
+        seen.extend(module.stream());
         parts.push(part(
             &format!("module {} from {}", module.name, module.object),
             module.symbols(&streams).unwrap_or_default(),
@@ -102,7 +111,11 @@ pub fn of(bytes: &[u8]) -> Result<Vec<Part>, String> {
         let name = match index {
             1 => PDB_HEADER.to_owned(),
             2 => "the PDB's types".to_owned(),
-            3 => "the PDB's list of modules".to_owned(),
+            3 => {
+                let of = dbi::of(stream, &modules);
+                parts.extend(of.ok_or("a part of its list of modules is cut off")?);
+                continue;
+            }
             4 => "the PDB's ids".to_owned(),
             _ => named
                 .iter()
@@ -119,7 +132,7 @@ pub fn of(bytes: &[u8]) -> Result<Vec<Part>, String> {
 }
 
 /// A part of the PDB. Its name is one line in a list of parts.
-fn part(name: &str, bytes: &[u8]) -> Part {
+pub(super) fn part(name: &str, bytes: &[u8]) -> Part {
     let name: String = name
         .chars()
         .map(|c| if c.is_control() { '?' } else { c })
@@ -127,27 +140,59 @@ fn part(name: &str, bytes: &[u8]) -> Part {
     Part::new(format!("the PDB's {name}"), bytes)
 }
 
-/// The bytes of each stream.
-fn streams(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+/// A stream: how long it is, and where its blocks lie in the file.
+struct Stream {
+    size: usize,
+    block: usize,
+    places: Vec<usize>,
+}
+
+impl Stream {
+    fn read(file: &[u8], block: usize, blocks: &mut Reader<'_>, size: usize) -> Option<Self> {
+        let mut places = Vec::new();
+        for _ in 0..size.div_ceil(block.max(1)) {
+            let at = blocks.size()?.checked_mul(block)?;
+            file.get(at..at.checked_add(block)?)?;
+            places.push(at);
+        }
+        Some(Self {
+            size,
+            block,
+            places,
+        })
+    }
+
+    fn bytes(&self, file: &[u8]) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for at in &self.places {
+            out.extend_from_slice(file.get(*at..at.checked_add(self.block)?)?);
+        }
+        out.truncate(self.size);
+        Some(out)
+    }
+
+    /// Where the word at `offset` lies in the file. No block ends in a word at
+    /// a multiple of 4.
+    fn word(&self, offset: usize) -> Option<Range<usize>> {
+        if !offset.is_multiple_of(4) || offset.checked_add(4)? > self.size {
+            return None;
+        }
+        let block = self.places.get(offset.checked_div(self.block)?)?;
+        let at = block.checked_add(offset.checked_rem(self.block)?)?;
+        Some(at..at.checked_add(4)?)
+    }
+}
+
+/// Where each stream lies.
+fn layout(bytes: &[u8]) -> Option<Vec<Stream>> {
     let mut header = Reader(bytes.strip_prefix(MAGIC)?);
     let block = header.size()?;
     let (_free, _blocks) = (header.u32()?, header.u32()?);
-    let directory = header.size()?;
+    let size = header.size()?;
     let _unknown = header.u32()?;
     let map = header.size()?;
-    let gather = |blocks: &mut Reader<'_>, size: usize| {
-        let mut out = Vec::new();
-        for _ in 0..size.div_ceil(block.max(1)) {
-            let at = blocks.size()?.checked_mul(block)?;
-            out.extend_from_slice(bytes.get(at..at.checked_add(block)?)?);
-        }
-        out.truncate(size);
-        Some(out)
-    };
-    let directory = gather(
-        &mut Reader(bytes.get(map.checked_mul(block)?..)?),
-        directory,
-    )?;
+    let mut map = Reader(bytes.get(map.checked_mul(block)?..)?);
+    let directory = Stream::read(bytes, block, &mut map, size)?.bytes(bytes)?;
     let mut directory = Reader(&directory);
     let sizes: Vec<usize> = (0..directory.u32()?)
         .map(|_| directory.u32())
@@ -159,54 +204,91 @@ fn streams(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
         .collect::<Option<_>>()?;
     sizes
         .into_iter()
-        .map(|size| gather(&mut directory, size))
+        .map(|size| Stream::read(bytes, block, &mut directory, size))
         .collect()
 }
 
-/// A module of the list in stream 3.
-struct Module {
-    name: String,
-    object: String,
-    stream: u16,
+/// The bytes of each stream.
+fn streams(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let layout = layout(bytes)?;
+    layout.iter().map(|stream| stream.bytes(bytes)).collect()
 }
 
-impl Module {
-    fn symbols<'a>(&self, streams: &'a [Vec<u8>]) -> Option<&'a [u8]> {
-        if self.stream == NO_STREAM {
-            return None;
+/// Where the checksums of the sections without data lie in the PDB `bytes`
+/// (D-3272): a section that is empty, or whose data is zeroed when the program
+/// starts, has no bytes in its object.
+///
+/// # Errors
+///
+/// A file that is no PDB.
+pub fn checksums_of_no_data(bytes: &[u8]) -> Result<Vec<Range<usize>>, String> {
+    let found = || -> Option<Vec<Range<usize>>> {
+        let layout = layout(bytes)?;
+        let list = layout.get(3)?;
+        let offsets = dbi::checksums_of_no_data(&list.bytes(bytes)?)?;
+        offsets.into_iter().map(|at| list.word(at)).collect()
+    };
+    found().ok_or_else(|| "its list of modules is cut off".to_owned())
+}
+
+/// A PDB without what the build of `lld` decides ([`neutral()`]).
+#[derive(Debug)]
+pub struct Neutral {
+    /// The PDB with the checksums and its hash set to 0.
+    pub bytes: Vec<u8>,
+    /// How many of the checksums were `0xffffffff`.
+    pub ones: usize,
+    /// The hash of the PDB, the first half of its id. `lld` writes a constant
+    /// into the second half.
+    pub hash: [u8; 8],
+}
+
+/// The PDB `bytes` with each checksum of no data that is `0xffffffff` set to
+/// 0, the other value that `lld` writes there, and with the hash of the PDB
+/// set to 0 in both of its places (D-3272). Every other byte is as it was, a
+/// checksum of no data with a third value too.
+///
+/// # Errors
+///
+/// A file that is no PDB, or one whose id is not `lld`'s hash.
+pub fn neutral(bytes: &[u8]) -> Result<Neutral, String> {
+    let mut out = bytes.to_vec();
+    let mut ones = 0_usize;
+    for range in checksums_of_no_data(bytes)? {
+        let word = out.get_mut(range).ok_or("a checksum is cut off")?;
+        if *word == [0xff; 4] {
+            word.fill(0);
+            ones = ones.saturating_add(1);
         }
-        streams.get(usize::from(self.stream)).map(Vec::as_slice)
     }
-}
-
-fn modules(streams: &[Vec<u8>]) -> Option<Vec<Module>> {
-    let mut list = Reader(streams.get(3)?);
-    // The header has 64 bytes, and at 24 the size of the list after it.
-    list.take(24)?;
-    let size = list.size()?;
-    list.take(36)?;
-    let mut list = Reader(list.take(size)?);
-    let mut out = Vec::new();
-    while !list.0.is_empty() {
-        let left = list.0.len();
-        // Its number, a contribution to a section, and flags.
-        list.take(34)?;
-        let stream = list.u16()?;
-        list.take(28)?;
-        out.push(Module {
-            name: list.text()?,
-            object: list.text()?,
-            stream,
-        });
-        // An entry has a multiple of 4 bytes.
-        let odd = left.saturating_sub(list.0.len()) % 4;
-        list.take(if odd == 0 {
-            0
-        } else {
-            4_usize.saturating_sub(odd)
-        })?;
+    // The header has the version, the hash's first word, a count, and the id.
+    let words = |at: [usize; 5]| {
+        let layout = layout(bytes)?;
+        let header = layout.get(1)?;
+        let places = at.map(|at| header.word(at));
+        let [Some(short), Some(low), Some(high), Some(rest), Some(end)] = places else {
+            return None;
+        };
+        Some([short, low, high, rest, end])
+    };
+    let places = words([4, 12, 16, 20, 24]).ok_or("its header is cut off")?;
+    let read = |range: &Range<usize>| bytes.get(range.clone()).unwrap_or_default();
+    let [short, low, high, rest, end] = &places;
+    if read(short) != read(low) || [read(rest), read(end)].concat() != b"LLD PDB." {
+        return Err("its id is not the hash that lld writes".to_owned());
     }
-    Some(out)
+    let hash = [read(low), read(high)].concat();
+    let hash = *hash.first_chunk().ok_or("its header is cut off")?;
+    for range in [short, low, high] {
+        if let Some(word) = out.get_mut(range.clone()) {
+            word.fill(0);
+        }
+    }
+    Ok(Neutral {
+        bytes: out,
+        ones,
+        hash,
+    })
 }
 
 /// The names and values that `lld-link` wrote about itself in `symbols`.
@@ -257,8 +339,8 @@ fn named(streams: &[Vec<u8>]) -> Option<Vec<(String, usize)>> {
     Some(out)
 }
 
-/// The file names in the stream `/names`.
-fn files(stream: &[u8]) -> Option<Vec<String>> {
+/// The names in `stream`, which has the form of `/names`.
+pub(super) fn files(stream: &[u8]) -> Option<Vec<String>> {
     let mut stream = Reader(stream);
     let (_signature, _version) = (stream.u32()?, stream.u32()?);
     let size = stream.size()?;

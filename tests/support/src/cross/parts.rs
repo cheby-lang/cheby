@@ -7,7 +7,8 @@
 //! sections in the order of their bytes, what lies between them, and the
 //! files that `cheby build` writes beside it: those of the `.dSYM` for macOS
 //! and the PDB for Windows. Together they hold every byte. A PDB is taken
-//! apart too ([`super::pdb`]).
+//! apart too ([`super::pdb`]). With a PDB, the last parts are the executable and
+//! the PDB without what the build of `lld` decides, which [`excused()`] reads.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -18,9 +19,16 @@ use object::{Object as _, ObjectSection as _, ObjectSegment as _};
 use siphasher::sip128::{Hasher128 as _, SipHasher13};
 
 use super::pdb;
+use crate::pe;
 
 /// The name of the first part.
 pub const WHOLE: &str = "the whole file";
+/// The names of the last parts of an executable with a PDB: how many of the
+/// PDB's checksums of no data are `0xffffffff`, and the PDB and the executable
+/// with those and the hashes that follow from them set to 0 (D-3272).
+const ONES: &str = "the PDB's checksums of no data that are 0xffffffff: ";
+const NEUTRAL_PDB: &str = "the PDB without its hash and with every checksum of no data 0";
+const NEUTRAL: &str = "the whole file without the hashes that follow from the PDB";
 
 /// A part of an executable.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,8 +58,8 @@ impl Part {
 ///
 /// A file that cannot be read or is no executable.
 pub fn of(path: &Path) -> Result<Vec<Part>, String> {
-    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut parts = of_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let executable = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut parts = of_bytes(&executable).map_err(|e| format!("{}: {e}", path.display()))?;
     let beside = |suffix: &str| {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
@@ -60,7 +68,14 @@ pub fn of(path: &Path) -> Result<Vec<Part>, String> {
     let file = beside(".pdb");
     if file.is_file() {
         let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        parts.extend(pdb::of(&bytes).map_err(|e| format!("{}: {e}", file.display()))?);
+        let error = |e: String| format!("{}: {e}", file.display());
+        parts.extend(pdb::of(&bytes).map_err(error)?);
+        let neutral = pdb::neutral(&bytes).map_err(error)?;
+        let bare = pe::without_hashes(&executable, neutral.hash)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        parts.push(Part::new(format!("{ONES}{}", neutral.ones), &[]));
+        parts.push(Part::new(NEUTRAL_PDB, &neutral.bytes));
+        parts.push(Part::new(NEUTRAL, &bare));
     }
     let bundle = beside(".dSYM");
     if bundle.is_dir() {
@@ -184,14 +199,46 @@ pub fn read(text: &str) -> Result<Vec<Part>, String> {
     }
 }
 
+/// How many checksums make the whole difference between `windows`, the parts of
+/// an executable that a Windows host built with the `lld` of its Rust
+/// toolchain, and `other`, those of the same executable from another host
+/// (D-3272). `None` when anything else differs, and when nothing does.
+///
+/// A PDB has a checksum of the bytes of each input section. For a section
+/// without bytes, `lld` asks for the checksum of nothing at the address 0.
+/// zlib answers with its initial value, which `lld` turns into `0xffffffff`,
+/// and LLVM's own code answers 0. Rust builds its `lld` with zlib for every
+/// host but Windows. The PDB's hash, its id, then differs too, the executable
+/// holds that id, and its time stamps are a hash of it.
+///
+/// So this asks that the PDBs and the executables are the same bytes once
+/// these checksums and these hashes are 0, and that the Windows host wrote no
+/// `0xffffffff`. It can go when Rust builds its `lld` with one setting for
+/// every host: `LLVM_ENABLE_ZLIB` in `src/bootstrap/src/core/build_steps/llvm.rs`.
+#[must_use]
+pub fn excused(windows: &[Part], other: &[Part]) -> Option<usize> {
+    let ones = |parts: &[Part]| {
+        let count = parts.iter().find_map(|part| part.name.strip_prefix(ONES))?;
+        count.parse::<usize>().ok()
+    };
+    let same = |name: &str| {
+        let of = |parts: &[Part]| parts.iter().find(|part| part.name == name).cloned();
+        of(windows).is_some_and(|part| of(other) == Some(part))
+    };
+    let count = ones(other).filter(|count| *count > 0)?;
+    (ones(windows) == Some(0) && same(NEUTRAL_PDB) && same(NEUTRAL)).then_some(count)
+}
+
 /// The parts that hold a hash of the others or their places, so they differ
 /// whenever another part does: the build ID of an executable for Linux, the
 /// headers, which hold the UUID for macOS and the time stamp for Windows, and
 /// `.rdata`, which holds the hash of the PDB.
-const FOLLOWING: [&str; 5] = [
+const FOLLOWING: [&str; 7] = [
     ".rdata",
     pdb::PDB_HEADER,
     pdb::PDB,
+    NEUTRAL_PDB,
+    NEUTRAL,
     ".note.gnu.build-id",
     HEADERS,
 ];
