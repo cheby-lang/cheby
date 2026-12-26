@@ -6348,7 +6348,7 @@ Goal: repair the two Windows assets of Z3's mirror, which import MinGW's DLLs, a
 
 Open:
 
-- `z3-5.5.0-2` is not published. After it is, one commit sets `Z3_RELEASE` in `solver.rs` and copies the two Windows lines of its `SHA256SUMS` into `z3.sha256`. Until then `cheby verify` works on Windows as before: on x86-64 only with MinGW's DLLs on `PATH`, or with `CHEBY_Z3`.
+- ~~`z3-5.5.0-2` is not published. After it is, one commit sets `Z3_RELEASE` in `solver.rs` and copies the two Windows lines of its `SHA256SUMS` into `z3.sha256`. Until then `cheby verify` works on Windows as before: on x86-64 only with MinGW's DLLs on `PATH`, or with `CHEBY_Z3`.~~ Done: published on 2026-12-26, its assets attested, and pinned.
 
 Plan: the decision table of `docs/plan/README.md`. Spec: §13.14.6. No new diagnostic code. Tree-sitter: no change.
 
@@ -6600,7 +6600,7 @@ Goal: find what still differed in the PDBs of Windows's hosts and of the others,
 
 Open:
 
-- CI's next `same-bytes` confirms D-3258. If a PDB still differs, it prints the part.
+- ~~CI's next `same-bytes` confirms D-3258. If a PDB still differs, it prints the part.~~ → D-3272: the names are the same, and one checksum of the toolchain's `lld` differed.
 
 Plan: `docs/plan/architecture.md`, `docs/plan/testing.md` and the decision table of `docs/plan/README.md`. Spec: no change. No new diagnostic code. Tree-sitter: no change.
 
