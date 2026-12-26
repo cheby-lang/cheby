@@ -32,7 +32,8 @@
 //!    with them. The two caches' `v1/blob/` and `v1/rec/` trees must be
 //!    identical byte for byte, with no exception; `v1/hint/` is left out.
 //!    The summary line names the commands that wrote into the cache, in the
-//!    order `check, build, build --release, run, test`.
+//!    order `check, build, build --release, build --debug-info, run,
+//!    test`.
 //! 4. Executables (D-934): every runnable example (one whose `test.toml`
 //!    has no `skip-run`, [`must_build`]) is also built with
 //!    `cheby build -o <dir>/<example>` and
@@ -55,7 +56,18 @@
 //!    with `--platform`, and the first does not (D-3249): that is the part of
 //!    the same bytes from every host (D-2491) that one host can compare. The
 //!    rest is `cargo xtask same-bytes`.
-//! 5. The warm rebuild (D-972, D-268): once the two caches are compared,
+//!    [`PROFILES`] has a third entry, the debug build with `--debug-info`
+//!    (D-3259), whose executable also holds the types, the locals and the
+//!    debuggers' formatters.
+//! 5. JavaScript (D-3274): every runnable example whose `test.toml` has no
+//!    `native-only` is also built with `cheby build --target js` in the forms
+//!    of [`JS_BUILDS`] from each of the two copies. Every one must build. The
+//!    modules, declarations and source maps are written beside the dumps and
+//!    compared with them, byte for byte. These builds have one cache for each
+//!    of the two paths, [`JS_CACHE`], which all examples share: std's modules are
+//!    compiled once for each path, and not again for every example, which
+//!    would take most of the time. The two caches are compared at the end.
+//! 6. The warm rebuild (D-972, D-268): once the two caches are compared,
 //!    every example is checked again with `cheby check` on the first
 //!    build's cache and copy, and a runnable example is run again with
 //!    `cheby run`, each without `CHEBY_DUMP_DIR`, so they read the cache.
@@ -80,6 +92,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use cheby_bench_gen::{Config, Shape};
+use cheby_test_support::cross::copy_tree;
 use cheby_test_support::example;
 
 /// The two builds of each project: a label, the directory the project is
@@ -127,6 +140,7 @@ pub(crate) fn run(root: &Path, lines: usize, filter: Option<&str>) -> Result<(),
     };
     let mut compared: usize = 0;
     let mut executables: usize = 0;
+    let mut js: usize = 0;
     let mut warm: usize = 0;
     for outcome in build_all(&ctx, &all)? {
         for line in &outcome.lines {
@@ -134,8 +148,18 @@ pub(crate) fn run(root: &Path, lines: usize, filter: Option<&str>) -> Result<(),
         }
         compared = compared.saturating_add(1);
         executables = executables.saturating_add(outcome.executables);
+        js = js.saturating_add(outcome.js);
         warm = warm.saturating_add(outcome.warm);
         failures = failures.saturating_add(outcome.failures);
+    }
+    if js > 0 {
+        match compare_caches(&base, JS_CACHE)? {
+            Ok(files) => println!("ok    javascript: cache, {files} blobs and records identical"),
+            Err(diff) => {
+                failures = failures.saturating_add(1);
+                println!("FAIL  javascript: cache {diff}");
+            }
+        }
     }
     println!(
         "compiler artifacts: {compared} projects built with --jobs 1 and the default from two \
@@ -143,10 +167,14 @@ pub(crate) fn run(root: &Path, lines: usize, filter: Option<&str>) -> Result<(),
          caches' blobs and records compared"
     );
     println!(
-        "executables: {executables} executables of runnable examples, debug and release, built \
-         twice with `cheby build` from two paths into two fresh caches under one basename, once \
+        "executables: {executables} executables of runnable examples, debug, release and debug \
+         with full debug info, built twice with `cheby build` from two paths into two fresh caches under one basename, once \
          with this host as `--platform` where no C code is in them; \
          executables or refusals and std's export records compared"
+    );
+    println!(
+        "javascript: {js} builds of runnable examples, half of them from each path; modules, \
+         declarations and source maps compared"
     );
     println!(
         "warm: {warm} examples run again warm; exit status, outputs and constant values equal \
@@ -195,6 +223,8 @@ struct Project {
 struct Run {
     stdin: Option<String>,
     args: example::RunArgs,
+    /// Whether it also runs on JavaScript, and so is built for `js` (D-3274).
+    js: bool,
 }
 
 impl Project {
@@ -207,6 +237,7 @@ impl Project {
             Some(Run {
                 args: ex.run_args(&goldens)?,
                 stdin: goldens.stdin,
+                js: ex.config.native_only.is_none(),
             })
         } else {
             None
@@ -240,7 +271,7 @@ impl Project {
     fn commands(&self) -> Vec<&'static str> {
         let mut out = vec!["check"];
         if self.run.is_some() {
-            out.extend(["build", "build --release", "run"]);
+            out.extend(["build", "build --release", "build --debug-info", "run"]);
         }
         if self.tests {
             out.push("test");
@@ -268,6 +299,8 @@ struct Outcome {
     lines: Vec<String>,
     failures: usize,
     executables: usize,
+    /// The forms of JavaScript that both copies were built in.
+    js: usize,
     warm: usize,
 }
 
@@ -362,6 +395,10 @@ fn build_project(ctx: &Ctx<'_>, project: &Project) -> Result<Outcome, String> {
                     ctx.cheby, &copy, &cache, base, profile, label, name, jobs, host,
                 )?;
             }
+            if run.js {
+                let cache = cache_dir(base, top, JS_CACHE);
+                build_js(ctx.cheby, &copy, &cache, &out, name, jobs, &mut outcome)?;
+            }
             let cmd = run_command(ctx.cheby, &cache, jobs, run);
             record_output(cmd, &copy, run.stdin.as_deref(), &out.join("run.out"))?;
         }
@@ -405,7 +442,7 @@ fn build_project(ctx: &Ctx<'_>, project: &Project) -> Result<Outcome, String> {
     Ok(outcome)
 }
 
-/// Item 5: `project`, an example, checked again and, if it is runnable,
+/// Item 6: `project`, an example, checked again and, if it is runnable,
 /// run again on the first build's copy and cache, without
 /// `CHEBY_DUMP_DIR`. Their exit status and outputs must equal the first
 /// build's cold ones, and every constant lookup must hit
@@ -571,16 +608,22 @@ fn compare_caches(base: &Path, name: &str) -> Result<Result<usize, String>, Stri
 /// The profiles a runnable example's executables are built in (D-934,
 /// design T16): the directory of the profile's executables under the base
 /// and the flags `cheby build` gets.
-const PROFILES: [Profile; 2] = [
+const PROFILES: [Profile; 3] = [
     Profile {
         dir: "exe",
         flags: &[],
     },
+    RELEASE,
     Profile {
-        dir: "exe-release",
-        flags: &["--release"],
+        dir: "exe-debug-info",
+        flags: &["--debug-info"],
     },
 ];
+
+const RELEASE: Profile = Profile {
+    dir: "exe-release",
+    flags: &["--release"],
+};
 
 /// A profile of [`PROFILES`].
 #[derive(Clone, Copy, Debug)]
@@ -661,14 +704,61 @@ fn build_executable(
     std::fs::write(&log, text).map_err(|e| format!("{}: {e}", log.display()))
 }
 
+/// The forms that an example is built for `js` in (D-3274): the directory of the
+/// form's files beside the dumps, the end of the output's name, and the flags.
+const JS_BUILDS: [(&str, &str, &[&str]); 3] = [
+    ("js", "", &[]),
+    ("js-release", "", &["--release", "--source-maps"]),
+    (
+        "js-bundle",
+        ".mjs",
+        &["--release", "--bundle", "--minify", "--source-maps"],
+    ),
+];
+
+/// The name of the cache of the builds for `js` from one path, where the other
+/// caches have the name of a project.
+const JS_CACHE: &str = "js";
+
+/// Module documentation, item 5: `copy` built for `js` in each of
+/// [`JS_BUILDS`] into `out`, where [`compare_dumps`] finds the files and the
+/// commands' output. A build that does not succeed fails `outcome`.
+fn build_js(
+    cheby: &Path,
+    copy: &Path,
+    cache: &Path,
+    out: &Path,
+    name: &str,
+    jobs: Option<usize>,
+    outcome: &mut Outcome,
+) -> Result<(), String> {
+    for (form, end, flags) in JS_BUILDS {
+        let dir = out.join(form);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut cmd = cheby_command(cheby, cache, jobs, &["build", "--target", "js"]);
+        cmd.args(flags)
+            .arg("-o")
+            .arg(dir.join(format!("{name}{end}")));
+        let said = record_output(cmd, copy, None, &out.join(format!("{form}.out")))?;
+        if said.starts_with("exit: Some(0)\n") {
+            outcome.js = outcome.js.saturating_add(1);
+        } else {
+            outcome.fail(format!(
+                "{name}: `cheby build --target js` ({form}) must build every example that \
+                 runs on JavaScript (D-3274):\n{said}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Design T16: std's export record, which the release executable builds of
 /// `name` wrote into the two caches, is in both and the same byte for
 /// byte. The key comes from the first build's lookup log. `Ok` names the
 /// record's size; `Err` says what is missing or differs.
 fn compare_export_records(base: &Path, name: &str) -> Result<Result<String, String>, String> {
-    let [_, release] = PROFILES;
     let [(a, top_a, _), (_, top_b, _)] = BUILDS;
-    let log = executable_cache_log(base, release, a, name);
+    let log = executable_cache_log(base, RELEASE, a, name);
     let text = std::fs::read_to_string(&log).map_err(|e| format!("{}: {e}", log.display()))?;
     let Some(key) = text
         .lines()
@@ -934,26 +1024,6 @@ fn record(
     std::fs::write(log, text).map_err(|e| format!("{}: {e}", log.display()))
 }
 
-/// Copies the directory `from` to `to`, which must not exist.
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    let entries = std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
-        let path = entry.path();
-        let target = to.join(entry.file_name());
-        let kind = entry
-            .file_type()
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if kind.is_dir() {
-            copy_tree(&path, &target)?;
-        } else {
-            std::fs::copy(&path, &target).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-    }
-    Ok(())
-}
-
 /// Every file under `dir`, relative to it, sorted.
 fn files_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
     fn walk(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -1076,7 +1146,7 @@ mod tests {
     /// `.dSYM`, as on macOS, and a PDB, as on Windows.
     fn builds(base: &Path, name: &str, logs: [&str; 2], exes: Option<[&[u8]; 2]>) {
         let [(a, _, _), (b, _, _)] = BUILDS;
-        let [debug, _] = PROFILES;
+        let [debug, ..] = PROFILES;
         for (i, label) in [a, b].into_iter().enumerate() {
             let exe = executable_path(base, debug, label, name);
             std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
@@ -1190,7 +1260,6 @@ mod tests {
     fn determinism_export_records_compare() {
         let base = scratch("exports");
         let [(a, top_a, _), (_, top_b, _)] = BUILDS;
-        let [_, release] = PROFILES;
         let key = "c901199209f782e80165fe5e1a48d047";
         let record = |name: &str, top: &str, bytes: &[u8]| {
             let path = cache_dir(&base, top, name).join("v1/rec/c9").join(key);
@@ -1198,7 +1267,7 @@ mod tests {
             std::fs::write(path, bytes).unwrap();
         };
         let log = |name: &str, text: &str| {
-            let path = executable_cache_log(&base, release, a, name);
+            let path = executable_cache_log(&base, RELEASE, a, name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
@@ -1230,7 +1299,7 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
-    /// Module documentation item 5 (D-1283): a warm command
+    /// Module documentation item 6 (D-1283): a warm command
     /// equals the cold build when its record is the cold one's text and
     /// no constant lookup missed; another output line or a constant
     /// evaluated again is a difference, and a command that looked nothing
@@ -1281,10 +1350,46 @@ mod tests {
         project.run = Some(Run {
             stdin: None,
             args: example::RunArgs::default(),
+            js: true,
         });
         assert_eq!(
             project.commands(),
-            ["check", "build", "build --release", "run", "test"]
+            [
+                "check",
+                "build",
+                "build --release",
+                "build --debug-info",
+                "run",
+                "test"
+            ]
         );
+    }
+
+    /// Module documentation item 5: an example is built for `js` unless it is
+    /// native only or never run, and a module that differs is found among the
+    /// files of its two builds.
+    // @decisions: D-3274
+    #[test]
+    fn determinism_compares_javascript() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut hello = example::all(root).unwrap().remove(0);
+        let js = |ex: &Example| Project::of_example(ex).unwrap().run.map(|run| run.js);
+        assert_eq!(js(&hello), Some(true));
+        hello.config.native_only = Some("a reason".to_owned());
+        assert_eq!(js(&hello), Some(false));
+        hello.config.skip_run = true;
+        assert_eq!(js(&hello), None);
+
+        let base = scratch("js");
+        let [a, b] = ["a", "b"].map(|label| base.join(label));
+        for (dir, text) in [(&a, "let x = 1;\n"), (&b, "let y = 1;\n")] {
+            let modules = dir.join("js").join("app");
+            std::fs::create_dir_all(&modules).unwrap();
+            std::fs::write(modules.join("main.mjs"), text).unwrap();
+        }
+        let diff = compare_dumps(&a, &b).unwrap().unwrap();
+        assert!(diff.contains("main.mjs differs at line 1"), "{diff}");
+        assert_eq!(compare_dumps(&a, &a).unwrap(), None);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
