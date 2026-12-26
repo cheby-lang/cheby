@@ -8,7 +8,7 @@ mod hashing;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use hashing::{RuntimeId, Settings, compute, hex};
+use hashing::{PLATFORMS, RuntimeId, Settings, compute, hex};
 
 use crate::abi;
 
@@ -127,6 +127,27 @@ fn settings(target: &str) -> Settings {
             ("panic".to_owned(), "unwind".to_owned()),
         ],
     }
+}
+
+/// The build knows the ID of every platform's archive: its own is among them
+/// when the target is a platform, and each target has another (D-3183).
+// @decisions: D-3183
+#[test]
+fn runtime_id_of_every_platform() {
+    let symbols: Vec<&str> = PLATFORMS
+        .iter()
+        .map(|target| abi::sym::runtime_id_symbol(target).unwrap())
+        .collect();
+    let distinct: std::collections::BTreeSet<&&str> = symbols.iter().collect();
+    assert_eq!(distinct.len(), PLATFORMS.len());
+    let own = env!("CHEBY_RUNTIME_ID_TARGET");
+    assert_eq!(
+        abi::sym::runtime_id_symbol(own),
+        PLATFORMS
+            .contains(&own)
+            .then_some(abi::sym::RUNTIME_ID_SYMBOL)
+    );
+    assert_eq!(abi::sym::runtime_id_symbol("x86_64-apple-darwin"), None);
 }
 
 /// The constants `build.rs` generated are the ID of the crate's own

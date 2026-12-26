@@ -4,8 +4,9 @@
 //!
 //! - One library per package with a `[native]` table: the forwarder
 //!   object, the package's C objects in `sources` order, then its
-//!   `libraries` as `-l<name>`. On Linux `cc -shared -Wl,-z,defs`, on
-//!   macOS `cc -dynamiclib`, so an undefined name in the package's C code
+//!   `libraries`. `lld` links it, as it links executables (D-2474, D-3182),
+//!   with the system's libraries of [`crate::host_libs`] and with
+//!   [`flags`], so an undefined name in the package's C code
 //!   fails the link at once, as it would in an executable. A package that
 //!   names only `libraries` gets the forwarder alone, linked with them, so
 //!   the system's loader finds them the same way.
@@ -17,7 +18,7 @@
 //!   of the process that loaded it (D-941). It is compiled beside the
 //!   embedded `cheby.h`, which it includes. An executable links no
 //!   forwarder: its C objects call the runtime archive's definitions.
-//! - `cc` runs in a fresh private directory (`cheby-objects-<pid>-<n>`, as
+//! - `cc`, which compiles the forwarder, and `lld` run in a fresh private directory (`cheby-objects-<pid>-<n>`, as
 //!   the link's, D-1112) with relative names, under the output name
 //!   `lib<package>.so` or `lib<package>.dylib`, so no path of the machine
 //!   reaches the library (macOS takes its install name from it). The
@@ -36,7 +37,13 @@ use std::fmt;
 use std::path::Path;
 use std::process::Command;
 
-use crate::link::{CC, OBJECTS_PREFIX, PrivateDir, REMOVED_VARS, native_object_file, sweep_dead};
+use crate::crt;
+use crate::host_libs::HostLibs;
+use crate::link::{
+    CC, LLD_REMOVED_VARS, LldLine, OBJECTS_PREFIX, PrivateDir, REMOVED_VARS, native_object_file,
+    sweep_dead,
+};
+use crate::linker::Flavor;
 
 /// The forwarder's C source (D-941): `cheby_ffi_table`, one entry per
 /// function of `cheby.h` in the header's declaration order
@@ -168,28 +175,50 @@ pub const FFI_TABLE: &str = "cheby_ffi_table";
 /// compiled by its relative name in a private directory.
 const FORWARDER_FLAGS: [&str; 4] = ["-c", "-O2", "-fPIC", "-g0"];
 
-/// The link flags of a shared library on the host (D-941). On Linux,
-/// `--no-as-needed` keeps every `libraries` entry a dependency of the
-/// library even when its own code references none of their names (a
-/// package that names only `libraries`): a toolchain that links with
-/// `--as-needed` by default would drop them, and the library would no
-/// longer reach the names its package's externals bind.
+/// The link flags of a shared library on the host (D-941, D-3182); none on a
+/// host without a line. On Linux and macOS every one of the `libraries` stays
+/// a dependency of the library even when its own code references none of
+/// their names (a package that names only `libraries`), so that the library
+/// reaches the names its package's externals bind
+/// ([`HostLibs::elf_args`]).
 #[must_use]
 pub fn flags() -> Vec<String> {
-    if cfg!(windows) {
-        crate::msvc::DLL_FLAGS
+    match LldLine::host() {
+        Some(LldLine::Coff) => crate::msvc::DLL_FLAGS
             .iter()
             .chain(&crate::msvc::DLL_LIBRARIES)
             .map(|flag| (*flag).to_owned())
-            .collect()
-    } else if cfg!(target_os = "macos") {
-        vec!["-dynamiclib".to_owned()]
-    } else {
-        vec![
-            "-shared".to_owned(),
-            "-Wl,-z,defs".to_owned(),
-            "-Wl,--no-as-needed".to_owned(),
+            .collect(),
+        Some(LldLine::MachO) => {
+            let min = crate::native_libs::MACOS_MIN_VERSION;
+            [
+                "-arch",
+                "arm64",
+                "-platform_version",
+                "macos",
+                min,
+                min,
+                "-dylib",
+                "-dead_strip_dylibs",
+                "-adhoc_codesign",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        }
+        Some(LldLine::Elf(arch)) => [
+            "-m",
+            arch.emulation(),
+            "-shared",
+            "-z",
+            "defs",
+            "--hash-style=gnu",
+            "--eh-frame-hdr",
+            "-z",
+            "relro",
         ]
+        .map(str::to_owned)
+        .to_vec(),
+        None => Vec::new(),
     }
 }
 
@@ -218,6 +247,8 @@ pub struct SharedJob<'a> {
     /// The names of the `libraries` that the library exports, from
     /// [`library_names`].
     pub names: &'a [String],
+    /// The `lld` that links (D-2601).
+    pub lld: &'a Path,
 }
 
 /// Why a shared library could not be made.
@@ -225,10 +256,13 @@ pub struct SharedJob<'a> {
 pub enum ShlibError {
     /// `cc` could not be started: the system's message.
     NoCc(String),
-    /// The forwarder's compile or the link failed: what failed, `cc`'s
-    /// status and its output, unparsed.
+    /// The `lld` at this path could not be started: the system's message.
+    NoLld(String),
+    /// The forwarder's compile or the link failed: the package, the program
+    /// that failed, its status and its output, unparsed.
     Failed {
         package: String,
+        tool: &'static str,
         status: String,
         output: String,
     },
@@ -239,17 +273,19 @@ pub enum ShlibError {
 impl fmt::Display for ShlibError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoCc(message) | Self::Io(message) => write!(f, "{message}"),
+            Self::NoCc(message) | Self::NoLld(message) | Self::Io(message) => {
+                write!(f, "{message}")
+            }
             // D-1201: plan §7 Q6 (4)'s text.
             Self::Failed {
                 package,
+                tool,
                 status,
                 output,
             } => {
                 write!(
                     f,
-                    "linking the native code of package `{package}` with `{}` failed ({status})",
-                    crate::cc::compiler_name()
+                    "linking the native code of package `{package}` with `{tool}` failed ({status})"
                 )?;
                 let output = output.trim_end();
                 if !output.is_empty() {
@@ -287,10 +323,10 @@ pub fn library_names(
 ///
 /// # Errors
 ///
-/// [`ShlibError::NoCc`] when `cc` cannot be started,
-/// [`ShlibError::Failed`] with its output when the forwarder's compile or
-/// the link fails, [`ShlibError::Io`] when a temporary file cannot be
-/// written or read.
+/// [`ShlibError::NoCc`] or [`ShlibError::NoLld`] when `cc` or `lld` cannot
+/// be started, [`ShlibError::Failed`] with its output when the forwarder's
+/// compile or the link fails, [`ShlibError::Io`] when a temporary file cannot
+/// be written or read, and on a host without a line.
 pub fn link_shared(job: &SharedJob<'_>) -> Result<Vec<u8>, ShlibError> {
     let tmp = std::env::temp_dir();
     sweep_dead(&tmp, OBJECTS_PREFIX);
@@ -303,33 +339,53 @@ pub fn link_shared(job: &SharedJob<'_>) -> Result<Vec<u8>, ShlibError> {
     };
     write(crate::cc::HEADER_NAME, crate::cc::HEADER.as_bytes())?;
     write("forwarder.c", FORWARDER_SOURCE.as_bytes())?;
-    if cfg!(windows) {
+    let line = LldLine::host()
+        .ok_or_else(|| ShlibError::Io(crate::LinkError::NoExecutables.to_string()))?;
+    if line == LldLine::Coff {
         return link_dll(job, dir.path());
     }
-    run(
-        dir.path(),
-        job.package,
-        FORWARDER_FLAGS
-            .iter()
-            .map(|flag| (*flag).to_owned())
-            .chain(["-o", "forwarder.o", "forwarder.c"].map(str::to_owned)),
-    )?;
-    let mut inputs = vec!["forwarder.o".to_owned()];
+    let mut compile = Command::new(CC);
+    for var in REMOVED_VARS {
+        compile.env_remove(var);
+    }
+    compile.current_dir(dir.path()).args(FORWARDER_FLAGS).args([
+        "-o",
+        "forwarder.o",
+        "forwarder.c",
+    ]);
+    run_cc(compile, job.package)?;
+    let mut inputs = Vec::new();
+    if let LldLine::Elf(arch) = line {
+        let start = crt::start_object(arch, crt::Start::Shared)
+            .map_err(|e| ShlibError::Io(e.to_string()))?;
+        write(crt::OBJECT_NAME, &start)?;
+        inputs.push(crt::OBJECT_NAME.to_owned());
+    }
+    inputs.push("forwarder.o".to_owned());
     for (index, (_, bytes)) in job.objects.iter().enumerate() {
         let name = native_object_file(index);
         write(&name, bytes)?;
         inputs.push(name);
     }
     let output = file_name(job.package);
-    run(
-        dir.path(),
-        job.package,
-        flags()
-            .into_iter()
-            .chain(["-o".to_owned(), output.clone()])
-            .chain(inputs)
-            .chain(job.libraries.iter().map(|name| format!("-l{name}"))),
-    )?;
+    let host = HostLibs::find()
+        .map_err(|e| ShlibError::Io(crate::LinkError::NoHostLibs(e).to_string()))?;
+    let (flavor, system) = if line == LldLine::MachO {
+        (Flavor::MachO, host.macho_args(job.libraries))
+    } else {
+        (Flavor::Elf, host.elf_args(job.libraries))
+    };
+    let mut linker = crate::linker::command(job.lld, flavor);
+    for var in LLD_REMOVED_VARS.iter().chain(&crate::macho::REMOVED_VARS) {
+        linker.env_remove(var);
+    }
+    linker
+        .current_dir(dir.path())
+        .args(flags())
+        .args(["-o", &output])
+        .args(inputs)
+        .args(system);
+    run_lld(linker, job)?;
     let path = dir.path().join(&output);
     std::fs::read(&path)
         .map_err(|e| ShlibError::Io(format!("cannot read `{}`: {e}", path.display())))
@@ -351,7 +407,7 @@ fn link_dll(job: &SharedJob<'_>, dir: &Path) -> Result<Vec<u8>, ShlibError> {
         source: "forwarder.c",
         header_dir: dir,
     };
-    run_command(
+    run_cc(
         msvc::compile_command(&compiler, &compile, &forwarder, &dir.join("forwarder.d")),
         job.package,
     )?;
@@ -373,32 +429,38 @@ fn link_dll(job: &SharedJob<'_>, dir: &Path) -> Result<Vec<u8>, ShlibError> {
     let libraries =
         msvc::library_files(job.libraries, &msvc::lib_dirs()).map_err(ShlibError::Io)?;
     let output = file_name(job.package);
-    run_command(
-        msvc::dll_command(&compiler, dir, &inputs, &libraries, "exports.def", &output),
-        job.package,
+    run_lld(
+        msvc::dll_command(job.lld, dir, &inputs, &libraries, "exports.def", &output),
+        job,
     )?;
     let path = dir.join(&output);
     std::fs::read(&path).map_err(|e| io("read", &path, &e))
 }
 
-/// Runs `cc` with `args` in `dir`.
-fn run(
-    dir: &Path,
-    package: &str,
-    args: impl IntoIterator<Item = String>,
-) -> Result<(), ShlibError> {
-    let mut cmd = Command::new(CC);
-    for var in REMOVED_VARS {
-        cmd.env_remove(var);
-    }
-    cmd.current_dir(dir).args(args);
-    run_command(cmd, package)
-}
-
-/// Runs `cmd` for the library of `package`.
-fn run_command(mut cmd: Command, package: &str) -> Result<(), ShlibError> {
+/// Runs `cmd`, the C compiler, for the forwarder of `package`.
+fn run_cc(mut cmd: Command, package: &str) -> Result<(), ShlibError> {
     cmd.env("SOURCE_DATE_EPOCH", "0");
     let output = cmd.output().map_err(|e| ShlibError::NoCc(e.to_string()))?;
+    check(&output, package, crate::cc::compiler_name())
+}
+
+/// Runs `cmd`, the `lld` of `job`.
+fn run_lld(mut cmd: Command, job: &SharedJob<'_>) -> Result<(), ShlibError> {
+    let output = cmd.output().map_err(|e| {
+        let lld = job.lld.to_owned();
+        let message = e.to_string();
+        ShlibError::NoLld(crate::LinkError::NoLld { lld, message }.to_string())
+    })?;
+    check(&output, job.package, "lld")
+}
+
+/// The error of `tool`, which ran for the library of `package`, when it
+/// failed.
+fn check(
+    output: &std::process::Output,
+    package: &str,
+    tool: &'static str,
+) -> Result<(), ShlibError> {
     if output.status.success() {
         return Ok(());
     }
@@ -406,6 +468,7 @@ fn run_command(mut cmd: Command, package: &str) -> Result<(), ShlibError> {
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     Err(ShlibError::Failed {
         package: package.to_owned(),
+        tool,
         status: output.status.to_string(),
         output: text,
     })

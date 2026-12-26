@@ -1,6 +1,6 @@
 # The scheduler's TLA+ model
 
-`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). The constant `Fix` turns on H2's fix of D-1321's limits (D-2652 to D-2656). The code has its first part, no pins, since H3.1 (D-2697), and the monitor's move since H3.2 (D-2746), and not yet the pool without a cap.
+`Scheduler.tla` models the protocol of the M:N scheduler in `crates/cheby_runtime`: parking and waking, the run queues and the idle protocol of the workers, the blocking pool, a timed scope's cancellation, the deadlock detector's survey, and the runtime's stop (D-2367, D-2614). TLC checks it on the scenarios of `SchedulerMC.tla`, one `.cfg` file per check, every night (D-2616). With the constant `Fix` the model is the code, which has H2's fix of D-1321's limits (D-2652 to D-2656). Without it the model is the protocol before the fix, which only the limit checks keep.
 
 Run every check, or the ones whose name contains a filter:
 
@@ -23,7 +23,7 @@ D-2367 names three properties. The model states them as follows (D-2615).
 | A deadlock is reported exactly when no fiber can act | `ReportSound` (invariant), `DeadlockReported` (liveness), `DeadlockStable` and `ReportFinal` (actions) |
 | A cancellation reaches each fiber once               | `CancelOnce` (invariant), `CancelDelivered` (liveness), `WokenOnce` (invariant)                        |
 
-`DeadlockedNow` is the ground truth the detector is judged against: the root has not ended, every fiber of the domain is parked in one of D-858's waits with its wait unsettled, or has ended, and no timer, pool job, walk or wake is pending. `Progress` says that the program ends or a deadlock is reported. It is what D-1321's limits break.
+`DeadlockedNow` is the ground truth the detector is judged against: the root has not ended, every fiber of the domain is parked in one of D-858's waits with its wait unsettled, or has ended, and no timer, pool job, walk or wake is pending. `Progress` says that the program ends or a deadlock is reported. It is what D-1321's limits broke.
 
 A stop that gave up on the pool (D-815) may leave a fiber runnable, and `WakeRuns`, `CancelDelivered` and `StopLeavesNothing` allow it. TLC finds the case: a completion makes its fiber runnable, the stop's two polls see no completion counted, since the count rises only after the wake, and the workers end before the fiber is queued. D-815 abandons every fiber still on the pool, and this one is abandoned with them.
 
@@ -37,7 +37,6 @@ A check's first line says what TLC must find. The command fails when a pass chec
 | `deadlock`                 | pass                          | A receiver that waits for ever is reported, never while a pool job is pending                              |
 | `live`                     | pass                          | A program that ends is never reported                                                                      |
 | `stop`                     | pass                          | A detached fiber on the pool at the stop is cancelled, then run to its end or given up on (D-815)          |
-| `pool-two-threads`         | pass                          | `limit-pool-cap`'s jobs with two threads both run; of the temporal properties only `Progress`, for time    |
 | `mutant-late-begin-park`   | violation `NoLostWake`        | Storing PARKING after the node is published loses the cancelling walk's wake                               |
 | `mutant-timer-count-first` | violation `ReportSound`       | Lowering the timer count before the walk's wakes (D-860's order swapped) reports a deadlock that is none   |
 | `mutant-leave-first`       | violation `StopLeavesNothing` | Counting a pool job done before its wake lets the stop end its workers before the woken fiber runs (D-815) |
@@ -51,11 +50,11 @@ A check's first line says what TLC must find. The command fails when a pass chec
 | `fix-pool-cap`             | pass                          | `limit-pool-cap` with the fix: with no cap, b's job starts a thread of its own; only `Progress`, for time  |
 | `fix-pool-refused`         | pass                          | `limit-pool-refused` with the fix: a refused job runs alone, inline; only `Progress`, for time             |
 
-Every check but the four `fix-` ones sets `Fix = FALSE`, the protocol of the code before H3 (D-2656). Of their scenarios only `limit-pinned`'s takes a pin, so the others describe the code without pins as well (D-2697). Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
+The limit checks set `Fix = FALSE`, the protocol of the code before H3, and every other check sets `Fix = TRUE` (D-2656, D-3201). Each scenario has two workers, the smallest runtime where a fiber can be stolen and can wait behind a blocked worker, and two or three fibers. The checks do not use symmetry, which TLC does not support for liveness.
 
 ## What D-1321's limits look like in the model
 
-Both limits are counterexamples to `Progress`, and no detector report ends them: the program neither ends nor is reported, so it hangs. They are the inputs of H2.
+Both limits are counterexamples to `Progress`, and no detector report ends them: the program neither ends nor is reported, so it hangs. They were the inputs of H2, and the code has neither since H3.
 
 - **First limit** (`limit-pinned`). Root is pinned by a kernel callback (D-687) and waits in a receive. Fiber x, on Root's worker, sends: the wake pushes Root to that worker's targeted queue (`Shared::push_targeted`), and x then blocks the worker in a call without `@blocking` that waits for what Root does next. The other worker parks, since the targeted queue is not its to take. No count is pending, but Root is runnable, so the detector's look fails and nothing is reported.
 - **First limit, unpinned** (`limit-runnext`, D-2618). The same with no pin. The send's wake puts Root in the sender's runnext slot (`Shared::place_runnable` with `Where::Next`), which a send fills without notifying a parked worker when the slot was empty, and which no other worker steals. Only the blocking paths call `hand_off_before_blocking`, so a foreign call without `@blocking` or a write to a stalled standard stream strands the fiber in the slot, as with a pin. D-1321 names only pinned fibers.
@@ -67,10 +66,10 @@ H2's session designs the fix (D-2652 to D-2655, [ADR-0113](../../adr/0113-no-pin
 
 - **No pins** (D-2652). A kernel callback pins nothing, so `Pin` only marks where the callback starts, and every fiber is placed as an unpinned one.
 - **The monitor's move** (D-2653). `MRetake` takes the fiber in the runnext slot of a worker that runs a fiber to the global queue, and wakes a parked worker if nobody searches. The code does it at a look 10 ms into the run; the model lets it happen at any step of the run, with weak fairness, which allows more behaviors than the code has. The code takes the slot with the swap the worker uses, which `sched/retake_models.rs` checks with `loom` (D-2746, D-2748).
-- **A pool without a cap** (D-2654). A job that finds no idle thread starts one of its own and is handed to it. `PoolCap` is then only the room the model has for threads, and an assertion fails if a scenario needs more.
+- **A pool without a cap** (D-2654). A job that finds no idle thread starts one of its own and is handed to it. `PoolCap` is then only the room the model has for threads, and an assertion fails if a scenario needs more. A job for an idle thread is in that thread's seat, which the model keeps as a queue that is never longer than the idle threads are many; the model lets any of them take it, and the code picks the one that became idle last (D-3200). `pool/models.rs` checks the seats with `loom`.
 - **A refusal hands back one job** (D-2655). The refused job alone runs inline on its fiber's worker, after the hand-off, whatever other threads run.
 
-With the fix, `limit-pinned` and `limit-runnext` end because another worker takes Root from the global queue, and the pool's two because b's job never waits behind a's. The limit checks keep `Fix = FALSE`, so they still reproduce the limits. When H3 has built the fix, the pass checks and the mutations take `Fix = TRUE` (D-2657).
+With the fix, `limit-pinned` and `limit-runnext` end because another worker takes Root from the global queue, and the pool's two because b's job never waits behind a's. The limit checks keep `Fix = FALSE`, so they still reproduce the limits, and a change that hid one would fail them.
 
 ## What each action models
 

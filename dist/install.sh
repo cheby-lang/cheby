@@ -70,6 +70,7 @@ fi
 case $(uname -s) in
   Darwin) os=apple-darwin ;;
   Linux) os=unknown-linux-gnu ;;
+  MINGW* | MSYS* | CYGWIN*) fail "on Windows, install with install.ps1 in PowerShell: irm $releases/latest/download/install.ps1 | iex" ;;
   *) fail "there is no release for $(uname -s): releases are for macOS on Apple silicon and for Linux on x86-64 and aarch64" ;;
 esac
 case $(uname -m) in
@@ -192,8 +193,4 @@ if [ "$on_path" = no ]; then
   fi
 fi
 
-if ! command -v cc >/dev/null 2>&1; then
-  say "warning: there is no cc on PATH, and cheby build needs a C compiler to link executables"
-  say "         (on macOS: xcode-select --install; on Linux: install gcc or clang)"
-fi
 say "run \`cheby new hello\` to start a package, and \`cheby guide\` for what differs from other languages"

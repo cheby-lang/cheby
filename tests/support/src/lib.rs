@@ -9,10 +9,15 @@
 //! (D-1027), the repositories of their git dependencies (D-1889), sessions
 //! with a server (D-1892), and the language server harness's client, golden tests and
 //! diagnostics parity (D-1352, D-1348), the solver of the prover's tests
-//! (D-2890), and the packages with contracts that they generate (D-3077).
+//! (D-2890), the packages with contracts that they generate (D-3077), the
+//! releases of the installers' tests (D-3242), the debuggers that run
+//! executables (D-3224), and what an executable for Windows has of its name
+//! (D-3255).
 
 pub mod aot;
 pub mod cache;
+pub mod cross;
+pub mod debugger;
 pub mod decisions;
 pub mod example;
 pub mod git_fixture;
@@ -21,9 +26,11 @@ pub mod http_fixture;
 pub mod js;
 pub mod lsp;
 pub mod milestone;
+pub mod pe;
 pub mod process;
 pub mod progen;
 pub mod proofgen;
+pub mod release;
 pub mod repl;
 pub mod session;
 pub mod threads;

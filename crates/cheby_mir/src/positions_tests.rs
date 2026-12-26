@@ -14,7 +14,7 @@ use crate::positions::{self, InlineScope, Pos, ScopeRef};
 use crate::test_support::{
     lower_package_options, lower_source, lower_source_split, lower_source_uncounted,
 };
-use crate::{MirOptions, dump, dump_function};
+use crate::{Const, MirOptions, dump, dump_function};
 
 const CALLS: &str = "//! Calls and an interpolation.
 
@@ -369,4 +369,78 @@ fn the_check_holds_inline_scopes_to_their_form() {
     f.positions.scope_of = vec![ScopeRef::OWN; len];
     f.positions.scopes = vec![scope(1)];
     assert!(positions::check(&f).is_err());
+}
+
+const SCOPES: &str = "//! Constants in every scope.
+
+import std::io
+
+fn describe(x: Option<Int>, base: Int) -> Int {
+  let top = \"top\"
+  let answer = case x {
+    Some(v) => {
+      let inner = 7
+      v + inner
+    }
+    None => 0
+  }
+  let copy = top
+  io::println(\"{top} {copy}\")
+  answer + base
+}
+
+fn main() {
+  let n = describe(Some(1), 2)
+  io::println(\"{n}\")
+}
+";
+
+/// D-3227: a binding of a constant, or of a copy of one, has the constant,
+/// also after constant propagation took its local away, and every binding
+/// the text it is in scope in: from the end of its `let`, or the start of
+/// its pattern, to the end of its block or arm.
+// @decisions: D-3227
+#[test]
+fn variables_have_their_scope_and_constant() {
+    let lowered = lower_source(&[("", SCOPES)]);
+    let describe = function(lowered.unit("app"), "app::describe");
+    let var = |name: &str| {
+        let mut named = describe.positions.vars.iter().filter(|v| &*v.name == name);
+        let var = named.next().unwrap_or_else(|| panic!("no `{name}`"));
+        (var.scope, var.constant.clone())
+    };
+    let within = |scope: crate::VarScope, from: Pos, to: Pos| {
+        let before = |p: Pos| {
+            if p.column > 1 {
+                pos(p.line, p.column - 1)
+            } else {
+                pos(p.line - 1, u32::MAX)
+            }
+        };
+        assert!(
+            scope.contains(from) && !scope.contains(before(from)),
+            "{scope:?}"
+        );
+        assert!(
+            !scope.contains(to) && scope.contains(before(to)),
+            "{scope:?}"
+        );
+    };
+    let (x, constant) = var("x");
+    assert_eq!((x, constant), (crate::VarScope::WHOLE, None));
+    let (top, constant) = var("top");
+    let Some(Const::Str(text)) = constant else {
+        panic!("{constant:?}");
+    };
+    within(top, pos(6, 18), pos(17, 2));
+    let (copy, constant) = var("copy");
+    assert_eq!(constant, Some(Const::Str(text)));
+    within(copy, pos(14, 17), pos(17, 2));
+    let (inner, constant) = var("inner");
+    assert_eq!(constant, Some(Const::Int(7)));
+    within(inner, pos(9, 20), pos(11, 6));
+    let (v, constant) = var("v");
+    assert_eq!(constant, None);
+    within(v, pos(8, 5), pos(11, 6));
+    assert_eq!(var("answer").1, None);
 }

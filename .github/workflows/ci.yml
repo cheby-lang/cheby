@@ -74,12 +74,30 @@
 #   write compared byte for byte (D-972). Every runnable example (no
 #   `skip-run` in its `test.toml`) is also built into an executable from
 #   the two paths under one basename, and the two executables are compared
-#   byte for byte; each one must build (D-934, D-1164). The runtime archive
-#   is built before any executable (D-929). Every `.cheby` file of `std/`
-#   and of the examples' `src/` must be in `cheby fmt`'s form at its width
-#   of 100 columns: `cheby fmt --check` fails on any file it would change
-#   (D-1029, D-1252). This job runs it because it already builds
-#   `cheby_cli`. On Linux x86-64 and macOS.
+#   byte for byte; each one must build (D-934, D-1164). One of the two names
+#   its own platform with `--platform` (D-3249). Each is also built with
+#   `--debug-info` (D-3259), and for `js` where the example runs there
+#   (D-3274). The runtime archive is built before any executable (D-929).
+#   Every `.cheby` file of `std/` and of the examples' `src/` must be in
+#   `cheby fmt`'s form at its width of 100 columns: `cheby fmt --check` fails
+#   on any file it would change (D-1029, D-1252). This job runs it because it already builds
+#   `cheby_cli`. On Linux x86-64, macOS and Windows on both architectures
+#   (D-3199).
+# - `cross-archives`, `cross-build` and `cross-run`: every example without C
+#   code, built on each platform's runner for each platform with `cheby
+#   build --platform`, and run on the platform it was built for (D-2475,
+#   D-3197). The first job builds the five runtime archives, and an artifact
+#   takes the executables to their platform. The jobs require these trials
+#   though M6 is in progress (D-3257). What the jobs download is in
+#   `RUNNER_TEMP`, since `rust-cache` restores the directories of `target/`
+#   without their files (D-3256). Each host also builds the examples in the
+#   release profile, a few of them with `--debug-info` and without `-o` too
+#   (D-3259, D-3275), and hands over the hashes of every executable's parts,
+#   and `cross-run` on Linux x86-64 checks that the hosts built the same
+#   bytes (D-2491, D-3246), which must hold but for one difference of the Rust
+#   toolchain's `lld` on Windows (D-3272). Every host builds for Windows
+#   too, with Microsoft's libraries, whose terms the owner of the repository
+#   accepted for these jobs (D-3232).
 # - `bench`: generates benchmark projects and reports, never enforces, the
 #   results (D-247), and times the compiler on them (I1): checking, checking
 #   with code generation, and the edit-to-run latency, in the step summary.
@@ -95,8 +113,8 @@
 #   `Accepted-Slowdown: D-NNN`, naming a live decision that the change
 #   itself adds, turns a failure into a note (D-896).
 # - `sanitize-cfg`: clippy of the workspace with each value of
-#   `--cfg cheby_sanitize` (`address`, `thread`) on stable, on Linux x86-64
-#   and macOS arm64, and `cargo check` of the fuzz targets, which are
+#   `--cfg cheby_sanitize` (`address`, `thread`) on stable, on Linux x86-64,
+#   macOS arm64 and Windows (D-3199), and `cargo check` of the fuzz targets, which are
 #   outside the workspace, with the `address` value and `--locked`, so the
 #   code that only the nightly workflow builds (D-721, nightly.yml) cannot
 #   rot between its runs (D-883, D-1561). A build that sets the cfg without
@@ -106,8 +124,8 @@
 # - The C compiler: `cheby_cli` links mimalloc as its global allocator
 #   (D-890), which libmimalloc-sys compiles from C during the build, as
 #   C++17 under MSVC. Every job that builds `cheby_cli` (`test`, `std-tests`,
-#   `rc-naive`, `js`, `browsers`, `examples`, `bench`, `bench-gate` and
-#   `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
+#   `rc-naive`, `js`, `browsers`, `examples`, `cross-build`, `cross-run`,
+#   `bench`, `bench-gate` and `sanitize-cfg`) first runs `.github/actions/c-compiler`. It
 #   installs nothing: it names the image's compiler (gcc on Ubuntu, Xcode's
 #   clang on macOS, MSVC's `cl.exe` for the runner's architecture on
 #   Windows, found through vswhere as the `cc` crate finds it) and fails
@@ -165,22 +183,32 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsqlite3-dev
+      # The tests that debug executables fail in CI without a debugger
+      # (D-3224): GDB and LLDB here, and on the other images Xcode's `lldb`
+      # and the `cdb` of the Windows SDK. The formatters need LLDB's Python
+      # module, which some of Ubuntu's packages put where `lldb` does not
+      # look.
+      - name: GDB and LLDB (Linux, D-3224)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --install-recommends gdb lldb
+          gdb --version | head -n 1
+          lldb --version
+          python() { lldb --no-lldbinit --batch -o 'script print(6 * 7)' 2>&1; }
+          if ! python | grep -qx 42; then
+            module=$(find /usr/lib/llvm-*/ /usr/lib/python3* -path '*-packages/lldb' | head -n 1)
+            if [ -z "$module" ]; then
+              echo '::error::the lldb package has no Python module'
+              exit 1
+            fi
+            PYTHONPATH=$(dirname "$module")
+            export PYTHONPATH
+            python | grep -x 42
+            echo "PYTHONPATH=$PYTHONPATH" >> "$GITHUB_ENV"
+          fi
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
       - run: cargo build --workspace --all-targets --locked
       # `cheby build` links the runtime archive next to `cheby`, which
       # nextest does not build (D-929).
@@ -190,10 +218,15 @@ jobs:
       # `cheby build` links Microsoft's libraries on Windows (D-3130). The
       # owner of the repository accepted their terms for these jobs on
       # 2026-12-25 (D-3165). They are downloaded in each run and never
-      # cached, since a cache would store a copy of Microsoft's files.
+      # cached, since a cache would store a copy of Microsoft's files. So
+      # they are outside `target/`, which `rust-cache` stores (D-3256).
       - name: Microsoft's libraries (D-2479, D-3165)
         if: runner.os == 'Windows'
-        run: cargo xtask windows-libs --pinned
+        shell: bash
+        run: |
+          libs=$(cygpath -w "$RUNNER_TEMP/windows-libs")
+          cargo xtask windows-libs --pinned --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
         env:
           CHEBY_MICROSOFT_LICENSE: accept
       # The prover's tests fail without Z3 in CI (D-2890). `cheby verify`
@@ -232,8 +265,8 @@ jobs:
               break
             fi
           done
-      # `build_dwarf_macos_*` steps through executables with `lldb` and
-      # their `.dSYM`s (D-2926). Without developer mode macOS asks for a
+      # `build_dwarf_macos_*` and `debuggers_lldb_*` step through executables
+      # with `lldb` and their `.dSYM`s (D-2926, D-3223). Without developer mode macOS asks for a
       # password at a dialog before a debugger may start a program.
       - name: Developer mode for lldb (macOS)
         if: runner.os == 'macOS'
@@ -340,8 +373,12 @@ jobs:
       # The image's shellcheck checks the `run:` scripts too.
       - name: Workflows
         run: actionlint
-      - name: install.sh (D-2121)
-        run: shellcheck --shell=sh dist/install.sh
+      - name: install.sh and publish-nightly.sh (D-2121, D-3252)
+        run: shellcheck --shell=sh dist/install.sh dist/publish-nightly.sh
+      # The image has the module. The script writes to the console on purpose.
+      - name: install.ps1 (D-3242)
+        shell: pwsh
+        run: Invoke-ScriptAnalyzer dist/install.ps1 -ExcludeRule PSAvoidUsingWriteHost -EnableExit
       - name: Advisories, licences and sources (deny.toml)
         run: cargo deny --locked check
 
@@ -509,25 +546,27 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04 }
           - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/c-compiler
-      # `cheby build` links with `lld` alone on Linux and macOS when one
-      # is in `PATH` (D-2601, D-2759, D-2796): the toolchain's `rust-lld`
-      # as `ld.lld` or `ld64.lld`, so every example's executable is linked
-      # with no C compiler and no Xcode tools (D-2762, D-2797).
-      - name: The toolchain's rust-lld as ld.lld or ld64.lld
-        if: runner.os == 'Linux' || runner.os == 'macOS'
+      # As in `test`: the owner accepted Microsoft's terms for the jobs on
+      # Windows, and the files are never cached (D-3165, D-3256).
+      - name: Microsoft's libraries (D-3165)
+        if: runner.os == 'Windows'
         run: |
-          bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          name=ld.lld
-          if [ "$RUNNER_OS" = macOS ]; then name=ld64.lld; fi
-          mkdir -p "$RUNNER_TEMP/lld"
-          ln -s "$bin/rust-lld" "$RUNNER_TEMP/lld/$name"
-          echo "$RUNNER_TEMP/lld" >> "$GITHUB_PATH"
+          libs=$(cygpath -w "$RUNNER_TEMP/windows-libs")
+          cargo xtask windows-libs --pinned --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
       # `check-determinism` builds executables (D-929, D-934); its own
       # build of `cheby` builds the archive too.
       - name: The runtime archive
@@ -540,6 +579,176 @@ jobs:
           | xargs -0 cargo run --locked -q -p cheby_cli -- fmt --check
       - name: Deterministic builds across thread counts and paths
         run: cargo xtask check-determinism
+
+  # The runtime archives that `cross-build` links. Without Rust's debug
+  # info an executable is a fifth of the size, and there are 180 of a host.
+  cross-archives:
+    name: cross-archives (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: none
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - name: The runtime archive
+        run: cargo build -p cheby_rt_exe --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.name }}
+          path: |
+            target/debug/libcheby_rt_exe.a
+            target/debug/cheby_rt_exe.lib
+          if-no-files-found: error
+          retention-days: 1
+
+  cross-build:
+    name: cross-build (${{ matrix.name }})
+    needs: cross-archives
+    # A platform whose archive failed fails its own trials alone.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: none
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.151
+      # Every host builds for Windows too. The owner of the repository
+      # accepted Microsoft's terms for these jobs on Linux and macOS as well
+      # (D-3232). The files are downloaded in each run and never cached or
+      # uploaded, so they are outside `target/` (D-3256).
+      - name: Microsoft's libraries (D-3165, D-3232)
+        run: |
+          libs="$RUNNER_TEMP/windows-libs"
+          if [ "$RUNNER_OS" = Windows ]; then libs=$(cygpath -w "$libs"); fi
+          cargo xtask windows-libs --pinned --both --dir "$libs"
+          echo "CHEBY_WINDOWS_LIBS=$libs" >> "$GITHUB_ENV"
+        env:
+          CHEBY_MICROSOFT_LICENSE: accept
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: archive-*
+          path: ${{ runner.temp }}/archives
+      # A build for this host's own platform links the archive that the other
+      # hosts link, not one built again here, which has the time of its own
+      # build in it (D-3246). None of this is in `target/`: `rust-cache` would
+      # restore the packs' directories there without the archives, and `mv`
+      # would then put an archive a level too deep (D-3256).
+      - name: The packs, and the directory of the executables
+        run: |
+          temp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then temp=$(cygpath -u "$temp"); fi
+          packs="$temp/packs"
+          cross="$temp/cross"
+          mkdir "$packs" "$cross"
+          for archive in "$temp"/archives/archive-*; do
+            mv "$archive" "$packs/${archive##*/archive-}"
+          done
+          own="$packs/${{ matrix.name }}/libcheby_rt_exe.a"
+          if [ "$RUNNER_OS" = Windows ]; then
+            own=$(cygpath -w "$packs/${{ matrix.name }}/cheby_rt_exe.lib")
+            packs=$(cygpath -w "$packs")
+            cross=$(cygpath -w "$cross")
+          fi
+          {
+            echo "CHEBY_PACKS=$packs"
+            echo "CHEBY_RT_ARCHIVE=$own"
+            echo "CHEBY_CROSS_BUILD=$cross"
+          } >> "$GITHUB_ENV"
+      # Required, though the trials are of M6 (D-3257).
+      - name: Every example for each platform (D-3197)
+        run: cargo xtask test --profile ci -E "$TESTS"
+        env:
+          CHEBY_PENDING: require
+          TESTS: binary_id(cheby_cli::conformance) & test(/@cross=/)
+      # What was built still runs when a trial failed.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: cross-${{ matrix.name }}
+          path: ${{ runner.temp }}/cross
+          if-no-files-found: error
+          retention-days: 1
+
+  cross-run:
+    name: cross-run (${{ matrix.name }})
+    needs: cross-build
+    # What the other hosts built runs when one of them failed.
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          - { name: macos-aarch64, os: macos-15, scale: 5 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHEBY_HARNESS_SCALE: ${{ matrix.scale || 1 }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/c-compiler
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.151
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: cross-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/cross
+      - name: The directory of the executables
+        run: |
+          cross="$RUNNER_TEMP/cross"
+          if [ "$RUNNER_OS" = Windows ]; then cross=$(cygpath -w "$cross"); fi
+          echo "CHEBY_CROSS_RUN=$cross" >> "$GITHUB_ENV"
+      # Required, though the trials are of M6 (D-3257).
+      - name: Every example that a host built for this platform (D-3197)
+        run: cargo xtask test --profile ci -E "$TESTS"
+        env:
+          CHEBY_PENDING: require
+          TESTS: binary_id(cheby_cli::conformance) & test(/@cross-run=/)
+      # Once: the hashes are the same everywhere. A pair that is missing fails
+      # it. The hosts link with the `lld` of their Rust toolchain, whose build
+      # for Windows has no zlib: `--toolchain-lld` allows what follows from
+      # that and nothing else, until Rust builds it alike for every host
+      # (D-3272). release.yml compares what the shipped `lld` links (D-3273).
+      - name: The same bytes from every host (D-2491, D-3246)
+        if: ${{ !cancelled() && matrix.name == 'linux-x86_64' }}
+        run: cargo xtask same-bytes "$CHEBY_CROSS_RUN" --toolchain-lld | tee -a "$GITHUB_STEP_SUMMARY"
 
   bench:
     runs-on: ubuntu-24.04
@@ -650,7 +859,12 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04 }
           - { name: macos-aarch64, os: macos-15 }
+          - { name: windows-x86_64, os: windows-2025 }
+          - { name: windows-aarch64, os: windows-11-arm }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/rust-toolchain
@@ -674,6 +888,13 @@ jobs:
       # Outside the workspace (fuzz/Cargo.toml); cargo-fuzz builds them with
       # the address cfg. `--locked` keeps fuzz/Cargo.lock up to date.
       - name: The fuzz targets with cheby_sanitize="address"
-        run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
+        run: |
+          # The check links nothing. On Windows, where nobody runs the fuzz
+          # targets, it does not compile libFuzzer's C++ either: the crate
+          # leaves it out when this names a library, which is never opened.
+          if [ "$RUNNER_OS" = Windows ]; then
+            export CUSTOM_LIBFUZZER_PATH=C:/none/fuzzer.lib
+          fi
+          cargo check --manifest-path fuzz/Cargo.toml --bins --locked
         env:
           RUSTFLAGS: -D warnings --cfg cheby_sanitize="address"

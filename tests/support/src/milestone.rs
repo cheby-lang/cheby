@@ -6,8 +6,8 @@
 //! of a later milestone must fail, so an unexpected pass is an error and
 //! the milestone table in docs/plan/README.md stays accurate (D-288).
 //!
-//! Strict runs (D-544) are opt-in through three environment variables,
-//! and CI sets none of them:
+//! Strict runs (D-544) are opt-in through three environment variables. Of
+//! them CI sets `CHEBY_PENDING` in the jobs that require M6's trials:
 //!
 //! - `CHEBY_MILESTONE=<Mn>` overrides `tests/milestone` for one run
 //!   ([`in_effect`]), so with `M2` every M1 test is required.
@@ -21,7 +21,9 @@
 //! sees the whole run. `cargo xtask test` sets `CHEBY_TEST_VERDICTS` to a
 //! directory, each harness process writes its pending verdicts there
 //! ([`Verdicts::report`]), and `xtask` prints the summary of every harness
-//! once nextest ends ([`merged_summary`], D-1556).
+//! once nextest ends ([`merged_summary`], D-1556). A failure that is only
+//! reported fails nothing, so the summary ends with the distinct reasons
+//! ([`reason`]) and how many tests have each (D-3257).
 //!
 //! Only a test pending because its milestone is the one in progress is
 //! made strict ([`Expectation::Pending`]). A test that is pending by a
@@ -63,6 +65,7 @@ pub enum Milestone {
     M4,
     M5,
     M6,
+    M7,
 }
 
 impl FromStr for Milestone {
@@ -77,7 +80,8 @@ impl FromStr for Milestone {
             "M4" => Self::M4,
             "M5" => Self::M5,
             "M6" => Self::M6,
-            other => return Err(format!("unknown milestone `{other}`, expected M0 to M6")),
+            "M7" => Self::M7,
+            other => return Err(format!("unknown milestone `{other}`, expected M0 to M7")),
         })
     }
 }
@@ -390,12 +394,52 @@ impl Outcome {
     }
 }
 
+/// The result of one pending or tolerated test, for the summary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reported {
+    outcome: Outcome,
+    /// Why the test failed ([`reason`]), empty for one that passed.
+    reason: String,
+}
+
+/// The most distinct reasons that a summary prints.
+const MAX_REASONS: usize = 20;
+/// The most characters of a reason.
+const MAX_REASON: usize = 300;
+
+/// Why the test `name` failed, in one line: the first line of `message` and,
+/// after a failed command, the first error that it printed. The tests of one
+/// cause have one reason, so `<name>` stands for the test's own name, without
+/// what follows an `@` (D-3257).
+fn reason(name: &str, message: &str) -> String {
+    let mut lines = message
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or("no message");
+    let error = lines.find(|line| line.starts_with("error"));
+    let mut text = first.to_owned();
+    if let Some(error) = error {
+        text.push_str(": ");
+        text.push_str(error);
+    }
+    let base = name.split('@').next().unwrap_or(name);
+    // A shorter one could be a part of any word.
+    if base.len() > 3 {
+        text = text.replace(base, "<name>");
+    }
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_REASON)
+        .collect()
+}
+
 /// Turns raw test results into verdicts, and remembers pending results so
 /// they can be summarized after the run.
 #[derive(Debug, Clone, Default)]
 pub struct Verdicts {
     policy: Arc<Policy>,
-    pending: Arc<Mutex<Vec<(String, Outcome)>>>,
+    pending: Arc<Mutex<Vec<(String, Reported)>>>,
 }
 
 impl Verdicts {
@@ -440,23 +484,23 @@ impl Verdicts {
         match (expectation, result) {
             (Expectation::Pass, result) => result,
             (Expectation::Pending | Expectation::Tolerated, Ok(())) => {
-                self.record(name, Outcome::Passed);
+                self.record(name, Outcome::Passed, "");
                 Ok(())
             }
-            (Expectation::Tolerated, Err(_)) => {
-                self.record(name, Outcome::StillFailing);
+            (Expectation::Tolerated, Err(message)) => {
+                self.record(name, Outcome::StillFailing, &message);
                 Ok(())
             }
             (Expectation::Pending, Err(message)) => {
                 if !self.policy.require {
-                    self.record(name, Outcome::StillFailing);
+                    self.record(name, Outcome::StillFailing, &message);
                     return Ok(());
                 }
                 if let Some(pattern) = self.policy.allow.matching(name) {
-                    self.record(name, Outcome::Allowed(pattern.to_owned()));
+                    self.record(name, Outcome::Allowed(pattern.to_owned()), &message);
                     return Ok(());
                 }
-                self.record(name, Outcome::Required);
+                self.record(name, Outcome::Required, &message);
                 Err(format!(
                     "`{name}` is pending ({milestone} is in progress) and failed; \
                      {PENDING_ENV}=require makes that a failure, and no pattern of \
@@ -471,16 +515,22 @@ impl Verdicts {
         }
     }
 
-    fn record(&self, name: &str, outcome: Outcome) {
+    fn record(&self, name: &str, outcome: Outcome, message: &str) {
+        let reason = if outcome == Outcome::Passed {
+            String::new()
+        } else {
+            reason(name, message)
+        };
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((name.to_owned(), outcome));
+            .push((name.to_owned(), Reported { outcome, reason }));
     }
 
     /// Prints how many pending tests passed, then lists the pending tests
     /// that passed, the failures the allow list accepted, the failures a
-    /// strict run rejected, and the failures that are only reported.
+    /// strict run rejected, the failures that are only reported, and why
+    /// they failed.
     /// When `CHEBY_TEST_VERDICTS` names a directory, also writes the
     /// verdicts there for `cargo xtask test` (D-1556); a file that cannot
     /// be written is reported on standard error and fails nothing.
@@ -500,7 +550,7 @@ impl Verdicts {
     }
 
     /// The pending verdicts recorded so far.
-    fn recorded(&self) -> Vec<(String, Outcome)> {
+    fn recorded(&self) -> Vec<(String, Reported)> {
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -508,8 +558,8 @@ impl Verdicts {
     }
 
     /// Writes the recorded verdicts to a new file in `dir`, one line each:
-    /// `what`, `strict` or `lenient`, the outcome and the test's name,
-    /// separated by tabs. Nothing is written when nothing was pending.
+    /// `what`, `strict` or `lenient`, the outcome, the test's name and the
+    /// reason, separated by tabs. Nothing is written when nothing was pending.
     ///
     /// # Errors
     ///
@@ -527,7 +577,7 @@ impl Verdicts {
             "lenient"
         };
         let mut text = String::new();
-        for (name, outcome) in &recorded {
+        for (name, Reported { outcome, reason }) in &recorded {
             let outcome = outcome.encode();
             if [what, name.as_str(), outcome.as_str()]
                 .iter()
@@ -535,30 +585,33 @@ impl Verdicts {
             {
                 return Err(format!("`{name}`: a tab or a line break in a verdict"));
             }
-            let _ = writeln!(text, "{what}\t{mode}\t{outcome}\t{name}");
+            let _ = writeln!(text, "{what}\t{mode}\t{outcome}\t{name}\t{reason}");
         }
         let file = crate::cache::FreshDir::create_in(dir, "verdicts")?;
         let path = file.path().join("verdicts.tsv");
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         // The directory outlives this process: `xtask` reads and deletes it.
-        std::mem::forget(file);
+        file.keep();
         Ok(())
     }
 }
 
 /// The summary of one harness's pending verdicts: how many passed, then
-/// the tests grouped by outcome and sorted by name. Empty when nothing
-/// was pending.
-fn summarize(what: &str, strict: bool, mut pending: Vec<(String, Outcome)>) -> String {
+/// the tests grouped by outcome and sorted by name, then the reasons of the
+/// failures. Empty when nothing was pending.
+fn summarize(what: &str, strict: bool, mut pending: Vec<(String, Reported)>) -> String {
     use std::fmt::Write as _;
     if pending.is_empty() {
         return String::new();
     }
     // Grouped by outcome, in the order of `Outcome`, then by name.
-    pending.sort_by(|(a, x), (b, y)| x.rank().cmp(&y.rank()).then_with(|| a.cmp(b)));
+    pending.sort_by(|(a, x), (b, y)| {
+        let ranks = x.outcome.rank().cmp(&y.outcome.rank());
+        ranks.then_with(|| a.cmp(b))
+    });
     let passed = pending
         .iter()
-        .filter(|(_, o)| *o == Outcome::Passed)
+        .filter(|(_, reported)| reported.outcome == Outcome::Passed)
         .count();
     let mut out = String::new();
     let mode = if strict {
@@ -571,8 +624,8 @@ fn summarize(what: &str, strict: bool, mut pending: Vec<(String, Outcome)>) -> S
         "pending {what}{mode}: {passed} of {} pass",
         pending.len()
     );
-    for (name, outcome) in &pending {
-        let _ = match outcome {
+    for (name, reported) in &pending {
+        let _ = match &reported.outcome {
             Outcome::Passed => writeln!(out, "  passed: {name}"),
             Outcome::Allowed(pattern) => {
                 writeln!(out, "  allowed failure: {name} (allowed by `{pattern}`)")
@@ -580,6 +633,32 @@ fn summarize(what: &str, strict: bool, mut pending: Vec<(String, Outcome)>) -> S
             Outcome::Required => writeln!(out, "  required, failed: {name}"),
             Outcome::StillFailing => writeln!(out, "  still failing: {name}"),
         };
+    }
+    out.push_str(&reasons(&pending));
+    out
+}
+
+/// The distinct reasons of the failures in `pending` with how many tests have
+/// each, the most frequent first (D-3257). Empty when all passed.
+fn reasons(pending: &[(String, Reported)]) -> String {
+    use std::fmt::Write as _;
+    let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    for (_, reported) in pending {
+        if reported.outcome != Outcome::Passed {
+            let count = counts.entry(&reported.reason).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    // The sort is stable: reasons of one count stay in the map's order.
+    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let mut out = String::new();
+    for (reason, count) in counts.iter().take(MAX_REASONS) {
+        let _ = writeln!(out, "  reason of {count}: {reason}");
+    }
+    let more = counts.len().saturating_sub(MAX_REASONS);
+    if more > 0 {
+        let _ = writeln!(out, "  and {more} more reasons");
     }
     out
 }
@@ -608,29 +687,33 @@ pub fn merged_summary(dir: &Path) -> Result<String, String> {
         entries.sort();
         Ok::<_, String>(entries)
     };
-    // what -> (strict, name -> outcome). Each attempt of a trial is a
+    // what -> (strict, name -> result). Each attempt of a trial is a
     // process with a file of its own, and nextest passes a retried trial
     // when any attempt passes, so a pass wins over a failure.
-    let mut harnesses: BTreeMap<String, (bool, BTreeMap<String, Outcome>)> = BTreeMap::new();
+    let mut harnesses: BTreeMap<String, (bool, BTreeMap<String, Reported>)> = BTreeMap::new();
     for sub in read_dir(dir)? {
         let path = sub.join("verdicts.tsv");
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         for line in text.lines() {
-            let fields: Vec<&str> = line.splitn(4, '\t').collect();
-            let [what, mode, outcome, name] = fields.as_slice() else {
+            let fields: Vec<&str> = line.splitn(5, '\t').collect();
+            let [what, mode, outcome, name, reason] = fields.as_slice() else {
                 return Err(format!("{}: not a verdict: `{line}`", path.display()));
             };
             let outcome = Outcome::decode(outcome)
                 .ok_or_else(|| format!("{}: unknown outcome in `{line}`", path.display()))?;
+            let reported = Reported {
+                outcome,
+                reason: (*reason).to_owned(),
+            };
             let entry = harnesses.entry((*what).to_owned()).or_default();
             entry.0 |= *mode == "strict";
             let slot = entry
                 .1
                 .entry((*name).to_owned())
-                .or_insert_with(|| outcome.clone());
-            if outcome == Outcome::Passed {
-                *slot = outcome;
+                .or_insert_with(|| reported.clone());
+            if reported.outcome == Outcome::Passed {
+                *slot = reported;
             }
         }
     }
@@ -701,7 +784,7 @@ mod tests {
     #[test]
     fn parses_milestones() {
         assert_eq!("M3\n".parse::<Milestone>(), Ok(Milestone::M3));
-        assert!("M7".parse::<Milestone>().is_err());
+        assert!("M8".parse::<Milestone>().is_err());
     }
 
     #[test]
@@ -918,7 +1001,9 @@ mod tests {
              passed: 001_a\n  \
              allowed failure: 002_b (allowed by `002_*`)\n  \
              required, failed: 003_c\n  \
-             still failing: 020_d::test\n"
+             still failing: 020_d::test\n  \
+             reason of 2: boom\n  \
+             reason of 1: x\n"
         );
     }
 
@@ -937,8 +1022,59 @@ mod tests {
         );
         assert_eq!(
             v.summary("UI tests"),
-            "pending UI tests: 1 of 2 pass\n  passed: a\n  still failing: b\n"
+            "pending UI tests: 1 of 2 pass\n  passed: a\n  still failing: b\n  \
+             reason of 1: x\n"
         );
+    }
+
+    /// A summary counts the tests of each reason, whatever their names, and
+    /// a failed command's reason has the error that it printed.
+    // @decisions: D-3257
+    #[test]
+    fn a_summary_says_why_pending_tests_failed() {
+        let v = Verdicts::default();
+        let fail = |name: &str, message: &str| {
+            v.judge(
+                name,
+                Milestone::M1,
+                Expectation::Pending,
+                Err(message.into()),
+            )
+            .unwrap();
+        };
+        for name in [
+            "001_hello@cross=a",
+            "001_hello@cross=b",
+            "002_greet@cross=a",
+        ] {
+            let base = name.split('@').next().unwrap();
+            fail(
+                name,
+                &format!("`cheby build` failed in {base}\nstderr:\nwarning: w\nerror: no\tpack\n"),
+            );
+        }
+        fail("003_fizzbuzz", "");
+        assert_eq!(
+            v.summary("examples"),
+            "pending examples: 0 of 4 pass\n  \
+             still failing: 001_hello@cross=a\n  \
+             still failing: 001_hello@cross=b\n  \
+             still failing: 002_greet@cross=a\n  \
+             still failing: 003_fizzbuzz\n  \
+             reason of 3: `cheby build` failed in <name>: error: no pack\n  \
+             reason of 1: no message\n"
+        );
+        let dir = crate::cache::FreshDir::create("cheby-verdicts-test").unwrap();
+        v.write_to(dir.path(), "examples").unwrap();
+        assert_eq!(merged_summary(dir.path()).unwrap(), v.summary("examples"));
+
+        let many = Verdicts::default();
+        for n in 0..=MAX_REASONS {
+            let result = Err(format!("reason {n}"));
+            many.judge("a", Milestone::M1, Expectation::Pending, result)
+                .unwrap();
+        }
+        assert!(many.summary("examples").ends_with("  and 1 more reasons\n"));
     }
 
     /// D-1556: verdicts written by several processes, one trial each, read
@@ -965,7 +1101,8 @@ mod tests {
         assert_eq!(
             merged_summary(dir.path()).unwrap(),
             "pending examples: 2 of 2 pass\n  passed: 001_a\n  passed: 002_b\n\
-             pending UI tests: 1 of 2 pass\n  passed: a\n  still failing: b\n"
+             pending UI tests: 1 of 2 pass\n  passed: a\n  still failing: b\n  \
+             reason of 1: x\n"
         );
     }
 
@@ -981,7 +1118,8 @@ mod tests {
         assert_eq!(
             merged_summary(dir.path()).unwrap(),
             "pending REPL transcripts (CHEBY_PENDING=require): 0 of 1 pass\n  \
-             required, failed: a\n"
+             required, failed: a\n  \
+             reason of 1: x\n"
         );
     }
 }

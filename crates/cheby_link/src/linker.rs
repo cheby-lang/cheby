@@ -10,13 +10,12 @@
 //! - [`named_lld`] reads `CHEBY_LLD`, an absolute path to an `lld`
 //!   executable of any name, and [`lld_on_path`] looks for the host's
 //!   flavor name in `PATH` (D-2601).
+//! - [`toolchain_lld`] is the `rust-lld` of the Rust toolchain that built
+//!   a `cheby` without the feature, so that a development build links with
+//!   nothing set (D-3180).
 //! - [`Flavor`] names lld's three drivers. lld picks one from the name it
 //!   is run under or from a leading `-flavor <name>`, so one executable
 //!   links ELF, Mach-O and COFF (D-2472).
-//!
-//! Until the `cc` line goes (D-2474), the link runs `cc` with `-B`, which
-//! finds lld under the linker's usual names in a directory of the link's
-//! own (`crate::link`, D-2602).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -176,6 +175,23 @@ pub fn named_lld(value: Option<&OsStr>) -> Result<Option<PathBuf>, LinkError> {
     }
 }
 
+/// The `rust-lld` of the Rust toolchain that built this `cheby` for its own
+/// host, from `build.rs` (D-3180): `None` with the feature
+/// `bundled-linker`, for a toolchain without the file, and when it is gone.
+/// On Windows it is the build's copy under the name [`COFF_NAME`] (D-3254)
+/// while that is there, which it is not after `cargo install`.
+#[must_use]
+pub fn toolchain_lld() -> Option<PathBuf> {
+    [
+        option_env!("CHEBY_TOOLCHAIN_LLD_COPY"),
+        option_env!("CHEBY_TOOLCHAIN_LLD"),
+    ]
+    .into_iter()
+    .flatten()
+    .map(PathBuf::from)
+    .find(|path| path.is_file())
+}
+
 /// The first file named [`Flavor::file_name`] in the directories of
 /// `path`, the value of `PATH` (D-2601). Relative and empty entries are
 /// skipped, so the result never depends on the working directory.
@@ -189,11 +205,38 @@ pub fn lld_on_path(path: Option<&OsStr>, flavor: Flavor) -> Option<PathBuf> {
 }
 
 /// A command that runs `lld` at `path` as `flavor`'s driver, whatever
-/// the file is named: `-flavor` comes first (D-2472). The ELF and Mach-O
-/// lines of the lane's later packages start here (D-2473, D-2474).
+/// the file is named: `-flavor` comes first (D-2472).
 #[must_use]
 pub fn command(lld: &Path, flavor: Flavor) -> Command {
     let mut cmd = Command::new(lld);
     cmd.args(["-flavor", flavor.option()]);
+    cmd
+}
+
+/// The name of `lld` in every PDB (D-3254), that of [`Embedded`] in the cache
+/// on Windows, where `lld` reads its name from the system.
+pub const COFF_NAME: &str = "lld-link.exe";
+
+/// [`command`] for COFF that tells `lld` a bare name as its own, since
+/// `lld-link` writes that into a PDB (D-3213). Elsewhere than on Windows it
+/// is [`COFF_NAME`]. Windows gives a program the name of its file, which is
+/// that name but for an `lld` of another name, from `CHEBY_LLD` for example,
+/// and finds the program of a bare name in the `PATH` that the command sets,
+/// which `lld` does not read.
+#[must_use]
+pub fn nameless_command(lld: &Path) -> Command {
+    #[cfg(windows)]
+    if let (Some(dir), Some(name)) = (lld.parent(), lld.file_name()) {
+        let mut cmd = command(Path::new(name), Flavor::Coff);
+        cmd.env("PATH", dir);
+        return cmd;
+    }
+    let cmd = command(lld, Flavor::Coff);
+    #[cfg(unix)]
+    let cmd = {
+        let mut cmd = cmd;
+        std::os::unix::process::CommandExt::arg0(&mut cmd, COFF_NAME);
+        cmd
+    };
     cmd
 }

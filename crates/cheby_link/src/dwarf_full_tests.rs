@@ -25,8 +25,9 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordScope, RecordSymbol, RecordVar,
-    Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDataReloc, RecordDebug,
+    RecordFunction, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
+    SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::object::{DebugInfo, replay, replay_with};
@@ -60,7 +61,7 @@ fn scope(name: &str, parent: u32, call: Option<&str>) -> RecordScope {
 
 /// `f` (64 bytes) with three variables and two nested inline scopes, and
 /// `g` (32 bytes) inlining `app::check` too, in `src/main.cheby`.
-fn record() -> CodeRecord {
+pub(crate) fn record() -> CodeRecord {
     let symbol = |name: &str| RecordSymbol {
         name: name.to_owned(),
         kind: RecordKind::Function,
@@ -126,8 +127,87 @@ fn record() -> CodeRecord {
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&[f, g]),
+        unwind: RecordUnwind::default(),
     }
 }
+
+/// [`record`] with a string and a word that names it in `data`, and with
+/// variables of `f` that are constants (D-3227): numbers, the string's
+/// address, the value in the word, and one that is a constant first and in a
+/// register then.
+pub(crate) fn constants_record() -> CodeRecord {
+    let mut record = record();
+    let (text, word) = (2, 3);
+    for name in ["cb$str$app$0", "cb$imp$app$0"] {
+        record.symbols.push(RecordSymbol {
+            name: name.to_owned(),
+            kind: RecordKind::Data { writable: false },
+            linkage: SymbolLinkage::Local,
+        });
+    }
+    // The string names the word, so that a linker which keeps the one keeps
+    // the other.
+    record.data = vec![
+        RecordData {
+            symbol: word,
+            align: Some(8),
+            contents: RecordContents::Bytes(WORD.to_le_bytes().to_vec()),
+            relocs: Vec::new(),
+        },
+        RecordData {
+            symbol: text,
+            align: Some(8),
+            contents: RecordContents::Bytes([*TEXT, [0; 8]].concat()),
+            relocs: vec![RecordDataReloc {
+                offset: 8,
+                symbol: word,
+                addend: 0,
+            }],
+        },
+    ];
+    let all = |loc| vec![range(8, 64, loc)];
+    let half = VarLoc::Const(0.5_f64.to_bits());
+    let mut debug = record.function_debug().unwrap();
+    debug[0].vars = vec![
+        var("small", "Int", Repr::Int, false, all(VarLoc::Const(7))),
+        var(
+            "minus",
+            "Int",
+            Repr::Int,
+            false,
+            all(VarLoc::Const(u64::MAX)),
+        ),
+        var("half", "Float", Repr::Float, false, all(half)),
+        var("yes", "Bool", Repr::Bool, false, all(VarLoc::Const(1))),
+        var(
+            "text",
+            "String",
+            Repr::Value,
+            false,
+            all(VarLoc::Object(text)),
+        ),
+        var(
+            "none",
+            "Option<Int>",
+            Repr::Value,
+            false,
+            all(VarLoc::Word(word)),
+        ),
+        var(
+            "mixed",
+            "Int",
+            Repr::Int,
+            false,
+            vec![range(0, 8, VarLoc::Const(7)), range(8, 16, VarLoc::Reg(3))],
+        ),
+    ];
+    record.debug = RecordDebug::of(&debug);
+    record
+}
+
+/// The first bytes of the string of [`constants_record`], and its word.
+pub(crate) const TEXT: &[u8; 8] = b"a string";
+pub(crate) const WORD: u64 = 0x1234_5678;
 
 /// The DWARF sections of `bytes` with every relocation applied, as
 /// `dwarf_tests.rs` reads them.
@@ -340,7 +420,8 @@ fn dwarf_full_read_back() {
             .to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Int DW_AT_type=long".to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Float DW_AT_type=double".to_owned(),
-        "1 DW_TAG_typedef DW_AT_name=List<Int> DW_AT_type=unsigned long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=cheby_value DW_AT_type=unsigned long".to_owned(),
+        "1 DW_TAG_typedef DW_AT_name=List<Int> DW_AT_type=cheby_value".to_owned(),
         "1 DW_TAG_typedef DW_AT_name=Port DW_AT_type=long".to_owned(),
         "1 DW_TAG_subprogram DW_AT_name=app::check DW_AT_inline=Inline(DwInl(1))".to_owned(),
         "1 DW_TAG_subprogram DW_AT_name=std::list::map DW_AT_inline=Inline(DwInl(1))".to_owned(),
@@ -350,6 +431,109 @@ fn dwarf_full_read_back() {
     let mut want = expected.to_vec();
     want.sort();
     assert_eq!(sorted, want, "{lines:#?}");
+}
+
+/// D-3227: a variable that is a constant has the constant for its place: the
+/// number, the address of the object, or the memory that holds the value.
+// @decisions: D-3227
+#[test]
+fn dwarf_full_constants() {
+    let isa = isa::isa_for(&triple()).unwrap();
+    let bytes = replay_with(&constants_record(), isa, "app", DebugInfo::Full).unwrap();
+    let f = address(&bytes, "cb$fn$app$f");
+    let found = entries(&relocated(&bytes));
+    let at = |name: &str| {
+        let file = ::object::File::parse(&*bytes).unwrap();
+        let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+        symbol.address().to_le_bytes().to_vec()
+    };
+    let half = 0.5_f64.to_le_bytes().to_vec();
+    let (text, word) = (at("cb$str$app$0"), at("cb$imp$app$0"));
+    let (constant, address, stack, implicit) = (0x11, 0x03, 0x9f, 0x9e);
+    for (name, from, to, expression) in [
+        ("small", 8, 64, vec![constant, 7, stack]),
+        ("minus", 8, 64, vec![constant, 0x7f, stack]),
+        ("half", 8, 64, [vec![implicit, 8], half].concat()),
+        ("yes", 8, 64, vec![0x31, stack]),
+        ("text", 8, 64, [vec![address], text, vec![stack]].concat()),
+        ("none", 8, 64, [vec![address], word].concat()),
+        ("mixed", 0, 8, vec![constant, 7, stack]),
+    ] {
+        let (_, _, attrs) = found
+            .iter()
+            .find(|(_, _, attrs)| attrs.contains(&format!("DW_AT_name={name} ")))
+            .unwrap();
+        let place = format!("={:#x}..{:#x} {expression:02x?}", f + from, f + to);
+        assert!(attrs.contains(&place), "no {place} in {attrs}");
+    }
+}
+
+/// D-3261: a variable that is the address of an object is read from the
+/// module record, whose pointer to its strings the loader moves with the
+/// executable: that pointer, plus the distance from the strings to the
+/// object. LLDB does not move an address that is a value. The pointer is
+/// the one that the record has once its function table is gone.
+// @decisions: D-3227, D-3261
+#[test]
+fn dwarf_full_constants_move_with_the_program() {
+    let isa = isa::isa_for(&triple()).unwrap();
+    let mut record = constants_record();
+    let module = u32::try_from(record.symbols.len()).unwrap();
+    record.symbols.push(RecordSymbol {
+        name: "cb$mod$app".to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: SymbolLinkage::Hidden,
+    });
+    // One string of 8 bytes after the header and the entry of `f`.
+    let mut bytes = vec![0; 128 + 40 + 8];
+    bytes[0] = 8;
+    bytes[80] = 1;
+    let reloc = |offset, symbol, addend| RecordDataReloc {
+        offset,
+        symbol,
+        addend,
+    };
+    record.data.push(RecordData {
+        symbol: module,
+        align: Some(8),
+        contents: RecordContents::Bytes(bytes),
+        relocs: vec![
+            reloc(88, module, 128),
+            reloc(8, module, 128 + 40),
+            reloc(128, 0, 0),
+        ],
+    });
+    let bytes = replay_with(&record, isa, "app", DebugInfo::Full).unwrap();
+    let file = ::object::File::parse(&*bytes).unwrap();
+    let place = file.section_by_name(".debug_loc").unwrap();
+    // Each address of the one expression, by the section it is in.
+    let named = |name: &str| {
+        let symbol = file.symbols().find(|s| s.name() == Ok(name)).unwrap();
+        (symbol.section_index().unwrap(), symbol.address())
+    };
+    let ((text, text_at), (this, this_at)) = (named("cb$str$app$0"), named("cb$mod$app"));
+    let data = place.data().unwrap();
+    let address = |at: u64| {
+        let (_, reloc) = place.relocations().find(|(offset, _)| *offset == at)?;
+        let RelocationTarget::Symbol(index) = reloc.target() else {
+            return None;
+        };
+        let symbol = file.symbol_by_index(index).unwrap();
+        let value = symbol.address().cast_signed() + reloc.addend();
+        Some((symbol.section_index()?, value.cast_unsigned()))
+    };
+    let found = (0..data.len() - 31).any(|at| {
+        let ops = [0, 9, 10, 19, 20, 29, 30].map(|op| data[at + op]);
+        let places = [1, 11, 21].map(|op| address((at + op) as u64));
+        ops == [0x03, 0x06, 0x03, 0x22, 0x03, 0x1c, 0x9f]
+            && places
+                == [
+                    Some((this, this_at + 8)),
+                    Some((text, text_at)),
+                    Some((this, this_at + 128)),
+                ]
+    });
+    assert!(found, "{data:02x?}");
 }
 
 /// D-2644: line tables only by default, so the same record gives the

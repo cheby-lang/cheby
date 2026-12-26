@@ -28,6 +28,10 @@ use crate::ctx::{self, ExecCtx};
 use crate::entry::EntryMode;
 use crate::io;
 use crate::sched::{self, AfterSwitch};
+#[cfg(all(target_arch = "aarch64", not(miri)))]
+use crate::seh::{open_frame_aarch64, seh};
+#[cfg(all(target_arch = "x86_64", not(miri)))]
+use crate::seh::{open_frame_x86_64, seh};
 use crate::string;
 use crate::unwind::guard::guarded;
 
@@ -176,13 +180,17 @@ pub unsafe extern "C" fn cheby_rt_panic(
     location: Word,
 ) {
     core::arch::naked_asm!(
+        seh!(".seh_proc cheby_rt_panic"),
         "mov rax, qword ptr [rsp]",
         "sub rsp, 56",
+        seh!(".seh_stackalloc 56"),
+        seh!(".seh_endprologue"),
         "mov qword ptr [rsp + 32], rbp",
         "mov qword ptr [rsp + 40], rax",
         "call {body}",
         "add rsp, 56",
         "ret",
+        seh!(".seh_endproc"),
         body = sym panic_from,
     )
 }
@@ -478,8 +486,7 @@ mod found {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
     core::arch::naked_asm!(
-        "stp x29, x30, [sp, #-16]!",
-        "mov x29, sp",
+        open_frame_aarch64!("cheby_rt_stack_slow"),
         save_all_aarch64!(),
         "ldr x2, [x29]",
         "mov x3, x30",
@@ -487,6 +494,7 @@ pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) 
         restore_all_aarch64!(),
         "ldp x29, x30, [sp], #16",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_from,
     )
 }
@@ -506,8 +514,7 @@ pub unsafe extern "C" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) 
 #[unsafe(no_mangle)]
 pub unsafe extern "sysv64" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: Word) {
     core::arch::naked_asm!(
-        "push rbp",
-        "mov rbp, rsp",
+        open_frame_x86_64!("cheby_rt_stack_slow"),
         save_all_x86_64!(),
         "mov rdx, qword ptr [rbp]",
         "mov rcx, qword ptr [rbp + 8]",
@@ -515,6 +522,7 @@ pub unsafe extern "sysv64" fn cheby_rt_stack_slow(ctx: *mut ExecCtx, location: W
         restore_all_x86_64!(),
         "pop rbp",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_from,
     )
 }
@@ -618,8 +626,7 @@ pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
     frame_size: u64,
 ) {
     core::arch::naked_asm!(
-        "stp x29, x30, [sp, #-16]!",
-        "mov x29, sp",
+        open_frame_aarch64!("cheby_rt_stack_slow_frame"),
         save_all_aarch64!(),
         "ldr x3, [x29]",
         "mov x4, x30",
@@ -627,6 +634,7 @@ pub unsafe extern "C" fn cheby_rt_stack_slow_frame(
         restore_all_aarch64!(),
         "ldp x29, x30, [sp], #16",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_frame_from,
     )
 }
@@ -647,8 +655,7 @@ pub unsafe extern "sysv64" fn cheby_rt_stack_slow_frame(
     frame_size: u64,
 ) {
     core::arch::naked_asm!(
-        "push rbp",
-        "mov rbp, rsp",
+        open_frame_x86_64!("cheby_rt_stack_slow_frame"),
         save_all_x86_64!(),
         "mov rcx, qword ptr [rbp]",
         "mov r8, qword ptr [rbp + 8]",
@@ -656,6 +663,7 @@ pub unsafe extern "sysv64" fn cheby_rt_stack_slow_frame(
         restore_all_x86_64!(),
         "pop rbp",
         "ret",
+        seh!(".seh_endproc"),
         body = sym stack_slow_frame_from,
     )
 }

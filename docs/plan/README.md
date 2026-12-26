@@ -1085,6 +1085,79 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3170 | Windows on aarch64 runs programs: its switch, the stubs, and Armv8.0                      |
 | D-3171 | The cache's owner and access list on Windows                                              |
 | D-3172 | Sweeps of temporary directories on Windows                                                |
+| D-3180 | L4: `lld` is the only linker; a development `cheby` uses the toolchain's `rust-lld`       |
+| D-3181 | L4: a link with C code takes the host's own libraries, where `cc` says they are           |
+| D-3182 | L4: the shared library of a package's C code is linked by `lld` too                       |
+| D-3183 | L5: every `cheby` generates code for the five platforms, each with its own runtime ID     |
+| D-3184 | L5: `CHEBY_PACKS` names the other platforms' runtime archives until L6                    |
+| D-3185 | L5: the functions of glibc are a pinned list, the same on every host                      |
+| D-3186 | L5: what a build for another platform refuses, and when                                   |
+| D-3187 | L5: CI runs 001 on Linux arm64 and macOS, built on Linux x86-64                           |
+| D-3200 | A blocking-pool job goes to the thread that became idle last, in a seat of its own        |
+| D-3201 | The scheduler's model checks the code with `Fix`; only the limit checks go without it     |
+| D-3230 | TLC pinned at 1.7.4, whose files do not change                                            |
+| D-3188 | `cargo xtask lld` builds with Visual Studio's tools on Windows, each named by path        |
+| D-3189 | `release.yml` has a dry run from any branch that publishes nothing                        |
+| D-3190 | L6: a pack is a release asset with a platform's runtime archive and its notices           |
+| D-3191 | L6: a released `cheby` holds the sums of its own five packs                               |
+| D-3192 | L6: a build fetches a missing pack from its own release, once                             |
+| D-3193 | L6: tests fetch packs by a `file:` URL, and the release's smoke test fetches real ones    |
+| D-3194 | Z3 for Windows is built by Visual Studio's tools; its machine and imports are checked     |
+| D-3195 | A second build of a version of Z3 is the release `z3-<version>-2`, published by hand      |
+| D-3196 | A2: every example also runs in the release profile, on the JIT and as an executable       |
+| D-3197 | A2: `@cross` trials build on each host for each platform and run there, by an artifact    |
+| D-3210 | D4: code for Windows has unwind data, which code records hold                             |
+| D-3211 | D4: every Windows executable gets a PDB beside it, with lines, or full debug info when asked |
+| D-3212 | D4: the CodeView of a function is in the function's group, and rows have no columns       |
+| D-3213 | D4: `lld-link` runs on relative names, and the runtime archive's own CodeView is left out |
+| D-3214 | D4: the runtime's assembly stubs describe their frames to Windows                         |
+| D-3215 | D5: numbers have built-in types in CodeView, and other values a structure with their name |
+| D-3217 | D6: one type, `cheby_value`, lies between a uniform word and its Cheby type               |
+| D-3218 | D6: one Python file reads the values from memory for GDB and LLDB, with a table of names  |
+| D-3219 | D6: natvis shows a small value whole and unfolds a larger one                             |
+| D-3220 | D6: an executable with full debug info brings its formatters                              |
+| D-3221 | D6: `cheby debugger-script` prints the formatters                                         |
+| D-3222 | One pass strips the runtime archive for Windows, in `cargo xtask dist` and at a link     |
+| D-3223 | D7: each debugger steps through example 012 and prints a string, a list and a record      |
+| D-3224 | D7: a missing debugger fails a test in CI, which installs GDB and LLDB on Linux           |
+| D-3225 | One variable has a budget of values and characters in GDB and LLDB                       |
+| D-3226 | In natvis the walk of a list's tree ends on a node that names itself                      |
+| D-3227 | A local that is a constant has the constant for its place in debug info                   |
+| D-3228 | In debug code a named value is computed at its `let`, not inside a later branch           |
+| D-3260 | A line keeps an entry for each of its stretches; a setting of `cdb` resolves breakpoints  |
+| D-3240 | W15: Windows releases are `.tar.gz` archives; `cheby.exe` has the C runtime in it         |
+| D-3241 | W15: debug sections leave the Windows archive; `dist` fails on a build machine's path     |
+| D-3242 | W15: `install.ps1` installs into `.cheby\bin` and adds it to the user's `PATH`            |
+| D-3243 | W15: on Windows `cheby self update` renames the running binary and deletes it later       |
+| D-3244 | W15: the smoke test on Windows, with no compiler in reach; links wait for the terms       |
+| D-3235 | A night that failed stays red when it is started again                                    |
+| D-3234 | A pause of more than three days ends the row of green nights                              |
+| D-3233 | `cargo xtask nights` counts the green nights in a row on `main`, which the exit reads     |
+| D-3232 | CI on Linux and macOS and the release workflow accept Microsoft's terms                   |
+| D-3245 | L7: a NaN in a constant image has one bit pattern, whatever processor computed it         |
+| D-3246 | L7: `cargo xtask same-bytes` compares hashes of each executable's parts and counts pairs  |
+| D-3247 | L7: an executable names `lld` without its version; a macOS signature holds no path        |
+| D-3248 | R4: every example in both profiles on JS, and 030's session and tests in release          |
+| D-3249 | L7: `check-determinism` passes `--platform` with the host's name in one of two builds     |
+| D-3250 | Review: an unboxed `F32` field of a constant has the one NaN too                          |
+| D-3251 | Review: `pthread_create` starts a pool thread, which maps nothing after its start         |
+| D-3252 | Review: a nightly's packs first, its files by rename, sums and version last, then the tag |
+| D-3253 | Review: a pack's 30 days count from the nightly that replaced it, kept in its label       |
+| D-3254 | L7: every host writes `lld-link.exe` and the same input names into a PDB                  |
+| D-3255 | D4: an executable for Windows holds its PDB's name, so its own name shows in its bytes    |
+| D-3256 | L7: what a CI job downloads is outside `target/`, whose cache restores empty directories  |
+| D-3257 | L7: CI requires the `@cross` trials, and a summary says why pending tests failed          |
+| D-3261 | A constant address in DWARF is counted from the pointer in the module record              |
+| D-3258 | L7: an input of `lld-link` has no directory in its name, whose separator is the host's    |
+| D-3270 | L7: the comparison of executables takes a PDB apart and prints the names that differ      |
+| D-3271 | L7: the list of modules of a PDB is taken apart too, with its numbers in the names        |
+| D-3272 | L7: CI allows one difference of the Rust toolchain's `lld`, checksums of no data          |
+| D-3273 | L7: a release compares what its five archives build, with nothing allowed to differ       |
+| D-3259 | L7: builds with `--debug-info` are compared too, between two paths and between hosts      |
+| D-3274 | L7: `check-determinism` compares the JavaScript of each example that runs there           |
+| D-3275 | L7: a build without `-o` is compared between hosts, by the names of its files too         |
+| D-3276 | L7: a `@cross` build that is only compared has no poisoning checks, as a user's has none  |
+| D-3262 | Every integer in natvis asks for its base, since `cdb` prints unsigned ones in base 16    |
 
 ## Open questions
 

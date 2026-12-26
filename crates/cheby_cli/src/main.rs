@@ -7,11 +7,13 @@
 //!   renders every warning as an error with its own code and fails the
 //!   command with status 1; `build` then links nothing, and `run` and
 //!   `test` run nothing (D-549).
-//! - `cheby build [module_path] [--target native|js] [-o PATH]` builds an
-//!   executable for the host (D-937, D-936), linked with `cc` against the
-//!   runtime archive next to `cheby`, which `cargo build -p cheby_rt_exe`
-//!   builds (D-929); with `--target js` it writes a directory of ES modules
-//!   (D-2255).
+//! - `cheby build [module_path] [--target native|js] [--platform PLATFORM]
+//!   [-o PATH]` builds an executable for the host, or for the platform that
+//!   the flag names (D-937, D-2475), linked with `lld` against the runtime
+//!   archive next to `cheby`, which `cargo build -p cheby_rt_exe` builds
+//!   (D-929), or the platform's pack, which a released `cheby` fetches once
+//!   (D-2476), or `CHEBY_PACKS` names (D-3184); with `--target js` it
+//!   writes a directory of ES modules (D-2255).
 //! - `cheby run --target js [--host node|bun]` runs the program on a
 //!   JavaScript host from `PATH` (D-2260).
 //! - `cheby check --target native|js` checks the code as it runs on that
@@ -231,6 +233,10 @@ enum Command {
         /// Target to build for; `native` when the manifest allows it
         #[arg(long, value_enum)]
         target: Option<Target>,
+        /// Platform to build an executable for, written to `build/<platform>/`; without it the
+        /// one that `cheby` runs on (D-2475)
+        #[arg(long, value_enum)]
+        platform: Option<Platform>,
         /// Write the executable to PATH instead of `build/native/<name>`, or for `js` the directory
         /// of modules instead of `build/js/<name>/` (D-2255)
         #[arg(short = 'o', value_name = "PATH")]
@@ -253,7 +259,9 @@ enum Command {
         #[arg(long)]
         release: bool,
         /// For `native`: write full debug info, the inlined calls and, without `--release`, the
-        /// parameters and locals with their types; line tables are always written (D-2644)
+        /// parameters and locals with their types; line tables are always written, on Windows into
+        /// a PDB beside the executable (D-2644). `cheby debugger-script --help` tells what a
+        /// debugger needs
         #[arg(long)]
         debug_info: bool,
     },
@@ -423,6 +431,25 @@ enum Command {
     Capabilities,
     /// Print the guide for coding agents, which `cheby new` writes as `AGENTS.md` (D-1952)
     Guide,
+    /// Print the script that shows Cheby's values in a debugger (D-3221)
+    ///
+    /// An executable built with `cheby build --debug-info` brings the script with it: for
+    /// Linux to gdb, for macOS to lldb, and for Windows to its debuggers. Print it where a
+    /// debugger does not take it from there, such as lldb on Linux:
+    ///
+    ///   cheby debugger-script lldb > ~/cheby.py
+    ///   echo 'command script import ~/cheby.py' >> ~/.lldbinit
+    ///
+    /// cdb and `WinDbg` refuse a breakpoint on a line that has code in more than one place, as most
+    /// lines have. Type this before the first breakpoint of a session (D-3260):
+    ///
+    ///   dx @$debuggerRootNamespace.Debugger.Settings.EngineInitialization.ResolveAmbiguousBreakpoints = true
+    #[command(verbatim_doc_comment)]
+    DebuggerScript {
+        /// The debugger to print the script for
+        #[arg(value_enum)]
+        debugger: Debugger,
+    },
     /// Explain a diagnostic code such as `E0012` (D-420)
     Explain {
         /// Diagnostic code, such as `E0012` or `W0003`
@@ -455,6 +482,17 @@ enum Command {
     // the server runs it from its own path (`cheby_lsp::child`).
     #[command(name = "__backend", hide = true)]
     Backend(BackendArgs),
+}
+
+/// The debuggers that `cheby debugger-script` prints a script for (D-3221).
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum Debugger {
+    /// A Python script for `source` or `~/.gdbinit`
+    Gdb,
+    /// The same Python script, for `command script import` or `~/.lldbinit`
+    Lldb,
+    /// The natvis file for Visual Studio, `WinDbg` and cdb
+    Natvis,
 }
 
 /// The subcommands of `cheby self` (D-2122).
@@ -524,6 +562,33 @@ impl From<Target> for cheby_driver::Target {
     }
 }
 
+/// The platforms of `cheby build --platform` (D-2475), under their names.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Platform {
+    #[value(name = "macos-aarch64")]
+    MacosAarch64,
+    #[value(name = "linux-x86_64")]
+    LinuxX86_64,
+    #[value(name = "linux-aarch64")]
+    LinuxAarch64,
+    #[value(name = "windows-x86_64")]
+    WindowsX86_64,
+    #[value(name = "windows-aarch64")]
+    WindowsAarch64,
+}
+
+impl From<Platform> for cheby_driver::Platform {
+    fn from(platform: Platform) -> Self {
+        match platform {
+            Platform::MacosAarch64 => Self::MacosAarch64,
+            Platform::LinuxX86_64 => Self::LinuxX86_64,
+            Platform::LinuxAarch64 => Self::LinuxAarch64,
+            Platform::WindowsX86_64 => Self::WindowsX86_64,
+            Platform::WindowsAarch64 => Self::WindowsAarch64,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Host {
     Node,
@@ -554,6 +619,10 @@ const RUNTIME_ARCHIVE: Option<&[u8]> = include!(concat!(env!("OUT_DIR"), "/runti
 /// from the build script.
 const LINKER: Option<cheby_driver::EmbeddedLinker> =
     include!(concat!(env!("OUT_DIR"), "/linker.rs"));
+
+/// The packs of the release that this `cheby` came with (D-3191), from the
+/// build script; none in a build from source.
+const PACKS: &[cheby_driver::packs::Pack] = include!(concat!(env!("OUT_DIR"), "/packs.rs"));
 
 fn main() -> ExitCode {
     // Idle workers of the programs this process runs give memory back
@@ -589,6 +658,8 @@ fn run_command() -> ExitCode {
     if let Some(lld) = LINKER {
         cheby_driver::embed_linker(lld);
     }
+    self_update::hold_packs(PACKS);
+    self_update::sweep_released();
     let env = |name: &str| std::env::var_os(name);
     // clap prints help and usage errors while it parses, so its color is
     // set from a scan of the raw arguments first.
@@ -636,7 +707,11 @@ fn run_command() -> ExitCode {
             };
             new(out, &name, kind(library), extras)
         }
-        Command::Guide => guide(),
+        Command::Guide => print_text(guide::GUIDE),
+        Command::DebuggerScript { debugger } => print_text(match debugger {
+            Debugger::Gdb | Debugger::Lldb => cheby_driver::debuggers::PYTHON,
+            Debugger::Natvis => cheby_driver::debuggers::NATVIS,
+        }),
         Command::Check {
             file,
             target,
@@ -654,6 +729,7 @@ fn run_command() -> ExitCode {
         Command::Build {
             module_path,
             target,
+            platform,
             output,
             bundle,
             minify,
@@ -666,6 +742,7 @@ fn run_command() -> ExitCode {
             BuildArgs {
                 module_path,
                 target,
+                platform: platform.map(Into::into),
                 output,
                 js: cheby_driver::JsOutput {
                     bundle,
@@ -1595,14 +1672,11 @@ fn new(out: Out, name: &str, kind: cheby_driver::Kind, extras: new::Extras) -> E
     }
 }
 
-/// `cheby guide` (D-1952): prints the guide for coding agents, the text of
-/// `docs/guide/agents.md`, which `cheby new` writes as `AGENTS.md`.
-fn guide() -> ExitCode {
-    if std::io::stdout()
-        .lock()
-        .write_all(guide::GUIDE.as_bytes())
-        .is_ok()
-    {
+/// Prints a text that `cheby` carries, never colored: `cheby guide` (D-1952)
+/// the guide for coding agents, which `cheby new` writes as `AGENTS.md`, and
+/// `cheby debugger-script` (D-3221) the formatters for a debugger.
+fn print_text(text: &str) -> ExitCode {
+    if std::io::stdout().lock().write_all(text.as_bytes()).is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -1619,10 +1693,7 @@ fn self_update(out: Out, stable: bool, nightly: bool, version: Option<String>) -
         None
     };
     let request = self_update::Request { channel, version };
-    let releases = std::env::var(self_update::RELEASES_VAR)
-        .ok()
-        .filter(|url| !url.is_empty())
-        .unwrap_or_else(|| self_update::DEFAULT_RELEASES.to_owned());
+    let releases = self_update::releases();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
         Err(e) => return out.error(&format!("cannot find the running `cheby`: {e}")),
@@ -1933,6 +2004,7 @@ const fn kind(library: bool) -> cheby_driver::Kind {
 struct BuildArgs {
     module_path: Option<String>,
     target: Option<Target>,
+    platform: Option<cheby_driver::Platform>,
     output: Option<std::path::PathBuf>,
     js: cheby_driver::JsOutput,
     deny_warnings: bool,
@@ -1941,9 +2013,10 @@ struct BuildArgs {
     debug_info: bool,
 }
 
-/// `cheby build [module_path] [--target native|js] [-o PATH]
-/// [--deny-warnings]` (D-937): builds the module's `main`, the root
-/// module's by default, into an executable for the host (D-936), written
+/// `cheby build [module_path] [--target native|js] [--platform PLATFORM]
+/// [-o PATH] [--deny-warnings]` (D-937): builds the module's `main`, the root
+/// module's by default, into an executable for the host, or for the platform
+/// that `--platform` names, which implies `native` (D-2475, D-2569), written
 /// to `build/native/<package>` (or `<module path with :: replaced by ->`)
 /// under the package root, or to `-o PATH`, a relative path being taken
 /// from the current directory. The default target is `native` when the
@@ -1961,7 +2034,15 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
         Ok(root) => root,
         Err(code) => return code,
     };
-    let target = match cheby_driver::build_target(&root, args.target.map(Into::into)) {
+    if args.platform.is_some() && matches!(args.target, Some(Target::Js)) {
+        return out.error("`--platform` needs `--target native`");
+    }
+    // A platform means an executable (D-2569).
+    let requested = match args.platform {
+        Some(_) => Some(cheby_driver::Target::Native),
+        None => args.target.map(Into::into),
+    };
+    let target = match cheby_driver::build_target(&root, requested) {
         Ok(target) => target,
         Err(e) => return out.error(e.message()),
     };
@@ -1992,6 +2073,7 @@ fn build(out: Out, args: BuildArgs) -> ExitCode {
     let options = cheby_driver::BuildOptions {
         module_path: args.module_path,
         output,
+        platform: args.platform,
         deny_warnings: args.deny_warnings,
         profile: args.profile,
         debug_info: args.debug_info,
@@ -2231,6 +2313,7 @@ mod tests {
         let Command::Build {
             module_path,
             target,
+            platform,
             output,
             bundle,
             minify,
@@ -2244,7 +2327,7 @@ mod tests {
         };
         assert_eq!(module_path, None);
         assert!(target.is_none() && output.is_none() && !deny_warnings && !release);
-        assert!(!bundle && !minify && !source_maps && !debug_info);
+        assert!(!bundle && !minify && !source_maps && !debug_info && platform.is_none());
         let cli = Cli::try_parse_from([
             "cheby",
             "-j",
@@ -2275,6 +2358,21 @@ mod tests {
         assert!(matches!(target, Some(Target::Native)));
         assert_eq!(output, Some(std::path::PathBuf::from("out/app")));
         assert!(deny_warnings && debug_info);
+        // D-2475: `--platform` takes the five names, and is a flag of `build`
+        // only.
+        for platform in cheby_driver::Platform::ALL {
+            let cli =
+                Cli::try_parse_from(["cheby", "build", "--platform", platform.name()]).unwrap();
+            let Command::Build { platform: got, .. } = cli.command else {
+                panic!("not build");
+            };
+            assert_eq!(got.map(cheby_driver::Platform::from), Some(platform));
+        }
+        assert!(Cli::try_parse_from(["cheby", "build", "--platform", "macos-x86_64"]).is_err());
+        for command in ["run", "test", "check"] {
+            let args = ["cheby", command, "--platform", "linux-x86_64"];
+            assert!(Cli::try_parse_from(args).is_err(), "{command}");
+        }
         // D-2644: `--debug-info` is a flag of `build` only.
         assert!(Cli::try_parse_from(["cheby", "run", "--debug-info"]).is_err());
         assert!(Cli::try_parse_from(["cheby", "build", "--target", "wasm"]).is_err());

@@ -12,20 +12,26 @@
 //!    platform's C library (and, on Linux, glibc's versions of the build
 //!    machine: the release builds it in `manylinux_2_28`, D-2119). The C++
 //!    library is linked statically on Linux and Windows, where the C
-//!    runtime is static too (D-2479); macOS links Apple's `libc++`, which
+//!    runtime is static too (D-2479), and the command fails when the
+//!    executable imports a DLL of one; macOS links Apple's `libc++`, which
 //!    every macOS has. The checkout's path is mapped to `/llvm-project`,
 //!    and symbols are stripped at the link. It uses Ninja when `ninja` is
-//!    on `PATH`, and `cmake`'s default generator otherwise.
+//!    on `PATH`, and `cmake`'s default generator otherwise. On Windows the
+//!    compiler is Visual Studio's `cl`, whatever `PATH` holds: both `cmake`
+//!    calls get the variables of a Visual Studio prompt, and `cmake` gets the
+//!    path of each tool of the build ([`Msvc`], D-3188).
 //! 4. The executable goes to `target/lld/<target>/lld` (`lld.exe`), or
 //!    `--out`, beside `LICENSE.TXT`, lld's licence, which `cargo xtask
 //!    dist` adds to the archive's notices.
 //!
 //! The build takes about an hour on four cores. The release workflow
-//! keeps its output in GitHub's cache under the hash of this file, so it
-//! runs again only when this file changes.
+//! keeps its output in GitHub's cache under the hash of this file and of
+//! `native_build.rs`, so it runs again only when one of them changes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::native_build::{Msvc, check_executable};
 
 /// The LLVM release the bundled `lld` is built from (D-2598).
 pub(crate) const LLVM_VERSION: &str = "23.1.8";
@@ -83,7 +89,16 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
     .to_vec();
     if target.contains("-windows-") {
         // The static C runtime, as executables get it (D-2479).
-        options.push("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded".to_owned());
+        // Without a Visual Studio prompt's `VSINSTALLDIR`, LLVM would look
+        // for the DIA SDK, which reads PDB files and which `lld` does not
+        // use, in a wrong place.
+        options.extend(
+            [
+                "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                "LLVM_ENABLE_DIA_SDK=OFF",
+            ]
+            .map(str::to_owned),
+        );
     } else if target.contains("-apple-") {
         options.extend(
             [
@@ -107,35 +122,10 @@ pub(crate) fn cmake_options(target: &str) -> Vec<String> {
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let target = host_target(root)?;
+    let msvc = Msvc::find(&target)?;
     let work = root.join("target").join("lld-build");
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let tarball_name = format!("llvm-project-{LLVM_VERSION}.src.tar.xz");
-    let tarball = if let Some(path) = &args.source {
-        std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
-    } else {
-        let path = work.join(&tarball_name);
-        if !path.is_file() {
-            download(&tarball_name, &path)?;
-        }
-        path
-    };
-    check_sha256(&tarball)?;
-
-    let top = format!("llvm-project-{LLVM_VERSION}.src");
-    let src = work.join(&top);
-    if !src.join("llvm").join("CMakeLists.txt").is_file() {
-        // `tar` runs in the work directory with a relative name where it
-        // can: GNU tar reads `D:\…` as a remote host's file.
-        let name = if tarball.parent() == Some(work.as_path()) {
-            PathBuf::from(&tarball_name)
-        } else {
-            tarball
-        };
-        let mut tar = Command::new("tar");
-        tar.current_dir(&work).arg("-xf").arg(name);
-        tar.args(TREES.map(|tree| format!("{top}/{tree}")));
-        status(&mut tar, "tar")?;
-    }
+    let src = source(&work, args)?;
 
     let build = work.join(format!("build-{target}"));
     let ninja = Command::new("ninja")
@@ -155,8 +145,19 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         cmake.arg(format!("-DCMAKE_C_FLAGS={map}"));
         cmake.arg(format!("-DCMAKE_CXX_FLAGS={map}"));
     }
+    if let Some(msvc) = &msvc {
+        cmake.envs(msvc.env.iter().cloned());
+        // Without Ninja the generator is Visual Studio's, which takes the
+        // tools of its own installation.
+        if ninja {
+            cmake.args(msvc.options.iter().map(|option| format!("-D{option}")));
+        }
+    }
     status(&mut cmake, "cmake")?;
     let mut make = Command::new("cmake");
+    if let Some(msvc) = &msvc {
+        make.envs(msvc.env.iter().cloned());
+    }
     make.arg("--build")
         .arg(&build)
         .args(["--target", "lld", "--config", "Release"]);
@@ -173,6 +174,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     .into_iter()
     .find(|path| path.is_file())
     .ok_or_else(|| format!("the build left no `{exe}` under {}", build.display()))?;
+    check_executable(&executable, &target)?;
     let out = args
         .out
         .clone()
@@ -194,6 +196,39 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let size = std::fs::metadata(&lld).map_or(0, |meta| meta.len());
     println!("{}: {size} bytes, {version}", lld.display());
     Ok(())
+}
+
+/// The source of LLVM under `work`: `args`'s tarball or the downloaded one,
+/// checked, and its [`TREES`] unpacked.
+fn source(work: &Path, args: &Args) -> Result<PathBuf, String> {
+    let tarball_name = format!("llvm-project-{LLVM_VERSION}.src.tar.xz");
+    let tarball = if let Some(path) = &args.source {
+        std::path::absolute(path).map_err(|e| format!("{}: {e}", path.display()))?
+    } else {
+        let path = work.join(&tarball_name);
+        if !path.is_file() {
+            download(&tarball_name, &path)?;
+        }
+        path
+    };
+    check_sha256(&tarball)?;
+
+    let top = format!("llvm-project-{LLVM_VERSION}.src");
+    let src = work.join(&top);
+    if !src.join("llvm").join("CMakeLists.txt").is_file() {
+        // `tar` runs in the work directory with a relative name where it
+        // can: GNU tar reads `D:\…` as a remote host's file.
+        let name = if tarball.parent() == Some(work) {
+            PathBuf::from(&tarball_name)
+        } else {
+            tarball
+        };
+        let mut tar = Command::new("tar");
+        tar.current_dir(work).arg("-xf").arg(name);
+        tar.args(TREES.map(|tree| format!("{top}/{tree}")));
+        status(&mut tar, "tar")?;
+    }
+    Ok(src)
 }
 
 /// The host's target triple, from `rustc -vV`.
@@ -283,11 +318,12 @@ mod tests {
                 target.contains("-linux-"),
                 "{target}"
             );
-            assert_eq!(
-                has("CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"),
-                target.contains("-windows-"),
-                "{target}"
-            );
+            for option in [
+                "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+                "LLVM_ENABLE_DIA_SDK=OFF",
+            ] {
+                assert_eq!(has(option), target.contains("-windows-"), "{target}");
+            }
         }
     }
 }

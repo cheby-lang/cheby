@@ -12,7 +12,7 @@ use cheby_types::thir::{self, Callee as ThirCallee, ExprId, ExprKind};
 
 use crate::abi::abi_sig;
 use crate::ir::{Callee, Const, Operand, Rvalue, Terminator};
-use crate::lower::body::BodyCx;
+use crate::lower::body::{BodyCx, ScopeStart};
 use crate::repr::Repr;
 
 impl<'a> BodyCx<'a, '_> {
@@ -296,14 +296,20 @@ impl<'a> BodyCx<'a, '_> {
         span: cheby_diag::Span,
         tail: bool,
     ) -> Result<Option<Operand>, Ice> {
+        let outer = self.enter_scope(ScopeStart::At(span), Some(span));
+        let mut reached = true;
         for stmt in stmts {
             if self.stmt(stmt, span)?.is_none() {
-                return Ok(None);
+                reached = false;
+                break;
             }
         }
-        match value {
-            Some(e) => self.expr(e, tail),
-            None => Ok(Some(Operand::Const(Const::Nil))),
-        }
+        let value = match value {
+            _ if !reached => None,
+            Some(e) => self.expr(e, tail)?,
+            None => Some(Operand::Const(Const::Nil)),
+        };
+        self.scope = outer;
+        Ok(value)
     }
 }

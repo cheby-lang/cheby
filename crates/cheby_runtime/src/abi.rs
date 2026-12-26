@@ -687,6 +687,17 @@ pub mod sym {
     /// imports it, only the program object of an executable does.
     pub use crate::runtime_id::RUNTIME_ID_SYMBOL;
 
+    /// [`RUNTIME_ID_SYMBOL`] of the archive for the target `triple`, built
+    /// from the same sources as this runtime (D-3183), or `None` for one
+    /// that is no platform.
+    #[must_use]
+    pub fn runtime_id_symbol(triple: &str) -> Option<&'static str> {
+        crate::runtime_id::PLATFORM_ID_SYMBOLS
+            .iter()
+            .find(|(target, _)| *target == triple)
+            .map(|&(_, symbol)| symbol)
+    }
+
     /// `uint64_t cheby_rt_alloc(ExecCtx *ctx, uint64_t size, uint64_t header)`.
     pub const ALLOC: &str = "cheby_rt_alloc";
     /// `void cheby_rt_dup(uint64_t value)`.

@@ -61,7 +61,10 @@ use cranelift_module::{
 };
 
 use cheby_codegen_clif::mangle;
-use cheby_codegen_clif::record::{CodeRecord, RecordingModule, SymbolKind, SymbolLinkage};
+use cheby_codegen_clif::record::{
+    CodeRecord, RecordUnwind, RecordingModule, SymbolKind, SymbolLinkage,
+};
+use cheby_codegen_clif::windows_unwind::windows_unwind;
 use cheby_runtime::abi;
 #[cfg(not(target_family = "wasm"))]
 use cheby_runtime::image::ProgramImage;
@@ -124,6 +127,9 @@ pub struct ProgramSpec<'a> {
     /// The entry thunk of `main`, `cb$entry$main$<path>`, which the
     /// entries unit defines.
     pub entry: &'a str,
+    /// The runtime ID's symbol of the platform's archive, which the object
+    /// imports (D-930, D-3183).
+    pub runtime_id: &'a str,
     /// The root package's `[runtime]` stacks in bytes, as `cheby run`
     /// passes them to the runtime, which rounds them up to its page size
     /// (D-660, D-796, D-927).
@@ -176,13 +182,26 @@ pub fn program_object(
     };
     if let Some(arch) = coff_arch(&isa) {
         let mut module = RecordingModule::new(OwnedTargetIsa::clone(&isa));
-        fill(&mut module, object::BinaryFormat::Coff, spec, entries)?;
-        let record = module.finish()?;
+        // D-3210: the entries unit's functions come first.
+        let mut unwind: Vec<Vec<u8>> = entries
+            .function_unwind()?
+            .into_iter()
+            .map(<[u8]>::to_vec)
+            .collect();
+        fill(
+            &mut module,
+            object::BinaryFormat::Coff,
+            spec,
+            entries,
+            &mut unwind,
+        )?;
+        let mut record = module.finish()?;
+        record.unwind = RecordUnwind::of(&unwind);
         check_record(&record, &isa)?;
         return crate::coff::program(&record, arch, PROGRAM_OBJECT_NAME);
     }
     let mut module = new_module(isa, PROGRAM_OBJECT_NAME)?;
-    let symbols = fill(&mut module, format, spec, entries)?;
+    let symbols = fill(&mut module, format, spec, entries, &mut Vec::new())?;
     if symbols.is_empty() {
         return emit(module);
     }
@@ -203,12 +222,14 @@ pub fn program_object(
 
 /// Defines in `module` what the program object holds (module
 /// documentation), and returns the imports of the bounds of the records'
-/// entries, by name.
+/// entries, by name. The unwind data of the functions that it compiles go
+/// to `unwind` in their order (D-3210).
 fn fill(
     module: &mut impl Module,
     format: object::BinaryFormat,
     spec: &ProgramSpec<'_>,
     entries: &CodeRecord,
+    unwind: &mut Vec<Vec<u8>>,
 ) -> Result<std::collections::BTreeMap<String, DataId>, LinkError> {
     replay_into(module, entries)?;
     let image = module
@@ -259,25 +280,26 @@ fn fill(
     }
     define_image(module, image, spec, &records, &bounds)?;
     let rt_main = import_word(module, RT_MAIN, true)?;
-    let runtime_id = import_word(module, abi::sym::RUNTIME_ID_SYMBOL, false)?;
-    define_main(module, image, rt_main, runtime_id)?;
+    let runtime_id = import_word(module, spec.runtime_id, false)?;
+    unwind.push(define_main(module, image, rt_main, runtime_id)?);
     // After everything else, so a program without stubs keeps its bytes.
     if !spec.stubs.is_empty() {
         let unresolved = import_word(module, abi::sym::UNRESOLVED, true)?;
         for name in spec.stubs {
-            define_stub(module, name, unresolved)?;
+            unwind.push(define_stub(module, name, unresolved)?);
         }
     }
     Ok(symbols)
 }
 
 /// Compiles `ctx` and defines `id` as its code, as
-/// `Module::define_function` does, which a recording module refuses.
+/// `Module::define_function` does, which a recording module refuses. Gives
+/// its unwind data for Windows (D-3210).
 fn define(
     module: &mut impl Module,
     id: FuncId,
     ctx: &mut cranelift_codegen::Context,
-) -> Result<(), LinkError> {
+) -> Result<Vec<u8>, LinkError> {
     ctx.compile(module.isa(), &mut ControlPlane::default())
         .map_err(|e| LinkError::Object(e.inner.to_string()))?;
     let code = ctx
@@ -296,7 +318,8 @@ fn define(
             code.buffer.data(),
             &relocs,
         )
-        .map_err(object_error)
+        .map_err(object_error)?;
+    Ok(windows_unwind(module.isa(), code))
 }
 
 /// D-943's stubs are sorted and distinct, and none names a generated
@@ -325,7 +348,11 @@ fn check_stubs(stubs: &[String]) -> Result<(), LinkError> {
 /// Defines the stub `name` (module documentation): global with hidden
 /// visibility, it loads `cheby_rt_unresolved` from the import word
 /// `unresolved`, calls it without arguments and returns its result.
-fn define_stub(module: &mut impl Module, name: &str, unresolved: DataId) -> Result<(), LinkError> {
+fn define_stub(
+    module: &mut impl Module,
+    name: &str,
+    unresolved: DataId,
+) -> Result<Vec<u8>, LinkError> {
     let pointer = module.target_config().pointer_type();
     let mut signature = Signature::new(module.isa().default_call_conv());
     signature.returns.push(AbiParam::new(types::I64));
@@ -568,7 +595,7 @@ fn define_main(
     image: DataId,
     rt_main: DataId,
     runtime_id: DataId,
-) -> Result<(), LinkError> {
+) -> Result<Vec<u8>, LinkError> {
     let pointer = module.target_config().pointer_type();
     let mut signature = Signature::new(module.isa().default_call_conv());
     signature.params.push(AbiParam::new(types::I32));

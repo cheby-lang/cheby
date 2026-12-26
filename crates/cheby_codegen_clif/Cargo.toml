@@ -18,6 +18,11 @@ cranelift-module.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
 
+# Both architectures, so that every host builds for every platform (D-3183).
+# The playground's compiler makes no native code.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+cranelift-codegen = { workspace = true, features = ["arm64", "x86"] }
+
 [dev-dependencies]
 cranelift-jit.workspace = true
 

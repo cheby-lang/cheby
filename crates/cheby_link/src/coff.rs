@@ -25,8 +25,14 @@
 //! - An object's header counts its sections in 16 bits. A module that needs
 //!   more gets one section per kind, and the linker drops nothing of it.
 //!
-//! A Windows executable's debug info is `CodeView`, not DWARF (D-2480): no
-//! object holds any until lane D writes it.
+//! - A function with unwind data (D-3210) has it in an `.xdata`, and an entry
+//!   that names the function and the data in a `.pdata`, both associative to
+//!   its section. The linker sorts the entries into the table by which
+//!   Windows finds the caller of a frame.
+//! - A Windows executable's debug info is `CodeView`, not DWARF (D-2480,
+//!   [`crate::codeview`]). What it says of a function is a `.debug$S` that is
+//!   associative to the function's section too, and so is the `.rdata` with
+//!   the values of its variables that are constants (D-3227).
 
 use object::write::{
     Comdat, ComdatId, Object, Relocation, SectionId, StandardSection, Symbol, SymbolId,
@@ -44,15 +50,18 @@ use cheby_codegen_clif::record::{
 };
 
 use crate::LinkError;
+use crate::codeview::{self, CodeView, Constant, Memory};
+use crate::dwarf::DebugInfo;
 use crate::gc::{self, Split};
 
 /// The most sections an object holds: the numbers above it are reserved
 /// (`IMAGE_SYM_SECTION_MAX`).
 const MAX_SECTIONS: usize = 0xfeff;
 
-/// The object of a module's `record`, checked, whose file symbol is `name`;
-/// `split` holds the entries that left the module record, if it has one,
-/// and `record` is then `split.record`.
+/// The object of a module's `record`, checked, whose file symbol is `name`,
+/// with the debug info that `debug` asks for; `split` holds the entries that
+/// left the module record, if it has one, and `record` is then
+/// `split.record`.
 ///
 /// # Errors
 ///
@@ -63,8 +72,9 @@ pub(crate) fn module(
     split: Option<&Split>,
     arch: Architecture,
     name: &str,
+    debug: DebugInfo,
 ) -> Result<Vec<u8>, LinkError> {
-    module_within(record, split, arch, name, MAX_SECTIONS)
+    module_within(record, split, arch, name, debug, MAX_SECTIONS)
 }
 
 /// [`module`] for objects of at most `limit` sections.
@@ -73,21 +83,29 @@ pub(crate) fn module_within(
     split: Option<&Split>,
     arch: Architecture,
     name: &str,
+    debug: DebugInfo,
     limit: usize,
 ) -> Result<Vec<u8>, LinkError> {
     let chunks = split.map_or(&[][..], |split| &split.chunks);
-    // An entry and its sites have a section each.
+    // An entry and its sites have a section each, and a function, its unwind
+    // data, the entry of that, its debug info and the constants of that. The
+    // module's own debug info has two.
     let sections = chunks
         .len()
         .saturating_mul(2)
-        .saturating_add(record.functions.len())
-        .saturating_add(record.data.len());
+        .saturating_add(record.functions.len().saturating_mul(5))
+        .saturating_add(record.data.len())
+        .saturating_add(2);
     // A record without a module record is a few functions, all reached.
     let apart = split.is_some() && sections <= limit;
     let mut writer = Writer::new(record, arch, name, apart);
     writer.define()?;
     if let Some(split) = split {
         writer.entries(split)?;
+    }
+    writer.unwind()?;
+    if let Some(debug) = codeview::module(record, name, debug, arch)? {
+        writer.debug(&debug)?;
     }
     writer.finish()
 }
@@ -107,6 +125,7 @@ pub(crate) fn program(
     let mut writer = Writer::new(record, arch, name, false);
     writer.marks();
     writer.define()?;
+    writer.unwind()?;
     writer.finish()
 }
 
@@ -125,6 +144,8 @@ struct Writer<'a> {
     data: Vec<Place>,
     /// The one section of entries of an object that is not `apart`.
     entries: Option<SectionId>,
+    /// Its one section of each other name that [`Writer::beside`] gave.
+    shared: Vec<(&'static str, SectionId)>,
 }
 
 /// Where a definition lies.
@@ -200,6 +221,7 @@ impl<'a> Writer<'a> {
             functions: Vec::with_capacity(record.functions.len()),
             data: Vec::with_capacity(record.data.len()),
             entries: None,
+            shared: Vec::new(),
         }
     }
 
@@ -354,7 +376,7 @@ impl<'a> Writer<'a> {
                 .ok_or_else(|| malformed("an entry's function is not in the object"))?;
             let function = self.target(symbol)?;
             let entries = if let Some(comdat) = place.comdat {
-                self.part(gc::COFF_SECTION, comdat)
+                self.part(gc::COFF_SECTION, SectionKind::ReadOnlyData, comdat)
             } else if let Some(section) = self.entries {
                 section
             } else {
@@ -373,7 +395,7 @@ impl<'a> Writer<'a> {
                 continue;
             }
             let sites = match place.comdat {
-                Some(comdat) => self.part(".rdata", comdat),
+                Some(comdat) => self.part(".rdata", SectionKind::ReadOnlyData, comdat),
                 None => self.object.section_id(StandardSection::ReadOnlyData),
             };
             let sites_at = self.object.append_section_data(sites, &chunk.sites, 8);
@@ -387,13 +409,162 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 
-    /// A read-only section `name` that the linker keeps with the group
-    /// `comdat`.
-    fn part(&mut self, name: &str, comdat: ComdatId) -> SectionId {
-        let name = name.as_bytes().to_vec();
+    /// Adds the unwind data of the record's functions, each with its entry
+    /// in the table that Windows reads (D-3210): the function's place, on
+    /// x86-64 its end, and its data's place.
+    fn unwind(&mut self) -> Result<(), LinkError> {
+        let record = self.record;
+        let ends = self.object.architecture() == Architecture::X86_64;
+        for (at, unwind) in record.function_unwind()?.into_iter().enumerate() {
+            if unwind.is_empty() {
+                continue;
+            }
+            let (Some(function), Some(&place)) = (record.functions.get(at), self.functions.get(at))
+            else {
+                return Err(malformed("a function"));
+            };
+            let symbol = self.target(function.symbol)?;
+            let data = self.beside(".xdata", SectionKind::ReadOnlyData, place);
+            let data_at = self.object.append_section_data(data, unwind, 4);
+            let data_symbol = self.object.section_symbol(data);
+            let signed = |n: u64| i64::try_from(n).map_err(|_| malformed("unwind data"));
+            let len = u64::try_from(function.bytes.len()).unwrap_or(u64::MAX);
+            let mut words = vec![(symbol, 0)];
+            if ends {
+                words.push((symbol, signed(len)?));
+            }
+            words.push((data_symbol, signed(data_at)?));
+            let table = self.beside(".pdata", SectionKind::ReadOnlyData, place);
+            for (symbol, addend) in words {
+                let offset = self.object.append_section_data(table, &[0; 4], 4);
+                let flags = generic(RelocationKind::ImageOffset, RelocationEncoding::Generic, 32);
+                self.relocate(table, offset, symbol, addend, flags)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds the `CodeView` of the module: its own sections, and one for each
+    /// function, whose places are the function's.
+    fn debug(&mut self, debug: &CodeView) -> Result<(), LinkError> {
+        let kind = SectionKind::Debug;
+        for (name, bytes) in [(".debug$S", &debug.module), (".debug$T", &debug.types)] {
+            let id = self
+                .object
+                .add_section(Vec::new(), name.as_bytes().to_vec(), kind);
+            self.object.append_section_data(id, bytes, 4);
+        }
+        let record = self.record;
+        for (at, symbols) in debug.functions.iter().enumerate() {
+            let Some(symbols) = symbols else {
+                continue;
+            };
+            let (Some(function), Some(&place)) = (record.functions.get(at), self.functions.get(at))
+            else {
+                return Err(malformed("a function"));
+            };
+            let symbol = self.target(function.symbol)?;
+            // A section of its own even when the functions share theirs: each
+            // starts with a signature.
+            let id = match place.comdat {
+                Some(comdat) => self.part(".debug$S", kind, comdat),
+                None => self
+                    .object
+                    .add_section(Vec::new(), b".debug$S".to_vec(), kind),
+            };
+            self.object.append_section_data(id, &symbols.bytes, 4);
+            for found in &symbols.places {
+                self.name(id, found.at, symbol, i64::from(found.offset))?;
+            }
+            self.constants(id, place, &symbols.constants)?;
+        }
+        Ok(())
+    }
+
+    /// Makes `section`, a `.debug$S`, name `symbol` plus `addend` at `at`:
+    /// four bytes for its place in its section and two for the section's
+    /// number.
+    fn name(
+        &mut self,
+        section: SectionId,
+        at: u32,
+        symbol: SymbolId,
+        addend: i64,
+    ) -> Result<(), LinkError> {
+        let at = u64::from(at);
+        let flags = generic(
+            RelocationKind::SectionOffset,
+            RelocationEncoding::Generic,
+            32,
+        );
+        self.relocate(section, at, symbol, addend, flags)?;
+        let flags = generic(
+            RelocationKind::SectionIndex,
+            RelocationEncoding::Generic,
+            16,
+        );
+        self.relocate(section, at.saturating_add(4), symbol, 0, flags)
+    }
+
+    /// Makes `debug`, the `.debug$S` of the function at `place`, name the
+    /// memory of its variables that are `constants`, and adds the memory that
+    /// the program does not have.
+    fn constants(
+        &mut self,
+        debug: SectionId,
+        place: Place,
+        constants: &[Constant],
+    ) -> Result<(), LinkError> {
+        let mut own = None;
+        for &Constant { at, memory } in constants {
+            let bits = match memory {
+                Memory::Word(symbol) => {
+                    let symbol = self.target(symbol)?;
+                    self.name(debug, at, symbol, 0)?;
+                    continue;
+                }
+                Memory::AddressOf(_) => 0,
+                Memory::Value(bits) => bits,
+            };
+            let section = *own.get_or_insert_with(|| match place.comdat {
+                Some(comdat) => self.part(".rdata", SectionKind::ReadOnlyData, comdat),
+                None => self.object.section_id(StandardSection::ReadOnlyData),
+            });
+            let cell = self
+                .object
+                .append_section_data(section, &bits.to_le_bytes(), 8);
+            if let Memory::AddressOf(symbol) = memory {
+                let symbol = self.target(symbol)?;
+                self.word(section, cell, symbol, 0)?;
+            }
+            let symbol = self.object.section_symbol(section);
+            let cell = i64::try_from(cell).map_err(|_| malformed("a constant"))?;
+            self.name(debug, at, symbol, cell)?;
+        }
+        Ok(())
+    }
+
+    /// The section `name` for what goes with the definition at `place`: one
+    /// that the linker keeps with the definition, or the object's one section
+    /// of the name when the definitions share theirs.
+    fn beside(&mut self, name: &'static str, kind: SectionKind, place: Place) -> SectionId {
+        if let Some(comdat) = place.comdat {
+            return self.part(name, kind, comdat);
+        }
+        if let Some(&(_, id)) = self.shared.iter().find(|(known, _)| *known == name) {
+            return id;
+        }
         let id = self
             .object
-            .add_section(Vec::new(), name, SectionKind::ReadOnlyData);
+            .add_section(Vec::new(), name.as_bytes().to_vec(), kind);
+        self.shared.push((name, id));
+        id
+    }
+
+    /// A section `name` that the linker keeps with the group `comdat`.
+    fn part(&mut self, name: &str, kind: SectionKind, comdat: ComdatId) -> SectionId {
+        let name = name.as_bytes().to_vec();
+        let id = self.object.add_section(Vec::new(), name, kind);
         self.object.section_symbol(id);
         self.object.comdat_mut(comdat).sections.push(id);
         id
@@ -435,6 +606,18 @@ impl<'a> Writer<'a> {
         symbol: SymbolId,
         addend: i64,
     ) -> Result<(), LinkError> {
+        let flags = generic(RelocationKind::Absolute, RelocationEncoding::Generic, 64);
+        self.relocate(section, offset, symbol, addend, flags)
+    }
+
+    fn relocate(
+        &mut self,
+        section: SectionId,
+        offset: u64,
+        symbol: SymbolId,
+        addend: i64,
+        flags: RelocationFlags,
+    ) -> Result<(), LinkError> {
         self.object
             .add_relocation(
                 section,
@@ -442,7 +625,7 @@ impl<'a> Writer<'a> {
                     offset,
                     symbol,
                     addend,
-                    flags: generic(RelocationKind::Absolute, RelocationEncoding::Generic, 64),
+                    flags,
                 },
             )
             .map_err(refused)

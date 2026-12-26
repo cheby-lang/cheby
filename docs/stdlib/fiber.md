@@ -494,7 +494,7 @@ test "a timeout cancels the scopes inside it without their returning" {
 `map` and `try_map` run a function over a list on several fibers at once, with a limit on how many run together (D-1098). They are drop-ins for [`list::map`](list.md#map) and [`list::try_map`](list.md#try_map): the same results, in the same order, and a panic where `list::map` would panic. Each runs in a scope of its own, so no fiber it starts outlives the call.
 
 - **Order.** Both start the calls of `f` in the order of `xs`, and the results keep that order whatever order the calls end in (D-1098).
-- **The limit.** At most `limit` calls of `f` run at a time, each on a fiber of its own. `limit` is clamped to at least 1 (D-298), and a `limit` above the length of the list runs every call at once.
+- **The limit.** At most `limit` calls of `f` run at a time, each on a fiber of its own. `limit` is clamped to at least 1 (D-298), and a `limit` above the length of the list runs every call at once. When `f` makes a blocking call, such as a read of a file, `limit` also bounds the threads that those calls hold (D-2654).
 - **Sharing.** The elements, `f`'s captures and the results cross fibers, so they become shared (§9.4).
 - **Written in Cheby.** Both are written over `scope`, `spawn`, a channel, [`cancel`](#cancel) and [`raise`](#raise), with no kernel. They call function values, so tail calls to them stay tail calls (D-1059).
 - On JS they need nothing of their own beyond the kernels they are written over.

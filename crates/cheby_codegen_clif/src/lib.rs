@@ -147,6 +147,9 @@ pub mod sig;
 mod unit;
 mod unwind;
 mod values;
+pub mod windows_unwind;
+#[cfg(test)]
+mod windows_unwind_tests;
 
 #[cfg(test)]
 mod modrec_names_tests;
@@ -279,8 +282,11 @@ pub struct CodegenOptions {
     /// default.
     pub slot_self_calls: bool,
     /// Cranelift's optimization level, which the ISA is built with
-    /// ([`isa::host_isa_with`]).
+    /// ([`isa::isa_of`]).
     pub opt_level: OptLevel,
+    /// The platform the code is for, `None` for the host's (D-2475). A JIT
+    /// refuses another's.
+    pub platform: Option<cheby_mir::Platform>,
     /// The profile the code is compiled in, written into every code record
     /// ([`record::CodeRecord::profile`]), so that a batch or a link of
     /// mixed profiles is refused.
@@ -308,6 +314,7 @@ impl Default for CodegenOptions {
             large_frame_threshold: LARGE_FRAME_THRESHOLD,
             slot_self_calls: false,
             opt_level: OptLevel::None,
+            platform: None,
             profile: cheby_mir::Profile::Debug,
         }
     }
@@ -398,6 +405,8 @@ pub struct DefinedCode {
     /// scopes and their code, and its variables; empty for code without
     /// MIR positions.
     pub debug: record::FunctionDebug,
+    /// Its unwind data for Windows ([`windows_unwind`]).
+    pub unwind: Vec<u8>,
 }
 
 /// One row of a function's line table (D-938): the code from `offset` on,
@@ -532,18 +541,19 @@ pub fn define_with_stats<M: Module>(
         split_by_index.insert(index, (inner, result?));
     }
     let mut clif = Vec::new();
-    // `(key, MIR function, id, code)`; the key is `None` for an inner body
-    // and the function `None` for a shim.
+    // `(key, MIR function with its unit, id, code)`; the key is `None` for an
+    // inner body and the function `None` for a shim.
     let mut compiled = Vec::with_capacity(todo.len().saturating_add(large.len()));
-    for (index, (&(_, function, id), (text, code))) in todo.iter().zip(first).enumerate() {
+    for (index, (&(unit, function, id), (text, code))) in todo.iter().zip(first).enumerate() {
+        let source = Some((unit, function));
         if let Some((inner, split)) = split_by_index.remove(&index) {
             clif.extend(split.outer_text);
             clif.extend(split.inner_text);
-            compiled.push((Some(function.key), Some(function), id, split.outer));
-            compiled.push((None, Some(function), inner, split.inner));
+            compiled.push((Some(function.key), source, id, split.outer));
+            compiled.push((None, source, inner, split.inner));
         } else {
             clif.extend(text);
-            compiled.push((Some(function.key), Some(function), id, code));
+            compiled.push((Some(function.key), source, id, code));
         }
     }
     for (id, text, code) in shims {
@@ -687,7 +697,7 @@ fn check_text_relocs<M: Module>(
 }
 
 /// The code map's entry of `code`, the function `id` compiled from
-/// `function` (`None` for a shim, which has no calls with a location),
+/// `source` (`None` for a shim, which has no calls with a location),
 /// once its text passed D-913's check ([`check_text_relocs`]).
 ///
 /// # Errors
@@ -697,10 +707,11 @@ fn check_text_relocs<M: Module>(
 fn defined_code<M: Module>(
     module: &M,
     decls: &Decls,
-    function: Option<&cheby_mir::Function>,
+    source: Option<(&MirModule, &cheby_mir::Function)>,
     id: cranelift_module::FuncId,
     code: &CompiledFunction,
 ) -> Result<DefinedCode, CodegenError> {
+    let function = source.map(|(_, function)| function);
     check_text_relocs(module, decls, id, code)?;
     let len = u32::try_from(code.bytes.len())
         .map_err(|_| CodegenError::ice("a function's code is longer than 4 GiB"))?;
@@ -738,10 +749,10 @@ fn defined_code<M: Module>(
             &code.srclocs,
         )
     });
-    let debug = function
-        .filter(|f| !f.positions.is_empty())
-        .map_or_else(record::FunctionDebug::default, |f| {
-            debug_info::function_debug(f, code)
+    let debug = source
+        .filter(|(_, f)| !f.positions.is_empty())
+        .map_or_else(record::FunctionDebug::default, |(unit, f)| {
+            debug_info::function_debug(unit, f, decls, code)
         });
     Ok(DefinedCode {
         id,
@@ -752,6 +763,7 @@ fn defined_code<M: Module>(
         positions,
         name: None,
         debug,
+        unwind: code.unwind.clone(),
     })
 }
 
@@ -927,6 +939,8 @@ pub struct CompiledFunction {
     /// index with its ranges, sorted by index, each local's ranges by
     /// start; `None` when translation labeled nothing, as in release code.
     pub value_labels: Option<Vec<(u32, Vec<record::VarRange>)>>,
+    /// Its unwind data for Windows ([`windows_unwind`]).
+    pub unwind: Vec<u8>,
 }
 
 impl std::fmt::Debug for CompiledFunction {
@@ -940,6 +954,7 @@ impl std::fmt::Debug for CompiledFunction {
             .field("cheby_abi", &self.cheby_abi)
             .field("srclocs", &self.srclocs.len())
             .field("value_labels", &self.value_labels.as_ref().map(Vec::len))
+            .field("unwind", &self.unwind.len())
             .finish()
     }
 }
@@ -1071,6 +1086,7 @@ pub fn compile_function(
         .values_labels
         .is_some()
         .then(|| value_label_ranges(isa, &compiled.value_labels_ranges));
+    let unwind = windows_unwind::windows_unwind(isa, compiled);
     Ok(CompiledFunction {
         bytes,
         align,
@@ -1080,5 +1096,6 @@ pub fn compile_function(
         cheby_abi,
         srclocs,
         value_labels,
+        unwind,
     })
 }

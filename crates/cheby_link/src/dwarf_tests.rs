@@ -27,7 +27,8 @@ use ::object::{RelocationTarget, SymbolKind};
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::isa;
 use cheby_codegen_clif::record::{
-    CodeRecord, RecordDebug, RecordFunction, RecordSymbol, SymbolKind as RecordKind, SymbolLinkage,
+    CodeRecord, RecordDebug, RecordFunction, RecordSymbol, RecordUnwind, SymbolKind as RecordKind,
+    SymbolLinkage,
 };
 
 use crate::object::replay;
@@ -84,6 +85,7 @@ fn record() -> CodeRecord {
         source: Some("src/main.cheby".to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::default(),
+        unwind: RecordUnwind::default(),
     }
 }
 

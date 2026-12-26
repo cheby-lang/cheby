@@ -16,25 +16,26 @@ MIR to Cranelift IR. One lowering serves the JIT, the AOT object writer of M3 an
 
 ## Layout
 
-| Module          | What it holds                                                                                  |
-| --------------- | ---------------------------------------------------------------------------------------------- |
-| `decls.rs`      | `Decls`, `FuncDecl`, `SlotDecl`, `SlotKey`: declarations that persist across batches           |
-| `unit.rs`       | `compile_unit`, `UnitCx`, `UnitCode`: one unit compiled alone (D-917)                          |
-| `jit_unit.rs`   | One unit compiled alone into a record for a JIT, with its index and seed (D-914)               |
-| `func.rs`       | `translate`: one MIR function to CLIF                                                          |
-| `debug_info.rs` | A record's debug info: inline scope rows, and variables from value labels (D-2645)             |
-| `sig.rs`        | Machine types and Cranelift signatures                                                         |
-| `values.rs`     | Objects and uniform words: boxing, allocation, field access, tagging                           |
-| `arith.rs`      | Checked integer arithmetic, comparisons and float operations                                   |
-| `data.rs`       | Data objects: static strings, slots, layout words, static dictionaries and descriptors (D-523) |
-| `layout.rs`     | Runtime layout ids of symbolic MIR layouts                                                     |
-| `mangle.rs`     | Symbol names, `cb$<kind>$<module path>$<item>…` (D-456)                                        |
-| `session.rs`    | Symbols of REPL session items and their generations (D-547)                                    |
-| `runtime.rs`    | The runtime functions and data generated code imports, with their C signatures                 |
-| `blocking.rs`   | `@blocking` foreign calls through the blocking pool and their C-ABI shims (D-818)              |
-| `unwind/`       | The return flag: pads, flag tests after calls, entry pads                                      |
-| `isa.rs`        | Target flags and the fixed ISA for the JIT, the cache and executables (D-259, D-913, D-921)    |
-| `error.rs`      | `CodegenError`                                                                                 |
+| Module              | What it holds                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `decls.rs`          | `Decls`, `FuncDecl`, `SlotDecl`, `SlotKey`: declarations that persist across batches           |
+| `unit.rs`           | `compile_unit`, `UnitCx`, `UnitCode`: one unit compiled alone (D-917)                          |
+| `jit_unit.rs`       | One unit compiled alone into a record for a JIT, with its index and seed (D-914)               |
+| `func.rs`           | `translate`: one MIR function to CLIF                                                          |
+| `debug_info.rs`     | A record's debug info: inline scope rows, and variables from value labels (D-2645)             |
+| `sig.rs`            | Machine types and Cranelift signatures                                                         |
+| `values.rs`         | Objects and uniform words: boxing, allocation, field access, tagging                           |
+| `arith.rs`          | Checked integer arithmetic, comparisons and float operations                                   |
+| `data.rs`           | Data objects: static strings, slots, layout words, static dictionaries and descriptors (D-523) |
+| `layout.rs`         | Runtime layout ids of symbolic MIR layouts                                                     |
+| `mangle.rs`         | Symbol names, `cb$<kind>$<module path>$<item>…` (D-456)                                        |
+| `session.rs`        | Symbols of REPL session items and their generations (D-547)                                    |
+| `runtime.rs`        | The runtime functions and data generated code imports, with their C signatures                 |
+| `blocking.rs`       | `@blocking` foreign calls through the blocking pool and their C-ABI shims (D-818)              |
+| `unwind/`           | The return flag: pads, flag tests after calls, entry pads                                      |
+| `windows_unwind.rs` | A function's unwind data for Windows (D-3210)                                                  |
+| `isa.rs`            | Target flags and the fixed ISA for the JIT, the cache and executables (D-259, D-913, D-921)    |
+| `error.rs`          | `CodegenError`                                                                                 |
 
 `tests.rs`, `locs_tests.rs` and `scale_tests.rs` compile small functions in a throwaway `cranelift-jit` module, which is why that crate is a dev-dependency. `code_model_tests.rs` checks the code model's relocations in a recording module, and the ISA's fixed flags. `alone_tests.rs` checks units compiled alone: linkage, imports, identical copies, no layout ids and slot masks.
 

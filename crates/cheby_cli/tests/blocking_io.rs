@@ -689,6 +689,99 @@ fn blocking_io_a_timeout_around_a_file_write_waits() {
     }
 }
 
+/// 512 fibers that each open the FIFO `fifo` for reading, and later one that
+/// opens it for writing. The writer keeps it open until every reader has it
+/// open, so that a reader that comes late finds a writer too. Nobody reads:
+/// when the last writer of a FIFO closes it, macOS wakes only one or two of
+/// the readers that wait for its end, also those of a C program.
+const READERS_AND_WRITER: &str = r#"//! 512 fibers open one FIFO to read it, and a later one opens it to write.
+
+import std::channel
+import std::duration
+import std::fiber
+import std::file
+import std::io
+import std::list
+import std::time
+
+fn read(opened: channel::Sender<Nil>) -> Result<Nil, io::Error> {
+  use _ <- file::with_open("fifo")
+  let assert Ok(Nil) = channel::send(opened, Nil)
+  Ok(Nil)
+}
+
+fn write(opened: channel::Receiver<Nil>, readers: Int) -> Result<Nil, io::Error> {
+  use _ <- file::with_create("fifo")
+  list::each(list::range(0, readers), fn(_) { let assert Ok(Nil) = channel::receive(opened) })
+  Ok(Nil)
+}
+
+fn main() {
+  let readers = 512
+  let (opened_tx, opened_rx) = channel::new::<Nil>(readers)
+  let outcome = {
+    use owner <- fiber::scope()
+    let reads = list::map(list::range(0, readers), fn(_) {
+      fiber::spawn(owner, fn() { read(opened_tx) })
+    })
+    // Every reader's open is on the pool and waits for a writer by then. A
+    // writer that comes earlier only makes the program weaker as a test.
+    time::sleep(duration::milliseconds(200))
+    let writer = fiber::spawn(owner, fn() { write(opened_rx, readers) })
+    let assert Ok(Nil) = fiber::join(writer)
+    list::each(reads, fn(reader) { let assert Ok(_) = fiber::join(reader) })
+  }
+  case outcome {
+    Ok(Nil) => io::println("{readers} readers done")
+    Err(_) => io::println("panicked")
+  }
+}
+"#;
+
+/// D-1321's second reproduction (D-2654): 512 fibers that wait in the open
+/// of one FIFO leave a pool thread to the fiber that opens it for writing.
+/// With the pool's cap of 512 threads the writer's open waited in the queue
+/// behind theirs, and nothing ended or reported the program.
+/// `pool_512_readers_of_one_pipe_leave_its_writer_a_thread` of
+/// `cheby_runtime` runs the same on an anonymous pipe, on Windows too.
+// @decisions: D-2654
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "Windows has no FIFO among its files, whose open would wait"
+)]
+fn blocking_io_512_readers_of_one_fifo_leave_its_writer_a_thread() {
+    let dir = package(
+        "readers_and_writer",
+        &["file-read", "file-write"],
+        READERS_AND_WRITER,
+    );
+    let made = Command::new("mkfifo")
+        .arg(dir.join("fifo"))
+        .status()
+        .expect("mkfifo cannot be run");
+    assert!(made.success(), "mkfifo failed: {made}");
+    for threads in THREADS {
+        let cache = HarnessCache::create("cli-blocking-io").expect("no build cache");
+        // Each reader holds a descriptor, and macOS starts a process with
+        // room for 256.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "ulimit -n 2048 && exec \"$0\" \"$@\""])
+            .arg(cheby())
+            .args(["--color=never", "run"])
+            .current_dir(&dir)
+            .env("NO_COLOR", "1")
+            .env("CHEBY_THREADS", threads);
+        cache.apply(&mut cmd);
+        let output = process::run(cmd, None, PATIENCE).expect("cheby did not run");
+        assert_eq!(
+            (output.stdout.as_str(), output.stderr.as_str()),
+            ("512 readers done\n", ""),
+            "CHEBY_THREADS={threads}"
+        );
+    }
+}
+
 /// Eight fibers, each printing 200 lines of 1000 copies of its own
 /// letter.
 const EIGHT_PRINTERS: &str = r#"//! Eight fibers, each printing 200 lines of 1000 copies of its own letter.

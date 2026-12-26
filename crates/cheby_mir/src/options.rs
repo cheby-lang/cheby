@@ -17,6 +17,7 @@
 //! `--release`.
 
 use cheby_iface::Ice;
+use cheby_package::Platform;
 
 use crate::ir::MirModule;
 use crate::unwind::Recorded;
@@ -249,6 +250,11 @@ pub struct MirOptions {
     /// on `cheby build`, `cheby run` and `cheby test`, and clears it for
     /// constant evaluation, which runs debug code in every profile (D-978).
     pub release: Option<ReleaseOptions>,
+    /// The platform of `cheby build --platform` when it is not the host's,
+    /// `None` for code that this machine runs (D-2475). It changes no MIR,
+    /// only the instruction set of the code and the keys of its records.
+    /// Constant evaluation clears it, since it runs its code here.
+    pub platform: Option<Platform>,
 }
 
 impl Default for MirOptions {
@@ -262,6 +268,7 @@ impl Default for MirOptions {
             fuse: true,
             record_sites: false,
             release: None,
+            platform: None,
         }
     }
 }

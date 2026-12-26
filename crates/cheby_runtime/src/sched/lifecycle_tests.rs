@@ -669,8 +669,8 @@ fn lifecycle_teardown_waits_for_a_busy_sibling_of_a_blocked_fiber() {
     assert!(stderr.contains("skipped 1\n"), "{stderr}");
 }
 
-/// D-817, D-786: when the system refuses a blocking-pool
-/// thread and none runs, `io::read_line` runs inline on its worker, marked,
+/// D-2655, D-786: when the system refuses a blocking-pool
+/// thread, `io::read_line` runs inline on its worker, marked,
 /// with the hand-off, where nothing can abandon its refill (the fiber
 /// claims its own wait before it runs the job, D-1065): the teardown skips
 /// the reader and counts it,

@@ -624,3 +624,73 @@ fn const_image_scalars_read_back() {
         assert_eq!(domain.live_objects(), 0);
     });
 }
+
+/// Every NaN has the same bytes in an image, in a box and in a raw field:
+/// x86-64 and arm64 give `0.0 / 0.0` another sign (D-3245), also as an
+/// unboxed `F32` field (D-3250). Other floats keep their bits.
+// @decisions: D-3245, D-3250
+#[test]
+fn const_image_has_one_nan() {
+    static LAYOUTS: OnceLock<[LayoutId; 2]> = OnceLock::new();
+    let [float, f32] = *LAYOUTS.get_or_init(|| {
+        [("Reading", FieldKind::Float), ("Small", FieldKind::F32)].map(|(name, kind)| {
+            let info = LayoutInfo::ctor(&format!("app::{name}"), 0, &[(kind, Some("value"))])
+                .named(name, name, true, type_key("app", name));
+            layout::register_consecutive(vec![info]).unwrap()
+        })
+    });
+    let raw = |layout: LayoutId, bits: u64| {
+        let info = layout::get(layout).unwrap();
+        let obj = alloc::alloc_object(
+            info.fixed_size().unwrap(),
+            abi::header(abi::RC_UNIQUE, info.scan_count(), layout),
+        );
+        // SAFETY: a fresh object of the layout, its one field at offset 8.
+        unsafe { write_field(obj, 8, bits) };
+        object::ptr_to_word(obj)
+    };
+    let image = |word: Word| {
+        // SAFETY: a live value of this thread, owned here.
+        unsafe {
+            let [image] =
+                <[ConstImage; 1]>::try_from(serialize(&[("app::k", word)]).unwrap()).unwrap();
+            rc::drop(word);
+            image
+        }
+    };
+    let domain = alloc::Domain::new();
+    alloc::with_domain(Arc::clone(&domain), || {
+        let one = 0x7ff8_0000_0000_0000_u64;
+        for bits in [one, 0xfff8_0000_0000_0000, 0x7ff8_0000_0000_beef] {
+            let boxed = image(values::f64_word(f64::from_bits(bits)));
+            assert!(boxed.bytes.ends_with(&one.to_le_bytes()), "{bits:x}");
+            assert_eq!(boxed, scalar_image("app::k", Scalar::Float(bits)));
+            let raw = image(raw(float, bits));
+            assert!(raw.bytes.ends_with(&one.to_le_bytes()), "{bits:x}");
+        }
+        for bits in [0x7fc0_0000, 0xffc0_0000, 0x7fc0_beef] {
+            let raw = image(raw(f32, u64::from(bits)));
+            assert!(
+                raw.bytes.ends_with(&0x7fc0_0000_u64.to_le_bytes()),
+                "{bits:x}"
+            );
+            let boxed = image(values::f32_word(f32::from_bits(bits)));
+            assert!(
+                boxed.bytes.ends_with(&0x7fc0_0000_u64.to_le_bytes()),
+                "{bits:x}"
+            );
+            assert_eq!(boxed, scalar_image("app::k", Scalar::F32(bits)));
+        }
+        for x in [f64::NEG_INFINITY, f64::INFINITY, -0.0, 1.5] {
+            let bytes = image(raw(float, x.to_bits())).bytes;
+            assert!(bytes.ends_with(&x.to_bits().to_le_bytes()), "{x}");
+        }
+        for x in [f32::NEG_INFINITY, f32::INFINITY, -0.0, 1.5] {
+            let bits = u64::from(x.to_bits());
+            for word in [values::f32_word(x), raw(f32, bits)] {
+                assert!(image(word).bytes.ends_with(&bits.to_le_bytes()), "{x}");
+            }
+        }
+        assert_eq!(domain.live_objects(), 0);
+    });
+}

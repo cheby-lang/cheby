@@ -36,6 +36,8 @@
 //! A record without positions, and the program object (`program.rs`),
 //! get no DWARF.
 
+use std::collections::BTreeMap;
+
 use cranelift_module::FuncId;
 use cranelift_object::ObjectProduct;
 use gimli::write::{
@@ -56,8 +58,9 @@ use crate::LinkError;
 /// What `DW_AT_producer` says.
 const PRODUCER: &str = concat!("cheby ", env!("CARGO_PKG_VERSION"));
 
-/// Where one function of the record lies in the object: the symbol to
-/// relocate against and the offset of the code from it.
+/// Where a function or a data object of the record lies in the object: the
+/// symbol to relocate against and the offset from it.
+#[derive(Clone, Copy)]
 struct Placed {
     symbol: SymbolId,
     offset: u64,
@@ -121,6 +124,14 @@ pub(crate) fn write(
             }))
         })
         .collect();
+    // A data object is numbered after the functions, by its symbol.
+    let data = |symbol: u32| {
+        let symbol = usize::try_from(symbol).ok()?;
+        Some(Address::Symbol {
+            symbol: record.functions.len().checked_add(symbol)?,
+            addend: 0,
+        })
+    };
     fill_unit(
         &mut dwarf.unit,
         &mut dwarf.strings,
@@ -128,11 +139,12 @@ pub(crate) fn write(
         source,
         full,
         &starts,
+        (&data, pointer(record)),
     )?;
     let relocate_offsets = object.format() == BinaryFormat::Elf;
     let mut sections = Sections::new(RelocWriter::new(endian, relocate_offsets));
     dwarf.write(&mut sections).map_err(gimli_error)?;
-    add_sections(object, &mut sections, &placed)
+    add_sections(object, &mut sections, record, &placed)
 }
 
 /// The DWARF of every unit: version 4 in the 32-bit format (D-1172).
@@ -168,6 +180,44 @@ pub(crate) struct LinkedRecord<'a> {
     /// The address of each of `record.functions` in the executable, and
     /// `None` for a function that the linker dropped.
     pub addresses: Vec<Option<u64>>,
+    /// The address of each data object there, by its symbol's index. A
+    /// variable in one that is missing has no place.
+    pub data: BTreeMap<u32, u64>,
+    /// What [`pointer()`] gives for the record as its object has it.
+    pub pointer: Option<Pointer>,
+}
+
+/// A word of a record's data that holds the address of a place in it: the
+/// loader writes it, so a debugger's expression learns from it how far the
+/// executable lies from the addresses that the linker gave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Pointer {
+    /// The symbol of the data object with the word, and the word's offset.
+    symbol: u32,
+    offset: u64,
+    /// The symbol whose address it holds, and the addend.
+    target: u32,
+    addend: u64,
+}
+
+/// The first pointer into itself that the module record of `record` has,
+/// that to its strings. The program's image names every module record, so no
+/// linker drops it. `record` is as `crate::gc` leaves it, which moves the
+/// strings.
+pub(crate) fn pointer(record: &CodeRecord) -> Option<Pointer> {
+    record.data.iter().find_map(|data| {
+        let symbol = record.symbol_at(data.symbol)?;
+        if !symbol.name.starts_with("cb$mod$") {
+            return None;
+        }
+        let word = data.relocs.iter().find(|r| r.symbol == data.symbol)?;
+        Some(Pointer {
+            symbol: data.symbol,
+            offset: u64::from(word.offset),
+            target: word.symbol,
+            addend: u64::try_from(word.addend).ok()?,
+        })
+    })
 }
 
 /// The DWARF of a whole program at its linked addresses (D-2923): one
@@ -197,7 +247,13 @@ pub(crate) fn linked(
     let mut dwarf = Dwarf::new();
     // The code of each unit, in the units' order: addresses and lengths.
     let mut code: Vec<Vec<(u64, u64)>> = Vec::new();
-    for LinkedRecord { record, addresses } in records {
+    for LinkedRecord {
+        record,
+        addresses,
+        data,
+        pointer,
+    } in records
+    {
         let Some(source) = record.source.as_deref() else {
             continue;
         };
@@ -235,6 +291,10 @@ pub(crate) fn linked(
             source,
             full,
             &starts,
+            (
+                &|symbol| data.get(&symbol).copied().map(Address::Constant),
+                *pointer,
+            ),
         )?;
     }
     let mut sections = Sections::new(EndianVec::new(RunTimeEndian::Little));
@@ -301,7 +361,9 @@ fn address_ranges(info: &[u8], code: &[Vec<(u64, u64)>]) -> Result<Vec<u8>, Link
 /// Fills `unit` with the compile unit of `record`, its line program and
 /// its subprograms, with full debug info's inlined calls and variables
 /// when `full` is set (D-2645). `starts[k]` is where
-/// `record.functions[k]` lies; a function without one is left out.
+/// `record.functions[k]` lies; a function without one is left out. `data`
+/// is where the data object of a symbol does, and a word of the program that
+/// a constant's place reads (D-3261).
 ///
 /// # Errors
 ///
@@ -313,6 +375,7 @@ fn fill_unit(
     source: &str,
     full: Option<Full>,
     starts: &[Option<Start>],
+    (data, pointer): (&dyn Fn(u32) -> Option<Address>, Option<Pointer>),
 ) -> Result<(), LinkError> {
     let (program, file, ranges) = line_program(record, source, starts);
     unit.line_program = program;
@@ -374,6 +437,11 @@ fn fill_unit(
             source,
             file,
             frame: full.frame,
+            data,
+            moved: pointer.and_then(|pointer| {
+                let word = Start(data(pointer.symbol)?).at(pointer.offset);
+                Some((word, Start(data(pointer.target)?).at(pointer.addend)))
+            }),
             types: Vec::new(),
             origins: Vec::new(),
         };
@@ -482,7 +550,7 @@ fn frame_register(arch: object::Architecture) -> Option<Register> {
 
 /// The distance from the frame pointer up to the canonical frame address
 /// ([`frame_register`]).
-const FRAME_TO_CFA: i64 = 16;
+pub(crate) const FRAME_TO_CFA: i64 = 16;
 
 /// The full debug info of one unit as it is written (D-2645, D-2646).
 struct FullCx<'a> {
@@ -492,8 +560,13 @@ struct FullCx<'a> {
     source: &'a str,
     file: FileId,
     frame: Option<Register>,
+    /// The address of the data object of a symbol of the record.
+    data: &'a dyn Fn(u32) -> Option<Address>,
+    /// The address of a word of the program, and the address that the word
+    /// holds, both as the linker gave them.
+    moved: Option<(Address, Address)>,
     /// The type entries made so far, by name.
-    types: Vec<(String, UnitEntryId)>,
+    types: Vec<(String, Option<Repr>, UnitEntryId)>,
     /// The abstract subprogram of each inlined function, by name.
     origins: Vec<(String, UnitEntryId)>,
 }
@@ -502,8 +575,8 @@ impl FullCx<'_> {
     /// The variables of the function at `start` under its `subprogram`
     /// (D-2646): a `DW_TAG_formal_parameter` or `DW_TAG_variable` each,
     /// with its name, its type and, where code generation kept it
-    /// somewhere, a location list. A variable that lives nowhere has no
-    /// location, which a debugger shows as optimized out.
+    /// somewhere or it is a constant, a location list. A variable that lives
+    /// nowhere has no location, which a debugger shows as optimized out.
     fn vars(&mut self, start: Start, subprogram: UnitEntryId, debug: &FunctionDebug) {
         if debug.vars.is_empty() {
             return;
@@ -528,6 +601,19 @@ impl FullCx<'_> {
                             continue;
                         }
                         data.op_fbreg(offset.saturating_add(FRAME_TO_CFA));
+                    }
+                    VarLoc::Const(bits) => constant(&mut data, var.repr, bits),
+                    VarLoc::Object(symbol) => {
+                        let Some(address) = (self.data)(symbol) else {
+                            continue;
+                        };
+                        self.address_of(&mut data, address);
+                    }
+                    VarLoc::Word(symbol) => {
+                        let Some(address) = (self.data)(symbol) else {
+                            continue;
+                        };
+                        data.op_addr(address);
                     }
                 }
                 locations.push(Location::StartEnd {
@@ -556,13 +642,35 @@ impl FullCx<'_> {
         }
     }
 
+    /// The value of a variable that is the address `object` (D-3261). LLDB
+    /// moves an address with the executable only where it reads memory, so
+    /// the value is what a word of the program holds, plus the distance from
+    /// the place that the word names to `object`. GDB moves both ends of
+    /// the distance, which leaves it as it is. A record without such a word
+    /// has the plain address, which GDB alone understands.
+    fn address_of(&self, data: &mut Expression, object: Address) {
+        if let Some((word, holds)) = self.moved {
+            data.op_addr(word);
+            data.op_deref();
+            data.op_addr(object);
+            data.op(gimli::DW_OP_plus);
+            data.op_addr(holds);
+            data.op(gimli::DW_OP_minus);
+        } else {
+            data.op_addr(object);
+        }
+        data.op(gimli::DW_OP_stack_value);
+    }
+
     /// The type entry of `var` (D-2646): a `DW_TAG_typedef` named by the
     /// variable's Cheby type, `Int`, `List<Int>` or a refined alias, of the
-    /// C base type of its representation ([`base_type`]). Debuggers show
+    /// C base type of its representation ([`base_type`]), or of the typedef
+    /// between the two that the formatters know ([`shown_as`], D-3217).
+    /// Debuggers show
     /// the typedef's name, which a C base type of their own would replace.
     fn var_type(&mut self, var: &RecordVar) -> UnitEntryId {
         let (base, encoding, size) = base_type(var.repr);
-        let base_id = self.named(base, |cx| {
+        let base_id = self.named((base, None), |cx| {
             let root = cx.unit.root();
             let id = cx.unit.add(root, gimli::DW_TAG_base_type);
             let name = cx.strings.add(base.as_bytes().to_vec());
@@ -572,27 +680,43 @@ impl FullCx<'_> {
             entry.set(gimli::DW_AT_byte_size, AttributeValue::Data1(size));
             id
         });
-        if var.ty == base {
-            return base_id;
+        let shown = shown_as(var.repr);
+        let below = shown.map_or(base_id, |name| self.typedef(name, var.repr, base_id));
+        if var.ty == base || shown == Some(&*var.ty) {
+            return below;
         }
-        self.named(&var.ty, |cx| {
+        self.typedef(&var.ty, var.repr, below)
+    }
+
+    /// The typedef `name` of `of`, for values of representation `repr`: one
+    /// type may be held in two ways in a unit, an `Int` as a number and as a
+    /// uniform word.
+    fn typedef(&mut self, name: &str, repr: Repr, of: UnitEntryId) -> UnitEntryId {
+        self.named((name, Some(repr)), |cx| {
             let root = cx.unit.root();
             let id = cx.unit.add(root, gimli::DW_TAG_typedef);
-            let name = cx.strings.add(var.ty.as_bytes().to_vec());
+            let name = cx.strings.add(name.as_bytes().to_vec());
             let entry = cx.unit.get_mut(id);
             entry.set(gimli::DW_AT_name, AttributeValue::StringRef(name));
-            entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(base_id));
+            entry.set(gimli::DW_AT_type, AttributeValue::UnitRef(of));
             id
         })
     }
 
-    /// The type entry named `name`, made by `make` the first time.
-    fn named(&mut self, name: &str, make: impl FnOnce(&mut Self) -> UnitEntryId) -> UnitEntryId {
-        if let Some(&(_, id)) = self.types.iter().find(|(n, _)| n == name) {
+    /// The type entry of `key`, a name and, for a typedef, the
+    /// representation, made by `make` the first time.
+    fn named(
+        &mut self,
+        key: (&str, Option<Repr>),
+        make: impl FnOnce(&mut Self) -> UnitEntryId,
+    ) -> UnitEntryId {
+        let (name, repr) = key;
+        let known = self.types.iter().find(|(n, r, _)| n == name && *r == repr);
+        if let Some(&(_, _, id)) = known {
             return id;
         }
         let id = make(self);
-        self.types.push((name.to_owned(), id));
+        self.types.push((name.to_owned(), repr, id));
         id
     }
 
@@ -724,6 +848,27 @@ impl FullCx<'_> {
     }
 }
 
+/// The value of a variable of representation `repr` that is a constant of
+/// the bits `bits` (D-3227), as LLVM writes one: a number on DWARF's stack,
+/// or the bytes of a float, which has none there.
+fn constant(data: &mut Expression, repr: Repr, bits: u64) {
+    match repr {
+        Repr::Float => data.op_implicit_value(Box::new(bits.to_le_bytes())),
+        Repr::F32 => {
+            let bytes = bits.to_le_bytes();
+            data.op_implicit_value(bytes.first_chunk::<4>().map_or(&[][..], |b| b).into());
+        }
+        Repr::Int | Repr::I8 | Repr::I16 | Repr::I32 | Repr::I64 => {
+            data.op_consts(bits.cast_signed());
+            data.op(gimli::DW_OP_stack_value);
+        }
+        Repr::Bool | Repr::U8 | Repr::U16 | Repr::U32 | Repr::U64 | Repr::Value => {
+            data.op_constu(bits);
+            data.op(gimli::DW_OP_stack_value);
+        }
+    }
+}
+
 /// The C base type of a variable of representation `repr` (D-2646,
 /// D-2648): its name, encoding and size in bytes on the 64-bit targets
 /// that carry DWARF. A uniform word, a tagged integer or a pointer to an
@@ -744,10 +889,31 @@ const fn base_type(repr: Repr) -> (&'static str, gimli::DwAte, u8) {
     }
 }
 
+/// The typedef by which the formatters of [`crate::debuggers`] know a value
+/// of representation `repr` whatever its Cheby type is (D-3217): that of a
+/// uniform word, and those of the numbers whose text in C is not Cheby's.
+const fn shown_as(repr: Repr) -> Option<&'static str> {
+    match repr {
+        Repr::Value => Some(crate::debuggers::VALUE),
+        Repr::Float => Some("Float"),
+        Repr::F32 => Some("F32"),
+        Repr::Bool => Some("Bool"),
+        Repr::Int
+        | Repr::I8
+        | Repr::I16
+        | Repr::I32
+        | Repr::I64
+        | Repr::U8
+        | Repr::U16
+        | Repr::U32
+        | Repr::U64 => None,
+    }
+}
+
 /// The code of each inline scope of a function of `len` bytes, by scope:
 /// the code whose scope is it or one inside it, as sorted ranges apart,
 /// adjacent ones joined.
-fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
+pub(crate) fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
     let mut ranges: Vec<Vec<(u32, u32)>> = vec![Vec::new(); debug.scopes.len()];
     let mut start = 0_u32;
     let mut scope = 0_u32;
@@ -772,11 +938,12 @@ fn scope_ranges(debug: &FunctionDebug, len: u32) -> Vec<Vec<(u32, u32)>> {
 }
 
 /// Adds the non-empty sections of `sections` to `object` with their
-/// relocations: an address against its function's placement, an offset
-/// (ELF only) against the target section's symbol.
+/// relocations: an address against its function's placement or its data
+/// object's, an offset (ELF only) against the target section's symbol.
 fn add_sections(
     object: &mut Object<'static>,
     sections: &mut Sections<RelocWriter>,
+    record: &CodeRecord,
     placed: &[Placed],
 ) -> Result<(), LinkError> {
     let segment = object.segment_name(StandardSegment::Debug).to_vec();
@@ -807,12 +974,16 @@ fn add_sections(
     })?;
     for (section, reloc) in relocs {
         let (symbol, addend) = match reloc.target {
-            Target::Function(k) => {
-                let place = placed
-                    .get(k)
-                    .ok_or_else(|| dwarf_error("an address of an unknown function"))?;
+            Target::Symbol(k) => {
+                let place = match k.checked_sub(placed.len()) {
+                    None => placed
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| dwarf_error("an address of an unknown function"))?,
+                    Some(symbol) => data_place(object, record, symbol)?,
+                };
                 let base = i64::try_from(place.offset)
-                    .map_err(|_| dwarf_error("a function offset out of range"))?;
+                    .map_err(|_| dwarf_error("an offset out of range"))?;
                 (place.symbol, base.saturating_add(reloc.addend))
             }
             Target::Section(target) => {
@@ -840,11 +1011,30 @@ fn add_sections(
     Ok(())
 }
 
+/// Where the data object of the symbol `symbol` of `record` lies in
+/// `object`: in its section, or at the symbol itself for one of another
+/// object.
+fn data_place(
+    object: &mut Object<'static>,
+    record: &CodeRecord,
+    symbol: usize,
+) -> Result<Placed, LinkError> {
+    let id = record
+        .symbols
+        .get(symbol)
+        .and_then(|s| object.symbol_id(s.name.as_bytes()))
+        .ok_or_else(|| dwarf_error("an address of an unknown object"))?;
+    let place = object.symbol_section_and_offset(id);
+    let (symbol, offset) = place.unwrap_or((id, 0));
+    Ok(Placed { symbol, offset })
+}
+
 /// What a relocation in a DWARF section points at.
 #[derive(Clone, Copy, Debug)]
 enum Target {
-    /// The start of `record.functions[k]`.
-    Function(usize),
+    /// The start of `record.functions[k]`, or past them of the data object
+    /// of a symbol of the record, by its index.
+    Symbol(usize),
     /// The start of a DWARF section.
     Section(SectionId),
 }
@@ -907,7 +1097,7 @@ impl Writer for RelocWriter {
                 self.relocs.push(DebugReloc {
                     offset: self.here(),
                     size,
-                    target: Target::Function(symbol),
+                    target: Target::Symbol(symbol),
                     addend,
                 });
                 self.write_udata(0, size)

@@ -9,17 +9,34 @@
 //! binds ([`cheby_mir::Positions::vars`]): one per name, with the type and
 //! representation of its first binding. Its places come from Cranelift's
 //! value labels, one per local that holds a binding of the name with that
-//! type; where two such bindings both have a place, the later one wins,
-//! as a shadowing `let` hides the one before it. A binding of the name
-//! with another type is left out, since a variable has one type.
+//! type; where two such bindings both have a place, the later one wins.
+//! A binding of the name with another type is left out, since a variable has
+//! one type.
+//!
+//! A binding of a constant has the constant in place of labels (D-3227):
+//! constant propagation and Cranelift put a constant into the code that uses
+//! it, so nothing holds it from its `let` to its last use. It has its value
+//! wherever the binding is in scope ([`cheby_mir::VarScope`]), by the source
+//! position of the code. Names are not shadowed (§5.2.3), so the scopes of
+//! one name lie apart.
 
-use cheby_mir::{Function, PosRef};
+use std::borrow::Cow;
+
+use cheby_mir::{Const, DebugVar, Function, MirModule, Pos, PosRef, VarScope};
 
 use crate::CompiledFunction;
-use crate::record::{FunctionDebug, RecordScope, RecordVar, VarRange};
+use crate::decls::{ConstObject, Decls};
+use crate::record::{FunctionDebug, RecordScope, RecordVar, VarLoc, VarRange};
 
-/// The debug info of `function`, compiled to `code`.
-pub(crate) fn function_debug(function: &Function, code: &CompiledFunction) -> FunctionDebug {
+/// The debug info of `function` of `unit`, compiled to `code`. A data object
+/// that is a variable's place is named by its id in the module
+/// ([`crate::record::RecordingModule::set_debug`] makes it the symbol's).
+pub(crate) fn function_debug(
+    unit: &MirModule,
+    function: &Function,
+    decls: &Decls,
+    code: &CompiledFunction,
+) -> FunctionDebug {
     let positions = &function.positions;
     let scopes = positions
         .scopes
@@ -42,7 +59,19 @@ pub(crate) fn function_debug(function: &Function, code: &CompiledFunction) -> Fu
     let vars = code
         .value_labels
         .as_deref()
-        .map_or_else(Vec::new, |labels| vars(function, labels));
+        .map_or_else(Vec::new, |labels| {
+            let code = Code {
+                labels,
+                pieces: pieces(
+                    |bits| positions.get(PosRef::from_bits(bits)),
+                    &code.srclocs,
+                    u32::try_from(code.bytes.len()).unwrap_or(u32::MAX),
+                ),
+            };
+            vars(function, &code, |constant| {
+                constant_place(unit, function, decls, constant)
+            })
+        });
     FunctionDebug {
         scopes,
         scope_rows,
@@ -70,19 +99,111 @@ pub(crate) fn scope_rows(scope: impl Fn(u32) -> u32, srclocs: &[(u32, u32)]) -> 
     rows
 }
 
-/// The variables of `function` (module documentation), from the ranges
-/// of its labeled locals, `labels` (sorted by local).
-fn vars(function: &Function, labels: &[(u32, Vec<VarRange>)]) -> Vec<RecordVar> {
-    let ranges_of = |local: cheby_mir::Local| {
-        labels
-            .binary_search_by_key(&local.as_u32(), |&(l, _)| l)
+/// Where the constant `constant` of `function` is to be found (D-3227), and
+/// `None` for one that is no value of a program or that nothing declared.
+fn constant_place(
+    unit: &MirModule,
+    function: &Function,
+    decls: &Decls,
+    constant: &Const,
+) -> Option<VarLoc> {
+    match constant {
+        Const::Int(value) => Some(VarLoc::Const(value.cast_unsigned())),
+        Const::Float(bits) | Const::Sized { bits, .. } => Some(VarLoc::Const(*bits)),
+        Const::Bool(value) => Some(VarLoc::Const(u64::from(*value))),
+        Const::Str(_)
+        | Const::Nil
+        | Const::StaticCtor(_)
+        | Const::FnValue(_)
+        | Const::EmptyList
+        | Const::Static(_)
+        | Const::BuiltinDesc(_)
+        | Const::ErrNil => match decls.constant_object(unit, function.key, constant) {
+            Ok(Some(ConstObject::Generated(data))) => Some(VarLoc::Object(data.as_u32())),
+            Ok(Some(ConstObject::Imported(word))) => Some(VarLoc::Word(word.as_u32())),
+            Ok(None) | Err(_) => None,
+        },
+        Const::Code(_) | Const::Ctx => None,
+    }
+}
+
+/// What the places of a function's variables are read from.
+struct Code<'a> {
+    /// The ranges of its labeled locals, sorted by local.
+    labels: &'a [(u32, Vec<VarRange>)],
+    pieces: Vec<Piece>,
+}
+
+/// A stretch of code with one source position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Piece {
+    pub start: u32,
+    pub end: u32,
+    /// `None` before the first position.
+    pub pos: Option<Pos>,
+}
+
+/// The code of `len` bytes whose source locations are `srclocs`, sorted, cut
+/// where the position that `position` gives changes. Code without one has
+/// that of the code before it, as in a line table.
+pub(crate) fn pieces(
+    position: impl Fn(u32) -> Option<Pos>,
+    srclocs: &[(u32, u32)],
+    len: u32,
+) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    let mut last = Piece {
+        start: 0,
+        end: len,
+        pos: None,
+    };
+    for &(offset, bits) in srclocs {
+        let Some(pos) = position(bits) else {
+            continue;
+        };
+        if last.pos == Some(pos) || offset >= len {
+            continue;
+        }
+        if last.start < offset {
+            out.push(Piece {
+                end: offset,
+                ..last
+            });
+        }
+        last = Piece {
+            start: last.start.max(offset),
+            end: len,
+            pos: Some(pos),
+        };
+    }
+    if last.start < len {
+        out.push(last);
+    }
+    out
+}
+
+/// The variables of `function` (module documentation), whose code is `code`.
+/// `constant` gives the place of a constant.
+fn vars(
+    function: &Function,
+    code: &Code<'_>,
+    constant: impl Fn(&Const) -> Option<VarLoc>,
+) -> Vec<RecordVar> {
+    let ranges_of = |var: &DebugVar| {
+        if let Some(loc) = var.constant.as_ref().and_then(&constant) {
+            return Cow::Owned(in_scope(&code.pieces, var.scope, loc));
+        }
+        let ranges = code
+            .labels
+            .binary_search_by_key(&var.local.as_u32(), |&(l, _)| l)
             .ok()
-            .and_then(|i| labels.get(i))
-            .map_or(&[][..], |(_, r)| r.as_slice())
+            .and_then(|i| code.labels.get(i))
+            .map_or(&[][..], |(_, r)| r.as_slice());
+        Cow::Borrowed(ranges)
     };
     let repr_of = |local: cheby_mir::Local| function.local(local).ok().map(|d| d.repr);
     let mut out: Vec<RecordVar> = Vec::new();
-    let mut bindings: Vec<Vec<&[VarRange]>> = Vec::new();
+    let mut bindings: Vec<Vec<Cow<'_, [VarRange]>>> = Vec::new();
     for var in &function.positions.vars {
         let Some(repr) = repr_of(var.local) else {
             continue;
@@ -94,7 +215,7 @@ fn vars(function: &Function, labels: &[(u32, Vec<VarRange>)]) -> Vec<RecordVar> 
             };
             if first.repr == repr && *first.ty == *var.ty {
                 first.param |= param;
-                list.push(ranges_of(var.local));
+                list.push(ranges_of(var));
             }
         } else {
             out.push(RecordVar {
@@ -104,13 +225,24 @@ fn vars(function: &Function, labels: &[(u32, Vec<VarRange>)]) -> Vec<RecordVar> 
                 param,
                 ranges: Vec::new(),
             });
-            bindings.push(vec![ranges_of(var.local)]);
+            bindings.push(vec![ranges_of(var)]);
         }
     }
     for (var, list) in out.iter_mut().zip(&bindings) {
-        var.ranges = merge(list);
+        let list: Vec<&[VarRange]> = list.iter().map(AsRef::as_ref).collect();
+        var.ranges = merge(&list);
     }
     out
+}
+
+/// The code that `scope` sees, with the place `loc` in all of it.
+pub(crate) fn in_scope(pieces: &[Piece], scope: VarScope, loc: VarLoc) -> Vec<VarRange> {
+    let seen = |piece: &&Piece| piece.pos.is_some_and(|pos| scope.contains(pos));
+    join(pieces.iter().filter(seen).map(|piece| VarRange {
+        start: piece.start,
+        end: piece.end,
+        loc,
+    }))
 }
 
 /// One list of ranges, apart and sorted, from the ranges of several

@@ -6,7 +6,7 @@
 //!   built from source or a distribution's package. Nothing is fetched, and
 //!   no sum is checked: the user chose the file.
 //! - Otherwise the solver is the mirror's asset for the host's platform,
-//!   `z3-<version>-<platform>.tar.gz` in the release `z3-<version>` of the
+//!   `z3-<version>-<platform>.tar.gz` in the release [`Z3_RELEASE`] of the
 //!   repository's releases, or of `CHEBY_RELEASES_URL` as for `cheby self
 //!   update` (D-2122). It is downloaded with the `curl` on `PATH` into a
 //!   new directory under the build cache's `v1/solver/`, checked against
@@ -28,9 +28,14 @@ use std::process::{Command, Output, Stdio};
 
 use cheby_driver::fetch::{Origin, WorkDir, download, run_tool};
 
-/// The version of Z3 that this `cheby` pins (D-2539, D-2704). The mirror's
-/// release is `z3-<version>`, and `cargo xtask z3` builds the same one.
+/// The version of Z3 that this `cheby` pins (D-2539, D-2704), which `cargo
+/// xtask z3` builds.
 pub(crate) const Z3_VERSION: &str = "5.5.0";
+
+/// The release that holds the assets of [`SUMS`]: `z3-<version>`, or
+/// `z3-<version>-<n>` for the `n`th build of the version (D-2705, D-3195). It
+/// changes together with the sums, once `release.yml` has published it.
+pub(crate) const Z3_RELEASE: &str = "z3-5.5.0";
 
 /// The variable that names a `z3` executable by an absolute path
 /// (D-2707).
@@ -225,7 +230,7 @@ fn fetch(
 ) -> Result<(), SolverError> {
     let work = WorkDir::new(mirror.dir, "the solver")?;
     let releases = mirror.releases.trim_end_matches('/');
-    let url = format!("{releases}/download/z3-{Z3_VERSION}/{asset}");
+    let url = format!("{releases}/download/{Z3_RELEASE}/{asset}");
     let archive = work.path().join(asset);
     download(&url, &archive, Origin::Anywhere, BY)?;
     let bytes = fs::read(&archive)

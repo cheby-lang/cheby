@@ -9,6 +9,7 @@
 //! ```text
 //! <exe>.dSYM/Contents/Info.plist
 //! <exe>.dSYM/Contents/Resources/DWARF/<exe>
+//! <exe>.dSYM/Contents/Resources/Python/<exe>.py
 //! ```
 //!
 //! - The addresses come from the linker's map file ([`crate::link_map`],
@@ -23,6 +24,8 @@
 //!   belong together, its `LC_BUILD_VERSION`, its symbols and its segments
 //!   and sections at their addresses but without contents, then the segment
 //!   `__DWARF`. The layout is `dsymutil`'s.
+//! - With full debug info the Python file holds the formatters that `lldb`
+//!   loads with the `.dSYM` ([`crate::debuggers`], D-3220).
 //! - The directory is made in the link's staging directory and moved into
 //!   place with the executable ([`install`], D-2921), so nothing that is half
 //!   written is ever at the final path.
@@ -30,11 +33,11 @@
 //! Nothing here depends on the host or on where the build ran, so the
 //! `.dSYM` is the same bytes wherever the executable is (D-934, D-2491).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use cheby_codegen_clif::record::CodeRecord;
+use cheby_codegen_clif::record::{CodeRecord, SymbolKind, SymbolLinkage};
 use object::Endianness;
 use object::endian::{U32, U64};
 use object::macho::{
@@ -45,6 +48,7 @@ use object::pod::bytes_of;
 use object::read::macho::{MachHeader as _, Nlist as _, Segment as _};
 
 use crate::LinkError;
+use crate::debuggers;
 use crate::dwarf::{self, DebugInfo, LinkedRecord};
 use crate::link_map::{self, Placements};
 
@@ -97,7 +101,11 @@ pub(crate) fn write(
     let text = std::fs::read(map).map_err(|e| io("read", map, e))?;
     let text = String::from_utf8_lossy(&text);
     let image = Image::read(&exe)?;
-    let records = locate(debug.records, &link_map::placements(&text)?, object_file)?;
+    let placements = link_map::placements(&text)?;
+    let mut records = locate(debug.records, &placements, &object_file)?;
+    if debug.level == DebugInfo::Full {
+        locate_data(&mut records, debug.records, &placements, &object_file)?;
+    }
     for address in records.iter().flat_map(|r| &r.addresses).flatten() {
         if !image.is_code(*address) {
             return Err(dsym_error("a function outside of the executable's code"));
@@ -115,11 +123,17 @@ pub(crate) fn write(
         .map_err(|e| io("write", &plist, e))?;
     let file = dir.join(name);
     std::fs::write(&file, bytes).map_err(|e| io("write", &file, e))?;
+    if debug.level == DebugInfo::Full {
+        let dir = contents.join("Resources").join("Python");
+        std::fs::create_dir_all(&dir).map_err(|e| io("create", &dir, e))?;
+        let file = dir.join(format!("{}.py", debuggers::lldb_module(name)));
+        std::fs::write(&file, debuggers::PYTHON).map_err(|e| io("write", &file, e))?;
+    }
     Ok(bundle)
 }
 
 /// Moves the executable `staged` to `output` and its `.dSYM`, `bundle`,
-/// beside it (D-2921). Whatever is at the `.dSYM`'s path goes first, into
+/// beside it under its own name (D-2921), or its PDB as such (D-3211). Whatever is at the `.dSYM`'s path goes first, into
 /// the staging directory, which the link deletes, so an executable never
 /// stands beside the `.dSYM` of an earlier build. When the executable
 /// cannot be moved, the earlier `.dSYM` is put back.
@@ -131,7 +145,7 @@ pub(crate) fn install(staged: &Path, bundle: &Path, output: &Path) -> Result<(),
     let io = |path: &Path, e: std::io::Error| {
         LinkError::Io(format!("cannot write `{}`: {e}", path.display()))
     };
-    let place = output.with_file_name(bundle_name(output.file_name().unwrap_or_default()));
+    let place = output.with_file_name(bundle.file_name().unwrap_or_default());
     let mut old = bundle.as_os_str().to_owned();
     old.push(".old");
     let old = PathBuf::from(old);
@@ -174,7 +188,12 @@ fn locate<'a>(
                 (entry.size >= len && taken.insert(entry.address)).then_some(entry.address)
             })
             .collect();
-        out.push(LinkedRecord { record, addresses });
+        out.push(LinkedRecord {
+            record,
+            addresses,
+            data: BTreeMap::new(),
+            pointer: None,
+        });
     }
     let functions = records.iter().any(|(_, r)| !r.functions.is_empty());
     if functions && taken.is_empty() {
@@ -183,6 +202,48 @@ fn locate<'a>(
         ));
     }
     Ok(out)
+}
+
+/// Gives each of `out`, which [`locate`] made from `records`, the addresses
+/// of its data objects, which a variable that is a constant names (D-3227):
+/// one that the record defines from its own object, and another from the
+/// object that has it, since such a name is one in the program. With them
+/// goes the word that such a variable's place reads (D-3261).
+///
+/// # Errors
+///
+/// [`LinkError::Record`] when a module record is malformed.
+fn locate_data(
+    out: &mut [LinkedRecord<'_>],
+    records: &[(&str, &CodeRecord)],
+    placements: &Placements<'_>,
+    object_file: impl Fn(&str) -> String,
+) -> Result<(), LinkError> {
+    let mut shared: BTreeMap<&str, u64> = BTreeMap::new();
+    for (&(_, name), entry) in placements {
+        shared.entry(name).or_insert(entry.address);
+    }
+    for (out, &(module, record)) in out.iter_mut().zip(records) {
+        let file = object_file(module);
+        for (index, symbol) in (0..).zip(&record.symbols) {
+            if !matches!(symbol.kind, SymbolKind::Data { .. }) {
+                continue;
+            }
+            let name = format!("_{}", symbol.name);
+            let address = if symbol.linkage == SymbolLinkage::Import {
+                shared.get(name.as_str()).copied()
+            } else {
+                let entry = placements.get(&(file.as_str(), name.as_str()));
+                entry.map(|entry| entry.address)
+            };
+            if let Some(address) = address {
+                out.data.insert(index, address);
+            }
+        }
+        let split = crate::gc::split(record, module)?;
+        out.pointer = dwarf::pointer(split.as_ref().map_or(record, |split| &split.record));
+    }
+    Ok(())
 }
 
 /// The `Info.plist` of the `.dSYM` of the executable `name`, as

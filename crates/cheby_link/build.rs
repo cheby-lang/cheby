@@ -12,14 +12,33 @@
 //! it only compiles the cfg's code, as CI's `sanitize-cfg` job does on a
 //! stable toolchain, which ships no sanitizer runtime (D-1561). It sets
 //! nothing too, so its `cheby` links as a shipped one.
+//!
+//! Without the feature `bundled-linker` it also names the toolchain's
+//! `rust-lld`, `CHEBY_TOOLCHAIN_LLD`, which `linker::toolchain_lld` reads
+//! (D-3180), and on Windows `CHEBY_TOOLCHAIN_LLD_COPY`, the same file under
+//! the name that a PDB holds (D-3254). A release has the feature, so no path
+//! of the machine that built it is in `cheby`.
 
 use std::env;
 use std::error::Error;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_BUNDLED_LINKER").is_none()
+        && let Some(lld) = rust_lld()?
+    {
+        println!("cargo::rustc-env=CHEBY_TOOLCHAIN_LLD={}", lld.display());
+        if env::var("HOST")?.contains("windows") {
+            let copy = named_copy(&lld)?;
+            println!(
+                "cargo::rustc-env=CHEBY_TOOLCHAIN_LLD_COPY={}",
+                copy.display()
+            );
+        }
+    }
     let Ok(sanitizer) = env::var("CARGO_CFG_CHEBY_SANITIZE") else {
         return Ok(());
     };
@@ -36,14 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         "a"
     };
-    let out = Command::new(env::var("RUSTC")?)
-        .args(["--print", "sysroot"])
-        .output()?;
-    if !out.status.success() {
-        return Err("`rustc --print sysroot` failed".into());
-    }
-    let sysroot = String::from_utf8(out.stdout)?;
-    let runtime = Path::new(sysroot.trim())
+    let runtime = sysroot()?
         .join("lib/rustlib")
         .join(env::var("TARGET")?)
         .join(format!("lib/librustc-nightly_rt.{short}.{extension}"));
@@ -55,6 +67,51 @@ fn main() -> Result<(), Box<dyn Error>> {
         runtime.display()
     );
     Ok(())
+}
+
+/// The toolchain's `rust-lld`, when this crate is built for the host.
+fn rust_lld() -> Result<Option<PathBuf>, Box<dyn Error>> {
+    let host = env::var("HOST")?;
+    if host != env::var("TARGET")? {
+        return Ok(None);
+    }
+    let name = if host.contains("windows") {
+        "rust-lld.exe"
+    } else {
+        "rust-lld"
+    };
+    let lld = sysroot()?
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin")
+        .join(name);
+    Ok(lld.is_file().then_some(lld))
+}
+
+/// `lld` under the name `linker::COFF_NAME`: on Windows it writes the name of
+/// its file into a PDB, and every host has to write the same one (D-3254).
+fn named_copy(lld: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let copy = PathBuf::from(env::var("OUT_DIR")?).join("lld-link.exe");
+    let length = |path: &Path| fs::metadata(path).map(|meta| meta.len()).ok();
+    // One that is there may run, and Windows then replaces no file.
+    if length(&copy) != length(lld) {
+        let _ = fs::remove_file(&copy);
+        if fs::hard_link(lld, &copy).is_err() {
+            fs::copy(lld, &copy)?;
+        }
+    }
+    Ok(copy)
+}
+
+/// The directory of the toolchain that builds this crate.
+fn sysroot() -> Result<PathBuf, Box<dyn Error>> {
+    let out = Command::new(env::var("RUSTC")?)
+        .args(["--print", "sysroot"])
+        .output()?;
+    if !out.status.success() {
+        return Err("`rustc --print sysroot` failed".into());
+    }
+    Ok(Path::new(String::from_utf8(out.stdout)?.trim()).to_owned())
 }
 
 /// Whether rustc instruments this crate: its flags hold `-Zsanitizer=<s>`,

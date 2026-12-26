@@ -349,7 +349,11 @@ fn aot_001_hello_world_record_unchanged() {
         // Version 5 keeps each function's debug info (D-2645): 12 bytes more.
         // Version 6 keeps the debug info of all functions as one run of
         // bytes (D-3103): 8 bytes less.
-        assert_eq!(sizes["hello_world"], (4464, 0xa845_cd02_ebb0_4917));
+        // Version 7 holds the unwind data of code for Windows, which is
+        // empty here (D-3210): 4 bytes more.
+        // Version 8 holds the locals that are constants (D-3227), of which
+        // 001 has none: the same size.
+        assert_eq!(sizes["hello_world"], (4468, 0x651d_735e_4e50_6e53));
     }
     let (_, hello) = &records[1];
     let (bytes, _) = record_object(hello, "cb$mod$hello_world");

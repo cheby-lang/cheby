@@ -17,8 +17,9 @@
 (* published), they are separate steps, and a mutation swaps them.         *)
 (*                                                                         *)
 (* The constant Fix turns on H2's fix of D-1321's limits (D-2652 to        *)
-(* D-2656): no pins, which the code has since H3.1 (D-2697), the monitor's *)
-(* move of a blocked worker's runnext fiber, and a pool without a cap.     *)
+(* D-2656): no pins, the monitor's move of a blocked worker's runnext      *)
+(* fiber, and a pool without a cap. With it the model is the code; without *)
+(* it, the protocol before the fix, which the limit checks keep.           *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets, TLC
 
@@ -31,8 +32,8 @@ CONSTANTS
     Prog,       \* [Fibers -> Seq(Op)]: what each fiber does
     Order,      \* the fibers as a sequence: the survey's walk order
     Cap,        \* the channel's capacity
-    PoolCap,    \* the blocking pool's thread cap (D-683's 512)
-    MayRefuse,  \* whether the system may refuse a pool thread (D-817)
+    PoolCap,    \* the model's room for pool threads; without Fix, their cap
+    MayRefuse,  \* whether the system may refuse a pool thread (D-2655)
     Timed,      \* whether S is a fiber::timeout scope with a timer (D-671)
     Mutation,   \* "none", or a reordering that must break a property
     Fix         \* whether the protocol is H2's fix of D-1321's limits (D-2656)
@@ -481,7 +482,8 @@ PoolStart(f, w) ==
             /\ UNCHANGED <<q, idl, wk>>
     /\ UNCHANGED <<ch, sc, tm, pool, evs, mon, host>>
 
-\* Pool::submit, under the queue's lock.
+\* Pool::submit, under the pool's lock. With the fix pool.q holds the jobs in
+\* the seats of idle threads: never more than there are such threads (D-3200).
 PoolSubmit(f, w) ==
     /\ fib[f].step = "p_submit"
     /\ LET j == [fib |-> f, kind |-> Op(f).kind, ev |-> Op(f).ev]
@@ -502,10 +504,11 @@ PoolSubmit(f, w) ==
     /\ UNCHANGED <<ch, sc, tm, q, idl, wk, cnt, evs, mon, host>>
 
 \* Pool::start_thread, outside the lock: a thread starts, or the system
-\* refuses it (D-817); with no thread running, every queued job comes back,
-\* cancel_park stores RUNNING, hand_off_before_blocking, and the jobs run
-\* inline on this worker. With the fix the new thread starts with the job,
-\* and a refusal hands that job back alone, whatever else runs (D-2655).
+\* refuses it. With the fix the new thread starts with the job, and a refusal
+\* hands that job back alone, whatever else runs (D-2655): cancel_park stores
+\* RUNNING, hand_off_before_blocking, and the job runs inline on this worker.
+\* Before the fix every queued job came back once no thread ran, and else the
+\* job stayed queued (D-817).
 PoolStartThread(f, w) ==
     /\ fib[f].step = "p_start"
     /\ \/ /\ \E t \in Threads :
@@ -540,16 +543,17 @@ PoolPark(f, w) ==
     /\ UNCHANGED <<ch, sc, tm, q, idl, pool, cnt, evs, mon, host>>
 
 \* Resumed with the result: a cancellation that arrived during the job is
-\* delivered now and the result dropped (D-670, D-683).
+\* delivered now and the result dropped (D-670, D-2654).
 PoolResumed(f, w) ==
     /\ fib[f].step = "p_resumed"
     /\ fib' = IF fib[f].tgt THEN [fib EXCEPT ![f] = Unwound(@, f)]
               ELSE [fib EXCEPT ![f] = Next1(@)]
     /\ UNCHANGED <<ch, sc, tm, q, idl, wk, pool, cnt, evs, mon, host>>
 
-\* The jobs handed back after a refusal run inline, in queue order, each
-\* with its completion (Completion::complete), which wakes its fiber from
-\* this worker (D-817, D-1268). The worker is blocked meanwhile.
+\* The job handed back after a refusal runs inline with its completion
+\* (Completion::complete), which finds its fiber running (D-2655). The worker
+\* is blocked meanwhile. Before the fix all the queued jobs did, in order, and
+\* a completion woke another fiber from this worker (D-817, D-1268).
 PoolInline(f, w) ==
     /\ fib[f].step = "p_inline"
     /\ IF fib[f].jobs = <<>>
@@ -759,11 +763,15 @@ ThTake(t) ==
     /\ pool' = [pool EXCEPT !.thread[t] = "busy", !.job[t] = Head(pool.q), !.q = Tail(@)]
     /\ UNCHANGED <<fib, ch, sc, tm, q, idl, wk, cnt, evs, mon, host>>
 
-\* A thread that waited IDLE_EXIT with the queue empty ends; only modelled
-\* when a refusal can follow it.
+\* A thread that waited IDLE_EXIT without a job ends; only modelled when a
+\* refusal can follow it. With the fix each job of pool.q is on its way to the
+\* seat of one idle thread (D-3200), and the others may end.
 ThExit(t) ==
     /\ MayRefuse
-    /\ pool.thread[t] = "idle" /\ pool.q = <<>>
+    /\ pool.thread[t] = "idle"
+    /\ IF Fix
+       THEN Len(pool.q) < Cardinality({u \in Threads : pool.thread[u] = "idle"})
+       ELSE pool.q = <<>>
     /\ pool' = [pool EXCEPT !.thread[t] = "off", !.threads = @ - 1]
     /\ UNCHANGED <<fib, ch, sc, tm, q, idl, wk, cnt, evs, mon, host>>
 

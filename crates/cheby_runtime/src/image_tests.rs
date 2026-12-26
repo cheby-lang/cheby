@@ -13,6 +13,9 @@ use crate::image::{
 use crate::layout::{self, FieldKind};
 use crate::locate::{self, Location};
 
+#[path = "debug_table_tests.rs"]
+mod debug_table_tests;
+
 unsafe extern "C" fn returns_zero(_: *mut ExecCtx) -> u64 {
     0
 }

@@ -279,12 +279,10 @@ pub(crate) unsafe fn finalize_external(word: Word, release: &mut dyn FnMut(Word)
     if handle == 0 {
         return;
     }
-    // D-1307: on a
-    // thread acting for a job's parked fiber (a pool thread, or a worker
-    // running another fiber's job inline), the drop function waits for
-    // that fiber, which released the last reference through the job: the
-    // job keeps it with the handle, and the fiber runs it when the call
-    // returns ([`run_deferred_drops`]). The value's block is freed here,
+    // D-1307: on a pool thread, which acts for a job's parked fiber, the
+    // drop function waits for that fiber, which released the last reference
+    // through the job: the job keeps it with the handle, and the fiber runs
+    // it when the call returns ([`run_deferred_drops`]). The value's block is freed here,
     // charged to the job's domain (D-950).
     if let Some(job) = ffi_pool::current_job() {
         job.defer_drop(drop, handle);
@@ -1182,13 +1180,17 @@ pub unsafe extern "C" fn cheby_rt_ffi_value(
     location: Word,
 ) {
     core::arch::naked_asm!(
+        crate::seh::seh!(".seh_proc cheby_rt_ffi_value"),
         "mov rax, qword ptr [rsp]",
         "sub rsp, 56",
+        crate::seh::seh!(".seh_stackalloc 56"),
+        crate::seh::seh!(".seh_endprologue"),
         "mov qword ptr [rsp + 32], rbp",
         "mov qword ptr [rsp + 40], rax",
         "call {body}",
         "add rsp, 56",
         "ret",
+        crate::seh::seh!(".seh_endproc"),
         body = sym ffi_value_from,
     )
 }

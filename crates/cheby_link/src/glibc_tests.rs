@@ -212,8 +212,8 @@ fn stubs_read_back() {
 #[test]
 fn crt_object_reads_back() {
     for arch in ARCHES {
-        let bytes = crt::start_object(arch).unwrap();
-        assert_eq!(bytes, crt::start_object(arch).unwrap());
+        let bytes = crt::start_object(arch, crt::Start::Stubs).unwrap();
+        assert_eq!(bytes, crt::start_object(arch, crt::Start::Stubs).unwrap());
         let file = ::object::File::parse(&*bytes).unwrap();
         let mut defined = BTreeSet::new();
         let mut imported = BTreeSet::new();
@@ -270,19 +270,6 @@ fn glibc_rows_hold_on_the_host() {
     let found = glibc::host::foreign("strlen").unwrap();
     assert_eq!(found.library, Library::C);
     assert!(found.version.is_some());
-}
-
-/// The toolchain's `rust-lld`, the one `lld` on every machine that
-/// builds `cheby`.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn rust_lld() -> std::path::PathBuf {
-    let libdir = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(libdir.status.success(), "{libdir:?}");
-    let libdir = std::path::PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    libdir.parent().unwrap().join("bin/rust-lld")
 }
 
 /// One function or datum of the test program: its section, name,
@@ -507,7 +494,7 @@ fn needs(exe: &[u8]) -> (Vec<String>, Vec<(String, String)>) {
 // @decisions: D-2754
 #[test]
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn lld_line_links_and_runs_without_cc() {
+fn lld_line_links_and_runs() {
     let arch = Arch::host().unwrap();
     let dir = std::env::temp_dir().join(format!("cheby-lld-line-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -516,7 +503,7 @@ fn lld_line_links_and_runs_without_cc() {
     std::fs::write(&archive, b"!<arch>\n").unwrap();
     let output = dir.join("prog");
     let objects = test_objects(arch);
-    let lld = rust_lld();
+    let lld = crate::macho_tests::rust_lld();
     let job = link::LinkJob {
         objects: &objects,
         c_objects: &[],
@@ -524,10 +511,10 @@ fn lld_line_links_and_runs_without_cc() {
         archive: &archive,
         system: &[],
         output: &output,
-        lld: Some(&lld),
+        lld: &lld,
         debug: None,
     };
-    assert_eq!(link::without_cc(&job), Some(link::LldLine::Elf(arch)));
+    assert_eq!(link::LldLine::host(), Some(link::LldLine::Elf(arch)));
     link::link(&job).unwrap();
     let status = std::process::Command::new(&output).status().unwrap();
     assert_eq!(
@@ -567,53 +554,46 @@ fn lld_line_links_and_runs_without_cc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `cheby build` link takes `lld` alone only with an `lld`, on a host
-/// with a line, Linux with glibc or macOS on arm64, and with no
-/// `[native]` code (D-2759, D-2796); D-2754's line has D-1112's
-/// flags in `lld`'s spelling, the start object first and the stubs last,
-/// each as a relative path.
-// @decisions: D-2759
+/// D-2754's line has D-1112's flags in `lld`'s spelling, the start object
+/// first and the stubs last, each as a relative path. A link with
+/// `libraries` or C code takes the system's libraries, but for Windows,
+/// where the job has them (D-3181).
+// @decisions: D-1112, D-1253, D-2474
 #[test]
 fn lld_line_is_chosen_and_spelled() {
-    fn job<'a>(
-        objects: &'a [(String, Vec<u8>)],
-        lld: Option<&'a std::path::Path>,
-        libraries: &'a [String],
-    ) -> link::LinkJob<'a> {
-        link::LinkJob {
-            objects,
-            c_objects: &[],
-            libraries,
-            archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
-            system: &[],
-            output: std::path::Path::new("/out/app"),
-            lld,
-            debug: None,
-        }
-    }
     let objects = vec![("app".to_owned(), Vec::new())];
     let libraries = vec!["sqlite3".to_owned()];
-    let lld = std::path::Path::new("/cache/v1/linker/0/ld.lld");
-    assert_eq!(link::without_cc(&job(&objects, None, &[])), None);
-    // Every link for Windows is `lld` alone (D-3163).
-    let always = cfg!(windows).then_some(link::LldLine::Coff);
-    assert_eq!(
-        link::without_cc(&job(&objects, Some(lld), &libraries)),
-        always
-    );
-    let expected = if link::SANITIZER_RUNTIME.is_none() {
-        link::LldLine::host()
-    } else {
-        None
+    let job = link::LinkJob {
+        objects: &objects,
+        c_objects: &[],
+        libraries: &[],
+        archive: std::path::Path::new("/rt/libcheby_rt_exe.a"),
+        system: &[],
+        output: std::path::Path::new("/out/app"),
+        lld: std::path::Path::new("/cache/v1/linker/0/ld.lld"),
+        debug: None,
     };
-    assert_eq!(link::without_cc(&job(&objects, Some(lld), &[])), expected);
+    let with_libraries = link::LinkJob {
+        libraries: &libraries,
+        ..job
+    };
+    let with_c = link::LinkJob {
+        c_objects: &objects,
+        ..job
+    };
+    for line in [link::LldLine::Elf(Arch::X86_64), link::LldLine::MachO] {
+        let sanitized = link::SANITIZER_RUNTIME.is_some();
+        assert_eq!(link::needs_host_libs(&job, line), sanitized);
+        assert!(link::needs_host_libs(&with_libraries, line));
+        assert!(link::needs_host_libs(&with_c, line));
+    }
+    assert!(!link::needs_host_libs(&with_c, link::LldLine::Coff));
     for arch in ARCHES {
         let names = vec!["app.o".to_owned(), "cb$program.o".to_owned()];
-        let stubs = vec!["stubs/libc.so.6".to_owned()];
+        let stubs = link::stub_args(&["stubs/libc.so.6".to_owned()]);
         let cmd = link::lld_command(
             arch,
-            lld,
-            &job(&objects, Some(lld), &[]),
+            &job,
             std::path::Path::new("/objects"),
             std::path::Path::new("/out/.cheby-link-1-0/app"),
             &names,
@@ -653,5 +633,102 @@ fn lld_line_is_chosen_and_spelled() {
             assert!(flags.iter().any(|f| f == flag), "{flag}");
         }
         assert!(flags.iter().any(|f| f == arch.interpreter()));
+    }
+}
+
+/// The list of glibc's functions (D-3185): sorted groups with no name twice,
+/// the versions of a few names on both architectures, a name that one of
+/// them lacks, and no name older there than its row of the stubs' table.
+// @decisions: D-3185
+#[test]
+fn glibc_names_have_versions_for_both_architectures() {
+    use glibc::names::{function, functions};
+    let mut seen = BTreeSet::new();
+    for (name, _) in functions() {
+        assert!(seen.insert(name), "`{name}` is listed twice");
+    }
+    assert!(seen.len() > 3000, "{}", seen.len());
+    let versions = |name: &str| {
+        [Arch::X86_64, Arch::Aarch64].map(|arch| function(name, arch).map(|(_, version)| version))
+    };
+    let some = |x: &str, a: &str| [Some(x.to_owned()), Some(a.to_owned())];
+    assert_eq!(versions("strlen"), some("GLIBC_2.2.5", "GLIBC_2.17"));
+    assert_eq!(versions("arc4random"), some("GLIBC_2.36", "GLIBC_2.36"));
+    assert_eq!(versions("memcpy"), some("GLIBC_2.14", "GLIBC_2.17"));
+    assert_eq!(
+        versions("arch_prctl"),
+        [Some("GLIBC_2.2.5".to_owned()), None]
+    );
+    assert_eq!(versions("no_such_function"), [None, None]);
+    assert_eq!(
+        function("cos", Arch::Aarch64).map(|(library, _)| library),
+        Some(Library::M)
+    );
+    for arch in [Arch::X86_64, Arch::Aarch64] {
+        assert!(glibc::defines("strlen", arch));
+        assert!(glibc::defines("labs", arch));
+        assert!(!glibc::defines("no_such_function", arch));
+        for row in STUB_SYMBOLS {
+            let (Some((_, version)), Some(stub)) = (function(row.name, arch), row.version(arch))
+            else {
+                continue;
+            };
+            assert!(
+                glibc::version_numbers(&version) >= glibc::version_numbers(stub),
+                "{}: {version} and {stub}",
+                row.name
+            );
+        }
+    }
+    assert!(!glibc::defines("arch_prctl", Arch::Aarch64));
+}
+
+/// The host's column of the list is what the host's glibc has (D-3185).
+// @decisions: D-3185
+#[test]
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn glibc_names_hold_on_the_host() {
+    let arch = Arch::host().unwrap();
+    let problems: Vec<String> = glibc::names::functions()
+        .filter_map(|(name, function)| glibc::host::check_function(name, function, arch).err())
+        .collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// A foreign name comes at the list's version for the architecture of the
+/// link, on every host, and one that nothing lists is left to `lld` in a link
+/// for another architecture (D-3185).
+// @decisions: D-3185
+#[test]
+fn glibc_foreign_symbols_do_not_depend_on_the_host() {
+    for (arch, architecture, version) in [
+        (Arch::X86_64, ::object::Architecture::X86_64, "GLIBC_2.2.5"),
+        (Arch::Aarch64, ::object::Architecture::Aarch64, "GLIBC_2.17"),
+    ] {
+        let mut object = ::object::write::Object::new(
+            ::object::BinaryFormat::Elf,
+            architecture,
+            ::object::Endianness::Little,
+        );
+        for name in ["labs", "strlen", "no_such_function"] {
+            object.add_symbol(::object::write::Symbol {
+                name: name.into(),
+                value: 0,
+                size: 0,
+                kind: ::object::SymbolKind::Text,
+                scope: ::object::SymbolScope::Dynamic,
+                weak: false,
+                section: ::object::write::SymbolSection::Undefined,
+                flags: ::object::SymbolFlags::None,
+            });
+        }
+        let objects = [("app".to_owned(), object.write().unwrap())];
+        let found = link::foreign_symbols(arch, &objects).unwrap();
+        // `strlen` is a row of the stubs' table already.
+        let names: Vec<(Library, &str, Option<&str>)> = found
+            .iter()
+            .map(|(library, entry)| (*library, entry.name.as_str(), entry.version.as_deref()))
+            .collect();
+        assert_eq!(names, [(Library::C, "labs", Some(version))]);
     }
 }

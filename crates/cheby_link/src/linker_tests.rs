@@ -1,13 +1,13 @@
 //! Tests `linker_*` of the linker's lookup and of the embedded `lld`
-//! (D-2599, D-2601), and of the `cc` line that links with an `lld`
-//! (D-2602).
+//! (D-2599, D-2601, D-3180), and of the line that links with one.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::LinkError;
-use crate::link::{LinkHost, LinkJob, command};
+#[cfg(target_os = "linux")]
+use crate::link::LinkJob;
 use crate::linker::{Embedded, Flavor, lld_on_path, named_lld};
 
 /// `printf 'an lld that is not one\n' | zstd -19 --check`: one frame
@@ -148,63 +148,39 @@ fn linker_lld_on_path() {
     assert_eq!(lld_on_path(None, Flavor::Elf), None);
 }
 
-/// With an `lld`, the `cc` line has `-B lld/`, and on macOS
-/// `-fuse-ld=lld`, after the platform's flags and no path of the `lld`
-/// itself; without one it is D-1112's line (D-2602).
-// @decisions: D-1112
+/// The toolchain that built this test has a `rust-lld`, which the build
+/// script names for a build without the feature `bundled-linker`.
+// @decisions: D-3180
 #[test]
-fn linker_cc_line_names_lld_by_directory() {
-    let objects = vec![("app".to_owned(), Vec::new())];
-    let names = vec!["app.o".to_owned()];
-    for host in [LinkHost::Linux, LinkHost::MacOs] {
-        let mut job = LinkJob {
-            objects: &objects,
-            c_objects: &[],
-            libraries: &[],
-            archive: Path::new("/archive/libcheby_rt_exe.a"),
-            system: &[],
-            output: Path::new("/out/app"),
-            lld: None,
-            debug: None,
-        };
-        let plain: Vec<_> = command(
-            host,
-            &job,
-            Path::new("/objects"),
-            Path::new("/s/app"),
-            &names,
-        )
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-        assert!(!plain.iter().any(|a| a.contains("lld")), "{plain:?}");
-        job.lld = Some(Path::new("/cache/v1/linker/abc/ld.lld"));
-        let with: Vec<_> = command(
-            host,
-            &job,
-            Path::new("/objects"),
-            Path::new("/s/app"),
-            &names,
-        )
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-        let flags = crate::link::flags_for(host);
-        let lld: &[&str] = match host {
-            LinkHost::Linux => &["-Blld/"],
-            LinkHost::MacOs => &["-Blld/", "-fuse-ld=lld"],
-        };
-        assert_eq!(with[..flags.len()], flags[..]);
-        assert_eq!(with[flags.len()..flags.len() + lld.len()], *lld);
-        assert!(!with.iter().any(|a| a.contains("/cache/")), "{with:?}");
-        assert_eq!(with.len(), plain.len() + lld.len());
+fn linker_toolchain_lld() {
+    let lld = crate::linker::toolchain_lld().unwrap();
+    assert!(lld.is_absolute() && lld.is_file(), "{}", lld.display());
+    let version = crate::linker::command(&lld, Flavor::Elf)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("LLD "));
+}
+
+/// A PDB holds one name of `lld` on every host: the one that `lld-link` is
+/// started with, or on Windows the name of its file.
+// @decisions: D-3254
+#[test]
+fn linker_name_in_a_pdb() {
+    use crate::linker::{COFF_NAME, nameless_command};
+
+    let lld = crate::linker::toolchain_lld().unwrap();
+    let version = nameless_command(&lld).arg("--version").output().unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("LLD "));
+    if cfg!(windows) {
+        assert_eq!(lld.file_name().unwrap(), COFF_NAME);
+        assert_eq!(Flavor::host().file_name(), COFF_NAME);
     }
 }
 
 /// The program of `link_program_imports_runtime_id`, linked with `lld`:
 /// a stub runtime archive whose `cheby_rt_main` returns 7. With
-/// `libraries`, `cc` links it, running `lld` (D-2602); without, `lld`
-/// links it alone (D-2759).
+/// `libraries`, the system's libraries take the stubs' place (D-3181).
 #[cfg(target_os = "linux")]
 #[expect(
     clippy::panic_in_result_fn,
@@ -244,57 +220,24 @@ fn link_stub_program(dir: &Path, lld: &Path, libraries: &[String]) -> Result<Pat
         archive: &dir.join("libstub.a"),
         system: &[],
         output: &output,
-        lld: Some(lld),
+        lld,
         debug: None,
     })?;
     Ok(output)
 }
 
-/// `cc` runs the `lld` it is given, as `ld` in `-B`'s directory: a
-/// stand-in that records its name and runs the system's `ld` links the
-/// program (D-2602). A package's `libraries` keep the link on `cc`
-/// (D-2759).
+/// `lld` links the program with the stubs, and with the system's libraries
+/// for a package with `libraries`, and the executable says that lld wrote it
+/// (D-2601), and nothing of where that lld came from (D-3247). No object of the C compiler, such as `crti.o` with its
+/// `.init`, is in either. A library that nothing names stays a dependency
+/// when the package lists it (D-3181).
+// @decisions: D-3181, D-3247
 #[test]
 #[cfg(target_os = "linux")]
-fn linker_cc_runs_the_given_lld() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let dir = TestDir::new("stand-in");
-    let marker = dir.path().join("ran");
-    let stand_in = dir.path().join("my-linker");
-    std::fs::write(
-        &stand_in,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$0\" > '{}'\nexec ld \"$@\"\n",
-            marker.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let output = link_stub_program(dir.path(), &stand_in, &["m".to_owned()]).unwrap();
-    let ran = std::fs::read_to_string(&marker).unwrap();
-    assert_eq!(ran.trim_end(), "lld/ld", "cc ran the link in its directory");
-    let status = std::process::Command::new(&output).status().unwrap();
-    assert_eq!(status.code(), Some(7));
-}
-
-/// The toolchain's `rust-lld`, the one lld at hand on every machine that
-/// builds `cheby`, links the program with D-1112's flags, through `cc`
-/// for a package with `libraries` and alone without (D-2759), and the
-/// executable says that lld wrote it (D-2601, D-2602).
-#[test]
-#[cfg(target_os = "linux")]
-fn linker_cc_links_with_rust_lld() {
+fn linker_links_with_rust_lld() {
     use ::object::{Object as _, ObjectSection as _};
 
-    let libdir = std::process::Command::new("rustc")
-        .args(["--print", "target-libdir"])
-        .output()
-        .unwrap();
-    assert!(libdir.status.success(), "{libdir:?}");
-    let libdir = PathBuf::from(String::from_utf8(libdir.stdout).unwrap().trim());
-    let lld = libdir.parent().unwrap().join("bin/rust-lld");
-    assert!(lld.is_file(), "{}", lld.display());
+    let lld = crate::macho_tests::rust_lld();
     for libraries in [vec!["m".to_owned()], Vec::new()] {
         let dir = TestDir::new("rust-lld");
         let output = link_stub_program(dir.path(), &lld, &libraries).unwrap();
@@ -304,11 +247,34 @@ fn linker_cc_links_with_rust_lld() {
         let file = ::object::File::parse(&*exe).unwrap();
         let comment = file.section_by_name(".comment").unwrap();
         let text = String::from_utf8_lossy(comment.data().unwrap()).into_owned();
-        assert!(text.contains("Linker: LLD"), "{text:?}");
-        // Only `cc`'s line brings glibc's `crti.o`, with its `.init`.
-        assert_eq!(
-            file.section_by_name(".init").is_some(),
-            !libraries.is_empty()
+        assert!(
+            text.split('\0').any(|line| line == "Linker: LLD"),
+            "{text:?}"
         );
+        assert!(file.section_by_name(".init").is_none());
+        let strings = file.section_by_name(".dynstr").unwrap();
+        let named = strings
+            .data()
+            .unwrap()
+            .windows(9)
+            .any(|w| w == b"libm.so.6");
+        assert_eq!(named, !libraries.is_empty());
     }
+}
+
+/// Nothing else links, so a `cheby` that finds no `lld` says how to name
+/// one (D-2474, D-3180).
+// @decisions: D-3180
+#[test]
+fn linker_none_is_a_tool_error() {
+    let error = LinkError::NoLinker;
+    assert!(error.is_tool_error());
+    let name = Flavor::host().file_name();
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "`cheby build` links with `lld`, but this `cheby` holds none, and `{name}` is not in \
+             PATH; CHEBY_LLD can name one, such as the `rust-lld` of a Rust toolchain"
+        )
+    );
 }

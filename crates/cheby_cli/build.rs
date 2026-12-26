@@ -27,7 +27,9 @@
 //! nested `cargo build -p cheby_rt_exe` builds. With the feature
 //! `bundled-linker` it writes `$OUT_DIR/linker.rs`, the `lld` that
 //! `CHEBY_BUNDLE_LLD` names, compressed with zstd, with its length and
-//! hash (D-2472, D-2599). None of this enters the build ID.
+//! hash (D-2472, D-2599). `$OUT_DIR/packs.rs` has the sums of the packs in
+//! the directory that `CHEBY_BUNDLE_PACKS` names (D-3191). None of this
+//! enters the build ID.
 
 use std::env;
 use std::error::Error;
@@ -175,6 +177,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     version_stamp()?;
     runtime_archive(&workspace, &out_dir, &settings)?;
     bundled_linker(&out_dir, &settings.target)?;
+    packs(&out_dir)?;
     Ok(())
 }
 
@@ -446,6 +449,95 @@ fn bundled_linker(out_dir: &Path, target: &str) -> Result<(), Box<dyn Error>> {
     };
     fs::write(out_dir.join("linker.rs"), code)?;
     Ok(())
+}
+
+/// The variable that names the directory of the release's packs (D-3191).
+const BUNDLE_PACKS_VAR: &str = "CHEBY_BUNDLE_PACKS";
+
+/// The platforms of §13.1 and their targets.
+pub(crate) const PLATFORMS: [(&str, &str); 5] = [
+    ("macos-aarch64", "aarch64-apple-darwin"),
+    ("linux-x86_64", "x86_64-unknown-linux-gnu"),
+    ("linux-aarch64", "aarch64-unknown-linux-gnu"),
+    ("windows-x86_64", "x86_64-pc-windows-msvc"),
+    ("windows-aarch64", "aarch64-pc-windows-msvc"),
+];
+
+/// Writes `$OUT_DIR/packs.rs`, the packs that this `cheby` holds: none
+/// without `CHEBY_BUNDLE_PACKS` ([`held_packs`]).
+fn packs(out_dir: &Path) -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-env-changed={BUNDLE_PACKS_VAR}");
+    let code = match env::var_os(BUNDLE_PACKS_VAR).filter(|v| !v.is_empty()) {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            if !dir.is_absolute() {
+                return Err(format!(
+                    "{BUNDLE_PACKS_VAR} must be an absolute path, but it is `{}`",
+                    dir.display()
+                )
+                .into());
+            }
+            println!("cargo::rerun-if-changed={}", dir.display());
+            let ids = env::var("DEP_CHEBY_RUNTIME_PLATFORM_IDS").map_err(|e| {
+                format!("DEP_CHEBY_RUNTIME_PLATFORM_IDS (from cheby_runtime's build script): {e}")
+            })?;
+            held_packs(&dir, &ids)?
+        }
+        None => "&[]".to_owned(),
+    };
+    fs::write(out_dir.join("packs.rs"), code)?;
+    Ok(())
+}
+
+/// The expression of the packs in `dir`, which `cargo xtask dist --packs`
+/// writes: `SHA256SUMS` with the sum of each platform's asset, and each
+/// runtime archive unpacked in `<platform>/`. All five must be there, and
+/// each must define its platform's runtime ID symbol of `ids`, the pairs
+/// `<target>=<ID>` that `;` joins, so that a release holds only packs of
+/// its own sources (D-930, D-3183, D-3191).
+///
+/// # Errors
+///
+/// When a pack is missing or of other sources, or a file cannot be read.
+pub(crate) fn held_packs(dir: &Path, ids: &str) -> Result<String, String> {
+    let read = |path: &Path| fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+    let sums = String::from_utf8(read(&dir.join("SHA256SUMS"))?)
+        .map_err(|e| format!("{}: {e}", dir.join("SHA256SUMS").display()))?;
+    let mut entries = Vec::new();
+    for (platform, target) in PLATFORMS {
+        let start = format!("pack-{platform}-");
+        let sum = sums
+            .lines()
+            .filter_map(|line| line.split_once("  "))
+            .find(|(_, name)| name.starts_with(&start))
+            .map(|(sum, _)| sum)
+            .filter(|sum| sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| format!("{} has no pack for {platform}", dir.display()))?;
+        let id = ids
+            .split(';')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(name, _)| *name == target)
+            .map(|(_, id)| id)
+            .ok_or_else(|| format!("cheby_runtime names no runtime ID for {target}"))?;
+        let archive = dir.join(platform).join(archive_file(target));
+        let bytes = read(&archive)?;
+        let symbol = format!("cheby_rt_id${id}");
+        if !bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes())
+        {
+            return Err(format!(
+                "the runtime archive `{}` does not define `{symbol}`, so its pack was built \
+                 from other sources or settings than this `cheby` (D-3191)",
+                archive.display()
+            ));
+        }
+        entries.push(format!(
+            "cheby_driver::packs::Pack {{ platform: {platform:?}, sum: {sum:?}, len: {} }}",
+            bytes.len()
+        ));
+    }
+    Ok(format!("&[{}]", entries.join(", ")))
 }
 
 /// SipHash-1-3 128 with zero keys of `bytes`, as 32 lowercase hex digits:

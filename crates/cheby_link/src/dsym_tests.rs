@@ -36,8 +36,9 @@ use cranelift_codegen::binemit::Reloc;
 
 use cheby_codegen_clif::SourceRow;
 use cheby_codegen_clif::record::{
-    CodeRecord, FunctionDebug, RecordDebug, RecordFunction, RecordReloc, RecordScope, RecordSymbol,
-    RecordVar, Repr, SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
+    CodeRecord, FunctionDebug, RecordContents, RecordData, RecordDataReloc, RecordDebug,
+    RecordFunction, RecordReloc, RecordScope, RecordSymbol, RecordUnwind, RecordVar, Repr,
+    SymbolKind as RecordKind, SymbolLinkage, VarLoc, VarRange,
 };
 
 use crate::LinkError;
@@ -284,6 +285,7 @@ fn record(source: &str, functions: Vec<TestFunction>) -> CodeRecord {
         source: Some(source.to_owned()),
         profile: cheby_mir::Profile::Debug,
         debug: RecordDebug::of(&debug),
+        unwind: RecordUnwind::default(),
     }
 }
 
@@ -318,6 +320,41 @@ fn object_of(record: &CodeRecord) -> Vec<u8> {
             })
         })
         .collect();
+    let constants = obj.section_id(StandardSection::ReadOnlyData);
+    let pointers = obj.section_id(StandardSection::ReadOnlyDataWithRel);
+    for data in &record.data {
+        let section = if data.relocs.is_empty() {
+            constants
+        } else {
+            pointers
+        };
+        let id = ids[usize::try_from(data.symbol).unwrap()];
+        let RecordContents::Bytes(bytes) = &data.contents else {
+            panic!("{data:?}");
+        };
+        let at = obj.add_symbol_data(id, section, bytes, data.align.unwrap());
+        for reloc in &data.relocs {
+            obj.add_relocation(
+                section,
+                Relocation {
+                    offset: at + u64::from(reloc.offset),
+                    symbol: ids[usize::try_from(reloc.symbol).unwrap()],
+                    addend: reloc.addend,
+                    flags: RelocationFlags::MachO {
+                        r_type: macho::ARM64_RELOC_UNSIGNED,
+                        r_pcrel: false,
+                        r_length: 3,
+                    },
+                },
+            )
+            .unwrap();
+        }
+        // No code here names it, as a program's does.
+        let SymbolFlags::MachO { n_desc, .. } = obj.symbol_flags_mut(id) else {
+            panic!("not a Mach-O symbol");
+        };
+        *n_desc = macho::N_NO_DEAD_STRIP;
+    }
     for function in &record.functions {
         let id = ids[usize::try_from(function.symbol).unwrap()];
         let at = obj.add_symbol_data(id, text, &function.bytes, function.align);
@@ -347,6 +384,11 @@ const UNUSED: &str = "cb$fn$app$unused";
 const PRINTLN: &str = "cb$fn$std::io$println";
 const COPY: &str = "cb$drop$copy";
 const ORPHAN: &str = "cb$drop$orphan";
+/// A data object of `app`, and its place among the record's symbols.
+const TEXT: &str = "cb$str$app$0";
+const TEXT_SYMBOL: u32 = 6;
+/// The module record of `app`, the symbol after it.
+const MODULE: &str = "cb$mod$app";
 
 /// The modules of the test program. `app`'s `main` calls `scaled`, which
 /// calls `std::io`'s `println` and `app`'s own copy of a local function;
@@ -384,9 +426,16 @@ fn modules() -> Vec<(&'static str, CodeRecord)> {
                 ],
             ),
             var("product", "Float", Repr::Float, false, Vec::new()),
+            var(
+                "text",
+                "String",
+                Repr::Value,
+                false,
+                vec![range(0, 24, VarLoc::Object(TEXT_SYMBOL))],
+            ),
         ],
     };
-    let app = record(
+    let mut app = record(
         "src/main.cheby",
         vec![
             function(UNUSED, Export, &[ORPHAN], 90),
@@ -396,6 +445,36 @@ fn modules() -> Vec<(&'static str, CodeRecord)> {
             function(APP_MAIN, Export, &[SCALED], 5),
         ],
     );
+    assert_eq!(app.symbols.len(), usize::try_from(TEXT_SYMBOL).unwrap());
+    app.symbols.push(RecordSymbol {
+        name: TEXT.to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: Local,
+    });
+    app.data.push(RecordData {
+        symbol: TEXT_SYMBOL,
+        align: Some(8),
+        contents: RecordContents::Bytes(b"a string".to_vec()),
+        relocs: Vec::new(),
+    });
+    // Its module record, with one string and no table else.
+    app.symbols.push(RecordSymbol {
+        name: MODULE.to_owned(),
+        kind: RecordKind::Data { writable: false },
+        linkage: SymbolLinkage::Hidden,
+    });
+    let mut bytes = vec![0; 128 + 8];
+    bytes[0] = 8;
+    app.data.push(RecordData {
+        symbol: TEXT_SYMBOL + 1,
+        align: Some(8),
+        contents: RecordContents::Bytes(bytes),
+        relocs: vec![RecordDataReloc {
+            offset: 8,
+            symbol: TEXT_SYMBOL + 1,
+            addend: 128,
+        }],
+    });
     let io = record(
         "std/io.cheby",
         vec![
@@ -442,13 +521,13 @@ fn link_program(dir: &Path, name: &str, level: DebugInfo) -> (Vec<u8>, Vec<u8>) 
         archive: &archive,
         system: &[],
         output: &output,
-        lld: Some(&lld),
+        lld: &lld,
         debug: Some(DebugRecords {
             records: &records,
             level,
         }),
     };
-    link::link_with(&job, Some((LldLine::MachO, lld.as_path()))).unwrap();
+    link::link_with(&job, LldLine::MachO).unwrap();
     std::fs::remove_file(&archive).unwrap();
     let bundle = output.with_file_name(bundle_name(name.as_ref()));
     let dsym = bundle.join("Contents/Resources/DWARF").join(name);
@@ -628,10 +707,11 @@ fn units(bytes: &[u8]) -> BTreeMap<String, Unit> {
     out
 }
 
-/// The `.dSYM` is two files beside the executable (D-2920), holds no path
+/// The `.dSYM` is three files beside the executable (D-2920), the last the
+/// formatters for full debug info (D-3220), holds no path
 /// of the machine and no name of dropped code, and a link in another
 /// directory writes the same bytes (D-934, D-2925).
-// @decisions: D-934, D-2482, D-2920, D-2925
+// @decisions: D-934, D-2482, D-2920, D-2925, D-3220
 #[test]
 fn dsym_is_the_same_from_every_directory() {
     let dir = TestDir::new("dsym");
@@ -652,8 +732,11 @@ fn dsym_is_the_same_from_every_directory() {
             Path::new("prog"),
             Path::new("prog.dSYM/Contents/Info.plist"),
             Path::new("prog.dSYM/Contents/Resources/DWARF/prog"),
+            Path::new("prog.dSYM/Contents/Resources/Python/prog.py"),
         ]
     );
+    link_program(&dir.path().join("lines"), "prog", DebugInfo::Lines);
+    assert_eq!(tree(&dir.path().join("lines")).len(), 3, "no formatters");
     let text = String::from_utf8_lossy(&dsym);
     for path in [
         &*dir.path().to_string_lossy(),
@@ -675,7 +758,7 @@ fn dsym_is_the_same_from_every_directory() {
 /// dropped (D-2922, D-2923); two functions of one name are each their own
 /// module's; and full debug info has the inlined call and the variables at
 /// linked addresses, and line tables neither.
-// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925
+// @decisions: D-2482, D-2920, D-2922, D-2923, D-2924, D-2925, D-3227, D-3261
 #[test]
 fn dsym_describes_the_linked_program() {
     let dir = TestDir::new("dsym-units");
@@ -749,6 +832,7 @@ fn dsym_describes_the_linked_program() {
                 vec![(at, at + 8), (at + 8, at + 24)]
             ),
             entry("DW_TAG_variable", "product", Vec::new()),
+            entry("DW_TAG_variable", "text", vec![(at, at + 24)]),
             entry(
                 "DW_TAG_inlined_subroutine",
                 "app::twice",
@@ -756,6 +840,22 @@ fn dsym_describes_the_linked_program() {
             ),
         ]
     );
+
+    // A constant is as far from the module record's strings as the linker
+    // put it, and the record's pointer names the strings (D-3227, D-3261).
+    let (text, module) = (symbol(TEXT), symbol(MODULE));
+    assert_eq!((text.len(), module.len()), (1, 1));
+    let place = [
+        &[0x03][..],
+        &(module[0] + 8).to_le_bytes(),
+        &[0x06, 0x03],
+        &text[0].to_le_bytes(),
+        &[0x22, 0x03],
+        &(module[0] + 128).to_le_bytes(),
+        &[0x1c, 0x9f],
+    ]
+    .concat();
+    assert!(dsym.windows(place.len()).any(|bytes| bytes == place));
 
     // Line tables only, over the `.dSYM` of the build before.
     let (same, lines) = link_program(dir.path(), "prog", DebugInfo::Lines);
@@ -866,13 +966,13 @@ fn dsym_failure_changes_nothing() {
         archive: &archive,
         system: &[],
         output: &dir.path().join("prog"),
-        lld: Some(&lld),
+        lld: &lld,
         debug: Some(DebugRecords {
             records: &records,
             level: DebugInfo::Full,
         }),
     };
-    let failed = link::link_with(&job, Some((LldLine::MachO, lld.as_path())));
+    let failed = link::link_with(&job, LldLine::MachO);
     assert!(matches!(failed, Err(LinkError::Object(_))), "{failed:?}");
     std::fs::remove_file(&archive).unwrap();
     assert_eq!(tree(dir.path()), before);

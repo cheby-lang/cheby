@@ -26,7 +26,7 @@ Implementation:
 - `runtime-js/`: the JavaScript runtime, with its tests in `runtime-js/tests/`. [`docs/plan/js-backend.md`](docs/plan/js-backend.md) is the contract between it, the compiler and std's kernels.
 - `tests/`: the conformance, UI, REPL and language server harnesses and their inputs, `tests/support` (shared harness code), `tests/browser` (the browser smoke test), `tests/milestone` and `tests/tree-sitter-cheby.rev`.
 - `xtask/`: developer commands, run as `cargo xtask <command>`.
-- `dist/`: `install.sh` and `cargo-about`'s configuration for the release archives that `cargo xtask dist` builds and `.github/workflows/release.yml` publishes (D-2114, D-2118, D-2120).
+- `dist/`: the installers `install.sh` and `install.ps1`, `publish-nightly.sh`, which publishes a nightly (D-3252), and `cargo-about`'s configuration for the release archives that `cargo xtask dist` builds and `.github/workflows/release.yml` publishes (D-2114, D-2118, D-2120).
 - `bench/gen`: the synthetic project generator for compile-speed budgets (D-291).
 - `fuzz/`: `cargo fuzz` targets. They need a nightly toolchain and are outside the workspace.
 
@@ -134,12 +134,13 @@ node --test runtime-js/tests/*.test.mjs   # the JavaScript runtime's own tests; 
 cargo xtask check-examples        # cheby check in every example
 # cheby fmt's form in std and the examples
 cargo run --locked -q -p cheby_cli -- fmt --check $(git ls-files 'std/*.cheby' 'docs/examples/*/src/*.cheby')
-cargo xtask check-determinism     # same outputs across thread counts and paths
+cargo xtask check-determinism     # same outputs, JavaScript too, across thread counts and paths
+cargo xtask same-bytes DIR        # the executables of the @cross trials, the same from every host
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps --document-private-items --locked
 typos                             # spelling (_typos.toml)
 taplo fmt --check                 # TOML formatting (.taplo.toml)
 actionlint                        # the workflows, and their scripts through shellcheck
-shellcheck --shell=sh dist/install.sh   # the installer (D-2121)
+shellcheck --shell=sh dist/install.sh dist/publish-nightly.sh   # the installer (D-2121), the nightly's release
 cargo deny --locked check         # advisories, licences and sources (deny.toml)
 cargo check --manifest-path fuzz/Cargo.toml --bins --locked   # fuzz/Cargo.lock is current
 ```

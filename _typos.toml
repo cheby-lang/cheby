@@ -4,6 +4,8 @@
 extend-exclude = [
   # Test vectors of hexadecimal floats.
   "crates/cheby_runtime/src/num/math/testdata/*.wc",
+  # The names of glibc's functions (D-3185).
+  "crates/cheby_link/src/glibc/names.txt",
   "*.lock",
   # Third-party sources, as published (D-2143).
   "vendor/",
@@ -30,6 +32,8 @@ caf = "caf"
 fo = "fo"
 hel = "hel"
 tru = "tru"
+# Structured exception handling, as the assembler's directives name it.
+seh = "seh"
 # Plurals in names.
 befores = "befores"
 datas = "datas"

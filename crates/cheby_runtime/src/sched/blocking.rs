@@ -1,4 +1,4 @@
-//! The fiber side of the blocking pool (D-683, D-786): a fiber parks while
+//! The fiber side of the blocking pool (D-2654, D-786): a fiber parks while
 //! a pool thread runs its job, and the pool thread wakes it.
 //!
 //! # Protocol
@@ -36,7 +36,7 @@
 //! 4. once resumed, reads its target again: if a cancellation arrived
 //!    during the job, the Rust result is dropped before any Cheby value is
 //!    made and the answer is `Err(Cancelled)`, which the kernel raises
-//!    (D-670, D-683). The work finished first, and its result is released
+//!    (D-670, D-2654). The work finished first, and its result is released
 //!    (§10.7, §12.7): a cancelled `read_line` consumed its line.
 //!
 //! [`run_blocking_detached`] (and [`run_blocking_claiming`], on which it
@@ -61,12 +61,12 @@
 //!    of the fiber, which may have gone. A completion that lost drops the
 //!    job's result on its pool thread (D-1065), and a job whose wait was
 //!    cancelled before it started does not run. After a refused thread
-//!    (D-817) the fiber claims its own wait before it runs the jobs
-//!    inline, where nothing can abandon them: the walk then cannot clear
+//!    (D-2655) the fiber claims its own wait before it runs the job
+//!    inline, where nothing can abandon it: the walk then cannot clear
 //!    the mark of a fiber blocked inline. A walk that won the header
 //!    before that claim wakes the fiber only once it has released its
-//!    locks, so the fiber parks until that wake before it runs the jobs
-//!    (a fiber is woken once per park);
+//!    locks, so the fiber parks until that wake (a fiber is woken once per
+//!    park), and the job never runs;
 //! 4. once resumed, the fiber unpublishes the header and reads it: on
 //!    `Claimed` it returns the result, also when a cancellation arrived
 //!    after the claim (the operation finished first, as a channel `receive`
@@ -94,9 +94,10 @@
 //!
 //! Without a runtime (an isolated entry, D-692) the job runs inline
 //! on the calling thread with the mark set for its duration, as before
-//! the pool. When the system refuses a pool thread and none runs, the job
-//! runs inline on the worker with the mark and the hand-off
-//! (`hand_off_before_blocking`, D-817).
+//! the pool. When the system refuses the pool thread that a job asked for,
+//! that job runs inline on its own fiber's worker, with the mark and the
+//! hand-off (`hand_off_before_blocking`, D-2655). No fiber runs another
+//! fiber's job.
 //!
 //! # For the deadlock detector (D-857, D-860)
 //!
@@ -131,9 +132,9 @@ use crate::pool::{self, Pool, Submitted};
 use crate::unwind::guard::guarded;
 use crate::unwind::raise::{cancel_from_runtime, raise_cancel, raise_from_runtime_at};
 
-/// Runs `job` on the blocking pool while `me` is parked (D-683), or inline
+/// Runs `job` on the blocking pool while `me` is parked (D-2654), or inline
 /// when `me` has no runtime (D-692) or the pool cannot start a thread
-/// (D-817). `Err(Cancelled)` when a cancellation was
+/// (D-2655). `Err(Cancelled)` when a cancellation was
 /// pending before the job (none ran, D-816) or
 /// arrived during it (the result was dropped before any Cheby
 /// allocation). The blocking mark is set before `begin_park` and cleared
@@ -144,7 +145,7 @@ use crate::unwind::raise::{cancel_from_runtime, raise_cancel, raise_from_runtime
 /// (plan §2.6).
 ///
 /// `me` is the fiber running on this thread. `job` owns Rust data only:
-/// it never touches a Cheby object (D-191, D-683).
+/// it never touches a Cheby object (D-191, D-2654).
 pub(crate) fn run_blocking<R: Send + 'static>(
     me: &ExecCtx,
     job: impl FnOnce() -> R + Send + 'static,
@@ -182,7 +183,7 @@ pub(crate) struct Probe {
     /// Completions of a detached job that found its wait cancelled and
     /// dropped the result on the pool thread (D-1065).
     pub(crate) abandoned: std::sync::atomic::AtomicUsize,
-    /// Set by the test: after a refused thread (D-817), the detached wait
+    /// Set by the test: after a refused thread (D-2655), the detached wait
     /// holds until a cancellation walk has won its header, before the
     /// fiber's own claim, so that the walk wins that race (review finding
     /// SOUND-W4B-1).
@@ -204,7 +205,7 @@ pub(crate) fn run_blocking_in<R: Send + 'static>(
     let result = wait_for_job(pool, me, job, hooks);
     // The cancellation was delivered while the job ran: the work finished,
     // and its result is released here, before any Cheby value is made
-    // (D-670, D-683).
+    // (D-670, D-2654).
     if cancel::check(me).is_err() {
         drop(result);
         return Err(Cancelled);
@@ -214,7 +215,7 @@ pub(crate) fn run_blocking_in<R: Send + 'static>(
 
 /// The middle of [`run_blocking_in`], without its two cancellation checks:
 /// runs `job` on `pool` while `me` is parked, or inline (D-692, D-815,
-/// D-817), and returns its result.
+/// D-2655), and returns its result.
 fn wait_for_job<R: Send + 'static>(
     pool: &'static Pool,
     me: &ExecCtx,
@@ -255,7 +256,7 @@ fn inline<R>(me: &ExecCtx, job: impl FnOnce() -> R) -> R {
 }
 
 /// Where a job leaves its result, and how its fiber is woken: on the heap,
-/// shared by the fiber and the job (D-683).
+/// shared by the fiber and the job (D-2654).
 struct Completion<R> {
     /// The job's result, once it returned.
     result: Mutex<Option<R>>,
@@ -289,7 +290,7 @@ impl<R> Completion<R> {
         // completion wakes it: it is not retired before the wake below.
         // Its control block, at the top of its stack slot, outlives its
         // runtime: a fiber that waits on a job is never cancelled to its
-        // end before the job returns (D-683), and one that a teardown
+        // end before the job returns (D-2654), and one that a teardown
         // skipped or a halt froze keeps its slot, which is never retired
         // or reused (D-708, D-786). So the store below, also after a stop
         // or a halt began, writes into a slot that cannot be reused
@@ -453,19 +454,18 @@ fn on_pool<R: Send + 'static>(
         let result = job();
         done.complete(result);
     })) {
-        Submitted::Queued => {
+        Submitted::Taken => {
             #[cfg(test)]
             wait_for_completion(me, hooks);
             park(me, AfterSwitch::Park(None));
         }
-        Submitted::Refused(jobs) => {
+        Submitted::Refused(job) => {
             // Not parking after all: no waker can have seen `PARKING`
-            // except this fiber's own job, which runs below.
+            // except this fiber's own job, which runs below, with the mark
+            // still set until its completion clears it.
             cancel_park(me);
             hand_off_before_blocking(me);
-            for job in jobs {
-                pool::run_job(job);
-            }
+            pool::run_job(job);
         }
     }
     // The job completed: its fiber was woken, or ran it.
@@ -508,8 +508,8 @@ fn wait_for_completion(me: &ExecCtx, hooks: &Hooks) {
 /// keeping what it owns; its result is then dropped there. A cancellation
 /// pending before the call starts no job (D-816). Without a runtime, or
 /// when the pool cannot start a thread, the job runs inline and cannot be
-/// abandoned (D-692, D-817). `job` owns Rust data only and never touches a
-/// Cheby object (D-191, D-683). An abandoned job's pool token is released
+/// abandoned (D-692, D-2655). `job` owns Rust data only and never touches a
+/// Cheby object (D-191, D-2654). An abandoned job's pool token is released
 /// when the fiber abandons it, and it holds no stop and no leak check
 /// (D-1165).
 ///
@@ -605,7 +605,7 @@ impl Claim {
 }
 
 /// Where a detached job leaves its result, and how its fiber is woken:
-/// on the heap, shared by the fiber and the job (D-683), with the wait
+/// on the heap, shared by the fiber and the job (D-2654), with the wait
 /// header the walk reaches the fiber through (D-1065).
 struct Detached<R> {
     /// The job's result, once it returned and claimed the wait.
@@ -762,27 +762,29 @@ fn on_pool_detached<R: Send + 'static>(
         let result = job(&claim);
         done.complete(result);
     })) {
-        Submitted::Queued => {
+        Submitted::Taken => {
             #[cfg(test)]
             wait_for_completion(me, hooks);
             park(me, AfterSwitch::Park(None));
         }
-        Submitted::Refused(jobs) => {
+        Submitted::Refused(job) => {
             #[cfg(test)]
             hold_refused(&header, hooks);
-            // The jobs run inline on this worker (D-817), where nothing can
-            // abandon them: the fiber claims its own wait first, while it
+            // The job runs inline on this worker (D-2655), where nothing can
+            // abandon it: the fiber claims its own wait first, while it
             // is still `PARKING`, so that a walk can no longer win it and
             // clear the mark of a fiber blocked inline (D-786: a teardown
             // skips it, and the stop's join takes its worker as blocked).
-            // Only the fiber's own job, which has not run, could claim it
-            // besides, so the claim fails only when the walk won.
+            // Only the job, which has not run, could claim it besides, so
+            // the claim fails only when the walk won.
             if header.try_settle_arm(WaitState::Claimed, 0) {
                 // Not parking after all, as in `on_pool`: no walk won the
-                // header, so nothing but the fiber's own completion, run
-                // below on this thread, wakes the fiber, and that wake
-                // finds it `RUNNING` and does nothing.
+                // header, so the mark is still set, and nothing but the
+                // completion, run below on this thread, wakes the fiber;
+                // that wake finds it `RUNNING` and does nothing.
                 cancel_park(me);
+                hand_off_before_blocking(me);
+                pool::run_job(job);
             } else {
                 // The walk won the header (`cancel::reach`) and wakes the
                 // fiber once it has released its locks (`cancel::cancel`),
@@ -790,17 +792,11 @@ fn on_pool_detached<R: Send + 'static>(
                 // never lands on a later park of the fiber, or on a fiber
                 // that has ended (review finding SOUND-W4B-1). A wake that
                 // came already found the fiber `PARKING`, and the worker
-                // requeues it after the switch. The fiber's own job does
-                // not run (above), and the fiber abandons it below; the
-                // mark covers the others' jobs it runs.
+                // requeues it after the switch. The job never runs: the
+                // fiber abandons it below (D-1065).
                 park(me, AfterSwitch::Park(None));
+                drop(job);
             }
-            me.sched.set_blocking(true);
-            hand_off_before_blocking(me);
-            for job in jobs {
-                pool::run_job(job);
-            }
-            me.sched.set_blocking(false);
         }
     }
     cancel::unpublish(me);
@@ -856,7 +852,7 @@ pub(crate) fn code_tokens(runtime: &Shared) -> Vec<CodeToken> {
 /// `Shared`) into the job, so the JIT code `shim` lives in outlives the job
 /// even if the runtime stops meanwhile, runs `shim` on the words through
 /// `run_blocking`, and returns the result word unchanged; a cancellation
-/// pending after the return raises (D-670, D-683) through the flag at
+/// pending after the return raises (D-670, D-2654) through the flag at
 /// `ctx+12`, which the call site tests (D-734), never through the result,
 /// which may be 0. Its body runs in `guarded(Some(ctx), …)`.
 ///
@@ -888,7 +884,7 @@ pub(crate) unsafe extern "C" fn cheby_rt_blocking_call(
             Vec::new()
         } else {
             // SAFETY: the caller's `nargs` readable words, copied before
-            // the fiber parks: the job owns Rust data only (D-683).
+            // the fiber parks: the job owns Rust data only (D-2654).
             unsafe { std::slice::from_raw_parts(args, nargs) }.to_vec()
         };
         // The job holds the runtime's code tokens (D-818,
@@ -922,9 +918,9 @@ pub(crate) unsafe extern "C" fn cheby_rt_blocking_call(
         // acting for it) run now, on the fiber, before anything else, so
         // that every path that resumes the fiber runs them: the plain
         // return, a cancelled call (D-816) and a failed allocation (D-946).
-        // A job that a give-up or a halt abandoned on a pool thread or on
-        // another fiber's worker never resumes its fiber, and its handles
-        // stay with it, unrun (D-815, D-949).
+        // A job that a give-up or a halt abandoned on a pool thread never
+        // resumes its fiber, and its handles stay with it, unrun (D-815,
+        // D-949).
         crate::ffi::run_deferred_drops(&job);
         // D-1308: a job that a give-up or
         // a halt marked and that ran inline on this fiber leaves the
@@ -953,7 +949,7 @@ pub(crate) unsafe extern "C" fn cheby_rt_blocking_call(
             unsafe { raise_from_runtime_at(ctx, report, Start::Unknown) };
             return word;
         }
-        // The cancellation was delivered while the job ran (D-670, D-683):
+        // The cancellation was delivered while the job ran (D-670, D-2654):
         // the work finished, and its result goes back with the flag set.
         if cancel::check(me).is_err() {
             cancel_from_runtime(me);

@@ -260,6 +260,7 @@ fn traps(len: usize) -> Vec<u8> {
 fn padded(record: &CodeRecord, tag: &str, at: usize, pad: usize) -> CodeRecord {
     let mut out = record.clone();
     out.debug = cheby_codegen_clif::record::RecordDebug::default();
+    out.unwind = cheby_codegen_clif::record::RecordUnwind::default();
     let symbol = u32::try_from(out.symbols.len()).unwrap();
     out.symbols.push(RecordSymbol {
         name: "cb$pad$".to_owned() + tag,

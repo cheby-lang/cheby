@@ -9,22 +9,27 @@
 //!   compares their addresses.
 //! - The C functions that the runtime supplies stand in for names that
 //!   nothing else defines, with `/alternatename` (D-3158).
-//! - The inputs are the objects, the runtime archive and the libraries, each
-//!   by its path. `lld-link` runs in the objects' directory, and reads the
-//!   objects' names from the file [`RESPONSE_FILE`] there, since the command
-//!   line of a Windows program has at most 32,767 characters.
+//! - The inputs are the objects, the runtime archive and the libraries, all in
+//!   the objects' directory, where `lld-link` runs, and named relative to it
+//!   ([`crate::pdb`], D-3213). It reads the objects' names from the file
+//!   [`RESPONSE_FILE`] there, since the command line of a Windows program has
+//!   at most 32,767 characters. The executable and its PDB are written there
+//!   too, and the link then moves them into place.
+//! - [`PDB_FLAGS`] ask for the PDB. Every path in it starts with `.`, and the
+//!   executable holds the PDB's name alone.
 //! - An object's file has its place in the link in its name
 //!   ([`object_file`]): a file name on Windows has no `:`, is the same in
 //!   both cases, and may not be a device's, such as `aux.obj`.
 //! - [`REMOVED_VARS`] never reach `lld-link`, which would read options and
 //!   directories from them (D-264).
 
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::link::{LLD_REMOVED_VARS, LinkJob};
-use crate::linker::{self, Flavor};
-use crate::msvc;
+use crate::{LinkError, debuggers, linker, msvc, pdb};
 
 /// The flags before the output and the inputs.
 pub const FLAGS: [&str; 5] = [
@@ -34,6 +39,9 @@ pub const FLAGS: [&str; 5] = [
     "/subsystem:console",
     "/opt:ref,noicf",
 ];
+
+/// The flags of a link that writes a PDB, before its name (D-3211, D-3213).
+pub const PDB_FLAGS: [&str; 3] = ["/debug", "/pdbaltpath:%_PDB%", "/pdbsourcepath:."];
 
 /// The variables that `lld-link` reads itself, removed from its environment
 /// with [`LLD_REMOVED_VARS`].
@@ -83,30 +91,67 @@ pub fn native_libraries(job: &LinkJob<'_>) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
-/// The command that links the objects in `objects` with `job`'s archive and
-/// Microsoft's libraries into `staged` with `lld` alone (module
-/// documentation). `native` are the files of [`native_libraries`].
+/// The command that links the objects in `objects` with `inputs`, the archive
+/// and the libraries there, into `objects` under the name `output` with `lld`
+/// alone (module documentation), and with `debug` into a PDB beside it.
 #[must_use]
 pub fn lld_command(
     lld: &Path,
-    job: &LinkJob<'_>,
     objects: &Path,
-    staged: &Path,
-    native: &[PathBuf],
+    output: &OsStr,
+    inputs: &[PathBuf],
+    debug: bool,
+    formatters: bool,
 ) -> Command {
-    let mut out = std::ffi::OsString::from("/out:");
-    out.push(staged);
-    let mut cmd = linker::command(lld, Flavor::Coff);
+    let option = |name: &str, file: &OsStr| {
+        let mut option = OsString::from(name);
+        option.push(file);
+        option
+    };
+    let mut cmd = linker::nameless_command(lld);
     for var in LLD_REMOVED_VARS.iter().chain(&REMOVED_VARS) {
         cmd.env_remove(var);
     }
     cmd.current_dir(objects)
         .args(FLAGS)
         .args(supplied())
-        .arg(out)
-        .arg(format!("@{RESPONSE_FILE}"))
-        .arg(job.archive)
-        .args(native)
-        .args(job.system);
+        .arg(option("/out:", output));
+    if debug {
+        cmd.args(PDB_FLAGS)
+            .arg(option("/pdb:", &pdb::file_name(output)));
+    }
+    if formatters {
+        cmd.arg(format!("/natvis:{}", debuggers::NATVIS_FILE));
+    }
+    cmd.arg(format!("@{RESPONSE_FILE}")).args(inputs);
     cmd
+}
+
+/// The names that the libraries `files` define, from their symbol indexes:
+/// what a build for Windows from another host decides E0053 by (D-3185).
+///
+/// # Errors
+///
+/// [`LinkError::BadArchive`] for a file that cannot be read as an archive.
+pub fn library_names(files: &[PathBuf]) -> Result<BTreeSet<String>, LinkError> {
+    let mut names = BTreeSet::new();
+    for path in files {
+        let bad = |message: String| LinkError::BadArchive {
+            path: path.clone(),
+            message,
+        };
+        let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
+        let file =
+            object::read::archive::ArchiveFile::parse(&*bytes).map_err(|e| bad(e.to_string()))?;
+        for symbol in file
+            .symbols()
+            .map_err(|e| bad(e.to_string()))?
+            .into_iter()
+            .flatten()
+        {
+            let symbol = symbol.map_err(|e| bad(e.to_string()))?;
+            names.insert(String::from_utf8_lossy(symbol.name()).into_owned());
+        }
+    }
+    Ok(names)
 }

@@ -521,9 +521,17 @@ pub(crate) fn settings(kind: BuildKind, mir: MirOptions) -> Settings {
         unwind_edges: mir.unwind_edges,
         checked_counts: cheby_runtime::alloc::poison_enabled(),
         stack_check: CodegenOptions::default().stack_check,
-        target: format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+        target: target_name(mir.platform),
         release: mir.release,
     }
+}
+
+/// The target of a record's key: `<architecture>-<system>` of `platform`, or
+/// of the host for `None` (D-958).
+fn target_name(platform: Option<cheby_package::Platform>) -> String {
+    let host = (std::env::consts::ARCH, std::env::consts::OS);
+    let (arch, os) = platform.map_or(host, cheby_package::Platform::arch_and_os);
+    format!("{arch}-{os}")
 }
 
 /// What a command knows of a package unit before it lowers it (K4c,

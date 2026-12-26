@@ -220,6 +220,7 @@ mod tests {
             deny_warnings: false,
             unchecked: Vec::new(),
             internal: None,
+            platform: None,
             examples: crate::examples::Examples::default(),
         };
         let applied = apply_fixes(root, &output).unwrap();

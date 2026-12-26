@@ -532,6 +532,7 @@ fn code_model_check_rejects_absolute_libcall_and_imported_targets() {
         cheby_abi: true,
         srclocs: Vec::new(),
         value_labels: None,
+        unwind: Vec::new(),
     };
     let pc = text_kinds()[0];
     let data = ModuleRelocTarget::user(1, generated.as_u32());
@@ -635,7 +636,8 @@ fn isa_fixed_flags_are_a_constant_of_the_target() {
 }
 
 /// The shared flags of D-913: no PIC, no colocated libcalls, frame
-/// pointers, no unwind info, no optimization (D-259).
+/// pointers, no unwind info but on Windows (D-3210), no optimization
+/// (D-259).
 // @decisions: D-259
 #[test]
 fn isa_fixed_shared_flags_follow_the_code_model() {
@@ -644,7 +646,7 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
     assert!(!flags.is_pic());
     assert!(!flags.use_colocated_libcalls());
     assert!(flags.preserve_frame_pointers());
-    assert!(!flags.unwind_info());
+    assert_eq!(flags.unwind_info(), cfg!(windows));
     assert_eq!(flags.enable_probestack(), cfg!(windows));
     assert_eq!(
         flags.opt_level(),
@@ -653,9 +655,8 @@ fn isa_fixed_shared_flags_follow_the_code_model() {
 }
 
 /// Only the Windows targets probe a large frame, a page at a time (D-3143),
-/// whatever host compiles for them. Triples of an architecture that this
-/// build's Cranelift leaves out are skipped (D-936).
-// @decisions: D-3143
+/// whatever host compiles for them. Every host has every target (D-3183).
+// @decisions: D-3143, D-3183
 #[test]
 fn isa_fixed_windows_targets_probe_large_frames() {
     let mut probed = 0;
@@ -666,11 +667,11 @@ fn isa_fixed_windows_targets_probe_large_frames() {
         ("x86_64-pc-windows-msvc", true),
         ("aarch64-pc-windows-msvc", true),
     ] {
-        let Ok(isa) = isa::isa_for(triple) else {
-            continue;
-        };
+        let isa = isa::isa_for(triple).unwrap();
         let flags = isa.flags();
         assert_eq!(flags.enable_probestack(), probes, "{triple}");
+        // D-3210: what the unwind data is made from.
+        assert_eq!(flags.unwind_info(), probes, "{triple}");
         if probes {
             assert_eq!(1_u32 << flags.probestack_size_log2(), 4096, "{triple}");
             assert_eq!(
@@ -681,7 +682,7 @@ fn isa_fixed_windows_targets_probe_large_frames() {
             probed += 1;
         }
     }
-    assert_ne!(probed, 0);
+    assert_eq!(probed, 2);
 }
 
 /// macOS is aarch64 only (D-892): `x86_64-apple-darwin` is not one of
@@ -912,20 +913,14 @@ fn float_loop(
 /// a loop with a few Floats spills none of them with either convention.
 const WIN64: &str = "x86_64-pc-windows-msvc";
 
-/// The targets whose Cranelift backend this build has (D-936): the
-/// host's architecture.
-fn built_targets() -> Vec<&'static str> {
-    [
-        "aarch64-apple-darwin",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-pc-windows-msvc",
-        "x86_64-unknown-linux-gnu",
-        "x86_64-pc-windows-msvc",
-    ]
-    .into_iter()
-    .filter(|triple| isa::isa_for(triple).is_ok())
-    .collect()
-}
+/// The five targets, which every build has (D-3183).
+const TARGETS: [&str; 5] = [
+    "aarch64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+];
 
 /// The entry check's slow paths save every register (`cheby_runtime::panic`)
 /// and are called with `preserve_all` on every target, so the Floats a
@@ -937,7 +932,7 @@ fn built_targets() -> Vec<&'static str> {
 /// whose convention keeps ten of them ([`WIN64`]).
 #[test]
 fn a_float_loop_keeps_its_floats_in_registers() {
-    let targets = built_targets();
+    let targets = TARGETS;
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
         for opt in [OptLevel::None, OptLevel::Speed] {
@@ -980,7 +975,7 @@ fn float_spill(line: &str) -> bool {
 // @decisions: D-3170
 #[test]
 fn an_allocating_float_loop_keeps_its_floats_in_registers() {
-    let targets = built_targets();
+    let targets = TARGETS;
     assert_ne!(targets.len(), 0, "no backend built");
     for triple in targets {
         for opt in [OptLevel::None, OptLevel::Speed] {
@@ -1116,7 +1111,7 @@ fn entry_frame(isa: OwnedTargetIsa, unit: &MirModule, split: bool) -> (String, u
 /// of the old helpers kept a 16-byte outgoing argument area in each.
 #[test]
 fn the_releasing_slow_paths_leave_an_empty_frame_empty() {
-    let targets = built_targets();
+    let targets = TARGETS;
     assert_ne!(targets.len(), 0, "no backend built");
     let store = format!("v0+{}", cheby_runtime::abi::CTX_FRAME_SIZE);
     for triple in targets.into_iter().filter(|t| !t.contains("windows")) {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Mirror, SUMS, Solver, Z3_VERSION, asset, check, locate, sum_of};
+use super::{Mirror, SUMS, Solver, Z3_RELEASE, Z3_VERSION, asset, check, locate, sum_of};
 
 const PLATFORM: &str = "linux-x86_64";
 
@@ -62,7 +62,7 @@ fn executable(path: &Path, text: &str) {
     reason = "a test helper: a failed setup fails the test"
 )]
 fn mirror(root: &Path, version: &str, answer: &str) -> String {
-    let out = root.join(format!("download/z3-{Z3_VERSION}"));
+    let out = root.join("download").join(Z3_RELEASE);
     fs::create_dir_all(&out).unwrap();
     let staging = root.join("staging");
     let top = format!("z3-{Z3_VERSION}-{PLATFORM}");

@@ -1,5 +1,5 @@
 //! Tests of the blocking pool and of the fiber side that parks on it
-//! (D-683, D-786, D-708; survey-io §4.3). Every test is named `pool_…`.
+//! (D-2654, D-2655, D-786, D-708; survey-io §4.3). Every test is named `pool_…`.
 //! The pool's own tests use private pools ([`Pool::private`]), so their
 //! thread counts are not shared with the tests running beside them; the
 //! fiber tests use the harness of `fiber_ops::detached_tests` (Rust
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
-use super::{Pool, Submitted, THREAD_NAME};
+use super::{Pool, Submitted};
 use crate::alloc::Domain;
 use crate::ctx::ExecCtx;
 use crate::entry::{EntryConfig, EntryMode, EntryOutcome};
@@ -27,7 +27,15 @@ use crate::sched::blocking::{
 };
 use crate::sched::testing;
 use crate::sched::{AfterSwitch, CodeToken, DetachedGroup, FiberRef, park};
+use crate::tls::on_pool_thread;
 use crate::values;
+
+#[cfg(all(
+    target_os = "linux",
+    target_env = "gnu",
+    not(any(cheby_sanitize = "address", cheby_sanitize = "thread"))
+))]
+mod mappings;
 
 /// How long a child process may take, at most, to exit: 10 s times
 /// `CHEBY_HARNESS_SCALE` (D-872).
@@ -140,9 +148,14 @@ fn on_root(threads: usize, body: impl FnOnce(&ExecCtx) -> u64 + Send + 'static) 
 /// open; returns its status and standard error, or panics if it does not
 /// exit within [`child_limit()`].
 fn child(name: &str, child: &str) -> (std::process::ExitStatus, String) {
+    child_with(name, &[(child, "1")])
+}
+
+/// [`child`] with the environment variables `variables`.
+fn child_with(name: &str, variables: &[(&str, &str)]) -> (std::process::ExitStatus, String) {
     let mut process = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(child, "1")
+        .envs(variables.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -175,62 +188,190 @@ fn child(name: &str, child: &str) -> (std::process::ExitStatus, String) {
 // blocking pool beside stack switches and schedulers (D-714;
 // D-873).
 
-/// D-683: with the cap reached, later jobs queue; they all run once the
-/// running ones return.
+/// Runs a job on `pool` and waits until it is done and every thread that is
+/// left is idle again.
+fn run_one(pool: &'static Pool) {
+    let ran = Arc::new(AtomicBool::new(false));
+    let done = Arc::clone(&ran);
+    taken(pool.submit(Box::new(move || done.store(true, Ordering::SeqCst))));
+    wait_until(|| ran.load(Ordering::SeqCst) && pool.idle() == pool.threads());
+}
+
+/// Checks that a pool thread has the job.
+fn taken(submitted: Submitted) {
+    match submitted {
+        Submitted::Taken => {}
+        Submitted::Refused(job) => {
+            drop(job);
+            panic!("the system refused a pool thread");
+        }
+    }
+}
+
+/// D-2654: the pool has no cap: 600 jobs that all wait for the job after
+/// them hold 600 threads, and that job runs all the same. With a cap, or
+/// with a job queued behind a busy thread, it would wait for ever, as
+/// D-1321's second limit did at 512.
+// @decisions: D-2654
 #[test]
-fn pool_a_lowered_cap_queues_jobs() {
-    let pool = Pool::private(2, Duration::from_secs(10));
+fn pool_a_job_never_waits_for_a_busy_thread() {
+    const JOBS: usize = 600;
+    let pool = Pool::private(Duration::from_millis(100));
     let gate = Gate::new();
     let done = Arc::new(AtomicUsize::new(0));
-    for _ in 0..5 {
+    for _ in 0..JOBS {
         let (gate, done) = (Arc::clone(&gate), Arc::clone(&done));
-        let submitted = pool.submit(Box::new(move || {
+        taken(pool.submit(Box::new(move || {
             assert!(gate.wait());
             done.fetch_add(1, Ordering::SeqCst);
-        }));
-        assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
+        })));
     }
-    wait_until(|| pool.queued() == 3);
-    assert_eq!(pool.threads(), 2, "the cap was passed");
-    gate.open();
-    wait_until(|| done.load(Ordering::SeqCst) == 5);
-    assert!(pool.threads() <= 2);
+    assert_eq!(pool.threads(), JOBS, "a job had no thread of its own");
+    let opener = Arc::clone(&gate);
+    taken(pool.submit(Box::new(move || opener.open())));
+    wait_until(|| done.load(Ordering::SeqCst) == JOBS);
+    wait_until(|| pool.threads() == 0);
 }
 
-/// D-683: jobs run in the order they were submitted (one thread).
+/// D-1321's second reproduction (D-2654) on the pool alone, on every
+/// platform: 512 jobs each read one byte of one pipe, and a later job
+/// writes the 512 bytes. `blocking_io.rs` of `cheby_cli` runs it as a
+/// Cheby program with a named pipe.
+// @decisions: D-2654
 #[test]
-fn pool_jobs_run_in_fifo_order() {
-    let pool = Pool::private(1, Duration::from_secs(10));
-    let gate = Gate::new();
-    let order = Arc::new(Mutex::new(Vec::new()));
-    for id in 0..6_usize {
-        let (gate, order) = (Arc::clone(&gate), Arc::clone(&order));
-        let submitted = pool.submit(Box::new(move || {
-            if id == 0 {
-                assert!(gate.wait());
-            }
-            order.lock().push(id);
-        }));
-        assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
+fn pool_512_readers_of_one_pipe_leave_its_writer_a_thread() {
+    use std::io::{Read as _, Write as _};
+
+    const READERS: usize = 512;
+    let pool = Pool::private(Duration::from_millis(100));
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    // One descriptor for all, since macOS starts a process with room for 256.
+    let reader = Arc::new(reader);
+    let read = Arc::new(AtomicUsize::new(0));
+    for _ in 0..READERS {
+        let (reader, read) = (Arc::clone(&reader), Arc::clone(&read));
+        taken(pool.submit(Box::new(move || {
+            let mut byte = [0_u8];
+            (&*reader).read_exact(&mut byte).unwrap();
+            read.fetch_add(usize::from(byte[0]), Ordering::SeqCst);
+        })));
     }
-    gate.open();
-    wait_until(|| order.lock().len() == 6);
-    assert_eq!(*order.lock(), [0, 1, 2, 3, 4, 5]);
+    assert_eq!(pool.threads(), READERS);
+    taken(pool.submit(Box::new(move || writer.write_all(&[1; READERS]).unwrap())));
+    wait_until(|| read.load(Ordering::SeqCst) == READERS);
 }
 
-/// D-683: a thread ends after its idle timeout with no job, never
+/// D-3200: a job goes to the thread that became idle last.
+// @decisions: D-3200
+#[test]
+fn pool_a_job_goes_to_the_thread_that_went_idle_last() {
+    let pool = Pool::private(testing::hang());
+    let gates = [Gate::new(), Gate::new(), Gate::new()];
+    let ids: Arc<Mutex<Vec<ThreadId>>> = Arc::default();
+    for gate in &gates {
+        let (gate, ids) = (Arc::clone(gate), Arc::clone(&ids));
+        taken(pool.submit(Box::new(move || {
+            assert!(gate.wait());
+            ids.lock().push(thread::current().id());
+        })));
+    }
+    // They go idle in this order.
+    for (index, gate) in gates.iter().enumerate() {
+        gate.open();
+        wait_until(|| pool.idle() == index + 1);
+    }
+    let last = ids.lock().last().copied();
+    for _ in 0..4 {
+        let seen: Arc<Mutex<Option<ThreadId>>> = Arc::default();
+        let here = Arc::clone(&seen);
+        taken(pool.submit(Box::new(move || {
+            *here.lock() = Some(thread::current().id());
+        })));
+        wait_until(|| seen.lock().is_some() && pool.idle() == 3);
+        assert_eq!(*seen.lock(), last, "an older idle thread took the job");
+    }
+    assert_eq!(pool.threads(), 3);
+}
+
+/// D-2654, D-3200: the threads of a burst end after their idle timeout
+/// although calls go on: a call takes the thread that went idle last, so
+/// the others are left alone. Waking the thread that waited longest would
+/// keep all of them.
+#[test]
+fn pool_a_burst_ends_while_calls_go_on() {
+    const BURST: usize = 32;
+    let pool = Pool::private(Duration::from_millis(500));
+    let gate = Gate::new();
+    for _ in 0..BURST {
+        let gate = Arc::clone(&gate);
+        taken(pool.submit(Box::new(move || assert!(gate.wait()))));
+    }
+    assert_eq!(pool.threads(), BURST);
+    gate.open();
+    wait_until(|| pool.idle() == BURST);
+    let started = Instant::now();
+    while pool.threads() > 2 {
+        assert!(
+            started.elapsed() < testing::hang(),
+            "{} threads of the burst are left",
+            pool.threads()
+        );
+        run_one(pool);
+    }
+}
+
+/// D-2654: hand-overs that race with idle exits, and with refusals: with
+/// an idle timeout close to the gap between two jobs, every job runs once,
+/// on a pool thread or by its refused submitter, and no thread is left.
+#[test]
+fn pool_hand_overs_race_with_idle_exits_and_lose_no_job() {
+    const SUBMITTERS: usize = 4;
+    let jobs: usize = if testing::emulated() { 200 } else { 4000 };
+    for idle in [0, 20, 100] {
+        let pool = Pool::private(Duration::from_micros(idle));
+        let ran = Arc::new(AtomicUsize::new(0));
+        thread::scope(|s| {
+            for submitter in 0..SUBMITTERS {
+                let ran = Arc::clone(&ran);
+                s.spawn(move || {
+                    for job in 0..jobs {
+                        // Now and then one submitter has the system refuse.
+                        if submitter == 0 && job % 64 == 0 {
+                            pool.refuse_threads(job % 128 == 0);
+                        }
+                        let (tell, told) = mpsc::channel();
+                        let count = Arc::clone(&ran);
+                        let submitted = pool.submit(Box::new(move || {
+                            count.fetch_add(1, Ordering::SeqCst);
+                            tell.send(()).unwrap();
+                        }));
+                        if let Submitted::Refused(job) = submitted {
+                            job();
+                        }
+                        told.recv_timeout(testing::hang()).expect("a job was lost");
+                    }
+                });
+            }
+        });
+        assert_eq!(ran.load(Ordering::SeqCst), SUBMITTERS * jobs);
+        wait_until(|| pool.threads() == 0);
+        assert_eq!(pool.idle(), 0);
+    }
+}
+
+/// D-2654: a thread ends after its idle timeout with no job, never
 /// earlier, and a later job starts a thread again.
 #[test]
 fn pool_idle_threads_exit_after_the_timeout() {
     const IDLE: Duration = Duration::from_millis(20);
-    let pool = Pool::private(4, IDLE);
+    let pool = Pool::private(IDLE);
     let finished: Arc<Mutex<Option<Instant>>> = Arc::default();
     let at = Arc::clone(&finished);
     let submitted = pool.submit(Box::new(move || {
-        assert_eq!(thread::current().name(), Some(THREAD_NAME));
+        assert!(on_pool_thread());
         *at.lock() = Some(Instant::now());
     }));
-    assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
+    taken(submitted);
     wait_until(|| finished.lock().is_some());
     wait_until(|| pool.threads() == 0);
     let idle = finished.lock().map(|at| at.elapsed()).unwrap();
@@ -238,28 +379,58 @@ fn pool_idle_threads_exit_after_the_timeout() {
     let again = Arc::new(AtomicBool::new(false));
     let ran = Arc::clone(&again);
     let submitted = pool.submit(Box::new(move || ran.store(true, Ordering::SeqCst)));
-    assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
+    taken(submitted);
     wait_until(|| again.load(Ordering::SeqCst));
 }
 
-/// D-817: a refused thread while another pool thread
-/// runs queues the job behind it, never inline.
+/// D-2655: a refused thread hands back the job that asked for it, and that
+/// job alone, also while another pool thread runs; the count of the thread
+/// goes too, and an idle thread still takes a job without a new one.
+// @decisions: D-2655
 #[test]
-fn pool_a_refused_thread_queues_behind_a_running_one() {
-    let pool = Pool::private(4, Duration::from_secs(10));
+fn pool_a_refused_thread_hands_back_its_own_job_alone() {
+    let pool = Pool::private(testing::hang());
     let gate = Gate::new();
-    let first = Arc::clone(&gate);
-    let submitted = pool.submit(Box::new(move || assert!(first.wait())));
-    assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
-    wait_until(|| pool.threads() == 1 && pool.queued() == 0);
+    let (first, ended) = (Arc::clone(&gate), Arc::new(AtomicBool::new(false)));
+    let end = Arc::clone(&ended);
+    taken(pool.submit(Box::new(move || {
+        assert!(first.wait());
+        end.store(true, Ordering::SeqCst);
+    })));
     pool.refuse_threads(true);
-    let ran = Arc::new(AtomicBool::new(false));
-    let second = Arc::clone(&ran);
-    let submitted = pool.submit(Box::new(move || second.store(true, Ordering::SeqCst)));
-    assert!(matches!(submitted, Submitted::Queued), "{submitted:?}");
-    assert_eq!((pool.threads(), pool.queued()), (1, 1));
+    let ran = Arc::new(AtomicUsize::new(0));
+    for expected in 1..=2 {
+        let count = Arc::clone(&ran);
+        let submitted = pool.submit(Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let Submitted::Refused(job) = submitted else {
+            panic!("a job was queued behind a busy thread");
+        };
+        assert_eq!((pool.threads(), pool.idle()), (1, 0));
+        job();
+        assert_eq!(ran.load(Ordering::SeqCst), expected, "not its own job");
+    }
+    assert!(!ended.load(Ordering::SeqCst));
     gate.open();
-    wait_until(|| ran.load(Ordering::SeqCst));
+    wait_until(|| pool.idle() == 1);
+    run_one(pool);
+    assert_eq!(pool.threads(), 1);
+}
+
+/// D-3251: a pool thread is named for the tools that show threads.
+// @decisions: D-3251
+#[cfg(target_os = "linux")]
+#[test]
+fn pool_a_thread_has_its_name() {
+    let pool = Pool::private(testing::hang());
+    let (send, name) = mpsc::channel();
+    taken(pool.submit(Box::new(move || {
+        send.send(std::fs::read_to_string("/proc/thread-self/comm"))
+            .ok();
+    })));
+    let name = name.recv_timeout(testing::hang()).unwrap().unwrap();
+    assert_eq!(name.trim_end(), super::THREAD_NAME);
 }
 
 // ---------------------------------------------------------------------
@@ -270,16 +441,13 @@ fn pool_a_refused_thread_queues_behind_a_running_one() {
 fn pool_job_runs_on_a_pool_thread() {
     let ok = on_root(1, |me| {
         let worker = thread::current().id();
-        let ran = run_blocking(me, || {
-            let here = thread::current();
-            (here.id(), here.name().map(str::to_owned))
-        });
-        let Ok((thread, name)) = ran else {
+        let ran = run_blocking(me, || (thread::current().id(), on_pool_thread()));
+        let Ok((thread, on_pool)) = ran else {
             return 0;
         };
-        u64::from(thread != worker && name.as_deref() == Some(THREAD_NAME))
+        u64::from(thread != worker && on_pool)
     });
-    assert_eq!(ok, 1, "the job ran on the worker or an unnamed thread");
+    assert_eq!(ok, 1, "the job ran on the worker or no pool thread");
 }
 
 /// D-683, D-786's limit lifted: at one worker, another fiber runs while a
@@ -440,12 +608,12 @@ fn pool_a_cancellation_pending_before_submission_starts_no_job() {
     assert_eq!(domain.live_objects(), 0, "objects leaked");
 }
 
-/// D-817: when the system refuses a pool thread and
-/// none runs, the job runs inline on the fiber's worker, with D-786's
-/// mark set while it runs and cleared after.
+/// D-2655: when the system refuses a pool thread, the job runs inline on
+/// the fiber's worker, with D-786's mark set while it runs and cleared
+/// after.
 #[test]
 fn pool_a_refused_thread_runs_the_job_inline_with_the_mark() {
-    let pool = Pool::private(4, Duration::from_secs(10));
+    let pool = Pool::private(Duration::from_secs(10));
     pool.refuse_threads(true);
     let ok = on_root(1, move |me| {
         let worker = thread::current().id();
@@ -464,6 +632,48 @@ fn pool_a_refused_thread_runs_the_job_inline_with_the_mark() {
     });
     assert_eq!(ok, 1, "the job did not run inline, marked");
     assert_eq!(pool.threads(), 0);
+}
+
+/// D-2655, D-1321's second limit in its second shape: a job whose thread
+/// is refused while another pool thread runs a job that waits for it. It
+/// runs inline on its own fiber's worker, so both end. Queued behind the
+/// running thread (D-817) it would wait for ever.
+// @decisions: D-2655
+#[test]
+fn pool_a_refused_job_that_a_running_one_waits_for_runs_inline() {
+    let pool = Pool::private(Duration::from_secs(10));
+    let gate = Gate::new();
+    let entered = Arc::new(AtomicBool::new(false));
+    let ok = on_root(2, move |me| {
+        let (tx, rx) = mpsc::channel();
+        let (waits, inside) = (Arc::clone(&gate), Arc::clone(&entered));
+        testing::spawn(me, false, move |me| {
+            let job = move || {
+                inside.store(true, Ordering::SeqCst);
+                waits.wait()
+            };
+            tx.send(run_blocking_in(pool, me, job, &Hooks::default()))
+                .ok();
+        });
+        let started = Instant::now();
+        while !entered.load(Ordering::SeqCst) && started.elapsed() < testing::hang() {
+            park(me, AfterSwitch::Requeue);
+        }
+        pool.refuse_threads(true);
+        let worker = thread::current().id();
+        let inline = run_blocking_in(
+            pool,
+            me,
+            move || {
+                gate.open();
+                thread::current().id()
+            },
+            &Hooks::default(),
+        );
+        let waited = rx.recv_timeout(testing::hang());
+        u64::from(inline == Ok(worker) && waited == Ok(Ok(true)))
+    });
+    assert_eq!(ok, 1, "the refused job did not run inline");
 }
 
 /// D-683, D-692: without a runtime (an isolated entry) the job runs

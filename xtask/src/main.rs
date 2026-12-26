@@ -28,6 +28,10 @@
 //! - `check-determinism`: checks that outputs are the same byte for byte
 //!   from different paths (D-264), executables of `cheby build` included
 //!   (D-934).
+//! - `same-bytes`: checks that the executables which several hosts built for
+//!   one platform are the same byte for byte, from the hashes that the
+//!   `@cross` trials leave (D-2491, D-3246; [`same_bytes`]), and builds
+//!   examples for that with a released `cheby` (D-3273).
 //! - `check-native-libs`: checks the runtime archive's system-library list
 //!   in `cheby_link` against `rustc --print native-static-libs` and opens
 //!   each recorded file (D-933, D-943), and on Linux the stubs' table
@@ -85,6 +89,8 @@
 //!   names changed since `--base` and the model's files did not, unless
 //!   `reviewed.toml` records the review; CI runs it (D-2668, D-2712 to
 //!   D-2715; [`model_guard`]).
+//! - `nights`: how many nights in a row the nightly jobs and Miri were green
+//!   on `main`, which M6's exit reads (D-2488, D-3233; [`nights`]).
 //! - `check-playground`: type-checks the playground's compiler against this
 //!   checkout for `wasm32-wasip1`; `nightly.yml` runs it (D-3013;
 //!   [`playground`]).
@@ -116,8 +122,11 @@ mod junit;
 mod link_env;
 mod lld;
 mod model_guard;
+mod native_build;
 mod native_libs;
+mod nights;
 mod playground;
+mod same_bytes;
 mod sanitize;
 mod test;
 mod tla;
@@ -295,6 +304,9 @@ enum Cmd {
     /// Render nextest's `JUnit` report as an HTML page and a Markdown summary
     /// (D-1559)
     JunitReport(junit::Args),
+    /// Compare the executables that several hosts built for each platform
+    /// (D-2491, D-3246)
+    SameBytes(same_bytes::Args),
     /// Run a sanitizer job of nightly.yml or the jobs of miri.yml, or some of
     /// its steps, on the pinned nightly (D-721, D-862, D-1322)
     Sanitize(sanitize::Args),
@@ -304,6 +316,9 @@ enum Cmd {
     /// Fail when a Rust function a TLA+ model names changed since a commit and
     /// the model did not, unless the change was reviewed (D-2668, D-2712)
     ModelGuard(model_guard::Args),
+    /// Count the nights in a row in which the nightly jobs and Miri were green on `main`
+    /// (D-2488, D-3233)
+    Nights(nights::Args),
     /// Type-check the playground's compiler against this checkout, for `wasm32-wasip1`
     /// (D-3013)
     CheckPlayground(playground::Args),
@@ -363,9 +378,11 @@ fn main() -> ExitCode {
         Cmd::BenchBudgets(args) => bench_budgets::run(&root, &args),
         Cmd::BenchRun(args) => bench_run::run(&root, &args),
         Cmd::JunitReport(args) => junit::run(&root, &args),
+        Cmd::SameBytes(args) => same_bytes::run(&root, &args),
         Cmd::Sanitize(args) => sanitize::run(&root, &args),
         Cmd::Tla(args) => tla::run(&root, &args),
         Cmd::ModelGuard(args) => model_guard::run(&root, &args),
+        Cmd::Nights(args) => nights::run(&root, &args),
         Cmd::CheckPlayground(args) => playground::run(&root, &args),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };

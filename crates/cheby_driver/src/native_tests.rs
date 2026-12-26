@@ -402,10 +402,9 @@ fn native_cc_failures_are_tool_errors() {
     );
     let err = prepare(root.path(), "app", &table(&["src/undef.c"], &[]), None).unwrap_err();
     assert!(
-        err.message().starts_with(&format!(
-            "linking the native code of package `app` with `{}` failed (",
-            compiler_name()
-        )) && err.message().contains("app_nowhere"),
+        err.message()
+            .starts_with("linking the native code of package `app` with `lld` failed (")
+            && err.message().contains("app_nowhere"),
         "{}",
         err.message()
     );
