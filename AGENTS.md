@@ -18,6 +18,7 @@ Design documents:
 - `docs/models/`: TLA+ models of the runtime's protocols, which `cargo xtask tla` checks in the nightly workflow (D-2614, D-2616). Each model's `code.toml` lists the Rust functions its actions model, and `cargo xtask model-guard` fails CI when one changes and the model does not, unless `reviewed.toml` records a review (D-2668, D-2712 to D-2715).
 - `docs/guide/agents.md`: the guide for coding agents that `cheby guide` prints and `cheby new` writes as `AGENTS.md` (D-1952).
 - `docs/guide/trust.md`: what a verified build guarantees and what a proof of `cheby verify` rests on (D-2673, D-2968). A change to what the prover trusts changes this page.
+- `docs/guide/installing.md`, `docs/guide/editors.md` and `docs/guide/debugging.md`: the guides for users that the README links. A new setting of the language server or option of the installers goes there, not into the README.
 
 Implementation:
 
