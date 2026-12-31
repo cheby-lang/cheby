@@ -96,7 +96,7 @@ D-057 rules out macros and derive in v1, so neither is listed.
 
 ## Not features, but open
 
-- No release is tagged. The only tag is `nightly`. `v0.1.0` is cut when the archives of all five platforms install, at M6's second checkpoint (D-2490).
+- The first release, `v0.1.0`, was published on 2026-12-31, after M6's second checkpoint (D-2490). The next one planned is `v1.0.0-rc.1`, at M6's exit.
 - No branch but the bench branches below has work that `main` lacks, apart from those still in review.
 - Leftovers: three `w*-bench` branches on origin.
 
