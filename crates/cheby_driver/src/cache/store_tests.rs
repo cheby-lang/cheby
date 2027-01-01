@@ -12,34 +12,11 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use super::store::{FileKind, HEADER_LEN, touch_if_old};
+use super::tests::TestDir;
 use super::writer::MAX_IN_FLIGHT;
 use super::{BuildId, Hash128, Key, KeyKind, Store};
 
 const BUILD: BuildId = BuildId([7; 16]);
-
-/// A fresh directory under the system's temporary directory, deleted on
-/// drop.
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(name: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("cheby_store_tests_{}_{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A pool of one worker, whose queued jobs run only when it is idle.
 fn one_worker() -> rayon::ThreadPool {
