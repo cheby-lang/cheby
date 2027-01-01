@@ -1,0 +1,19 @@
+// @mode: check-pass
+// @decisions: D-3284
+// @milestone: M6
+//! `==` on a type that is known to contain a sequence warns.
+
+import std::seq
+
+pub type Source {
+  name: String,
+  lines: seq::Seq<String>,
+}
+
+pub fn same(a: seq::Seq<Int>, b: seq::Seq<Int>) -> Bool {
+  a == b
+}
+
+pub fn same_source(a: Source, b: Source) -> Bool {
+  a != b
+}

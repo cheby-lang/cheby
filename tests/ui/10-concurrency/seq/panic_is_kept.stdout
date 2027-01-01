@@ -1,0 +1,6 @@
+computing 0
+computing 1
+computing 2
+Err(Panic { message: "no element 2", location: "tests/ui/10-concurrency/seq/panic_is_kept.cheby:18:14" })
+Err(Panic { message: "no element 2", location: "tests/ui/10-concurrency/seq/panic_is_kept.cheby:18:14" })
+[0, 1]

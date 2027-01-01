@@ -1,0 +1,2 @@
+fatal error: all fibers are blocked
+  blocked in channel::receive at tests/ui/10-concurrency/seq/own_element_deadlocks.cheby:15:17

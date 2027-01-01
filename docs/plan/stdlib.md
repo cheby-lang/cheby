@@ -99,6 +99,7 @@ Drafted in [`docs/stdlib/`](../stdlib/README.md) and logged as D-1044 to D-1049 
 | `std::secret`   | [`secret.md`](../stdlib/secret.md)     | `Secret<T>`, `new`, `expose`, `map` and `show`; a value that prints as `<redacted>`; Cheby with no kernels (D-1901 to D-1906)                            |
 | `std::bigint`   | [`bigint.md`](../stdlib/bigint.md)     | `BigInt`, integers of any size: `Small(Int)` within ±(2⁵³−1), else limbs in `Bytes`, over native kernels; `Rem` makes `%` work (D-2103 to D-2113)        |
 | `std::uuid`     | [`uuid.md`](../stdlib/uuid.md)         | `Uuid`, `v4`, `v7` with the clock in context, four text forms, bytes, `version`, `timestamp`, JSON; Cheby with no kernels (D-2124 to D-2129)             |
+| `std::seq`      | [`seq.md`](../stdlib/seq.md)           | `Seq<T>`, lazy sequences that an end folds; `from_reads` and `remember` keep elements in cells of kind 53; no other module imports it (D-3278 to D-3288) |
 | `std::digest`   | [`digest.md`](../stdlib/digest.md)     | `Algorithm`, `hash`, `hmac`, a `Hasher` value, constant-time `equal`, `crc32`; kernels over `ring` that run in constants (D-2130 to D-2136)              |
 
 - Tier 4 also changes earlier modules: `std::time`'s `Clock`, its key `clock` and the builders `system_clock`, `fixed_clock`, `custom_clock` and `instant_at`, which D-1057 renames `instant::from_origin` (D-1047), and the readers `now_on` and `monotonic_on` (D-1570); `std::random`'s `with_generator` and the seeded stream that its host functions draw from (D-1048); and the spawns of `std::fiber` (D-1044).

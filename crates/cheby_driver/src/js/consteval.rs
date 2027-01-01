@@ -251,11 +251,20 @@ fn kernel(place: &str) -> Option<String> {
     })
 }
 
+/// The std kernels outside those modules that a constant may use all the
+/// same, as `(module, kernel)`, each of which gives its argument:
+/// `std::seq`'s cast, as natively, where it is an intrinsic (D-3284, D-3285).
+const CASTS: &[(&str, &str)] = &[("seq", "sys_cast")];
+
 /// A kernel file of the std module `module` whose every export, as `text`
-/// declares them, ends the evaluation (E0077).
+/// declares them, ends the evaluation (E0077), except those of [`CASTS`].
 fn effects(module: &str, text: &str) -> String {
     let mut out = String::from("import { $effect } from \"../runtime-js/consteval.mjs\";\n");
     for name in exports(text) {
+        if CASTS.contains(&(module, &*name)) {
+            let _ = writeln!(out, "export function {name}(value) {{\n  return value;\n}}");
+            continue;
+        }
         let shown = name.strip_suffix("$s").unwrap_or(&name);
         let _ = writeln!(
             out,

@@ -1158,6 +1158,16 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3275 | L7: a build without `-o` is compared between hosts, by the names of its files too         |
 | D-3276 | L7: a `@cross` build that is only compared has no poisoning checks, as a user's has none  |
 | D-3262 | Every integer in natvis asks for its base, since `cdb` prints unsigned ones in base 16    |
+| D-3278 | `std::seq` is an opt-in module for lazy sequences; it gates neither M6 nor 1.0            |
+| D-3279 | A sequence is a recipe: one element at a time, nothing ahead, and each use runs again     |
+| D-3280 | Reads remember their elements, and `seq::remember` makes any sequence do so               |
+| D-3281 | The functions of `std::seq`, under the names of `std::list`                               |
+| D-3282 | `seq::from_reads` gives `Result` elements and ends after the first `Err`                  |
+| D-3284 | A sequence is not compared, hashed, shown or held in a constant                           |
+| D-3285 | Sequences are plain data that an end folds; a remembered element is a cell of kind 53     |
+| D-3286 | A realistic pipeline takes at most 15% longer over `std::seq` than over `std::list`       |
+| D-3287 | No other module of `std` makes sequences, after the gate of D-1824 stopped; supersedes D-3283 |
+| D-3288 | Small rules of sequences: cases of properties, W0011, and storing what a read gave        |
 
 ## Open questions
 

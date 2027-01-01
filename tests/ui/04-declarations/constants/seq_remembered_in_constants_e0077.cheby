@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @decisions: D-3284
+// @milestone: M6
+//! A constant cannot be computed with a sequence that remembers.
+
+import std::seq
+
+const numbers: List<Int> = seq::to_list(seq::remember(seq::range(0, 3)))
+
+pub fn first() -> Option<Int> {
+  seq::find(seq::from_list(numbers), fn(_) { True })
+}

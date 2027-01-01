@@ -413,8 +413,8 @@ static BAG: CustomKind = CustomKind {
     shape: layout::KindShape::Opaque,
 };
 
-/// An id unused by every runtime module (40 to 52 are the
-/// handle kinds, D-982, D-1583; 60 to 63 stay free of
+/// An id unused by every runtime module (40 to 53 are the
+/// handle kinds, D-982, D-1583, D-3285; 60 to 63 stay free of
 /// them).
 const BAG_ID: abi::LayoutId = 60;
 

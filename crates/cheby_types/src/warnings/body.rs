@@ -11,7 +11,9 @@
 //!   nominal type, with type arguments in place (§3.13, D-070, D-233). A
 //!   type parameter of the enclosing item is not known, and neither is the
 //!   value inside a `dyn`. A type with `@std_hooks` compares through its
-//!   hook, so its fields are not looked into (D-342, D-518).
+//!   hook, so its fields are not looked into (D-342, D-518). The hook of
+//!   `std::seq`'s `Seq` always panics, so a `Seq` is found as a function is
+//!   (D-3284).
 //! - W0013: a negative integer literal written as the argument of a
 //!   parameter that a standard-library function clamps (`@std_clamped`,
 //!   D-298, D-303). Only a literal counts, including one that a capture
@@ -210,6 +212,14 @@ impl BodyCx<'_, '_> {
                     self.input.name_of(self.own, def)
                 ),
             ),
+            Found::Sequence => (
+                "a sequence",
+                format!("`{shown}` is or contains a lazy sequence"),
+            ),
+        };
+        let help = match found {
+            Found::Sequence => "compare the lists that `seq::to_list` gives",
+            Found::Fn | Found::External(_) => "compare the parts that can be compared",
         };
         out.push(
             Diagnostic::new(
@@ -220,7 +230,7 @@ impl BodyCx<'_, '_> {
             .with_note(format!(
                 "`==` and `!=` panic when they reach {what} value at run time"
             ))
-            .with_help("compare the parts that can be compared"),
+            .with_help(help),
         );
         Ok(())
     }
@@ -257,6 +267,14 @@ impl BodyCx<'_, '_> {
         }
     }
 
+    /// Whether the std type `def`, which has hooks, is `std::seq`'s `Seq`.
+    fn is_sequence(&self, def: DefId) -> bool {
+        self.input.modules.try_get(def.module).is_ok_and(|info| {
+            info.package == PackageId::STD
+                && matches!(info.path.segments(), [std, module] if std == "std" && module == "seq")
+        })
+    }
+
     /// [`Self::find_opaque`] for the nominal type `def` whose type
     /// arguments give `args`.
     fn find_in_type(
@@ -270,7 +288,7 @@ impl BodyCx<'_, '_> {
             return None;
         };
         if ty_def.hooks.is_some() {
-            return None;
+            return self.is_sequence(def).then_some(Found::Sequence);
         }
         match &ty_def.kind {
             TypeDefKind::External => Some(Found::External(def)),
@@ -385,4 +403,6 @@ enum Found {
     Fn,
     /// An external type: a handle.
     External(DefId),
+    /// `std::seq`'s `Seq`, whose `==` always panics (D-3284).
+    Sequence,
 }

@@ -1,0 +1,12 @@
+// @mode: check-fail
+// @decisions: D-3284
+// @milestone: M6
+//! A constant cannot hold a sequence.
+
+import std::seq
+
+const numbers: seq::Seq<Int> = seq::range(0, 3)
+
+pub fn first() -> Option<Int> {
+  seq::find(numbers, fn(_) { True })
+}

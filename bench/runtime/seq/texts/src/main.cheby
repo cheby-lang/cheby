@@ -1,0 +1,74 @@
+//! Runtime benchmark of the seq group: a pipeline over short texts with
+//! `std::seq`, folded and made a list. `texts_list` is the same with
+//! `std::list` (D-3286).
+
+import std::env
+import std::int
+import std::io
+import std::list
+import std::seq
+import std::string
+
+/// The size when no argument is given.
+const default_size: Int = 1_000
+
+/// How many times the pipeline runs.
+const rounds: Int = 1_000
+
+/// Keeps the checksum small.
+const modulus: Int = 1_000_000_007
+
+fn main() {
+  let n = size(env::args())
+  let lines = list::map(list::range(0, n), fn(i) {
+    case i % 4 {
+      0 => "# note {i}"
+      _ => "  {i} "
+    }
+  })
+  fn run(round, total) {
+    case {
+      round == rounds => total
+      _ => run(round + 1, (total + folded(lines) + list::length(listed(lines))) % modulus)
+    }
+  }
+  let checksum = run(0, 0)
+  io::println("size: {n}")
+  io::println("checksum: {checksum}")
+}
+
+/// The size from the first program argument, or `default_size`.
+fn size(args: List<String>) -> Int {
+  case args {
+    [] => default_size
+    [first, ..] => {
+      let assert Ok(n) = int::parse(first)
+      n
+    }
+  }
+}
+
+fn bump(line: String) -> String {
+  case int::parse(line) {
+    Ok(n) => int::show(n + 1)
+    Err(_) => line
+  }
+}
+
+/// The length of all kept lines.
+fn folded(lines: List<String>) -> Int {
+  seq::from_list(lines)
+  |> seq::map(_, string::trim)
+  |> seq::filter(_, fn(line) { !string::starts_with(line, "#") })
+  |> seq::map(_, bump)
+  |> seq::fold(_, 0, fn(sum, line) { sum + string::length(line) })
+}
+
+/// The kept lines.
+fn listed(lines: List<String>) -> List<String> {
+  seq::from_list(lines)
+  |> seq::map(_, string::trim)
+  |> seq::filter(_, fn(line) { !string::starts_with(line, "#") })
+  |> seq::map(_, bump)
+  |> seq::to_list
+}

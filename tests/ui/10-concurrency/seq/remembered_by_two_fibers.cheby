@@ -1,0 +1,77 @@
+// @mode: run-pass
+// @decisions: D-3280, D-3285
+// @milestone: M6
+// @profiles: debug, release
+//! Two fibers that read one remembering sequence compute each element once,
+//! and the one that comes second waits. An element whose fiber is cancelled
+//! stays open, and a fiber that waits for it computes it.
+
+import std::channel
+import std::fiber
+import std::io
+import std::seq
+
+/// Two readers of one sequence whose elements wait for `opener`.
+fn shared() {
+  let (calls, called) = channel::new::<Int>(10)
+  let (opener, gate) = channel::new::<Nil>(0)
+  let squares = seq::range(0, 3)
+    |> seq::map(_, fn(n) {
+      let assert Ok(Nil) = channel::send(calls, n)
+      let _ = channel::receive(gate)
+      n * n
+    })
+    |> seq::remember
+  let outcome = {
+    use owner <- fiber::scope()
+    let first = fiber::spawn(owner, fn() { seq::to_list(squares) })
+    let second = fiber::spawn(owner, fn() { seq::to_list(squares) })
+    fiber::spawn(owner, fn() { channel::send_all(opener, [Nil, Nil, Nil]) })
+    (fiber::join(first), fiber::join(second))
+  }
+  io::println("{outcome:?}")
+  let counted = channel::to_list(called)
+  io::println("{counted:?}")
+}
+
+/// A fiber that is cancelled while it computes, and one that waits for it.
+fn cancelled() {
+  let (started, starts) = channel::new::<Nil>(5)
+  let (opener, gate) = channel::new::<Int>(1)
+  let values = seq::remember(seq::unfold(0, fn(n) {
+    case n {
+      0 => {
+        let assert Ok(Nil) = channel::send(started, Nil)
+        let assert Ok(value) = channel::receive(gate)
+        Some((value, 1))
+      }
+      _ => None
+    }
+  }))
+  let outcome = {
+    use owner <- fiber::scope()
+    let (holder, holders) = channel::new::<fiber::Scope>(1)
+    let computing = fiber::spawn(owner, fn() {
+      use inner <- fiber::scope()
+      fiber::spawn(inner, fn() { seq::to_list(values) })
+      let assert Ok(Nil) = channel::send(holder, inner)
+    })
+    let assert Ok(inner) = channel::receive(holders)
+    let assert Ok(Nil) = channel::receive(starts)
+    let waiting = fiber::spawn(owner, fn() { seq::to_list(values) })
+    fiber::yield_now()
+    fiber::cancel(inner)
+    let _ = fiber::join(computing)
+    let assert Ok(Nil) = channel::receive(starts)
+    let assert Ok(Nil) = channel::send(opener, 42)
+    fiber::join(waiting)
+  }
+  io::println("{outcome:?}")
+  let again = seq::to_list(values)
+  io::println("{again:?}")
+}
+
+pub fn main() {
+  shared()
+  cancelled()
+}

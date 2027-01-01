@@ -108,6 +108,7 @@ pub mod sched;
 mod seh;
 #[cfg(all(test, windows))]
 mod seh_tests;
+mod seq;
 pub mod stats;
 pub mod string;
 mod symbols;

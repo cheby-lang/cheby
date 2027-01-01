@@ -1,0 +1,1205 @@
+//! Lazy sequences (D-3278, ADR-0117). A `Seq<T>` computes its elements when
+//! something asks for them, one at a time, and each element passes through
+//! every stage before the next one is computed (D-3279).
+//!
+//! A sequence is plain data: a source, or a stage over another sequence
+//! (D-3285). Three walks read it. `fold_all` folds it when nothing can stop
+//! early, `walk` folds it with a callback that can stop, and `step` takes one
+//! element and the rest. The folds compose the callbacks of the stages into
+//! one and run the source with it.
+//!
+//! A sequence made from reads, and one that `remember` gives, keeps its
+//! elements in cells of the runtime, one per element (D-3280). The module
+//! imports nothing, so a program that uses it loads little else (D-3285), and
+//! binds again the kernels of `std::channel` and `std::fiber` that it needs.
+
+// Types
+
+/// A sequence of elements of type `T` that are computed when something asks
+/// for them (D-3278). It is opaque. It debug-prints as `<Seq>`, and `==` and
+/// hashing panic when they reach one (D-3284). Compare the lists that
+/// `to_list` gives.
+@std_hooks(equal, hash, debug)
+pub type Seq<T> {
+  /// The elements of a list.
+  Listed(List<T>),
+  /// The integers from the first to below the second, as `T`.
+  Ranged(Int, Int, fn(Int) -> T),
+  /// `item` a number of times.
+  Repeated(T, Int),
+  /// The value, then the function of the value before, without end.
+  Iterated(T, fn(T) -> T),
+  /// The same without its first value, which the walks compute when asked.
+  Following(T, fn(T) -> T),
+  /// The elements that a function makes from a state.
+  Unfolded(Hidden, fn(Hidden) -> Option<(T, Hidden)>),
+  /// The sequence again and again.
+  Cycled(Seq<T>),
+  /// The elements that reads give.
+  Reading(fn() -> Found<T>),
+  Mapped(Seq<Hidden>, fn(Hidden) -> T),
+  Kept(Seq<T>, fn(T) -> Bool),
+  Chosen(Seq<Hidden>, fn(Hidden) -> Option<T>),
+  Joined(Seq<Hidden>, fn(Hidden) -> Seq<T>),
+  Appended(Seq<T>, Seq<T>),
+  Taken(Seq<T>, Int),
+  Dropped(Seq<T>, Int),
+  TakenWhile(Seq<T>, fn(T) -> Bool),
+  DroppedWhile(Seq<T>, fn(T) -> Bool),
+  /// Each element with a state that goes from one to the next.
+  Carried(Seq<Hidden>, Hidden, fn(Hidden, Hidden) -> (Hidden, T)),
+  Zipped(Seq<Hidden>, Seq<Hidden>, fn(Hidden, Hidden) -> T),
+  /// Runs of a number of elements.
+  Chunked(Seq<Hidden>, Int, fn(List<Hidden>) -> T),
+  /// A sequence whose first step is kept in a cell.
+  Remembered(Cell),
+}
+
+/// A value whose type a stage does not know, such as the elements under a
+/// `map`. It is opaque, so nothing that walks data by its type looks inside
+/// (D-2768). Only `sys_cast` makes and reads one.
+type Hidden
+
+/// The cell of one remembered element, a runtime object (D-3285).
+type Cell
+
+/// An end of the channel that closes when an element's computation is over,
+/// a `Sender` or a `Receiver` of `std::channel`.
+type Gate
+
+/// The scope of a guarded computation, which spawns nothing.
+type Scope
+
+/// What one read gave.
+type Found<T> {
+  Item(T),
+  /// An element after which nothing is read.
+  Last(T),
+  Nothing,
+}
+
+/// The first element of a sequence and the rest, or its end.
+type Step<T> {
+  Done,
+  More(T, Seq<T>),
+}
+
+/// What a cell knows of its element.
+type State<T> {
+  /// It is not computed: it is the first step of the sequence.
+  Open(Seq<T>),
+  /// A fiber computes it, and the gate closes when that is over.
+  Busy(Seq<T>, Gate),
+  Ended,
+  Known(T, Seq<T>),
+  /// Its computation panicked with this message and location.
+  Broken(String, String),
+}
+
+/// Why a walk of a stage that can end by itself stopped.
+type Halt<A, E> {
+  /// The stage ended, with the accumulator.
+  Full(A),
+  /// The callback of the whole walk returned this `Err`.
+  Failed(E),
+}
+
+// Hooks (D-3284)
+
+/// A function value, on which `==` and hashing panic (D-233).
+fn marker() -> fn() {
+  fn() { Nil }
+}
+
+/// Panics, as `==` does when it reaches a function value.
+fn equal<T>(_a: Seq<T>, _b: Seq<T>) -> Bool {
+  same(marker(), marker())
+}
+
+/// `a == b`. `equal` compares through it because the panic is the rule there,
+/// and W0011, which warns of that panic, stops at a type parameter (D-518).
+fn same<T>(a: T, b: T) -> Bool {
+  a == b
+}
+
+/// What the runtime hashes for a sequence, and panics on.
+fn hash<T>(_what: Seq<T>) -> fn() {
+  marker()
+}
+
+/// The debug text of a sequence, as the handles of std print.
+fn debug<T>(_what: Seq<T>) -> String {
+  "<Seq>"
+}
+
+// Kernels
+
+/// `value` as a value of another type: itself, since generic code has one
+/// representation for all (D-021). The caller answers for the type.
+@external(native, "cheby_rt_std_seq_cast")
+@external(js, "./seq.mjs", "sys_cast")
+fn sys_cast<A, B>(value: A) -> B
+
+/// A new cell with `state` and version 0.
+@std_context
+@external(native, "cheby_seq_sys_cell")
+@external(js, "./seq.mjs", "sys_cell")
+fn sys_cell<T>(state: State<T>) -> Cell
+
+/// The version and the state of `cell`.
+@std_context
+@external(native, "cheby_seq_sys_state")
+@external(js, "./seq.mjs", "sys_state")
+fn sys_state<T>(cell: Cell) -> (Int, State<T>)
+
+/// Gives `cell` the state `state` and the next version if its version is
+/// `version`, and says whether it did. `held` stays open until afterwards. The
+/// compiler calls the kernel at the call site, where no cancellation can
+/// come first.
+@external(native, "cheby_seq_sys_replace")
+@external(js, "./seq.mjs", "sys_replace")
+fn sys_replace<T>(cell: Cell, version: Int, state: State<T>, held: Gate) -> Bool
+
+/// `std::channel`'s `new`: the sending and the receiving end (D-3285).
+@std_context
+@external(native, "cheby_channel_new")
+@external(js, "./channel.mjs", "new")
+fn sys_gate(capacity: Int) -> (Gate, Gate)
+
+/// `std::channel`'s `receive`, which waits until the gate closes.
+@std_context
+@external(native, "cheby_channel_receive")
+@external(js, "./channel.mjs", "receive")
+@async
+fn sys_wait(gate: Gate) -> Result<Nil, Nil>
+
+/// `std::fiber`'s `scope_run`, which catches a panic of `body`.
+@external(native, "cheby_rt_scope_run")
+@external(js, "./fiber.mjs", "scope_run")
+@async
+fn scope_run<T>(timed: Bool, seconds: Int, nanoseconds: Int, body: fn(Scope) -> T) -> Result<T, Nil>
+
+/// `std::fiber`'s `take_failure`: the message and the location of the panic
+/// that `scope_run` caught, after a code.
+@std_context
+@external(native, "cheby_fiber_take_failure")
+@external(js, "./fiber.mjs", "take_failure")
+fn take_failure() -> (Int, String, String)
+
+/// `std::fiber`'s `sys_raise`: panics with this message and location.
+@std_context
+@external(native, "cheby_fiber_sys_raise")
+@external(js, "./fiber.mjs", "sys_raise")
+fn sys_raise(text: String, place: String) -> Never
+
+// Sources
+
+/// The elements of `xs`, in order (D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::from_list([1, 2, 3])) == [1, 2, 3]
+/// let s = seq::from_list(["a"])
+/// assert "{s:?}" == "<Seq>"
+/// ```
+pub fn from_list<T>(xs: List<T>) -> Seq<T> {
+  Listed(xs)
+}
+
+/// The integers from `start` up to but not including `end`, without a list
+/// of them (D-319, D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::range(0, 4)) == [0, 1, 2, 3]
+/// assert seq::to_list(seq::range(5, 1)) == []
+/// assert seq::find(seq::range(0, 1_000_000_000), fn(n) { n * n > 50 }) == Some(8)
+/// ```
+pub fn range(start: Int, end: Int) -> Seq<Int> {
+  Ranged(start, end, fn(n) { n })
+}
+
+/// `times` copies of `item` (D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::repeat("ab", 3)) == ["ab", "ab", "ab"]
+/// assert seq::to_list(seq::repeat("ab", 0)) == []
+/// ```
+@std_clamped(times)
+pub fn repeat<T>(item: T, times: Int) -> Seq<T> {
+  Repeated(item, times)
+}
+
+/// `first`, then `f(first)`, then `f` of that, without end (D-3281).
+///
+/// ```cheby
+/// let powers = seq::iterate(1, fn(n) { n * 2 })
+/// assert powers |> seq::take(_, 5) |> seq::to_list == [1, 2, 4, 8, 16]
+/// ```
+pub fn iterate<T>(first: T, f: fn(T) -> T) -> Seq<T> {
+  Iterated(first, f)
+}
+
+/// The elements that `f` makes from a state, starting with `initial`:
+/// `Some((item, state))` is an element and the next state, and `None` the
+/// end (D-3281).
+///
+/// ```cheby
+/// let digits = seq::unfold(1_204, fn(n) {
+///   case n {
+///     0 => None
+///     _ => Some((n % 10, n / 10))
+///   }
+/// })
+/// assert seq::to_list(digits) == [4, 0, 2, 1]
+/// ```
+pub fn unfold<T, A>(initial: A, f: fn(A) -> Option<(T, A)>) -> Seq<T> {
+  Unfolded(sys_cast(initial), sys_cast(f))
+}
+
+/// The elements of `s` again and again, without end. It runs `s` again each
+/// time, and is empty when `s` is (D-3281).
+///
+/// ```cheby
+/// let turns = seq::cycle(seq::from_list(["x", "o"]))
+/// assert turns |> seq::take(_, 5) |> seq::to_list == ["x", "o", "x", "o", "x"]
+/// assert seq::to_list(seq::cycle(seq::range(0, 0))) == []
+/// ```
+pub fn cycle<T>(s: Seq<T>) -> Seq<T> {
+  Cycled(s)
+}
+
+/// The elements that `read` gives, called once for each: `Ok(Some(item))` is
+/// the element `Ok(item)` and `Ok(None)` the end. `Err(reason)` is the element
+/// `Err(reason)`, after which the sequence ends (D-3282). The sequence
+/// remembers its elements, as `remember` says, so `read` is never called again
+/// for one (D-3280).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(3)
+/// let assert Ok(Nil) = channel::send_all(tx, [1, 2, 3])
+/// let numbers = seq::from_reads(fn() {
+///   case channel::receive(rx) {
+///     Ok(3) => Err("three")
+///     Ok(n) => Ok(Some(n))
+///     Err(Nil) => Ok(None)
+///   }
+/// })
+/// assert seq::to_list(numbers) == [Ok(1), Ok(2), Err("three")]
+/// // The channel is empty now, and the elements are still there.
+/// assert seq::to_list(numbers) == [Ok(1), Ok(2), Err("three")]
+/// ```
+pub fn from_reads<T, E>(read: fn() -> Result<Option<T>, E>) -> Seq<Result<T, E>> {
+  // No call may follow `read` on success, here and in `compute`: a pending
+  // cancellation would drop what it read (D-3280).
+  remembered(Reading(fn() {
+    case read() {
+      Ok(Some(item)) => Item(Ok(item))
+      Ok(None) => Nothing
+      Err(reason) => Last(Err(reason))
+    }
+  }))
+}
+
+// Stages
+
+/// The results of calling `f` on each element (D-3281).
+///
+/// ```cheby
+/// assert seq::range(1, 4) |> seq::map(_, fn(n) { n * 10 }) |> seq::to_list == [10, 20, 30]
+/// ```
+pub fn map<T, U>(s: Seq<T>, f: fn(T) -> U) -> Seq<U> {
+  Mapped(sys_cast(s), sys_cast(f))
+}
+
+/// The elements for which `keep` returns `True` (D-3281).
+///
+/// ```cheby
+/// assert seq::range(1, 6) |> seq::filter(_, fn(n) { n % 2 == 0 }) |> seq::to_list == [2, 4]
+/// ```
+pub fn filter<T>(s: Seq<T>, keep: fn(T) -> Bool) -> Seq<T> {
+  Kept(s, keep)
+}
+
+/// Calls `f` on each element and gives the values of the `Some` results
+/// (D-3281).
+///
+/// ```cheby
+/// import std::int
+/// import std::result
+///
+/// let parsed = seq::from_list(["1", "x", "3"])
+///   |> seq::filter_map(_, fn(text) { result::to_option(int::parse(text)) })
+/// assert seq::to_list(parsed) == [1, 3]
+/// ```
+pub fn filter_map<T, U>(s: Seq<T>, f: fn(T) -> Option<U>) -> Seq<U> {
+  Chosen(sys_cast(s), sys_cast(f))
+}
+
+/// Calls `f` on each element and gives the elements of each resulting
+/// sequence, in order (D-3281).
+///
+/// ```cheby
+/// let pairs = seq::range(0, 3) |> seq::flat_map(_, fn(n) { seq::repeat(n, n) })
+/// assert seq::to_list(pairs) == [1, 2, 2]
+/// ```
+pub fn flat_map<T, U>(s: Seq<T>, f: fn(T) -> Seq<U>) -> Seq<U> {
+  Joined(sys_cast(s), sys_cast(f))
+}
+
+/// The first `amount` elements. It asks `s` for no more than those (D-3279).
+///
+/// ```cheby
+/// let firsts = seq::iterate(1, fn(n) {
+///   assert n < 3
+///   n + 1
+/// })
+/// assert firsts |> seq::take(_, 3) |> seq::to_list == [1, 2, 3]
+/// ```
+@std_clamped(amount)
+pub fn take<T>(s: Seq<T>, amount: Int) -> Seq<T> {
+  Taken(s, amount)
+}
+
+/// The elements after the first `amount`, which are still computed (D-3281).
+///
+/// ```cheby
+/// assert seq::range(0, 5) |> seq::drop(_, 3) |> seq::to_list == [3, 4]
+/// assert seq::range(0, 2) |> seq::drop(_, 3) |> seq::to_list == []
+/// ```
+@std_clamped(amount)
+pub fn drop<T>(s: Seq<T>, amount: Int) -> Seq<T> {
+  Dropped(s, amount)
+}
+
+/// The elements before the first one for which `keep` returns `False`
+/// (D-3281).
+///
+/// ```cheby
+/// let squares = seq::iterate(1, fn(n) { n + 1 }) |> seq::map(_, fn(n) { n * n })
+/// assert squares |> seq::take_while(_, fn(n) { n < 20 }) |> seq::to_list == [1, 4, 9, 16]
+/// ```
+pub fn take_while<T>(s: Seq<T>, keep: fn(T) -> Bool) -> Seq<T> {
+  TakenWhile(s, keep)
+}
+
+/// The elements from the first one for which `skip` returns `False` on
+/// (D-3281).
+///
+/// ```cheby
+/// let rest = seq::from_list([1, 2, 5, 1]) |> seq::drop_while(_, fn(n) { n < 3 })
+/// assert seq::to_list(rest) == [5, 1]
+/// ```
+pub fn drop_while<T>(s: Seq<T>, skip: fn(T) -> Bool) -> Seq<T> {
+  DroppedWhile(s, skip)
+}
+
+/// Each element with its position, counting from 0 (D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::enumerate(seq::from_list(["a", "b"]))) == [(0, "a"), (1, "b")]
+/// ```
+pub fn enumerate<T>(s: Seq<T>) -> Seq<(Int, T)> {
+  carried(s, 0, fn(index, item) { (index + 1, (index, item)) })
+}
+
+/// The pairs of the elements of `s` and `other` at the same position, as many
+/// as the shorter one has. It asks `s` first, and does not ask `other` when
+/// `s` has ended (D-3281).
+///
+/// ```cheby
+/// let numbered = seq::zip(seq::from_list(["a", "b"]), seq::iterate(1, fn(n) { n + 1 }))
+/// assert seq::to_list(numbered) == [("a", 1), ("b", 2)]
+/// ```
+pub fn zip<T, U>(s: Seq<T>, other: Seq<U>) -> Seq<(T, U)> {
+  let pair: fn(T, U) -> (T, U) = fn(a, b) { (a, b) }
+  Zipped(sys_cast(s), sys_cast(other), sys_cast(pair))
+}
+
+/// The elements of `s`, then those of `other` (D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::append(seq::range(0, 2), seq::from_list([9]))) == [0, 1, 9]
+/// ```
+pub fn append<T>(s: Seq<T>, other: Seq<T>) -> Seq<T> {
+  Appended(s, other)
+}
+
+/// The value of the fold after each element, without `initial` (D-3281).
+///
+/// ```cheby
+/// import std::int
+///
+/// assert seq::range(1, 5) |> seq::scan(_, 0, int::add) |> seq::to_list == [1, 3, 6, 10]
+/// ```
+pub fn scan<T, A>(s: Seq<T>, initial: A, f: fn(A, T) -> A) -> Seq<A> {
+  carried(s, initial, fn(running, item) {
+    let found = f(running, item)
+    (found, found)
+  })
+}
+
+/// Runs of `n` elements from the front, the last of which may be shorter. Its
+/// `requires` clause rejects an `n` below 1 at the call (D-3281, D-2341).
+///
+/// ```cheby
+/// assert seq::to_list(seq::chunks(seq::range(0, 5), 2)) == [[0, 1], [2, 3], [4]]
+/// ```
+pub fn chunks<T>(s: Seq<T>, n: Int) -> Seq<List<T>>
+  requires n >= 1
+{
+  // A call inside a check of a check skips the `requires` clause (D-2957).
+  guard n >= 1 else {
+    panic as "seq::chunks needs a size of at least 1"
+  }
+  let whole: fn(List<T>) -> List<T> = fn(xs) { xs }
+  Chunked(sys_cast(s), n, sys_cast(whole))
+}
+
+/// The elements of `s`, each computed at most once and kept for as long as
+/// something holds the sequence from that element on (D-3280). When two fibers
+/// need the same element, one computes it and the other waits. A panic while
+/// an element is computed is raised again for everyone who reads it. When the
+/// fiber that computes an element is cancelled, the next reader computes it.
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (calls, called) = channel::new::<Int>(10)
+/// let squares = seq::range(0, 3)
+///   |> seq::map(_, fn(n) {
+///     let assert Ok(Nil) = channel::send(calls, n)
+///     n * n
+///   })
+///   |> seq::remember
+/// assert seq::to_list(squares) == [0, 1, 4]
+/// assert seq::to_list(squares) == [0, 1, 4]
+/// // Each element was computed once.
+/// assert channel::to_list(called) == [0, 1, 2]
+/// ```
+pub fn remember<T>(s: Seq<T>) -> Seq<T> {
+  remembered(s)
+}
+
+/// `s` with its first step in a cell, unless it is in one.
+fn remembered<T>(s: Seq<T>) -> Seq<T> {
+  case s {
+    Remembered(_) => s
+    _ => Remembered(sys_cell(Open(s)))
+  }
+}
+
+/// Each element through `f`, with a state that starts as `initial`.
+fn carried<T, A, U>(s: Seq<T>, initial: A, f: fn(A, T) -> (A, U)) -> Seq<U> {
+  Carried(sys_cast(s), sys_cast(initial), sys_cast(f))
+}
+
+// Ends
+
+/// The first element and the rest, or `None` when there is none (D-3281). The
+/// rest goes on after that element and does not compute it again.
+///
+/// ```cheby
+/// let assert Some((first, rest)) = seq::next(seq::range(7, 9))
+/// assert first == 7
+/// assert seq::to_list(rest) == [8]
+/// let ended = case seq::next(seq::range(0, 0)) {
+///   Some(_) => False
+///   None => True
+/// }
+/// assert ended
+/// ```
+pub fn next<T>(s: Seq<T>) -> Option<(T, Seq<T>)> {
+  case step(s) {
+    More(item, rest) => Some((item, rest))
+    Done => None
+  }
+}
+
+/// Combines the elements from front to back, starting with `initial`
+/// (D-3281). It does not return for a sequence without end.
+///
+/// ```cheby
+/// import std::int
+///
+/// assert seq::fold(seq::range(1, 101), 0, int::add) == 5_050
+/// ```
+pub fn fold<T, A>(s: Seq<T>, initial: A, f: fn(A, T) -> A) -> A {
+  fold_all(s, initial, f)
+}
+
+/// Combines the elements as `fold` does, stopping at the first `Err` that
+/// `f` returns (D-1080, D-3281).
+///
+/// ```cheby
+/// import std::int
+/// import std::result
+///
+/// fn total(texts: List<String>) -> Result<Int, Nil> {
+///   use sum, text <- seq::try_fold(seq::from_list(texts), 0)
+///   use n <- result::try(int::parse(text))
+///   Ok(sum + n)
+/// }
+/// assert total(["1", "2"]) == Ok(3)
+/// assert total(["1", "x", "2"]) == Err(Nil)
+/// ```
+pub fn try_fold<T, A, E>(s: Seq<T>, initial: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  walk(s, initial, f)
+}
+
+/// Calls `f` on each element, in order (D-3281).
+///
+/// ```cheby
+/// import std::channel
+///
+/// let (tx, rx) = channel::new::<Int>(3)
+/// seq::each(seq::range(0, 3), fn(n) {
+///   let assert Ok(Nil) = channel::send(tx, n)
+///   Nil
+/// })
+/// let _ = tx
+/// assert channel::to_list(rx) == [0, 1, 2]
+/// ```
+pub fn each<T>(s: Seq<T>, f: fn(T)) {
+  fold_all(s, Nil, fn(_, item) { f(item) })
+}
+
+/// Calls `f` on each element, stopping at the first `Err` it returns
+/// (D-3281).
+///
+/// ```cheby
+/// let outcome = seq::try_each(seq::iterate(1, fn(n) { n + 1 }), fn(n) {
+///   case n < 4 {
+///     True => Ok(Nil)
+///     False => Err(n)
+///   }
+/// })
+/// assert outcome == Err(4)
+/// ```
+pub fn try_each<T, E>(s: Seq<T>, f: fn(T) -> Result<Nil, E>) -> Result<Nil, E> {
+  walk(s, Nil, fn(_, item) { f(item) })
+}
+
+/// The first element for which `predicate` returns `True` (D-3281).
+///
+/// ```cheby
+/// assert seq::find(seq::iterate(1, fn(n) { n * 3 }), fn(n) { n > 50 }) == Some(81)
+/// assert seq::find(seq::range(0, 3), fn(n) { n > 5 }) == None
+/// ```
+pub fn find<T>(s: Seq<T>, predicate: fn(T) -> Bool) -> Option<T> {
+  let outcome = walk(s, Nil, fn(_, item) {
+    case predicate(item) {
+      True => Err(item)
+      False => Ok(Nil)
+    }
+  })
+  case outcome {
+    Err(item) => Some(item)
+    Ok(Nil) => None
+  }
+}
+
+/// The first `Some` that `f` returns (D-3281).
+///
+/// ```cheby
+/// import std::int
+/// import std::result
+///
+/// let found = seq::from_list(["a", "7", "8"])
+///   |> seq::find_map(_, fn(text) { result::to_option(int::parse(text)) })
+/// assert found == Some(7)
+/// ```
+pub fn find_map<T, U>(s: Seq<T>, f: fn(T) -> Option<U>) -> Option<U> {
+  let outcome = walk(s, Nil, fn(_, item) {
+    case f(item) {
+      Some(found) => Err(found)
+      None => Ok(Nil)
+    }
+  })
+  case outcome {
+    Err(found) => Some(found)
+    Ok(Nil) => None
+  }
+}
+
+/// Whether `predicate` returns `True` for an element. It stops at the first
+/// (D-3281).
+///
+/// ```cheby
+/// assert seq::any(seq::iterate(1, fn(n) { n + 1 }), fn(n) { n > 9 })
+/// assert !seq::any(seq::range(0, 0), fn(_) { True })
+/// ```
+pub fn any<T>(s: Seq<T>, predicate: fn(T) -> Bool) -> Bool {
+  case find(s, predicate) {
+    Some(_) => True
+    None => False
+  }
+}
+
+/// Whether `predicate` returns `True` for every element. It stops at the
+/// first for which it does not (D-3281).
+///
+/// ```cheby
+/// assert !seq::all(seq::iterate(1, fn(n) { n + 1 }), fn(n) { n < 9 })
+/// assert seq::all(seq::range(0, 0), fn(_) { False })
+/// ```
+pub fn all<T>(s: Seq<T>, predicate: fn(T) -> Bool) -> Bool {
+  !any(s, fn(item) { !predicate(item) })
+}
+
+/// The elements as a list. It does not return for a sequence without end
+/// (D-3281).
+///
+/// ```cheby
+/// assert seq::to_list(seq::range(0, 3)) == [0, 1, 2]
+/// ```
+pub fn to_list<T>(s: Seq<T>) -> List<T> {
+  fold_all(s, [], fn(found, item) { [..found, item] })
+}
+
+// The walk that nothing stops
+
+/// Folds `s`. A stage that can end early goes through `walk`.
+fn fold_all<T, A>(s: Seq<T>, acc: A, f: fn(A, T) -> A) -> A {
+  case s {
+    Listed(xs) => fold_list(xs, acc, f)
+    Ranged(start, end, item) => fold_range(start, end, item, acc, f)
+    Mapped(source, g) => fold_all(source, acc, fn(a, item) { f(a, g(item)) })
+    Kept(source, keep) => fold_all(source, acc, fn(a, item) {
+      case keep(item) {
+        True => f(a, item)
+        False => a
+      }
+    })
+    Chosen(source, g) => fold_all(source, acc, fn(a, item) {
+      case g(item) {
+        Some(found) => f(a, found)
+        None => a
+      }
+    })
+    Joined(source, g) => fold_all(source, acc, fn(a, item) { fold_all(g(item), a, f) })
+    Appended(first, second) => fold_all(second, fold_all(first, acc, f), f)
+    Carried(source, state, g) => {
+      let (_, found) = fold_all(source, (state, acc), fn(both, item) {
+        let (carry, a) = both
+        let (next_carry, out) = g(carry, item)
+        (next_carry, f(a, out))
+      })
+      found
+    }
+    _ => case walk(s, acc, fn(a, item) { going(f(a, item)) }) {
+      Ok(found) => found
+      Err(found) => found
+    }
+  }
+}
+
+/// `Ok(acc)`, for a walk that its callback never stops.
+fn going<A>(acc: A) -> Result<A, A> {
+  Ok(acc)
+}
+
+fn fold_list<T, A>(xs: List<T>, acc: A, f: fn(A, T) -> A) -> A {
+  case xs {
+    [] => acc
+    [item, ..rest] => fold_list(rest, f(acc, item), f)
+  }
+}
+
+fn fold_range<T, A>(start: Int, end: Int, item: fn(Int) -> T, acc: A, f: fn(A, T) -> A) -> A {
+  case start < end {
+    True => fold_range(start + 1, end, item, f(acc, item(start)), f)
+    False => acc
+  }
+}
+
+// The walk that can stop
+
+/// Folds `s` until `f` returns an `Err`. It asks for no element after that.
+fn walk<T, A, E>(s: Seq<T>, acc: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  case s {
+    Listed(xs) => walk_list(xs, acc, f)
+    Ranged(start, end, item) => walk_range(start, end, item, acc, f)
+    Repeated(item, times) => walk_repeat(item, times, acc, f)
+    Iterated(item, g) => walk_iterate(item, g, acc, f)
+    Following(before, g) => walk_iterate(g(before), g, acc, f)
+    Unfolded(state, g) => walk_unfold(state, g, acc, f)
+    Cycled(source) => walk_cycle(source, acc, f)
+    Reading(_) => walk_steps(s, acc, f)
+    Mapped(source, g) => walk(source, acc, fn(a, item) { f(a, g(item)) })
+    Kept(source, keep) => walk(source, acc, fn(a, item) {
+      case keep(item) {
+        True => f(a, item)
+        False => Ok(a)
+      }
+    })
+    Chosen(source, g) => walk(source, acc, fn(a, item) {
+      case g(item) {
+        Some(found) => f(a, found)
+        None => Ok(a)
+      }
+    })
+    Joined(source, g) => walk(source, acc, fn(a, item) { walk(g(item), a, f) })
+    Appended(first, second) => case walk(first, acc, f) {
+      Ok(found) => walk(second, found, f)
+      stopped => stopped
+    }
+    Taken(source, amount) => walk_take(source, amount, acc, f)
+    Dropped(source, amount) => walk_drop(source, amount, acc, f)
+    TakenWhile(source, keep) => {
+      let outcome = walk(source, acc, fn(a, item) {
+        case keep(item) {
+          True => failing(f(a, item))
+          False => Err(Full(a))
+        }
+      })
+      halted(outcome)
+    }
+    DroppedWhile(source, skip) => {
+      let outcome = walk(source, (True, acc), fn(both, item) {
+        let (skipping, a) = both
+        case skipping && skip(item) {
+          True => Ok((True, a))
+          False => beside(False, f(a, item))
+        }
+      })
+      second_of(outcome)
+    }
+    Carried(source, state, g) => {
+      let outcome = walk(source, (state, acc), fn(both, item) {
+        let (carry, a) = both
+        let (next_carry, out) = g(carry, item)
+        beside(next_carry, f(a, out))
+      })
+      second_of(outcome)
+    }
+    Zipped(source, other, pair) => walk_zip(source, other, pair, acc, f)
+    Chunked(source, size, whole) => walk_chunks(source, size, whole, acc, f)
+    Remembered(_) => walk_steps(s, acc, f)
+  }
+}
+
+/// `outcome` with `state` beside its accumulator.
+fn beside<S, A, E>(state: S, outcome: Result<A, E>) -> Result<(S, A), E> {
+  case outcome {
+    Ok(found) => Ok((state, found))
+    Err(reason) => Err(reason)
+  }
+}
+
+/// `outcome` without the state beside its accumulator.
+fn second_of<S, A, E>(outcome: Result<(S, A), E>) -> Result<A, E> {
+  case outcome {
+    Ok((_, found)) => Ok(found)
+    Err(reason) => Err(reason)
+  }
+}
+
+/// `outcome` inside a stage that can end by itself.
+fn failing<A, E>(outcome: Result<A, E>) -> Result<A, Halt<A, E>> {
+  case outcome {
+    Ok(found) => Ok(found)
+    Err(reason) => Err(Failed(reason))
+  }
+}
+
+/// `outcome` of a stage that can end by itself.
+fn halted<A, E>(outcome: Result<A, Halt<A, E>>) -> Result<A, E> {
+  case outcome {
+    Ok(found) => Ok(found)
+    Err(Full(found)) => Ok(found)
+    Err(Failed(reason)) => Err(reason)
+  }
+}
+
+fn walk_list<T, A, E>(xs: List<T>, acc: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  case xs {
+    [] => Ok(acc)
+    [item, ..rest] => case f(acc, item) {
+      Ok(found) => walk_list(rest, found, f)
+      stopped => stopped
+    }
+  }
+}
+
+fn walk_range<T, A, E>(
+  start: Int,
+  end: Int,
+  item: fn(Int) -> T,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  case start < end {
+    True => case f(acc, item(start)) {
+      Ok(found) => walk_range(start + 1, end, item, found, f)
+      stopped => stopped
+    }
+    False => Ok(acc)
+  }
+}
+
+fn walk_repeat<T, A, E>(item: T, times: Int, acc: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  case times > 0 {
+    True => case f(acc, item) {
+      Ok(found) => walk_repeat(item, times - 1, found, f)
+      stopped => stopped
+    }
+    False => Ok(acc)
+  }
+}
+
+/// It computes the next value only when `f` went on.
+fn walk_iterate<T, A, E>(
+  item: T,
+  g: fn(T) -> T,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  case f(acc, item) {
+    Ok(found) => walk_iterate(g(item), g, found, f)
+    stopped => stopped
+  }
+}
+
+fn walk_unfold<S, T, A, E>(
+  state: S,
+  g: fn(S) -> Option<(T, S)>,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  case g(state) {
+    Some((item, next_state)) => case f(acc, item) {
+      Ok(found) => walk_unfold(next_state, g, found, f)
+      stopped => stopped
+    }
+    None => Ok(acc)
+  }
+}
+
+/// It ends after a round that had no element.
+fn walk_cycle<T, A, E>(source: Seq<T>, acc: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  let round = walk(source, (False, acc), fn(both, item) {
+    let (_, a) = both
+    beside(True, f(a, item))
+  })
+  case round {
+    Ok((True, found)) => walk_cycle(source, found, f)
+    Ok((False, found)) => Ok(found)
+    Err(reason) => Err(reason)
+  }
+}
+
+fn walk_take<T, A, E>(
+  source: Seq<T>,
+  amount: Int,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  guard amount > 0 else {
+    Ok(acc)
+  }
+  let outcome = walk(source, (amount, acc), fn(both, item) {
+    let (left, a) = both
+    case f(a, item) {
+      Ok(found) => case left > 1 {
+        True => Ok((left - 1, found))
+        False => Err(Full(found))
+      }
+      Err(reason) => Err(Failed(reason))
+    }
+  })
+  case outcome {
+    Ok((_, found)) => Ok(found)
+    Err(Full(found)) => Ok(found)
+    Err(Failed(reason)) => Err(reason)
+  }
+}
+
+fn walk_drop<T, A, E>(
+  source: Seq<T>,
+  amount: Int,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  let outcome = walk(source, (amount, acc), fn(both, item) {
+    let (left, a) = both
+    case left > 0 {
+      True => Ok((left - 1, a))
+      False => beside(0, f(a, item))
+    }
+  })
+  second_of(outcome)
+}
+
+fn walk_zip<S, O, T, A, E>(
+  source: Seq<S>,
+  other: Seq<O>,
+  pair: fn(S, O) -> T,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  let outcome = walk(source, (other, acc), fn(both, item) {
+    let (others, a) = both
+    case step(others) {
+      More(second, rest) => case f(a, pair(item, second)) {
+        Ok(found) => Ok((rest, found))
+        Err(reason) => Err(Failed(reason))
+      }
+      Done => Err(Full(a))
+    }
+  })
+  case outcome {
+    Ok((_, found)) => Ok(found)
+    Err(Full(found)) => Ok(found)
+    Err(Failed(reason)) => Err(reason)
+  }
+}
+
+fn walk_chunks<S, T, A, E>(
+  source: Seq<S>,
+  size: Int,
+  whole: fn(List<S>) -> T,
+  acc: A,
+  f: fn(A, T) -> Result<A, E>,
+) -> Result<A, E> {
+  let outcome = walk(source, ([], 0, acc), fn(three, item) {
+    let (run, count, a) = three
+    let longer = [..run, item]
+    case count + 1 < size {
+      True => Ok((longer, count + 1, a))
+      False => case f(a, whole(longer)) {
+        Ok(found) => Ok(([], 0, found))
+        Err(reason) => Err(reason)
+      }
+    }
+  })
+  case outcome {
+    Ok(([], _, found)) => Ok(found)
+    Ok((run, _, found)) => f(found, whole(run))
+    Err(reason) => Err(reason)
+  }
+}
+
+/// Folds `s` one step at a time.
+fn walk_steps<T, A, E>(s: Seq<T>, acc: A, f: fn(A, T) -> Result<A, E>) -> Result<A, E> {
+  case step(s) {
+    More(item, rest) => case f(acc, item) {
+      Ok(found) => walk_steps(rest, found, f)
+      stopped => stopped
+    }
+    Done => Ok(acc)
+  }
+}
+
+// One step
+
+/// The first element of `s` and the rest.
+fn step<T>(s: Seq<T>) -> Step<T> {
+  case s {
+    Listed([]) => Done
+    Listed([item, ..rest]) => More(item, Listed(rest))
+    Ranged(start, end, item) => case start < end {
+      True => More(item(start), Ranged(start + 1, end, item))
+      False => Done
+    }
+    Repeated(item, times) => case times > 0 {
+      True => More(item, Repeated(item, times - 1))
+      False => Done
+    }
+    Iterated(item, g) => More(item, Following(item, g))
+    Following(before, g) => {
+      let item = g(before)
+      More(item, Following(item, g))
+    }
+    Unfolded(state, g) => case g(state) {
+      Some((item, next_state)) => More(item, Unfolded(next_state, g))
+      None => Done
+    }
+    Cycled(source) => case step(source) {
+      More(item, rest) => More(item, Appended(rest, s))
+      Done => Done
+    }
+    // No call may follow `read` (`from_reads`).
+    Reading(read) => case read() {
+      Item(item) => More(item, s)
+      Last(item) => More(item, Listed([]))
+      Nothing => Done
+    }
+    Mapped(source, g) => case step(source) {
+      More(item, rest) => More(g(item), Mapped(rest, g))
+      Done => Done
+    }
+    Kept(source, keep) => step_kept(source, keep)
+    Chosen(source, g) => step_chosen(source, g)
+    Joined(source, g) => step_joined(source, g)
+    Appended(first, second) => case step(first) {
+      More(item, rest) => More(item, Appended(rest, second))
+      Done => step(second)
+    }
+    Taken(source, amount) => case amount > 0 {
+      True => case step(source) {
+        More(item, rest) => More(item, Taken(rest, amount - 1))
+        Done => Done
+      }
+      False => Done
+    }
+    Dropped(source, amount) => step_dropped(source, amount)
+    TakenWhile(source, keep) => case step(source) {
+      More(item, rest) => case keep(item) {
+        True => More(item, TakenWhile(rest, keep))
+        False => Done
+      }
+      Done => Done
+    }
+    DroppedWhile(source, skip) => step_dropped_while(source, skip)
+    Carried(source, state, g) => case step(source) {
+      More(item, rest) => {
+        let (next_state, out) = g(state, item)
+        More(out, Carried(rest, next_state, g))
+      }
+      Done => Done
+    }
+    Zipped(source, other, pair) => case step(source) {
+      More(item, rest) => case step(other) {
+        More(second, others) => More(pair(item, second), Zipped(rest, others, pair))
+        Done => Done
+      }
+      Done => Done
+    }
+    Chunked(source, size, whole) => step_chunk(source, size, whole, [], 0)
+    Remembered(cell) => resolve(cell)
+  }
+}
+
+fn step_kept<T>(source: Seq<T>, keep: fn(T) -> Bool) -> Step<T> {
+  case step(source) {
+    More(item, rest) => case keep(item) {
+      True => More(item, Kept(rest, keep))
+      False => step_kept(rest, keep)
+    }
+    Done => Done
+  }
+}
+
+fn step_chosen<T>(source: Seq<Hidden>, g: fn(Hidden) -> Option<T>) -> Step<T> {
+  case step(source) {
+    More(item, rest) => case g(item) {
+      Some(found) => More(found, Chosen(rest, g))
+      None => step_chosen(rest, g)
+    }
+    Done => Done
+  }
+}
+
+fn step_joined<T>(source: Seq<Hidden>, g: fn(Hidden) -> Seq<T>) -> Step<T> {
+  case step(source) {
+    More(item, rest) => case step(g(item)) {
+      More(found, others) => More(found, Appended(others, Joined(rest, g)))
+      Done => step_joined(rest, g)
+    }
+    Done => Done
+  }
+}
+
+fn step_dropped<T>(source: Seq<T>, amount: Int) -> Step<T> {
+  case amount > 0 {
+    True => case step(source) {
+      More(_, rest) => step_dropped(rest, amount - 1)
+      Done => Done
+    }
+    False => step(source)
+  }
+}
+
+fn step_dropped_while<T>(source: Seq<T>, skip: fn(T) -> Bool) -> Step<T> {
+  case step(source) {
+    More(item, rest) => case skip(item) {
+      True => step_dropped_while(rest, skip)
+      False => More(item, rest)
+    }
+    Done => Done
+  }
+}
+
+fn step_chunk<T>(
+  source: Seq<Hidden>,
+  size: Int,
+  whole: fn(List<Hidden>) -> T,
+  run: List<Hidden>,
+  count: Int,
+) -> Step<T> {
+  guard count < size else {
+    More(whole(run), Chunked(source, size, whole))
+  }
+  case step(source) {
+    More(item, rest) => step_chunk(rest, size, whole, [..run, item], count + 1)
+    Done => case run {
+      [] => Done
+      _ => More(whole(run), Listed([]))
+    }
+  }
+}
+
+// Remembered elements (D-3280, D-3285)
+
+/// The step that `cell` keeps, computed by this fiber or another.
+fn resolve<T>(cell: Cell) -> Step<T> {
+  let (version, state) = sys_state(cell)
+  case state {
+    Ended => Done
+    Known(item, rest) => More(item, rest)
+    Broken(text, place) => sys_raise(text, place)
+    Open(source) => compute(cell, version, source)
+    Busy(source, gate) => {
+      let _ = sys_wait(gate)
+      // An unchanged version after the gate closed means that the fiber
+      // that computed was cancelled, and the element is open again.
+      case sys_state::<T>(cell) {
+        (now, _) when now == version => compute(cell, version, source)
+        _ => resolve(cell)
+      }
+    }
+  }
+}
+
+/// Computes the first step of `source` into `cell`, unless another fiber
+/// changed the cell since `version`.
+fn compute<T>(cell: Cell, version: Int, source: Seq<T>) -> Step<T> {
+  // `open` is the only `Sender`, so the gate closes when this fiber lets go
+  // of it, also when it unwinds.
+  let (open, gate) = sys_gate(0)
+  guard sys_replace(cell, version, Busy(source, gate), open) else {
+    resolve(cell)
+  }
+  // The cell of the next element is made first. After the step nothing is
+  // called but `sys_replace`, since the entry of a function can deliver a
+  // cancellation, which would drop what the step read (D-3280).
+  let next_cell = sys_cell(Open::<T>(Listed([])))
+  let outcome = scope_run(False, 0, 0, fn(_scope) {
+    case step(source) {
+      More(item, rest) => {
+        let kept = case rest {
+          Remembered(_) => rest
+          _ => {
+            let _ = sys_replace(next_cell, 0, Open(rest), open)
+            Remembered(next_cell)
+          }
+        }
+        let _ = sys_replace(cell, version + 1, Known(item, kept), open)
+        More(item, kept)
+      }
+      Done => {
+        let _ = sys_replace::<T>(cell, version + 1, Ended, open)
+        Done
+      }
+    }
+  })
+  case outcome {
+    Ok(found) => found
+    Err(Nil) => {
+      let (_, text, place) = take_failure()
+      let _ = sys_replace::<T>(cell, version + 1, Broken(text, place), open)
+      sys_raise(text, place)
+    }
+  }
+}

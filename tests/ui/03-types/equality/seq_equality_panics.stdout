@@ -1,0 +1,4 @@
+<Seq>
+Some(<Seq>)
+Err(Panic { message: "equality or hashing reached a function value or a handle", location: "std/seq.cheby:122:3" })
+Err(Panic { message: "equality or hashing reached a function value or a handle", location: "<unknown location>" })

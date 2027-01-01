@@ -39,7 +39,6 @@ Rank 1 is the next thing to start. Within a group, a lower rank goes first. Size
 | 15   | Format specs in interpolation, such as width and precision      | Language     | S    | Yes          | Nothing    | Tables and fixed-point output without helper calls; touches grammar and tree-sitter                                                                                    |
 | 16   | A benchmark of LLMs writing Cheby                               | Agents       | M    | Partly       | Nothing    | Measures whether the guide and helps cut agents' mistakes                                                                                                              |
 | 17   | Time zones and local time                                       | Std          | L    | Yes          | Nothing    | `time.md` leaves them out; calendars and local logs need them                                                                                                          |
-| 18   | `std::seq`, lazy sequences                                      | Std          | M    | Yes, paused  | Nothing    | Pipelines that build no list per stage; two answers already given                                                                                                      |
 
 ## Later, before v1
 
@@ -114,3 +113,4 @@ D-057 rules out macros and derive in v1, so neither is listed.
 | M5, the tooling                                                               | Milestone | D-2466                 |
 | M6's design, with M7 split off for 1.0                                        | Milestone | D-2467                 |
 | BigInt: text conversion below quadratic, division by zero at the caller       | Std       | D-2517, D-2520         |
+| `std::seq`, lazy sequences                                                    | Std       | D-3278, D-3287         |

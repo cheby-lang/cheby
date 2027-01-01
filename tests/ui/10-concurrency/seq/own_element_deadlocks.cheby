@@ -1,0 +1,21 @@
+// @mode: run-fail
+// @exit: 103
+// @decisions: D-3280
+// @milestone: M6
+//! An element that needs itself waits for itself, which is a deadlock.
+
+import std::channel
+import std::io
+import std::seq
+
+pub fn main() {
+  let (tx, rx) = channel::new::<seq::Seq<Int>>(1)
+  let s = seq::remember(seq::unfold(Nil, fn(_) {
+    let assert Ok(itself) = channel::receive(rx)
+    let first = seq::find(itself, fn(_) { True })
+    io::println("{first:?}")
+    None
+  }))
+  let assert Ok(Nil) = channel::send(tx, s)
+  let _ = seq::to_list(s)
+}

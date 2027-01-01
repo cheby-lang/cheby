@@ -42,6 +42,9 @@
 //! steps that a direct call of it is (`upsert.rs`). It is the one intrinsic
 //! whose direct call still goes through `BodyCx::call_kernel`, which makes
 //! those steps at the call site.
+//!
+//! `std::seq`'s private `sys_cast` is one so that it costs nothing and so that
+//! constant evaluation may run it: its body returns its parameter (D-3285).
 
 use cheby_iface::{FnSig, Ice, builtin};
 use cheby_types::thir;
@@ -78,11 +81,13 @@ pub enum Intrinsic {
     HeapToList,
     /// `std::map`'s `upsert`: the steps of `upsert.rs` (D-3117).
     MapUpsert,
+    /// `std::seq`'s `sys_cast`: its parameter (D-3285).
+    SeqCast,
 }
 
 impl Intrinsic {
     /// Every intrinsic, in table order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::ScopeRun,
         Self::ListPush,
         Self::ListPrepend,
@@ -92,6 +97,7 @@ impl Intrinsic {
         Self::HeapFromList,
         Self::HeapToList,
         Self::MapUpsert,
+        Self::SeqCast,
     ];
 
     /// The native symbol that names the intrinsic.
@@ -107,6 +113,7 @@ impl Intrinsic {
             Self::HeapFromList => "cheby_rt_std_heap_from_list",
             Self::HeapToList => "cheby_rt_std_heap_to_list",
             Self::MapUpsert => "cheby_rt_std_map_upsert",
+            Self::SeqCast => "cheby_rt_std_seq_cast",
         }
     }
 
@@ -128,6 +135,7 @@ static SYMBOLS: [&str; Intrinsic::ALL.len()] = [
     Intrinsic::HeapFromList.symbol(),
     Intrinsic::HeapToList.symbol(),
     Intrinsic::MapUpsert.symbol(),
+    Intrinsic::SeqCast.symbol(),
 ];
 
 /// The native symbols of the std intrinsics (D-693). The runtime never
@@ -161,7 +169,27 @@ pub(super) fn lower_intrinsic(
         | Intrinsic::HeapFromList
         | Intrinsic::HeapToList => stepped(intrinsic, f, sig, cx),
         Intrinsic::MapUpsert => upsert_body(f, sig, cx),
+        Intrinsic::SeqCast => cast(f, sig, cx),
     }
+}
+
+/// The body of `std::seq`'s `sys_cast`, `(value: A) -> B`: it returns
+/// `value`, since a type variable's values are uniform words whatever they
+/// are (D-021, D-3285).
+fn cast(f: &thir::FnDef, sig: &FnSig, cx: &LowerCx<'_>) -> Result<Function, Ice> {
+    let globals = cx.defs.globals;
+    let reprs: Vec<Repr> = sig.params.iter().map(|p| repr_of(p.ty, globals)).collect();
+    let ([value], [Repr::Value]) = (&*sig.params, reprs.as_slice()) else {
+        return Err(signature_ice(Intrinsic::SeqCast, &reprs));
+    };
+    if repr_of(sig.ret, globals) != Repr::Value {
+        return Err(signature_ice(Intrinsic::SeqCast, &reprs));
+    }
+    let mut b = FunctionBuilder::new(FnKey::Item(f.def), Abi::Cheby, Repr::Value, f.span)?;
+    b.set_entry_loc(&cx.location(f.span)?)?;
+    let value = b.add_param(Repr::Value, Some(value.name), Some(value.ty))?;
+    b.terminate(Terminator::Return(Operand::Local(value)))?;
+    b.finish()
 }
 
 /// The body of `std::list`'s `push` or `prepend`, `(xs: List<T>, item: T)
@@ -367,7 +395,8 @@ fn stepped_params(intrinsic: Intrinsic) -> &'static [Repr] {
         Intrinsic::ScopeRun
         | Intrinsic::ListPush
         | Intrinsic::ListPrepend
-        | Intrinsic::MapUpsert => &[],
+        | Intrinsic::MapUpsert
+        | Intrinsic::SeqCast => &[],
     }
 }
 
@@ -466,7 +495,8 @@ fn stepped(
                 | Intrinsic::ListPrepend
                 | Intrinsic::ListSortWith
                 | Intrinsic::HeapToList
-                | Intrinsic::MapUpsert => RuntimeFn::HeapHeapify,
+                | Intrinsic::MapUpsert
+                | Intrinsic::SeqCast => RuntimeFn::HeapHeapify,
             };
             let slot = result(
                 b.call_runtime(RuntimeFn::HeapSlot, Vec::new())?,
@@ -481,7 +511,8 @@ fn stepped(
         Intrinsic::ScopeRun
         | Intrinsic::ListPush
         | Intrinsic::ListPrepend
-        | Intrinsic::MapUpsert => {
+        | Intrinsic::MapUpsert
+        | Intrinsic::SeqCast => {
             return Err(signature_ice(intrinsic, &reprs));
         }
     };
