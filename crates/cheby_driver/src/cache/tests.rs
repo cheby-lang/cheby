@@ -14,20 +14,24 @@ use super::store::{BLOB_MAGIC, HEADER_LEN, RECORD_MAGIC};
 use super::*;
 
 /// A fresh directory under the system's temporary directory, deleted on
-/// drop.
-struct TestDir(PathBuf);
+/// drop. It is the owner's alone on Unix, whatever the umask, so a test can
+/// open it as a store's root (D-959).
+pub(super) struct TestDir(PathBuf);
 
 impl TestDir {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         static N: AtomicU64 = AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("cheby-k1-{}-{n}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir).unwrap();
         Self(dir)
     }
 
-    fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         &self.0
     }
 }
