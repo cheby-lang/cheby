@@ -1,0 +1,4 @@
+property failed after 1 case, shrunk in 0 runs
+panicked at tests/ui/10-concurrency/property/outside_seq_in_case.cheby:31:13:
+a Seq from outside the case was used inside it
+ok

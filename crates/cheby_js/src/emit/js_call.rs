@@ -23,6 +23,7 @@ const TELLERS: &[&str] = &[
     "std::net",
     "std::process",
     "std::selector",
+    "std::seq",
 ];
 
 /// The std kernels that panic where native has a result, because an `Int`

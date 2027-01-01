@@ -24,10 +24,14 @@ impl TestDir {
         let n = N.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!("cheby-k1-{}-{n}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).unwrap();
+        let created = {
+            use std::os::unix::fs::DirBuilderExt as _;
+            fs::DirBuilder::new().mode(0o700).create(&dir)
+        };
+        #[cfg(not(unix))]
+        let created = fs::create_dir(&dir);
+        created.unwrap();
         Self(dir)
     }
 

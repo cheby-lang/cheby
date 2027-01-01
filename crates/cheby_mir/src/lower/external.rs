@@ -406,11 +406,18 @@ const DIRECT_MODULES: [&str; 16] = [
     "u8", "u16", "u32", "u64",
 ];
 
+/// The kernels of other std modules that a direct call calls at the call
+/// site too. `std::seq` stores an element right after it was computed, and a
+/// wrapper's entry could deliver a cancellation in between, which would drop
+/// what a read gave (D-3280, D-3285). The kernel makes no effect check: only a
+/// cell reaches it, and making one is E0077 in a constant.
+const DIRECT_KERNELS: [&str; 1] = ["cheby_seq_sys_replace"];
+
 /// The native symbol that a direct call of `def` calls in place of its
 /// wrapper, when `def` is bound to a plain kernel: a std function whose
 /// interface carries the binding (`FnSig::kernel`: an
 /// `@external(native, …)` without `@std_context` or `@blocking`), of
-/// one of [`DIRECT_MODULES`], whose symbol is no intrinsic (D-693) but
+/// one of [`DIRECT_MODULES`] or one of [`DIRECT_KERNELS`], whose symbol is no intrinsic (D-693) but
 /// `map::upsert`'s, whose steps a call makes itself (`upsert.rs`), and
 /// whose type parameters have no bounds. Every other function, a
 /// package's `@external` included (D-940), is called through its slot.
@@ -441,7 +448,8 @@ pub fn kernel_called<'a>(sig: &'a FnSig, info: &ModuleInfo) -> Option<&'a str> {
     }
     let direct = info.package == PackageId::STD
         && matches!(info.path.segments(), [std, module]
-            if std == "std" && DIRECT_MODULES.contains(&module.as_str()));
+            if std == "std"
+                && (DIRECT_MODULES.contains(&module.as_str()) || DIRECT_KERNELS.contains(&symbol)));
     direct.then_some(symbol)
 }
 

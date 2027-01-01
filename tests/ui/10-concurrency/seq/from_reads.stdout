@@ -1,0 +1,5 @@
+[Ok("a"), Ok("1")]
+Ok(33)
+Ok(["one", "closed"])
+[Ok(1), Ok(2), Err("three")]
+Ok(4)

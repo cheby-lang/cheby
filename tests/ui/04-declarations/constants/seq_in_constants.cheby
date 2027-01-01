@@ -1,0 +1,16 @@
+// @mode: run-pass
+// @decisions: D-3284
+// @milestone: M6
+//! A constant may be computed with sequences.
+
+import std::io
+import std::seq
+
+const squares: List<Int> = seq::range(1, 6)
+  |> seq::map(_, fn(n) { n * n })
+  |> seq::take_while(_, fn(n) { n < 20 })
+  |> seq::to_list
+
+pub fn main() {
+  io::println("{squares:?}")
+}

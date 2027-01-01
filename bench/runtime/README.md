@@ -19,6 +19,7 @@ is that each checksum matches the baseline's.
 | `collections/`     | The collections group: the seven Cheby collections (D-664)                    |
 | `json/`            | The JSON group: parsing, decoding and writing JSON (D-899)                    |
 | `kernels/`         | The kernels group: calls of the functions the kernel review measured (D-3113) |
+| `seq/`             | The seq group: lazy sequences against lists (D-3286)                          |
 | `baseline-m1.json` | M1's results for the RC group, the committed reference                        |
 
 The RC group has five benchmarks:
@@ -94,6 +95,18 @@ second argument, a part of a function's name or `all`, the program prints the ti
 cd bench/runtime/kernels/calls
 cheby run --release -- 100000 list::
 ```
+
+The seq group times `std::seq` against `std::list` for D-3286: `texts` may take at most 15% longer than
+`texts_list`, and `ranges` must be faster than `ranges_list`. The two programs of a pair do the same work
+and print the same checksum. The group is reported, never gated, and has no baseline file. `texts` and
+`texts_list` run for about 0.3 seconds:
+
+| Benchmark     | Default | What it does                                                                                     |
+| ------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `texts`       | 1,000   | short texts trimmed, tested, parsed and formatted with `std::seq`, folded and made a list        |
+| `texts_list`  | 1,000   | the same with `std::list`                                                                        |
+| `ranges`      | 1,000   | a range mapped and filtered with `std::seq`, folded whole, and searched up to an eighth of it    |
+| `ranges_list` | 1,000   | the same with `std::list`                                                                        |
 
 A group is a directory of `bench/runtime`, and its benchmarks are the subdirectories that hold a
 `cheby.toml`. A new group or benchmark needs no change to the command.

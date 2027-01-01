@@ -8,16 +8,18 @@
 //! and `Writer` are 49 to 51 (D-1919), handles with a payload whose
 //! finalizers kill a child still running and close its pipes
 //! (`process.rs`). `std::digest`'s `Hasher` is 52 (D-2133), whose payload
-//! holds a hash's state and owns no Cheby word (`digest.rs`).
+//! holds a hash's state and owns no Cheby word (`digest.rs`). The cell of a
+//! remembered element of `std::seq` is 53 (D-3285), whose payload owns the
+//! element's state (`seq.rs`).
 //!
 //! They are handles: `==` and hashing stop on them with the catchable
 //! panic of a function value, and their debug text is `<Sender>`,
 //! `<Receiver>`, `<Fiber>`, `<Scope>`, `<Selector>`, `<Context>`, `<Child>`,
-//! `<Reader>`, `<Writer>` or `<Hasher>`, exactly
+//! `<Reader>`, `<Writer>`, `<Hasher>` or `<Seq>`, exactly
 //! as for a value of an external type (D-233, D-590), through the kinds'
 //! `handle` flag ([`CustomKind::handle`]).
 //!
-//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 52 are 24
+//! (D-750) The objects of kinds 40 to 43, 45 to 47 and 49 to 53 are 24
 //! bytes: the header, a pointer to the boxed Rust payload
 //! ([`HandlePayload`], boxed with its stamp as [`Stamped`]), and a pointer
 //! to the payload's vtable. The payload is shared by every copy of the
@@ -96,7 +98,7 @@ use crate::panic::{PanicReport, UNKNOWN_LOCATION, fatal};
 
 /// The Rust state behind a `Sender`, `Receiver`, `Fiber` or `Scope` handle
 /// (kinds 40 to 43), a `File`, `Listener` or `Connection` (45 to 47), or a
-/// `Child`, `Reader` or `Writer` (49 to 51), or a `Hasher` (52), owned by the
+/// `Child`, `Reader` or `Writer` (49 to 51), a `Hasher` (52) or a cell of `std::seq` (53), owned by the
 /// handle object and shared by every copy of the value.
 pub(crate) trait HandlePayload: Sized + Send + Sync + 'static {
     /// Runs once, with the payload moved out of its box, which is freed
@@ -128,7 +130,7 @@ struct Stamped<P> {
     inner: P,
 }
 
-/// The handle kinds with a payload: 40 to 43, 45 to 47 and 49 to 52.
+/// The handle kinds with a payload: 40 to 43, 45 to 47 and 49 to 53.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HandleKind {
     /// A channel's sending handle, `std::channel.Sender` (40).
@@ -165,6 +167,9 @@ pub(crate) enum HandleKind {
     Writer,
     /// A hash in progress, `std::digest.Hasher` (52, D-2133).
     Hasher,
+    /// The cell of a remembered element, `std::seq`'s private `Cell` (53,
+    /// D-3285). It is named after the type that a program sees.
+    Seq,
 }
 
 impl HandleKind {
@@ -182,6 +187,7 @@ impl HandleKind {
             Self::Reader => ids::READER,
             Self::Writer => ids::WRITER,
             Self::Hasher => ids::HASHER,
+            Self::Seq => ids::SEQ,
         }
     }
 
@@ -199,11 +205,12 @@ impl HandleKind {
             Self::Reader => &READER_KIND,
             Self::Writer => &WRITER_KIND,
             Self::Hasher => &HASHER_KIND,
+            Self::Seq => &SEQ_KIND,
         }
     }
 
     /// The bare type name of the kind, as the handle panic names it
-    /// (D-2055): `Sender`, …, `Child`, `Reader`, `Writer` or `Hasher`, never with
+    /// (D-2055): `Sender`, …, `Child`, `Reader`, `Writer`, `Hasher` or `Seq`, never with
     /// its module.
     pub(crate) fn name(self) -> &'static str {
         self.custom().name
@@ -804,6 +811,7 @@ static CHILD_KIND: CustomKind = handle_kind("Child");
 static READER_KIND: CustomKind = handle_kind("Reader");
 static WRITER_KIND: CustomKind = handle_kind("Writer");
 static HASHER_KIND: CustomKind = handle_kind("Hasher");
+static SEQ_KIND: CustomKind = handle_kind("Seq");
 
 /// The selector node kind.
 static SELECTOR_KIND: CustomKind = CustomKind {
@@ -831,7 +839,7 @@ static CONTEXT_KIND: CustomKind = CustomKind {
     shape: layout::KindShape::Opaque,
 };
 
-/// Registers the thirteen kinds once per process. The layout table's builtin
+/// Registers the fourteen kinds once per process. The layout table's builtin
 /// initialization calls it, so they are known before any object exists.
 pub(crate) fn register() {
     static ONCE: Once = Once::new();
@@ -850,6 +858,7 @@ pub(crate) fn register() {
             (ids::READER, &READER_KIND),
             (ids::WRITER, &WRITER_KIND),
             (ids::HASHER, &HASHER_KIND),
+            (ids::SEQ, &SEQ_KIND),
         ] {
             if let Err(error) = layout::register_builtin(id, LayoutInfo::custom(kind)) {
                 fatal(format_args!("cannot register handle layout {id}: {error}"));
@@ -947,7 +956,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_kinds_are_registered_at_40_to_52() {
+    fn the_kinds_are_registered_at_40_to_53() {
         // Any builtin lookup registers them.
         assert!(layout::get(ids::STRING).is_some());
         for (id, name) in [
@@ -964,6 +973,7 @@ pub(crate) mod tests {
             (ids::READER, "Reader"),
             (ids::WRITER, "Writer"),
             (ids::HASHER, "Hasher"),
+            (ids::SEQ, "Seq"),
         ] {
             let info = layout::get(id).unwrap();
             assert_eq!(&*info.type_name, name);
@@ -1551,10 +1561,12 @@ pub(crate) mod tests {
             }
             // `std::digest`'s `Hasher`, after `Writer` (D-2133).
             words.push(counted(HandleKind::Hasher, &finalized, Vec::new()));
+            // `std::seq`'s cells, after `Hasher` (D-3285).
+            words.push(counted(HandleKind::Seq, &finalized, Vec::new()));
             let expected = if cfg!(debug_assertions) {
-                [1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1]
+                [1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1]
             } else {
-                [0; 13]
+                [0; 14]
             };
             assert_eq!(domain.live_kinds(), expected);
             let line = alloc::leaked_kinds_line(domain.live_kinds(), domain.live_objects());
@@ -1564,7 +1576,7 @@ pub(crate) mod tests {
                     Some(
                         "note: leaked 1 <Sender>, 2 <Receiver>, 1 <Fiber>, 1 <Scope>, \
                          1 <Selector>, 1 <File>, 1 <Listener>, 1 <Connection>, 2 <Context>, \
-                         1 <Child>, 1 <Reader>, 1 <Writer>, 1 <Hasher>"
+                         1 <Child>, 1 <Reader>, 1 <Writer>, 1 <Hasher>, 1 <Seq>"
                     )
                 );
             } else {
@@ -1573,7 +1585,10 @@ pub(crate) mod tests {
             release(words);
             let other = string("other");
             if cfg!(debug_assertions) {
-                assert_eq!(domain.live_kinds(), [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+                assert_eq!(
+                    domain.live_kinds(),
+                    [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                );
                 assert_eq!(
                     alloc::leaked_kinds_line(domain.live_kinds(), domain.live_objects()).as_deref(),
                     Some("note: leaked 1 <Receiver>, and 1 object of other kinds")
@@ -1581,7 +1596,7 @@ pub(crate) mod tests {
             }
             release([receiver, other]);
         });
-        assert_eq!(domain.live_kinds(), [0; 13]);
+        assert_eq!(domain.live_kinds(), [0; 14]);
         assert_eq!(domain.live_objects(), 0);
         assert_eq!(alloc::leaked_kinds_line(domain.live_kinds(), 0), None);
     }

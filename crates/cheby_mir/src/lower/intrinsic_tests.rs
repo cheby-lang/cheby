@@ -336,7 +336,7 @@ fn intrinsic_scope_run_passes_validation() {
 
 /// The table holds `scope_run` under its runtime name (D-693), then
 /// `std::list`'s `push`, `prepend` and `sort_with`, then the updates of
-/// `std::heap` and `std::map`'s `upsert`.
+/// `std::heap`, `std::map`'s `upsert` and `std::seq`'s cast.
 #[test]
 fn intrinsic_table() {
     assert_eq!(
@@ -350,12 +350,17 @@ fn intrinsic_table() {
             "cheby_rt_std_heap_pop",
             "cheby_rt_std_heap_from_list",
             "cheby_rt_std_heap_to_list",
-            "cheby_rt_std_map_upsert"
+            "cheby_rt_std_map_upsert",
+            "cheby_rt_std_seq_cast"
         ]
     );
     assert_eq!(
         Intrinsic::from_symbol("cheby_rt_std_list_sort_with"),
         Some(Intrinsic::ListSortWith)
+    );
+    assert_eq!(
+        Intrinsic::from_symbol("cheby_rt_std_seq_cast"),
+        Some(Intrinsic::SeqCast)
     );
     // The kernel a direct call no longer reaches is no intrinsic.
     assert_eq!(Intrinsic::from_symbol("cheby_list_append"), None);

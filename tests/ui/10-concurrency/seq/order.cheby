@@ -1,0 +1,39 @@
+// @mode: run-pass
+// @decisions: D-3278, D-3279, D-3281
+// @milestone: M6
+// @profiles: debug, release
+//! Making a sequence calls nothing. Each element passes through every stage
+//! before the next one is computed, nothing is computed ahead, and a second
+//! use runs the callbacks again.
+
+import std::io
+import std::seq
+
+fn traced(name: String, s: seq::Seq<Int>) -> seq::Seq<Int> {
+  seq::map(s, fn(n) {
+    io::println("  {name} {n}")
+    n
+  })
+}
+
+pub fn main() {
+  let numbers = seq::iterate(1, fn(n) { n + 1 })
+  let evens = traced("first", numbers)
+    |> seq::filter(_, fn(n) { n % 2 == 0 })
+    |> traced("second", _)
+    |> seq::take(_, 2)
+  io::println("made")
+  let once = seq::to_list(evens)
+  io::println("{once:?}")
+  let found = seq::find(evens, fn(n) { n > 1 })
+  io::println("{found:?}")
+  io::println("zip asks the first sequence first")
+  let pairs = seq::zip(traced("left", seq::range(0, 1)), traced("right", seq::range(5, 9)))
+  let paired = seq::to_list(pairs)
+  io::println("{paired:?}")
+  io::println("next takes one step")
+  let assert Some((first, rest)) = seq::next(traced("step", seq::range(7, 9)))
+  io::println("{first}")
+  let others = seq::to_list(rest)
+  io::println("{others:?}")
+}

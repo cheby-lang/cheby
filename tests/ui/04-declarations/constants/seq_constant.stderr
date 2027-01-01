@@ -1,0 +1,10 @@
+error[E0068]: the constant `numbers` has a type that contains a function
+ --> tests/ui/04-declarations/constants/seq_constant.cheby:8:16
+  |
+8 | const numbers: seq::Seq<Int> = seq::range(0, 3)
+  |                ^^^^^^^^^^^^^ this type contains `fn(Int) -> Int`
+  |
+  = note: `seq::Seq<Int>` has a field of type `fn(Int) -> Int`
+  = note: a constant's value is computed at compile time and embedded in the program, which cannot hold functions
+  = help: declare a function instead, which can be called wherever the constant would be used
+

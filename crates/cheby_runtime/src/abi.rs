@@ -249,9 +249,11 @@ pub mod layout {
     pub const WRITER: LayoutId = 51;
     /// `std::digest`'s `Hasher` (D-2133).
     pub const HASHER: LayoutId = 52;
+    /// The cell of a remembered element of `std::seq` (D-3285).
+    pub const SEQ: LayoutId = 53;
     /// The first id of the runtime-defined kinds registered with
     /// `layout::register_builtin` (list and map nodes, the handle kinds 40
-    /// to 52, the others to 63 reserved).
+    /// to 53, the others to 63 reserved).
     pub const CUSTOM_FIRST: LayoutId = LIST_FIRST;
     /// The last id reserved for builtin collection nodes (F3, F4).
     pub const BUILTIN_RESERVED_END: LayoutId = 63;
@@ -994,7 +996,7 @@ pub mod sym {
     pub const COUNTING_OFF: u8 = crate::stats::COUNTING_OFF;
     /// Std externals whose bodies the compiler generates (D-693, D-1758).
     /// Never registered.
-    pub const INTRINSICS: [&str; 9] = [
+    pub const INTRINSICS: [&str; 10] = [
         "cheby_rt_scope_run",
         "cheby_rt_std_list_push",
         "cheby_rt_std_list_prepend",
@@ -1004,6 +1006,7 @@ pub mod sym {
         "cheby_rt_std_heap_from_list",
         "cheby_rt_std_heap_to_list",
         "cheby_rt_std_map_upsert",
+        "cheby_rt_std_seq_cast",
     ];
     /// `void cheby_io_print(void *ctx, uint64_t text)`, `text` borrowed;
     /// `@std_context` (D-2042).
@@ -1386,6 +1389,8 @@ mod tests {
         );
         // D-2133: `std::digest`'s `Hasher`.
         assert_eq!(layout::HASHER, 52);
+        // D-3285: a cell of `std::seq`.
+        assert_eq!(layout::SEQ, 53);
         // Intrinsics get generated bodies and are never registered (D-693).
         for intrinsic in sym::INTRINSICS {
             assert!(intrinsic.starts_with("cheby_rt_"));

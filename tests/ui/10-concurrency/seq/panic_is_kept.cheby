@@ -1,0 +1,31 @@
+// @mode: run-pass
+// @decisions: D-3280
+// @milestone: M6
+// @profiles: debug, release
+//! A panic while an element is remembered is kept: every reader gets the same
+//! message and location, and the callback does not run again. The elements
+//! before it stay.
+
+import std::fiber
+import std::io
+import std::seq
+
+pub fn main() {
+  let values = seq::range(0, 5)
+    |> seq::map(_, fn(n) {
+      io::println("computing {n}")
+      case n {
+        2 => panic as "no element {n}"
+        _ => n
+      }
+    })
+    |> seq::remember
+  let first = fiber::scope(fn(_) { seq::to_list(values) })
+  io::println("{first:?}")
+  let second = fiber::scope(fn(_) { seq::to_list(values) })
+  io::println("{second:?}")
+  let before = values
+    |> seq::take(_, 2)
+    |> seq::to_list
+  io::println("{before:?}")
+}

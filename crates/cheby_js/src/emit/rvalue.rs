@@ -868,6 +868,16 @@ const WAITS_OF_ITS_OWN: &[(&str, &str)] = &[
     ("std::process", "with_child"),
     ("std::selector", "select"),
     ("std::selector", "select_now"),
+    ("std::seq", "all"),
+    ("std::seq", "any"),
+    ("std::seq", "each"),
+    ("std::seq", "find"),
+    ("std::seq", "find_map"),
+    ("std::seq", "fold"),
+    ("std::seq", "next"),
+    ("std::seq", "to_list"),
+    ("std::seq", "try_each"),
+    ("std::seq", "try_fold"),
 ];
 
 /// Whether `e` is a name or a field of one, which may be written twice.

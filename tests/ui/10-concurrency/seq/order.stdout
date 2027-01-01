@@ -1,0 +1,21 @@
+made
+  first 1
+  first 2
+  second 2
+  first 3
+  first 4
+  second 4
+[2, 4]
+  first 1
+  first 2
+  second 2
+Some(2)
+zip asks the first sequence first
+  left 0
+  right 5
+[(0, 5)]
+next takes one step
+  step 7
+7
+  step 8
+[8]

@@ -234,6 +234,10 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/selector.cheby"),
     },
     StdModule {
+        path: "seq",
+        source: include_str!("../../../std/seq.cheby"),
+    },
+    StdModule {
         path: "set",
         source: include_str!("../../../std/set.cheby"),
     },

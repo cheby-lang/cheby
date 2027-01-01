@@ -1,0 +1,40 @@
+// @mode: run-pass
+// @decisions: D-3279, D-3280
+// @milestone: M6
+// @profiles: debug, release
+//! No stage needs stack for each element, and neither does dropping a long
+//! remembered sequence.
+
+import std::io
+import std::seq
+
+fn steps(s: seq::Seq<Int>, sum: Int) -> Int {
+  case seq::next(s) {
+    Some((n, rest)) => steps(rest, sum + n)
+    None => sum
+  }
+}
+
+pub fn main() {
+  let long = seq::range(0, 100_000)
+  let last = long
+    |> seq::filter(_, fn(n) { n == 99_999 })
+    |> steps(_, 0)
+  io::println("{last}")
+  let dropped = long
+    |> seq::drop(_, 99_998)
+    |> steps(_, 0)
+  io::println("{dropped}")
+  let none = long
+    |> seq::flat_map(_, fn(_) { seq::range(0, 0) })
+    |> steps(_, 0)
+  io::println("{none}")
+  let turns = seq::cycle(seq::range(0, 3))
+    |> seq::take(_, 100_000)
+    |> steps(_, 0)
+  io::println("{turns}")
+  let kept = seq::remember(long)
+  let once = steps(kept, 0)
+  let twice = steps(kept, 0)
+  io::println("{once} {twice}")
+}

@@ -1,0 +1,25 @@
+// @mode: run-pass
+// @decisions: D-3284
+// @milestone: M6
+//! `==` and hashing panic when they reach a sequence, and it debug-prints as
+//! `<Seq>`.
+
+import std::fiber
+import std::io
+import std::seq
+import std::set
+
+fn same<T>(a: T, b: T) -> Bool {
+  a == b
+}
+
+pub fn main() {
+  let s = seq::range(0, 3)
+  io::println("{s:?}")
+  let held = Some(seq::remember(s))
+  io::println("{held:?}")
+  let compared = fiber::scope(fn(_) { same(s, s) })
+  io::println("{compared:?}")
+  let hashed = fiber::scope(fn(_) { set::size(set::insert(set::new(), s)) })
+  io::println("{hashed:?}")
+}

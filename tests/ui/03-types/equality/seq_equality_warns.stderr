@@ -1,0 +1,18 @@
+warning[W0011]: `==` on a type that contains a sequence
+  --> tests/ui/03-types/equality/seq_equality_warns.cheby:14:3
+   |
+14 |   a == b
+   |   ^^^^^^ `seq::Seq<Int>` is or contains a lazy sequence
+   |
+   = note: `==` and `!=` panic when they reach a sequence value at run time
+   = help: compare the lists that `seq::to_list` gives
+
+warning[W0011]: `!=` on a type that contains a sequence
+  --> tests/ui/03-types/equality/seq_equality_warns.cheby:18:3
+   |
+18 |   a != b
+   |   ^^^^^^ `Source` is or contains a lazy sequence
+   |
+   = note: `==` and `!=` panic when they reach a sequence value at run time
+   = help: compare the lists that `seq::to_list` gives
+

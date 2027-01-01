@@ -1,0 +1,40 @@
+// @mode: run-pass
+// @decisions: D-2055, D-3288
+// @milestone: M6
+//! A sequence that remembers and was made outside a case panics where the case
+//! reads it. One that does not remember may be used on both sides.
+
+import std::fiber
+import std::io
+import std::list
+import std::property
+import std::seq
+import std::string
+
+/// Prints what a property in `outcome` ended with, but its seed and replay line.
+fn shown(outcome: Result<Nil, fiber::Panic>) {
+  case outcome {
+    Ok(_) => io::println("ok")
+    Err(failure) => {
+      let lines = string::split(fiber::message(failure), "\n")
+      let kept = list::filter(lines, fn(line) { !string::starts_with(line, "seed:") })
+      io::println(string::join(kept, "\n"))
+    }
+  }
+}
+
+fn main() {
+  let plain = seq::range(0, 3)
+  let outside = seq::remember(plain)
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    let _ = seq::to_list(outside)
+    Nil
+  }))
+  shown(fiber::scope(fn(_) {
+    use <- property::check()
+    assert seq::to_list(plain) == [0, 1, 2]
+    assert seq::to_list(seq::remember(plain)) == [0, 1, 2]
+    Nil
+  }))
+}

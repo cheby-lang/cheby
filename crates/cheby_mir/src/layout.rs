@@ -338,13 +338,16 @@ pub struct ExternalDesc {
     pub js_drop: Option<(Box<str>, Box<str>)>,
 }
 
-/// Std's handle types (D-647, D-982, D-1583, D-1919, D-2133): external types of
-/// their modules whose values are runtime kinds 40 to 52, which the runtime
+/// Std's handle types (D-647, D-982, D-1583, D-1919, D-2133, D-3285): external types of
+/// their modules whose values are runtime kinds 40 to 53, which the runtime
 /// registers itself (D-703), so no module record lists them. `std::context`'s
 /// private `Bindings` is listed with them, although its values are no
 /// handle objects: they are the runtime's map roots (layout 32) or its
-/// static empty map, whose kinds the runtime registers too (D-1584).
-const STD_HANDLE_TYPES: [(&str, &str); 14] = [
+/// static empty map, whose kinds the runtime registers too (D-1584). So are
+/// the private types of `std::seq`: a `Cell` is of kind 53, a `Gate` is a
+/// `Sender` or a `Receiver`, a `Scope` is `std::fiber`'s, and a `Hidden` is a
+/// value of any type (D-3285).
+const STD_HANDLE_TYPES: [(&str, &str); 18] = [
     ("std::channel", "Sender"),
     ("std::channel", "Receiver"),
     ("std::fiber", "Fiber"),
@@ -359,11 +362,15 @@ const STD_HANDLE_TYPES: [(&str, &str); 14] = [
     ("std::process", "Reader"),
     ("std::process", "Writer"),
     ("std::digest", "Hasher"),
+    ("std::seq", "Cell"),
+    ("std::seq", "Gate"),
+    ("std::seq", "Hidden"),
+    ("std::seq", "Scope"),
 ];
 
 /// The external types `module`'s interface declares (§12.5.3), in
-/// `DefIndex` order, without std's handle types (runtime kinds 40 to 52,
-/// D-647, D-703, D-982, D-1583, D-1919, D-2133, and `std::context`'s `Bindings`, D-1584), each
+/// `DefIndex` order, without std's handle types (runtime kinds 40 to 53,
+/// D-647, D-703, D-982, D-1583, D-1919, D-2133, D-3285, and `std::context`'s `Bindings`, D-1584), each
 /// with its name and type key (D-559): the `externals` table of the
 /// module's record (D-919, D-920).
 ///

@@ -1,0 +1,8 @@
+error[E0077]: evaluating the constant `numbers` reached an effect
+ --> tests/ui/04-declarations/constants/seq_remembered_in_constants_e0077.cheby:8:7
+  |
+8 | const numbers: List<Int> = seq::to_list(seq::remember(seq::range(0, 3)))
+  |       ^^^^^^^ this constant is computed at compile time
+  |
+  = note: it reached the external function `cheby_seq_sys_cell`; only the kernels of `std::list`, `std::map`, `std::set`, `std::string`, `std::bytes` and the numeric modules run at compile time
+

@@ -1,0 +1,61 @@
+//! Runtime benchmark of the seq group: pipelines from a range with `std::seq`,
+//! one folded whole and one that stops early. `ranges_list` is the same with
+//! `std::list` (D-3286).
+
+import std::env
+import std::int
+import std::io
+import std::seq
+
+/// The size when no argument is given.
+const default_size: Int = 1_000
+
+/// How many times the pipeline runs.
+const rounds: Int = 10_000
+
+/// Keeps the checksum small.
+const modulus: Int = 1_000_000_007
+
+fn main() {
+  let n = size(env::args())
+  fn run(round, total) {
+    case {
+      round == rounds => total
+      _ => run(round + 1, (total + folded(n, round) + early(n)) % modulus)
+    }
+  }
+  let checksum = run(0, 0)
+  io::println("size: {n}")
+  io::println("checksum: {checksum}")
+}
+
+/// The size from the first program argument, or `default_size`.
+fn size(args: List<String>) -> Int {
+  case args {
+    [] => default_size
+    [first, ..] => {
+      let assert Ok(n) = int::parse(first)
+      n
+    }
+  }
+}
+
+/// A fold over every element.
+fn folded(n: Int, salt: Int) -> Int {
+  seq::range(0, n)
+  |> seq::map(_, fn(x) { x * 3 + salt })
+  |> seq::filter(_, fn(x) { x % 2 == 0 })
+  |> seq::fold(_, 0, fn(acc, x) { (acc + x) % modulus })
+}
+
+/// The first element past an eighth of the way.
+fn early(n: Int) -> Int {
+  let found = seq::range(0, n)
+    |> seq::map(_, fn(x) { x * 3 + 1 })
+    |> seq::filter(_, fn(x) { x % 2 == 0 })
+    |> seq::find(_, fn(x) { x > n * 3 / 8 })
+  case found {
+    Some(x) => x
+    None => 0
+  }
+}

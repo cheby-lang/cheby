@@ -1,0 +1,76 @@
+// @mode: run-pass
+// @decisions: D-3280, D-3282
+// @capabilities: file-read, file-write
+// @milestone: M6
+// @profiles: debug, release
+//! `seq::from_reads` ends after its first `Err`, never calls `read` again for
+//! an element it has, and gives the lines of standard input.
+
+import std::channel
+import std::file
+import std::filepath
+import std::int
+import std::io
+import std::list
+import std::result
+import std::seq
+
+pub fn main() -> Result<Nil, io::Error> {
+  let lines = seq::from_reads(io::read_line)
+  let firsts = lines
+    |> seq::take(_, 2)
+    |> seq::to_list
+  io::println("{firsts:?}")
+  let total = {
+    use sum, line <- seq::try_fold(lines, 0)
+    use text <- result::try(line)
+    Ok(sum + option_or_zero(int::parse(text)))
+  }
+  io::println("{total:?}")
+
+  closed()
+  let (tx, rx) = channel::new::<Int>(4)
+  let assert Ok(Nil) = channel::send_all(tx, [1, 2, 3, 4])
+  let values = seq::from_reads(fn() {
+    case channel::receive(rx) {
+      Ok(3) => Err("three")
+      Ok(n) => Ok(Some(n))
+      Err(Nil) => Ok(None)
+    }
+  })
+  let all = seq::to_list(values)
+  io::println("{all:?}")
+  let left = channel::receive(rx)
+  io::println("{left:?}")
+  Ok(Nil)
+}
+
+/// A sequence used after its file is closed ends with an error.
+fn closed() {
+  let outcome = {
+    use dir <- file::with_temp_dir()
+    let path = filepath::join(dir, "lines.txt")
+    use _ <- result::try(io::write_file(path, "one\ntwo\n"))
+    use lines <- result::try(file::with_open(path, fn(source) {
+      let lines = seq::from_reads(fn() { file::read_line(source) })
+      assert seq::find(lines, fn(_) { True }) == Some(Ok("one"))
+      Ok(lines)
+    }))
+    let shown = seq::to_list(lines)
+      |> list::map(_, fn(line) {
+        case line {
+          Ok(text) => text
+          Err(reason) => case io::is_closed(reason) {
+            True => "closed"
+            False => "another error"
+          }
+        }
+      })
+    Ok(shown)
+  }
+  io::println("{outcome:?}")
+}
+
+fn option_or_zero(parsed: Result<Int, Nil>) -> Int {
+  result::unwrap_or(parsed, 0)
+}
