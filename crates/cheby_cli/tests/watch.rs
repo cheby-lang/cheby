@@ -363,6 +363,10 @@ fn an_edit_stops_a_program_that_runs() {
     watcher.sees("closed\n");
     watcher.sees("note: src/main.cheby changed, running again\n");
     watcher.sees("serving two\n");
+    // Ends the program, which on Windows would outlive the test.
+    files.write("app/src/main.cheby", &prints("done"));
+    watcher.sees("closed\n");
+    watcher.sees("done\n");
 }
 
 // @decisions: D-3291
@@ -389,13 +393,16 @@ fn ctrl_c_ends_a_watcher_that_waits() {
 }
 
 // @decisions: D-3291
-#[cfg(unix)]
 #[test]
 fn ctrl_c_ends_the_program_and_the_watcher() {
     let files = Files::app(WAITS);
     let mut watcher = files.watch(&["run", "--watch"]);
     watcher.sees("serving one\n");
+    #[cfg(unix)]
     watcher.signal_group("INT");
+    // The watcher alone hears of it, and tells the program.
+    #[cfg(windows)]
+    interrupt(&watcher.child, "INT").unwrap();
     assert_eq!(watcher.status(), Some(130));
     watcher.sees("closed\n");
 }

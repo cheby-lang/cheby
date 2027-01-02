@@ -87,6 +87,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("unsound", TOOLCHAIN),
     ("verified_types", TOOLCHAIN),
     ("verify", TOOLCHAIN),
+    ("watch", TOOLCHAIN),
     ("weak_contracts", TOOLCHAIN),
 ];
 

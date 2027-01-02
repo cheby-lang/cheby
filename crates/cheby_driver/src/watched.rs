@@ -297,10 +297,12 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
-    /// The files of `inputs`, from `dir`.
+    /// The files of `inputs`, from `dir`, in order. The paths themselves may
+    /// sort otherwise: a dependency's has no symbolic links, and macOS's
+    /// temporary directory is behind one.
     fn names(dir: &TempDir, inputs: &Inputs) -> Vec<String> {
         let real = cheby_package::canonicalize(dir.path()).unwrap();
-        inputs
+        let mut names: Vec<String> = inputs
             .stamps()
             .keys()
             .map(|path| {
@@ -310,7 +312,9 @@ mod tests {
                     .unwrap();
                 path.display().to_string().replace('\\', "/")
             })
-            .collect()
+            .collect();
+        names.sort_unstable();
+        names
     }
 
     // @decisions: D-3290
