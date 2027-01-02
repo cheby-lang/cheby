@@ -241,6 +241,28 @@ fn load_noting(
     Ok((loader.loaded, keys))
 }
 
+/// The directories of [`Dependencies::local_roots`] alone, for `--watch`
+/// (D-3290). No module is parsed.
+pub(crate) fn local_roots(
+    root: &Path,
+    manifest: &Manifest,
+    sources: &mut SourceMap,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    // What fails here fails in the command too, which reports it.
+    let _ = load_noting(
+        root,
+        manifest,
+        manifest.targets,
+        sources,
+        diagnostics,
+        &|_, _| true,
+        &mut found,
+    );
+    found
+}
+
 /// `dir` with its links resolved, as far as it exists: the directory of a
 /// missing package is the one it will have.
 fn resolved(dir: &Path) -> PathBuf {

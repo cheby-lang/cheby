@@ -26,6 +26,9 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.93
+# `--watch` hears of changed files through `notify` (D-3292). CC0-1.0 is
+# accepted for it alone.
+exceptions = [{ allow = ["CC0-1.0"], crate = "notify" }]
 
 [licenses.private]
 # Workspace crates are not published.

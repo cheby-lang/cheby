@@ -1168,6 +1168,11 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3286 | A realistic pipeline takes at most 15% longer over `std::seq` than over `std::list`       |
 | D-3287 | No other module of `std` makes sequences, after the gate of D-1824 stopped; supersedes D-3283 |
 | D-3288 | Small rules of sequences: cases of properties, W0011, and storing what a read gave        |
+| D-3289 | `cheby check`, `run` and `test` take `--watch`, each run a process of its own              |
+| D-3290 | A file's time and length say that it changed, so a save without an edit runs again        |
+| D-3291 | A run is stopped by SIGTERM or Ctrl-Break, and killed after five seconds                  |
+| D-3292 | The crate `notify` tells of changes, with its licence CC0-1.0 accepted for it alone       |
+| D-3293 | The screen is cleared between runs on a terminal; elsewhere a note names the file         |
 
 ## Open questions
 

@@ -95,6 +95,7 @@ pub mod std_lib;
 mod test;
 mod verify;
 mod warm_keys;
+pub mod watched;
 pub mod windows_libs;
 
 pub use aot::{BuildOptions, BuildOutcome, build_cached, build_cached_with, build_target};
