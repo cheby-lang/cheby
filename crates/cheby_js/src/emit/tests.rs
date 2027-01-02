@@ -87,7 +87,7 @@ fn plain(built: &Built, counted: bool) -> String {
                     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
                     let file = file.trim_start_matches("./");
                     let path = format!("{}/{dir}/{file}", root.display());
-                    imports.insert((format!("{name} as {}", foreign(module, name)), path));
+                    imports.insert((format!("{name} as {}", foreign(module, file, name)), path));
                 }
             }
         }
@@ -107,8 +107,13 @@ fn plain(built: &Built, counted: bool) -> String {
     out + &code
 }
 
-fn foreign(module: &str, name: &str) -> String {
-    format!("{}$js${name}", module.replace("::", "$"))
+/// A name of its own for each export, since a module may take the same name
+/// from two files.
+fn foreign(module: &str, file: &str, name: &str) -> String {
+    let file = file
+        .trim_start_matches("./")
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    format!("{}$js${file}${name}", module.replace("::", "$"))
 }
 
 struct Plain<'a> {
@@ -149,7 +154,7 @@ impl Plain<'_> {
     fn symbol(&self, id: crate::record::SymbolId) -> String {
         match &self.record.symbols[usize::try_from(id.0).unwrap()] {
             Symbol::Item(name) | Symbol::Runtime { name, .. } => name.to_string(),
-            Symbol::Foreign { module, name, .. } => foreign(module, name),
+            Symbol::Foreign { module, file, name } => foreign(module, file, name),
         }
     }
 

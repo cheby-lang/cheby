@@ -1,0 +1,18 @@
+// @mode: run-fail
+// @decisions: D-3295
+//! A pattern that needs backtracking and takes exponential time panics at the
+//! limit of its steps, the same on both targets. The same pattern without the
+//! lookahead is done at once.
+
+import std::io
+import std::regex
+import std::string
+
+fn main() {
+  let options = regex::Options { ..regex::default_options, backtracking: True }
+  let text = string::repeat("a", 40)
+  let linear = regex::is_match(text, regex::literal_with("(?:a|a)*b", options))
+  io::println("{linear}")
+  let both = regex::is_match(text, regex::literal_with("(?:a|a)*b(?=)", options))
+  io::println("{both}")
+}

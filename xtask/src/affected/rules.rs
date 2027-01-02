@@ -69,6 +69,7 @@ pub(crate) const CLI_TESTS: &[(&str, &[&str])] = &[
     ("property_build", TOOLCHAIN),
     ("property_deadlock", TOOLCHAIN),
     ("rc_differential", TOOLCHAIN),
+    ("regex_differential", TOOLCHAIN),
     ("repl", &["cheby_repl"]),
     ("repl_backtrace", &["cheby_repl"]),
     ("repl_runtime", &["cheby_repl"]),

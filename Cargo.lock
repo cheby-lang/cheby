@@ -290,6 +290,7 @@ dependencies = [
  "libtest-mimic",
  "notify",
  "object",
+ "regex",
  "rustc-hash",
  "rustls",
  "serde_json",

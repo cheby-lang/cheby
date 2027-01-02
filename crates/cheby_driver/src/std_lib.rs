@@ -218,6 +218,10 @@ pub const STD_MODULES: &[StdModule] = &[
         source: include_str!("../../../std/random.cheby"),
     },
     StdModule {
+        path: "regex",
+        source: include_str!("../../../std/regex.cheby"),
+    },
+    StdModule {
         path: "result",
         source: include_str!("../../../std/result.cheby"),
     },

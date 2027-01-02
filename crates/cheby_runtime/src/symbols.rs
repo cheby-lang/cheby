@@ -216,6 +216,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
     crate::digest::kernels(&mut out);
     crate::property::kernels(&mut out);
     crate::seq::kernels(&mut out);
+    crate::regex::kernels(&mut out);
     // `cheby.h`'s functions, which C code calls (D-945): runtime exports,
     // so E0055 and the C-object check reserve them (D-944, D-1204).
     crate::ffi::kernels(&mut out);
@@ -249,6 +250,7 @@ pub fn complete_modules() -> Vec<&'static str> {
         crate::digest::COMPLETE,
         crate::property::COMPLETE,
         crate::seq::COMPLETE,
+        crate::regex::COMPLETE,
     ]
     .concat()
 }
@@ -884,6 +886,33 @@ mod tests {
                 .collect();
         assert_eq!(registered, declared);
         assert_eq!(registered.len(), 3);
+    }
+
+    /// `std::regex`'s kernels have the C signatures of their `@external`
+    /// declarations in `std/regex.cheby` (D-3294). The other symbols it binds
+    /// are conversions of the numeric modules, which it does not import.
+    #[test]
+    fn regex_kernels_match_their_declarations() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let source = std::fs::read_to_string(root.join("regex.cheby")).unwrap();
+        let mut declared = BTreeMap::new();
+        for (symbol, context, signature) in kernel_declarations(&source) {
+            if !symbol.starts_with("cheby_regex_") {
+                continue;
+            }
+            assert!(!context, "{symbol} is `@std_context`");
+            assert!(
+                declared.insert(symbol.clone(), signature).is_none(),
+                "{symbol} is declared twice"
+            );
+        }
+        let registered: BTreeMap<String, (Vec<&'static str>, &'static str)> =
+            crate::regex::signatures()
+                .into_iter()
+                .map(|(name, params, result)| (name.to_owned(), (params.to_vec(), result)))
+                .collect();
+        assert_eq!(registered, declared);
+        assert_eq!(registered.len(), 2);
     }
 
     #[test]

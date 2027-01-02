@@ -19,10 +19,11 @@
 /// effect-free, with the same result on every target. `option`'s one
 /// kernel, `panic_at`, only panics. `bigint`'s results have one form on
 /// every target (D-2104, D-2110), and `digest`'s hashes are the same
-/// bytes on every target (D-2136).
-pub const CONST_SAFE_MODULES: [&str; 19] = [
+/// bytes on every target (D-2136). `regex` finds the same places on
+/// every target (D-3294, D-3304).
+pub const CONST_SAFE_MODULES: [&str; 20] = [
     "list", "map", "set", "string", "bytes", "int", "float", "f32", "i8", "i16", "i32", "i64",
-    "u8", "u16", "u32", "u64", "option", "bigint", "digest",
+    "u8", "u16", "u32", "u64", "option", "bigint", "digest", "regex",
 ];
 
 /// Whether the foreign functions of the std module at `segments`, its

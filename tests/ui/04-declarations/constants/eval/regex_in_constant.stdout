@@ -1,0 +1,5 @@
+<Regex (?<key>[\p{L}_]+)\s*=\s*(?<value>\d+)>
+Some(Match { text: "größe = 12", start: 0, end: 10, groups: [Some(Group { name: Some("key"), text: "größe", start: 0, end: 5 }), Some(Group { name: Some("value"), text: "12", start: 8, end: 10 })] })
+Some(1)
+0 10 Some(Group { name: Some("value"), text: "12", start: 8, end: 10 })
+12 20 Some(Group { name: Some("value"), text: "3", start: 19, end: 20 })

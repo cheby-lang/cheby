@@ -1,0 +1,12 @@
+// @mode: run-fail
+// @decisions: D-3300
+//! A template that names a group the pattern does not have is a panic.
+
+import std::io
+import std::regex
+
+fn main() {
+  let date = regex::literal(r"(\d+)-(\d+)")
+  io::println(regex::replace_template("2027-01", date, "$2/$1"))
+  io::println(regex::replace_template("2027-01", date, "$3"))
+}

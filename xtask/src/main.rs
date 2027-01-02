@@ -94,6 +94,8 @@
 //! - `check-playground`: type-checks the playground's compiler against this
 //!   checkout for `wasm32-wasip1`; `nightly.yml` runs it (D-3013;
 //!   [`playground`]).
+//! - `regex-tables`: writes the Unicode tables of `std::regex` from the
+//!   files of the Unicode Character Database (D-3297; [`regex_tables`]).
 //! - `bench-build` (hidden): checks and compiles every function of a
 //!   package on `--jobs` threads and prints the times, the bytes of code
 //!   and the RC operations; `bench-compile` and `check-determinism` run it
@@ -126,6 +128,7 @@ mod native_build;
 mod native_libs;
 mod nights;
 mod playground;
+mod regex_tables;
 mod same_bytes;
 mod sanitize;
 mod test;
@@ -322,6 +325,12 @@ enum Cmd {
     /// Type-check the playground's compiler against this checkout, for `wasm32-wasip1`
     /// (D-3013)
     CheckPlayground(playground::Args),
+    /// Write the Unicode tables of `std/regex.cheby` from the files of the Unicode Character
+    /// Database in a directory (D-3297)
+    RegexTables {
+        /// The directory with the files, all side by side
+        dir: PathBuf,
+    },
     /// Check and compile every function of a package and print the front
     /// end's and the back end's times in nanoseconds, the bytes of machine
     /// code and the RC operations of the MIR
@@ -384,6 +393,7 @@ fn main() -> ExitCode {
         Cmd::ModelGuard(args) => model_guard::run(&root, &args),
         Cmd::Nights(args) => nights::run(&root, &args),
         Cmd::CheckPlayground(args) => playground::run(&root, &args),
+        Cmd::RegexTables { dir } => regex_tables::run(&dir),
         Cmd::BenchBuild { jobs, dir } => bench_build(jobs, &dir),
     };
     cache::finish();
