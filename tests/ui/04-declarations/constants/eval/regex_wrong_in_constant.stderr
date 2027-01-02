@@ -1,0 +1,16 @@
+error[E0075]: evaluating the constant `unclosed` panicked
+ --> tests/ui/04-declarations/constants/eval/regex_wrong_in_constant.cheby:9:7
+  |
+9 | const unclosed: regex::Regex = regex::literal("a(b")
+  |       ^^^^^^^^ its initializer panicked
+  |
+  = note: panicked at tests/ui/04-declarations/constants/eval/regex_wrong_in_constant.cheby:9:32: the pattern `a(b` is wrong: unclosed group at 1
+
+error[E0075]: evaluating the constant `needs_option` panicked
+  --> tests/ui/04-declarations/constants/eval/regex_wrong_in_constant.cheby:11:7
+   |
+11 | const needs_option: regex::Regex = regex::literal(r"(.)\1")
+   |       ^^^^^^^^^^^^ its initializer panicked
+   |
+   = note: panicked at tests/ui/04-declarations/constants/eval/regex_wrong_in_constant.cheby:11:36: the pattern `(.)\1` is wrong: backreference or lookaround without the option `backtracking` at 3
+

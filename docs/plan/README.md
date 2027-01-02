@@ -1173,6 +1173,18 @@ Logged in [`../decisions/LOG.md`](../decisions/LOG.md#2026-10-04-implementation-
 | D-3291 | A run is stopped by SIGTERM or Ctrl-Break, and killed after five seconds                  |
 | D-3292 | The crate `notify` tells of changes, with its licence CC0-1.0 accepted for it alone       |
 | D-3293 | The screen is cleared between runs on a terminal; elsewhere a note names the file         |
+| D-3294 | `std::regex` compiles a pattern in Cheby, and a kernel per target runs it (ADR-0118)      |
+| D-3295 | Matching is linear; backreferences and lookaround need `backtracking`, with a step limit  |
+| D-3296 | `parse`, `parse_with`, `literal` and `literal_with`, and a record of options              |
+| D-3297 | `\d`, `\w` and `\s` are ASCII; `\p{…}` and `ignore_case` follow Unicode                   |
+| D-3298 | A `Match` is a record with groups and positions in code points                            |
+| D-3299 | The functions of `std::regex`, with the text first                                        |
+| D-3300 | `replace` inserts a text, `replace_with` a callback's result, `replace_template` groups   |
+| D-3301 | `regex::Error` is opaque, with a position and two predicates; limits of a pattern         |
+| D-3302 | What has no meaning in a pattern is an error                                              |
+| D-3303 | Rust's `regex` is the reference of the tests, and a dependency of them alone              |
+| D-3304 | Small rules of `std::regex`; its kernels run in constants                                 |
+| D-3305 | What `std::regex` costs std's first use, 1.08 to 1.10, is accepted                        |
 
 ## Open questions
 

@@ -56,3 +56,9 @@ som = "som"
 sme = "sme"
 strng = "strng"
 verison = "verison"
+
+# The Unicode tables at the end of `std::regex`, which `cargo xtask
+# regex-tables` writes: coded ranges and the names of scripts (D-3304).
+[type.regex-tables]
+extend-glob = ["regex.cheby"]
+extend-ignore-re = ["(?s)// Tables, written by .*"]

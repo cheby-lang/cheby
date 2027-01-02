@@ -104,6 +104,8 @@ rayon = "1.12"
 ring = "0.17.14"
 # `cargo xtask model-guard` (D-2712).
 quote = { version = "1.0.47", default-features = false }
+# Says what `std::regex` must find, in a test alone (D-3294).
+regex = "1.13"
 # `cargo xtask junit-report` reads nextest's JUnit XML (D-1559).
 roxmltree = "0.21"
 rustc-hash = "2.1"

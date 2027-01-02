@@ -1,0 +1,15 @@
+// @mode: check-fail
+// @decisions: D-3296, D-3301
+//! A wrong pattern in a constant is a compile error, which names the place
+//! in the pattern.
+
+import std::io
+import std::regex
+
+const unclosed: regex::Regex = regex::literal("a(b")
+
+const needs_option: regex::Regex = regex::literal(r"(.)\1")
+
+fn main() {
+  io::println("{unclosed:?} {needs_option:?}")
+}

@@ -1,0 +1,12 @@
+// @mode: run-fail
+// @decisions: D-3296, D-1647
+//! `regex::literal` with a wrong pattern panics at the place of its call.
+
+import std::io
+import std::regex
+
+fn main() {
+  let open = "["
+  let class = regex::literal(open + "a-z")
+  io::println("{class:?}")
+}

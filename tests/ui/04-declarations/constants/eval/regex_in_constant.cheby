@@ -1,0 +1,27 @@
+// @mode: run-pass
+// @decisions: D-3294, D-3296, D-3301, D-3304
+//! A constant holds a compiled pattern and what a search gave, and a
+//! function uses the pattern at run time.
+
+import std::io
+import std::list
+import std::regex
+
+const field: regex::Regex = regex::literal(r"(?<key>[\p{L}_]+)\s*=\s*(?<value>\d+)")
+
+const first: Option<regex::Match> = regex::find("größe = 12, rest = 3", field)
+
+const wrong: Option<Int> = case regex::parse("a(b") {
+  Ok(_) => None
+  Err(error) => regex::position(error)
+}
+
+fn main() {
+  io::println("{field:?}")
+  io::println("{first:?}")
+  io::println("{wrong:?}")
+  list::each(regex::find_all("größe = 12, rest = 3", field), fn(m) {
+    let value = regex::named(m, "value")
+    io::println("{m.start} {m.end} {value:?}")
+  })
+}

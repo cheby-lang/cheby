@@ -1,0 +1,3219 @@
+//! Regular expressions, which find, split and replace parts of a text by a
+//! pattern (D-3294).
+//!
+//! A pattern has the syntax of RE2 and Rust, and matching it takes time
+//! linear in the text. Backreferences and lookaround need the option
+//! `backtracking` (D-3295). A `Regex` is plain data, so a constant can hold one,
+//! and a bad pattern in a constant is a compile error (D-3296).
+//!
+//! ```cheby
+//! const date: regex::Regex = regex::literal(r"(\d{4})-(\d\d)-(\d\d)")
+//!
+//! let assert Some(m) = regex::find("due 2027-01-02", date)
+//! assert m.text == "2027-01-02"
+//! assert (m.start, m.end) == (4, 14)
+//! let assert [Some(year), _, _] = m.groups
+//! assert year.text == "2027"
+//! ```
+//!
+//! Inside, a pattern is parsed into a `Node` and compiled into a program, a
+//! `Bytes` of 32-bit words that the kernels `sys_find` run: a header, then
+//! instructions of three words each, whose targets are relative, then the
+//! classes of characters. The header is described at `assemble`, and the
+//! instructions at the constants `op_…`. `crates/cheby_runtime/src/regex.rs`
+//! and `std/regex.mjs` read the same format.
+
+import std::bytes
+import std::list
+import std::option
+import std::string
+
+/// A compiled pattern (D-3294). Equality and hashing read its pattern and
+/// its options.
+@std_hooks(equal, hash, debug)
+pub type Regex {
+  pattern: String,
+  options: Options,
+  /// What every match starts with, or `""` when that is not one text.
+  prefix: String,
+  program: bytes::Bytes,
+  /// The name of each group, in the order of their `(`.
+  names: List<Option<String>>,
+}
+
+/// How a pattern is read (D-3296). The first four are also the flags `i`,
+/// `m`, `s` and `x` in a pattern, as in `(?i)`.
+pub exposed type Options {
+  /// Letters match in either case, by Unicode's simple case folding.
+  ignore_case: Bool,
+  /// `^` and `$` also match at the start and the end of each line.
+  multi_line: Bool,
+  /// `.` also matches `\n`.
+  dot_all: Bool,
+  /// White space in the pattern is skipped, and `#` starts a comment.
+  verbose: Bool,
+  /// Backreferences and lookaround are allowed (D-3295).
+  backtracking: Bool,
+}
+
+/// A part of a text that a pattern matched (D-3298). The bounds are those
+/// that `string::slice` takes, in code points.
+pub exposed type Match {
+  text: String,
+  start: Int,
+  end: Int,
+  /// One element for each group of the pattern, `None` for one that took no
+  /// part in the match.
+  groups: List<Option<Group>>,
+}
+
+/// What a group of a pattern matched (D-3298).
+pub exposed type Group {
+  name: Option<String>,
+  text: String,
+  start: Int,
+  end: Int,
+}
+
+/// What is wrong with a pattern, and where. `show` gives the text, `position`
+/// the place, and the predicates, such as `is_too_large`, tell the kinds that a
+/// program may act on (D-3301). Equality, hashing and debug printing go through
+/// `equal_errors`, `hash_error` and `debug_error`.
+@std_hooks(equal_errors, hash_error, debug_error)
+pub type Error {
+  kind: Kind,
+  /// The position in the pattern, in code points.
+  at: Option<Int>,
+}
+
+/// The kinds of errors.
+type Kind {
+  /// A `(` without its `)`.
+  UnclosedGroup,
+  /// A `)` without its `(`.
+  UnopenedGroup,
+  /// A `[` without its `]`.
+  UnclosedClass,
+  /// A range that ends before it starts, or whose end is no character.
+  BadClassRange,
+  /// An escape without a meaning.
+  BadEscape,
+  /// A `\p{…}` or `[:…:]` with an unknown name.
+  UnknownProperty,
+  /// A quantifier with nothing before it, or after another one.
+  NothingToRepeat,
+  /// A `{` that starts no count.
+  BadRepeat,
+  /// A count above 1,000.
+  RepeatTooLarge,
+  /// A `(?` that starts no group and no flags.
+  BadGroup,
+  /// A group's name that is empty or has other characters than letters,
+  /// digits and `_` of ASCII.
+  BadGroupName,
+  /// A name that another group has.
+  DuplicateGroupName,
+  /// A reference to a group that the pattern does not have.
+  UnknownGroup,
+  /// A backreference or a lookaround without the option `backtracking`.
+  NeedsBacktracking,
+  /// Groups more than 250 deep.
+  TooNested,
+  /// A pattern whose program would have more than 65,536 instructions.
+  TooLarge,
+}
+
+/// The options of `parse` and `literal`: all of them `False` (D-3296).
+///
+/// ```cheby
+/// let options = regex::Options { ..regex::default_options, ignore_case: True }
+/// assert regex::is_match("CHEBY", regex::literal_with("cheby", options))
+/// ```
+pub const default_options: Options = Options {
+  ignore_case: False,
+  multi_line: False,
+  dot_all: False,
+  verbose: False,
+  backtracking: False,
+}
+
+/// Whether two are the same pattern with the same options.
+fn equal(a: Regex, b: Regex) -> Bool {
+  a.pattern == b.pattern && a.options == b.options
+}
+
+/// What two equal ones share, which the runtime hashes.
+fn hash(regex: Regex) -> (String, Options) {
+  (regex.pattern, regex.options)
+}
+
+/// The debug text.
+fn debug(regex: Regex) -> String {
+  let pattern = regex.pattern
+  "<Regex {pattern}>"
+}
+
+// Making a regex
+
+/// Compiles `pattern` (D-3296).
+///
+/// ```cheby
+/// let assert Ok(word) = regex::parse(r"\b\w+\b")
+/// assert regex::is_match("one two", word)
+/// let assert Err(error) = regex::parse("a(b")
+/// assert "{error}" == "unclosed group at 1"
+/// ```
+pub fn parse(pattern: String) -> Result<Regex, Error> {
+  parse_with(pattern, default_options)
+}
+
+/// Compiles `pattern` with `options` (D-3296).
+///
+/// ```cheby
+/// let options = regex::Options { ..regex::default_options, backtracking: True }
+/// let assert Ok(doubled) = regex::parse_with(r"\b(\w+) \1\b", options)
+/// assert regex::is_match("it is is here", doubled)
+/// assert !regex::is_match("it is here", doubled)
+/// ```
+pub fn parse_with(pattern: String, options: Options) -> Result<Regex, Error> {
+  let input = string::to_code_points(pattern)
+  let seen = Seen { names: [], classes: [], references: [], special: False, folds: [] }
+  let parser = Parser { input, at: 0, flags: options, depth: 0, seen }
+  case read_branches(parser, []) {
+    Err(error) => Err(error)
+    Ok((_, Parser { input: [_, ..], at, .. })) => wrong(UnopenedGroup, at)
+    Ok((node, done)) => case unknown_reference(done.seen.references, done.seen.names) {
+      Some(error) => Err(error)
+      None => assemble(pattern, options, node, done.seen)
+    }
+  }
+}
+
+/// Compiles `pattern`, a pattern that is part of the program, and panics at
+/// the place of the call when it is wrong (D-3296). In a constant that is a
+/// compile error.
+///
+/// ```cheby
+/// const number: regex::Regex = regex::literal(r"-?\d+")
+///
+/// assert regex::is_match("room 12", number)
+/// ```
+///
+/// ```cheby should_panic
+/// let _ = regex::literal("a(b")
+/// ```
+@std_call_site(literal_at)
+pub fn literal(pattern: String) -> Regex {
+  let _ = pattern
+  panic as "the compiler did not replace this call of `regex::literal` (D-1630)"
+}
+
+/// What a call of `literal` at `path`:`line`:`column` does.
+fn literal_at(pattern: String, path: String, line: Int, column: Int) -> Regex {
+  literal_with_at(pattern, default_options, path, line, column)
+}
+
+/// Compiles `pattern` with `options`, and panics as `literal` does (D-3296).
+///
+/// ```cheby
+/// let lines = regex::Options { ..regex::default_options, multi_line: True }
+/// let heading = regex::literal_with("^# .*$", lines)
+/// let assert [first, second] = regex::find_all("# One\ntext\n# Two", heading)
+/// assert (first.text, second.text) == ("# One", "# Two")
+/// ```
+@std_call_site(literal_with_at)
+pub fn literal_with(pattern: String, options: Options) -> Regex {
+  let _ = (pattern, options)
+  panic as "the compiler did not replace this call of `regex::literal_with` (D-1630)"
+}
+
+/// What a call of `literal_with` at `path`:`line`:`column` does.
+fn literal_with_at(
+  pattern: String,
+  options: Options,
+  path: String,
+  line: Int,
+  column: Int,
+) -> Regex {
+  case parse_with(pattern, options) {
+    Ok(regex) => regex
+    Err(error) => option::panic_at("the pattern `{pattern}` is wrong: {error}", path, line, column)
+  }
+}
+
+/// Returns the pattern of `regex`, as it was given.
+///
+/// ```cheby
+/// assert regex::source(regex::literal("a+")) == "a+"
+/// ```
+pub fn source(regex: Regex) -> String {
+  regex.pattern
+}
+
+/// Returns the name of each group of `regex`, or `None` for one without a name,
+/// in the order of `Match.groups`.
+///
+/// ```cheby
+/// let pair = regex::literal(r"(?<key>\w+)=(\w+)")
+/// assert regex::group_names(pair) == [Some("key"), None]
+/// ```
+pub fn group_names(regex: Regex) -> List<Option<String>> {
+  regex.names
+}
+
+/// Returns a pattern that matches `text` and nothing else, whatever the
+/// options are but for `ignore_case`.
+///
+/// ```cheby
+/// assert regex::escape("1+1") == r"1\+1"
+/// let sum = regex::literal(regex::escape("1+1 (one)") + "!")
+/// assert regex::is_match("1+1 (one)!", sum)
+/// ```
+pub fn escape(text: String) -> String {
+  list::fold(string::to_code_points(text), "", fn(out, char) { out + escaped(char) })
+}
+
+/// The pattern of one code point.
+priv fn escaped(char: String) -> String {
+  case char {
+    "\n" => r"\n"
+    "\r" => r"\r"
+    "\t" => r"\t"
+    "\u{B}" => r"\v"
+    "\u{C}" => r"\f"
+    "\\" | "." | "+" | "*" | "?" | "(" | ")" | "[" | "]" | "\{" | "}" => "\\" + char
+    "|" | "^" | "$" | "#" | "-" | " " => "\\" + char
+    _ => char
+  }
+}
+
+/// Returns what is wrong, and where, such as `unclosed group at 3` (D-3301).
+///
+/// ```cheby
+/// let assert Err(error) = regex::parse("[a-z")
+/// assert "{error}" == "unclosed class at 0"
+/// ```
+pub fn show(error: Error) -> String {
+  let text = case error.kind {
+    UnclosedGroup => "unclosed group"
+    UnopenedGroup => "`)` without a `(`"
+    UnclosedClass => "unclosed class"
+    BadClassRange => "bad range in a class"
+    BadEscape => "unknown escape"
+    UnknownProperty => "unknown property"
+    NothingToRepeat => "nothing to repeat"
+    BadRepeat => "bad count"
+    RepeatTooLarge => "count above 1000"
+    BadGroup => "unknown kind of group"
+    BadGroupName => "bad group name"
+    DuplicateGroupName => "duplicate group name"
+    UnknownGroup => "reference to an unknown group"
+    NeedsBacktracking => "backreference or lookaround without the option `backtracking`"
+    TooNested => "groups nested too deep"
+    TooLarge => "pattern too large"
+  }
+  case error.at {
+    Some(at) => "{text} at {at}"
+    None => text
+  }
+}
+
+/// The error `kind` at `at`.
+priv fn wrong<T>(kind: Kind, at: Int) -> Result<T, Error> {
+  Err(Error { kind, at: Some(at) })
+}
+
+/// The error of a pattern that is too large as a whole.
+priv const too_large: Error = Error { kind: TooLarge, at: None }
+
+/// Returns where in the pattern the error is, in code points, or `None` for a
+/// pattern that is too large as a whole (D-3301).
+///
+/// ```cheby
+/// let assert Err(error) = regex::parse("ab)")
+/// assert regex::position(error) == Some(2)
+/// ```
+pub fn position(error: Error) -> Option<Int> {
+  error.at
+}
+
+/// Tells whether the pattern has a backreference or a lookaround, which only
+/// the option `backtracking` allows (D-3301).
+///
+/// ```cheby
+/// let assert Err(error) = regex::parse(r"(.)\1")
+/// assert regex::is_needs_backtracking(error)
+/// ```
+pub fn is_needs_backtracking(error: Error) -> Bool {
+  error.kind == NeedsBacktracking
+}
+
+/// Tells whether the pattern is over one of the limits: a count above 1,000,
+/// groups more than 250 deep, or more than 65,536 instructions (D-3301).
+///
+/// ```cheby
+/// let assert Err(error) = regex::parse(r"(a{1000}){1000}")
+/// assert regex::is_too_large(error)
+/// ```
+pub fn is_too_large(error: Error) -> Bool {
+  case error.kind {
+    RepeatTooLarge | TooNested | TooLarge => True
+    _ => False
+  }
+}
+
+/// What two equal errors share.
+fn hash_error(error: Error) -> (Kind, Option<Int>) {
+  (error.kind, error.at)
+}
+
+/// Whether two errors are the same one at the same place.
+fn equal_errors(a: Error, b: Error) -> Bool {
+  a.kind == b.kind && a.at == b.at
+}
+
+/// The debug text of an error, the same as its `show` text (§3.13).
+fn debug_error(error: Error) -> String {
+  show(error)
+}
+
+// Matching
+
+/// Tells whether `regex` matches anywhere in `text` (D-3299).
+///
+/// ```cheby
+/// let digit = regex::literal(r"\d")
+/// assert regex::is_match("room 12", digit)
+/// assert !regex::is_match("room", digit)
+/// ```
+pub fn is_match(text: String, regex: Regex) -> Bool {
+  run(text, regex, 0, 0, test_only) != []
+}
+
+/// Returns the first match of `regex` in `text` (D-3299).
+///
+/// ```cheby
+/// let number = regex::literal(r"\d+")
+/// assert regex::find("é 12, 345", number) ==
+///   Some(regex::Match { text: "12", start: 2, end: 4, groups: [] })
+/// assert regex::find("none", number) == None
+/// ```
+pub fn find(text: String, regex: Regex) -> Option<Match> {
+  match_of(text, regex, run(text, regex, 0, 0, 0))
+}
+
+/// Returns the match of `regex` with the whole of `text`, or `None` when it
+/// matches only a part of it, or nothing (D-3299).
+///
+/// ```cheby
+/// let word = regex::literal("a|ab")
+/// let assert Some(m) = regex::match_whole("ab", word)
+/// assert m.text == "ab"
+/// assert regex::match_whole("abc", word) == None
+/// ```
+pub fn match_whole(text: String, regex: Regex) -> Option<Match> {
+  match_of(text, regex, run(text, regex, 0, 0, whole_text))
+}
+
+/// Returns every match of `regex` in `text`, in order. Matches do not overlap,
+/// and there is no empty match right after another one (D-3299).
+///
+/// ```cheby
+/// import std::list
+///
+/// let number = regex::literal(r"\d+")
+/// let found = regex::find_all("3 of 14", number)
+/// assert list::map(found, fn(m) { m.text }) == ["3", "14"]
+/// let some_a = regex::find_all("baaa", regex::literal("a*"))
+/// assert list::map(some_a, fn(m) { m.text }) == ["", "aaa"]
+/// ```
+pub fn find_all(text: String, regex: Regex) -> List<Match> {
+  fold_matches(text, regex, 0, [], fn(all, _, raw) {
+    case match_of(text, regex, raw) {
+      Some(found) => list::push(all, found)
+      None => all
+    }
+  })
+}
+
+/// Returns the group of `m` with the name `name`, or `None` when it took no part
+/// in the match or the pattern has no such group (D-3298).
+///
+/// ```cheby
+/// let pair = regex::literal(r"(?<key>\w+)=(?<value>\w*)")
+/// let assert Some(m) = regex::find("size=12", pair)
+/// let assert Some(value) = regex::named(m, "value")
+/// assert (value.text, value.start) == ("12", 5)
+/// assert regex::named(m, "unit") == None
+/// ```
+pub fn named(m: Match, name: String) -> Option<Group> {
+  list::find_map(m.groups, fn(group) {
+    case group {
+      Some(Group { name: Some(own), .. }) when own == name => group
+      _ => None
+    }
+  })
+}
+
+// Splitting
+
+/// Splits `text` at every match of `regex` and returns the parts between them,
+/// in order, without the matches. An empty match at either end of `text` cuts
+/// nothing (D-3299).
+///
+/// ```cheby
+/// let comma = regex::literal(r"\s*,\s*")
+/// assert regex::split("a , b,c", comma) == ["a", "b", "c"]
+/// assert regex::split(",a", comma) == ["", "a"]
+/// assert regex::split("abc", regex::literal("")) == ["a", "b", "c"]
+/// ```
+pub fn split(text: String, regex: Regex) -> List<String> {
+  let (parts, from) = fold_matches(text, regex, inner_only, ([], 0), fn(state, _, raw) {
+    let (before, last) = state
+    case raw {
+      [start, end, ..] => (list::push(before, sys_cut(text, last, start)), end)
+      _ => state
+    }
+  })
+  list::push(parts, sys_cut(text, from, to_end))
+}
+
+/// Splits `text` at the first place where `split` would, and returns the parts
+/// before and after it, or `None` when there is none (D-3299).
+///
+/// ```cheby
+/// let sign = regex::literal(r"\s*[=:]\s*")
+/// assert regex::split_once("key = a=b", sign) == Some(("key", "a=b"))
+/// assert regex::split_once("key", sign) == None
+/// ```
+pub fn split_once(text: String, regex: Regex) -> Option<(String, String)> {
+  case run(text, regex, 0, 0, inner_only + no_empty_first) {
+    [start, end, ..] => Some((sys_cut(text, 0, start), sys_cut(text, end, to_end)))
+    _ => None
+  }
+}
+
+// Replacing
+
+/// Replaces every match of `regex` in `text` with `replacement`, in which no
+/// character is special (D-3300).
+///
+/// ```cheby
+/// let digits = regex::literal(r"\d+")
+/// assert regex::replace("a1b22", digits, "$0") == "a$0b$0"
+/// assert regex::replace("abc", regex::literal(""), "-") == "-a-b-c-"
+/// ```
+pub fn replace(text: String, regex: Regex, replacement: String) -> String {
+  rewrite(text, regex, fn(_) { replacement })
+}
+
+/// Replaces the first match of `regex` in `text` with `replacement`, as `replace`
+/// does.
+///
+/// ```cheby
+/// assert regex::replace_first("a1b22", regex::literal(r"\d+"), "#") == "a#b22"
+/// assert regex::replace_first("ab", regex::literal(r"\d+"), "#") == "ab"
+/// ```
+pub fn replace_first(text: String, regex: Regex, replacement: String) -> String {
+  case run(text, regex, 0, 0, 0) {
+    [start, end, ..] => sys_cut(text, 0, start) + replacement + sys_cut(text, end, to_end)
+    _ => text
+  }
+}
+
+/// Replaces every match of `regex` in `text` with what `f` gives for it, front to
+/// back (D-3300).
+///
+/// ```cheby
+/// import std::string
+///
+/// let word = regex::literal(r"\b[a-z]")
+/// let title = regex::replace_with("war and peace", word, fn(m) { string::uppercase(m.text) })
+/// assert title == "War And Peace"
+/// ```
+pub fn replace_with(text: String, regex: Regex, f: fn(Match) -> String) -> String {
+  rewrite(text, regex, fn(raw) {
+    case match_of(text, regex, raw) {
+      Some(found) => f(found)
+      None => ""
+    }
+  })
+}
+
+/// Replaces every match of `regex` in `text` with `template`, in which `$1`,
+/// `$<1>` and `$<name>` stand for a group, `$0` for the match and `$$` for a
+/// dollar. A group that took no part is `""`. It panics when the template
+/// names a group that the pattern does not have, and for a `$` that starts
+/// no reference (D-3300).
+///
+/// ```cheby
+/// let date = regex::literal(r"(?<year>\d+)-(?<month>\d+)")
+/// assert regex::replace_template("2027-01", date, "$2/$<year>") == "01/2027"
+/// assert regex::replace_template("2027-01", date, "$$$<1>0") == "$20270"
+/// ```
+///
+/// ```cheby should_panic
+/// let _ = regex::replace_template("a", regex::literal("a"), "$1")
+/// ```
+pub fn replace_template(text: String, regex: Regex, template: String) -> String {
+  let pieces = read_template(string::to_code_points(template), regex.names, "", [])
+  rewrite(text, regex, fn(raw) {
+    list::fold(pieces, "", fn(out, piece) {
+      case piece {
+        Text(part) => out + part
+        Reference(number) => out + raw_group(text, raw, number)
+      }
+    })
+  })
+}
+
+/// A part of a template: a text, or the number of a group.
+priv type Piece {
+  Text(String),
+  Reference(Int),
+}
+
+/// Reads the rest of a template. `plain` is the text since the last
+/// reference.
+priv fn read_template(
+  input: List<String>,
+  names: List<Option<String>>,
+  plain: String,
+  done: List<Piece>,
+) -> List<Piece> {
+  case input {
+    [] => list::push(done, Text(plain))
+    ["$", "$", ..rest] => read_template(rest, names, plain + "$", done)
+    ["$", "<", ..rest] => {
+      let (chars, after) = list::split_while(rest, fn(char) { char != ">" })
+      let name = string::join(chars, "")
+      let number = case after, numeral(chars) {
+        [], _ => panic as "a `$<` without its `>` in a template"
+        _, Some(n) => n
+        _, None => option::unwrap_or(number_of(name, names), -1)
+      }
+      let pieces = [..done, Text(plain), known_group(number, name, names)]
+      read_template(list::drop(after, 1), names, "", pieces)
+    }
+    ["$", ..rest] => {
+      let (chars, after) = list::split_while(rest, fn(char) { digit_value(char) != None })
+      let number = case numeral(chars) {
+        Some(n) => n
+        None => panic as "a `$` that starts no reference in a template; write `$$`"
+      }
+      let pieces = [..done, Text(plain), known_group(number, string::join(chars, ""), names)]
+      read_template(after, names, "", pieces)
+    }
+    [char, ..rest] => read_template(rest, names, plain + char, done)
+  }
+}
+
+/// The reference to the group `number`, which the template calls `name`.
+priv fn known_group(number: Int, name: String, names: List<Option<String>>) -> Piece {
+  case number >= 0 && number <= list::length(names) {
+    True => Reference(number)
+    False => panic as "the pattern has no group `{name}`, which a template names"
+  }
+}
+
+/// The value of `chars` as a decimal number, at most 100,000, or `None` when
+/// they are not one digit or more.
+priv fn numeral(chars: List<String>) -> Option<Int> {
+  fn step(left: List<String>, value: Int) -> Option<Int> {
+    case left {
+      [] => Some(value)
+      [char, ..rest] => case digit_value(char) {
+        Some(n) when value < 10_000 => step(rest, value * 10 + n)
+        Some(_) => step(rest, 100_000)
+        None => None
+      }
+    }
+  }
+  case chars {
+    [] => None
+    _ => step(chars, 0)
+  }
+}
+
+/// The value of a decimal digit.
+priv fn digit_value(char: String) -> Option<Int> {
+  case hex_digit(char) {
+    Some(n) when n < 10 => Some(n)
+    _ => None
+  }
+}
+
+/// The value of a hex digit in either case.
+priv fn hex_digit(char: String) -> Option<Int> {
+  let n = code_of(char)
+  case {
+    n >= 48 && n <= 57 => Some(n - 48)
+    n >= 65 && n <= 70 => Some(n - 55)
+    n >= 97 && n <= 102 => Some(n - 87)
+    _ => None
+  }
+}
+
+/// The scalar value of a text of one code point, and 0 for an empty one.
+priv fn code_of(char: String) -> Int {
+  case string::to_code_point_values(char) {
+    [n, ..] => n
+    [] => 0
+  }
+}
+
+// Running a program
+//
+// A raw match is what `sys_find` returns: for the match and then for each
+// group, where it starts and ends, first in the units of the target's texts,
+// which `sys_cut` takes, and then in code points. A group that took no part
+// has -1 four times. Units are bytes on native and UTF-16 code units on JS.
+
+/// The flags of `sys_find`: only whether there is a match is asked.
+priv const test_only: Int = 1
+
+/// The match must start where the search does and end with the text.
+priv const whole_text: Int = 2
+
+/// An empty match where the search starts does not count.
+priv const no_empty_first: Int = 4
+
+/// An empty match at the end of the text does not count.
+priv const inner_only: Int = 8
+
+/// The end of a text for `sys_cut`.
+priv const to_end: Int = -1
+
+/// The raw match of `regex` from the unit `unit` of `text` on, which is the code
+/// point `point`, or `[]`.
+priv fn run(text: String, regex: Regex, unit: Int, point: Int, flags: Int) -> List<Int> {
+  case sys_find(regex.program, regex.prefix, text, unit, point, flags) {
+    [_] => {
+      let pattern = regex.pattern
+      panic as "a match of the pattern `{pattern}` took too many steps"
+    }
+    raw => raw
+  }
+}
+
+/// Calls `f` with the result so far, the number of matches before, and each
+/// raw match, front to back. `flags` is 0 or `inner_only`, which also leaves out
+/// an empty match at the start.
+priv fn fold_matches<A>(
+  text: String,
+  regex: Regex,
+  flags: Int,
+  initial: A,
+  f: fn(A, Int, List<Int>) -> A,
+) -> A {
+  fn step(acc: A, count: Int, unit: Int, point: Int, now: Int) -> A {
+    case run(text, regex, unit, point, now) {
+      [_, end, _, end_point, ..] as raw => step(
+        f(acc, count, raw),
+        count + 1,
+        end,
+        end_point,
+        flags + no_empty_first,
+      )
+      _ => acc
+    }
+  }
+  let first = case flags {
+    0 => 0
+    _ => flags + no_empty_first
+  }
+  step(initial, 0, 0, 0, first)
+}
+
+/// `text` with what `f` gives in place of each match.
+priv fn rewrite(text: String, regex: Regex, f: fn(List<Int>) -> String) -> String {
+  let (out, from) = fold_matches(text, regex, 0, ("", 0), fn(state, _, raw) {
+    let (before, last) = state
+    case raw {
+      [start, end, ..] => (before + sys_cut(text, last, start) + f(raw), end)
+      _ => state
+    }
+  })
+  case from, out {
+    0, "" => text
+    _, _ => out + sys_cut(text, from, to_end)
+  }
+}
+
+/// The `Match` of a raw one.
+priv fn match_of(text: String, regex: Regex, raw: List<Int>) -> Option<Match> {
+  case raw {
+    [from, to, start, end, ..rest] => Some(Match {
+      text: sys_cut(text, from, to),
+      start,
+      end,
+      groups: groups_of(text, rest, regex.names, []),
+    })
+    _ => None
+  }
+}
+
+priv fn groups_of(
+  text: String,
+  raw: List<Int>,
+  names: List<Option<String>>,
+  done: List<Option<Group>>,
+) -> List<Option<Group>> {
+  case raw, names {
+    [from, to, start, end, ..rest], [name, ..others] => {
+      let group = case from {
+        -1 => None
+        _ => Some(Group { name, text: sys_cut(text, from, to), start, end })
+      }
+      groups_of(text, rest, others, list::push(done, group))
+    }
+    _, _ => done
+  }
+}
+
+/// The text of the group `number` of a raw match, 0 for the match itself.
+priv fn raw_group(text: String, raw: List<Int>, number: Int) -> String {
+  case list::get(raw, number * 4), list::get(raw, number * 4 + 1) {
+    Some(from), Some(to) when from >= 0 => sys_cut(text, from, to)
+    _, _ => ""
+  }
+}
+
+/// Runs `program` over `text` from the unit `unit` on, which is the code point
+/// `point`, and returns a raw match, `[]` when there is none, and `[0]` when the
+/// backtracking search took too many steps.
+@external(native, "cheby_regex_sys_find")
+@external(js, "./regex.mjs", "sys_find")
+priv fn sys_find(
+  program: bytes::Bytes,
+  prefix: String,
+  text: String,
+  unit: Int,
+  point: Int,
+  flags: Int,
+) -> List<Int>
+
+/// The part of `text` from the unit `start` up to the unit `end`, which come from a
+/// raw match. An `end` of -1 is the end of `text`.
+@external(native, "cheby_regex_sys_cut")
+@external(js, "./regex.mjs", "sys_cut")
+priv fn sys_cut(text: String, start: Int, end: Int) -> String
+
+/// `i32::from_int`, bound again so that a program with a regex does not load
+/// `std::i32`, as `std::bigint` binds kernels (D-2520).
+@external(native, "cheby_i32_from_int")
+@external(js, "./i32.mjs", "from_int")
+priv fn sys_i32(n: Int) -> Result<I32, Nil>
+
+/// `int::from_u8`, bound again in the same way.
+@external(native, "cheby_int_from_u8")
+@external(js, "./int.mjs", "from_u8")
+priv fn sys_from_u8(n: U8) -> Int
+
+/// `u8::from_int`, bound again in the same way.
+@external(native, "cheby_u8_from_int")
+@external(js, "./u8.mjs", "from_int")
+priv fn sys_u8(n: Int) -> Result<U8, Nil>
+
+// Parsing
+
+/// The largest code point.
+priv const max_point: Int = 0x10FFFF
+
+/// The largest count of a quantifier (D-3301).
+priv const max_count: Int = 1_000
+
+/// How deep groups may nest (D-3301), so that parsing needs little stack.
+priv const max_depth: Int = 250
+
+/// The most instructions of a program (D-3301).
+priv const max_size: Int = 65_536
+
+/// A parsed pattern.
+priv type Node {
+  Empty,
+  One(Int),
+  Any,
+  NotNewline,
+  /// A class of characters, by its place in `Seen.classes`.
+  Set(Int),
+  /// A condition on the place, one of the constants `at_…`.
+  Assert(Int),
+  Capture(Int, Node),
+  Sequence(List<Node>),
+  Branches(List<Node>),
+  Repeat { node: Node, least: Int, most: Option<Int>, lazy: Bool },
+  /// What a group matched, in either case or not.
+  Back(Target, Bool),
+  Look { node: Node, behind: Bool, negative: Bool },
+}
+
+/// The group of a backreference.
+priv type Target {
+  Number(Int),
+  Name(String),
+}
+
+priv const at_text_start: Int = 0
+
+priv const at_text_end: Int = 1
+
+priv const at_line_start: Int = 2
+
+priv const at_line_end: Int = 3
+
+priv const at_word_edge: Int = 4
+
+priv const at_no_word_edge: Int = 5
+
+/// What is left of a pattern, and what was found in it so far.
+priv type Parser {
+  input: List<String>,
+  /// The position of `input` in the pattern.
+  at: Int,
+  flags: Options,
+  depth: Int,
+  seen: Seen,
+}
+
+/// What was found in a pattern so far. It changes seldom, so it is apart from
+/// the place, which changes with each character.
+priv type Seen {
+  /// The names of the groups, one element for each.
+  names: List<Option<String>>,
+  /// The classes, each sorted ranges that do not touch.
+  classes: List<List<(Int, Int)>>,
+  /// The backreferences, with their positions.
+  references: List<(Target, Int)>,
+  /// Whether there is a backreference or a lookaround.
+  special: Bool,
+  /// The pairs of case folding, once a class needed them.
+  folds: List<(Int, Int)>,
+}
+
+/// `p` with `rest` left, `used` code points further.
+priv fn advance(p: Parser, rest: List<String>, used: Int) -> Parser {
+  Parser { ..p, input: rest, at: p.at + used }
+}
+
+/// `p` behind the next `used` code points.
+priv fn forward(p: Parser, used: Int) -> Parser {
+  advance(p, list::drop(p.input, used), used)
+}
+
+/// `p` behind white space and comments, when the flag `x` is set.
+priv fn skip(p: Parser) -> Parser {
+  case p.flags.verbose, p.input {
+    True, [" " | "\t" | "\n" | "\r" | "\u{B}" | "\u{C}", ..rest] => skip(advance(p, rest, 1))
+    True, ["#", ..rest] => {
+      let (comment, after) = list::split_while(rest, fn(char) { char != "\n" })
+      skip(advance(p, after, list::length(comment) + 1))
+    }
+    _, _ => p
+  }
+}
+
+/// Reads alternatives up to a `)` or the end. `done` holds those before.
+priv fn read_branches(p: Parser, done: List<Node>) -> Result<(Node, Parser), Error> {
+  case read_sequence(p, []) {
+    Err(error) => Err(error)
+    Ok((node, next)) => case next.input, done {
+      ["|", ..rest], _ => read_branches(advance(next, rest, 1), list::push(done, node))
+      _, [] => Ok((node, next))
+      _, _ => Ok((Branches(list::push(done, node)), next))
+    }
+  }
+}
+
+/// Reads one alternative. `done` holds its parts so far.
+priv fn read_sequence(start: Parser, done: List<Node>) -> Result<(Node, Parser), Error> {
+  let p = skip(start)
+  case p.input {
+    [] | [")", ..] | ["|", ..] => {
+      let node = case done {
+        [] => Empty
+        [only] => only
+        _ => Sequence(done)
+      }
+      Ok((node, p))
+    }
+    _ => case read_atom(p) {
+      Err(error) => Err(error)
+      Ok((None, next)) => read_sequence(next, done)
+      Ok((Some(node), next)) => case read_repeat(node, skip(next)) {
+        Err(error) => Err(error)
+        Ok((whole, after)) => read_sequence(after, list::push(done, whole))
+      }
+    }
+  }
+}
+
+/// Reads one part without its quantifier. Flags, such as `(?i)`, are no part.
+priv fn read_atom(p: Parser) -> Result<(Option<Node>, Parser), Error> {
+  case p.input {
+    ["[", "^", ..rest] => read_class(p, advance(p, rest, 2), True)
+    ["[", ..rest] => read_class(p, advance(p, rest, 1), False)
+    ["(", ..] => read_group(p)
+    ["\\", ..] => read_escape(p)
+    ["*" | "+" | "?" | "\{", ..] => wrong(NothingToRepeat, p.at)
+    [] => Ok((None, p))
+    [char, ..rest] => {
+      let next = advance(p, rest, 1)
+      case meaning_of(char, p.flags) {
+        None => Ok(one(code_of(char), next))
+        node => Ok((node, next))
+      }
+    }
+  }
+}
+
+/// What a character means that stands for something else than itself.
+priv fn meaning_of(char: String, flags: Options) -> Option<Node> {
+  case char {
+    "." when flags.dot_all => Some(Any)
+    "." => Some(NotNewline)
+    "^" when flags.multi_line => Some(Assert(at_line_start))
+    "^" => Some(Assert(at_text_start))
+    "$" when flags.multi_line => Some(Assert(at_line_end))
+    "$" => Some(Assert(at_text_end))
+    _ => None
+  }
+}
+
+/// The node of a character that the pattern has, in either case when the
+/// flag `i` is set.
+priv fn one(code: Int, p: Parser) -> (Option<Node>, Parser) {
+  case p.flags.ignore_case {
+    False => (Some(One(code)), p)
+    True => {
+      let (ranges, next) = fold_ranges([(code, code)], p)
+      case ranges {
+        [(low, high)] when low == high => (Some(One(code)), next)
+        _ => add_class(ranges, next)
+      }
+    }
+  }
+}
+
+/// The node of a class.
+priv fn add_class(ranges: List<(Int, Int)>, p: Parser) -> (Option<Node>, Parser) {
+  let index = list::length(p.seen.classes)
+  let seen = Seen { ..p.seen, classes: list::push(p.seen.classes, ranges) }
+  (Some(Set(index)), Parser { ..p, seen })
+}
+
+/// Reads the quantifier of `node`, if there is one.
+priv fn read_repeat(node: Node, p: Parser) -> Result<(Node, Parser), Error> {
+  case p.input {
+    ["*", ..rest] => read_lazy(node, 0, None, advance(p, rest, 1))
+    ["+", ..rest] => read_lazy(node, 1, None, advance(p, rest, 1))
+    ["?", ..rest] => read_lazy(node, 0, Some(1), advance(p, rest, 1))
+    ["\{", ..rest] => case read_count(rest) {
+      None => wrong(BadRepeat, p.at)
+      Some((least, most, after)) => {
+        let high = option::unwrap_or(most, least)
+        let used = list::length(p.input) - list::length(after)
+        case {
+          least > max_count || high > max_count => wrong(RepeatTooLarge, p.at)
+          high < least => wrong(BadRepeat, p.at)
+          _ => read_lazy(node, least, most, advance(p, after, used))
+        }
+      }
+    }
+    _ => Ok((node, p))
+  }
+}
+
+/// Reads the `?` of a lazy quantifier. Another quantifier is an error.
+priv fn read_lazy(
+  node: Node,
+  least: Int,
+  most: Option<Int>,
+  p: Parser,
+) -> Result<(Node, Parser), Error> {
+  let (lazy, next) = case p.input {
+    ["?", ..rest] => (True, advance(p, rest, 1))
+    _ => (False, p)
+  }
+  let after = skip(next)
+  case after.input {
+    ["*" | "+" | "?" | "\{", ..] => wrong(NothingToRepeat, after.at)
+    _ => Ok((Repeat { node, least, most, lazy }, after))
+  }
+}
+
+/// Reads a count behind its `{`: the least, the most, and what is left.
+priv fn read_count(input: List<String>) -> Option<(Int, Option<Int>, List<String>)> {
+  let (chars, rest) = list::split_while(input, is_digit)
+  case numeral(chars), rest {
+    Some(n), ["}", ..after] => Some((n, Some(n), after))
+    Some(n), [",", "}", ..after] => Some((n, None, after))
+    Some(n), [",", ..more] => {
+      let (others, tail) = list::split_while(more, is_digit)
+      case numeral(others), tail {
+        Some(m), ["}", ..after] => Some((n, Some(m), after))
+        _, _ => None
+      }
+    }
+    _, _ => None
+  }
+}
+
+priv fn is_digit(char: String) -> Bool {
+  digit_value(char) != None
+}
+
+// Groups
+
+/// Reads a group, or flags, at a `(`.
+priv fn read_group(p: Parser) -> Result<(Option<Node>, Parser), Error> {
+  case list::drop(p.input, 1) {
+    ["?", ":", ..] => read_body(p, forward(p, 3), fn(node) { node })
+    ["?", "=", ..] => read_look(p, forward(p, 3), False, False)
+    ["?", "!", ..] => read_look(p, forward(p, 3), False, True)
+    ["?", "<", "=", ..] => read_look(p, forward(p, 4), True, False)
+    ["?", "<", "!", ..] => read_look(p, forward(p, 4), True, True)
+    ["?", "<", ..] => read_named(p, forward(p, 3))
+    ["?", "P", "<", ..] => read_named(p, forward(p, 4))
+    ["?", ..] => read_flags(p, forward(p, 2), True, False)
+    _ => read_capture(p, forward(p, 1), None)
+  }
+}
+
+/// Reads what is in the group that starts at `open`, from `inner` on, and its
+/// `)`. Flags that change inside end with the group.
+priv fn read_body(
+  open: Parser,
+  inner: Parser,
+  wrap: fn(Node) -> Node,
+) -> Result<(Option<Node>, Parser), Error> {
+  case open.depth < max_depth {
+    False => wrong(TooNested, open.at)
+    True => case read_branches(Parser { ..inner, depth: open.depth + 1 }, []) {
+      Err(error) => Err(error)
+      Ok((node, next)) => case next.input {
+        [")", ..rest] => {
+          let after = advance(next, rest, 1)
+          Ok((Some(wrap(node)), Parser { ..after, flags: open.flags, depth: open.depth }))
+        }
+        _ => wrong(UnclosedGroup, open.at)
+      }
+    }
+  }
+}
+
+priv fn read_look(
+  open: Parser,
+  inner: Parser,
+  behind: Bool,
+  negative: Bool,
+) -> Result<(Option<Node>, Parser), Error> {
+  case open.flags.backtracking {
+    False => wrong(NeedsBacktracking, open.at)
+    True => read_body(
+      open,
+      Parser { ..inner, seen: Seen { ..inner.seen, special: True } },
+      fn(node) { Look { node, behind, negative } },
+    )
+  }
+}
+
+priv fn read_capture(
+  open: Parser,
+  inner: Parser,
+  name: Option<String>,
+) -> Result<(Option<Node>, Parser), Error> {
+  let names = list::push(inner.seen.names, name)
+  let number = list::length(names)
+  let seen = Seen { ..inner.seen, names }
+  read_body(open, Parser { ..inner, seen }, fn(node) { Capture(number, node) })
+}
+
+/// Reads a group with a name, from the name on.
+priv fn read_named(open: Parser, p: Parser) -> Result<(Option<Node>, Parser), Error> {
+  case read_name(p) {
+    Err(error) => Err(error)
+    Ok((name, next)) => case list::contains(p.seen.names, Some(name)) {
+      True => wrong(DuplicateGroupName, p.at)
+      False => read_capture(open, next, Some(name))
+    }
+  }
+}
+
+/// Reads a name and the `>` behind it.
+priv fn read_name(p: Parser) -> Result<(String, Parser), Error> {
+  let (chars, rest) = list::split_while(p.input, is_word)
+  case chars, rest {
+    [first, ..], [">", ..after] when !is_digit(first) => {
+      let used = list::length(chars) + 1
+      Ok((string::join(chars, ""), advance(p, after, used)))
+    }
+    _, _ => wrong(BadGroupName, p.at)
+  }
+}
+
+/// Whether `\w` matches `char`.
+priv fn is_word(char: String) -> Bool {
+  in_ranges(word_ranges, code_of(char))
+}
+
+/// Reads flags behind `(?` and what follows them: a `)`, after which they hold
+/// to the end of the group around, or a `:` and a part of the pattern for
+/// which they hold. `on` is whether a `-` is still to come, and `seen` whether
+/// a letter was read since.
+priv fn read_flags(
+  open: Parser,
+  p: Parser,
+  on: Bool,
+  seen: Bool,
+) -> Result<(Option<Node>, Parser), Error> {
+  let flags = p.flags
+  let (letter, next) = case p.input {
+    [char, ..rest] => (char, advance(p, rest, 1))
+    [] => ("", p)
+  }
+  let set = case letter {
+    "i" => Some(Options { ..flags, ignore_case: on })
+    "m" => Some(Options { ..flags, multi_line: on })
+    "s" => Some(Options { ..flags, dot_all: on })
+    "x" => Some(Options { ..flags, verbose: on })
+    _ => None
+  }
+  case set, letter {
+    Some(changed), _ => read_flags(open, Parser { ..next, flags: changed }, on, True)
+    None, "-" when on => read_flags(open, next, False, False)
+    None, ")" when seen => Ok((None, next))
+    None, ":" when seen => read_body(open, next, fn(node) { node })
+    None, _ => wrong(BadGroup, open.at)
+  }
+}
+
+// Escapes and classes
+
+/// Reads an escape outside a class.
+priv fn read_escape(p: Parser) -> Result<(Option<Node>, Parser), Error> {
+  case p.input {
+    [_, "k", "<", ..] => case read_name(forward(p, 3)) {
+      Err(error) => Err(error)
+      Ok((name, next)) => read_reference(p, Name(name), next)
+    }
+    [_, char, ..rest] => case condition(char) {
+      Some(place) => Ok((Some(Assert(place)), advance(p, rest, 2)))
+      None when char != "0" && is_digit(char) => {
+        let chars = list::take_while(list::drop(p.input, 1), is_digit)
+        let number = option::unwrap_or(numeral(chars), 0)
+        read_reference(p, Number(number), forward(p, list::length(chars) + 1))
+      }
+      None => read_single(p)
+    }
+    _ => wrong(BadEscape, p.at)
+  }
+}
+
+/// The condition that a `\` before `char` stands for.
+priv fn condition(char: String) -> Option<Int> {
+  case char {
+    "b" => Some(at_word_edge)
+    "B" => Some(at_no_word_edge)
+    "A" => Some(at_text_start)
+    "z" => Some(at_text_end)
+    _ => None
+  }
+}
+
+/// Reads an escape that stands for characters, outside a class.
+priv fn read_single(p: Parser) -> Result<(Option<Node>, Parser), Error> {
+  case read_item(p) {
+    Err(error) => Err(error)
+    Ok((Single(code), next)) => Ok(one(code, next))
+    Ok((Several(ranges), next)) => Ok(add_class(ranges, next))
+  }
+}
+
+/// The node of a backreference at `open`, whose end is at `next`.
+priv fn read_reference(
+  open: Parser,
+  target: Target,
+  next: Parser,
+) -> Result<(Option<Node>, Parser), Error> {
+  case open.flags.backtracking {
+    False => wrong(NeedsBacktracking, open.at)
+    True => {
+      let references = list::push(next.seen.references, (target, open.at))
+      let seen = Seen { ..next.seen, references, special: True }
+      let node = Back(target, open.flags.ignore_case)
+      Ok((Some(node), Parser { ..next, seen }))
+    }
+  }
+}
+
+/// The error of the first reference to a group that does not exist.
+priv fn unknown_reference(
+  references: List<(Target, Int)>,
+  names: List<Option<String>>,
+) -> Option<Error> {
+  list::find_map(references, fn(reference) {
+    let (target, at) = reference
+    let known = case target {
+      Number(n) => n <= list::length(names)
+      Name(name) => number_of(name, names) != None
+    }
+    case known {
+      True => None
+      False => Some(Error { kind: UnknownGroup, at: Some(at) })
+    }
+  })
+}
+
+/// The number of the group with the name `name`.
+priv fn number_of(name: String, names: List<Option<String>>) -> Option<Int> {
+  list::position(names, fn(own) { own == Some(name) })
+  |> option::map(_, fn(index) { index + 1 })
+}
+
+/// A part of a class.
+priv type Item {
+  Single(Int),
+  /// Ranges that the flag `i` does not change any more.
+  Several(List<(Int, Int)>),
+}
+
+priv const digit_ranges: List<(Int, Int)> = [(48, 57)]
+
+priv const word_ranges: List<(Int, Int)> = [(48, 57), (65, 90), (95, 95), (97, 122)]
+
+priv const space_ranges: List<(Int, Int)> = [(9, 13), (32, 32)]
+
+/// Reads a character or an escape that stands for some, in a class or outside.
+priv fn read_item(p: Parser) -> Result<(Item, Parser), Error> {
+  case p.input {
+    ["\\", "p", ..rest] => read_property(p, advance(p, rest, 2), False)
+    ["\\", "P", ..rest] => read_property(p, advance(p, rest, 2), True)
+    ["\\", "x" | "u", ..] => read_number(p)
+    ["\\", char, ..rest] => case escape_of(char) {
+      Some(item) => Ok((item, advance(p, rest, 2)))
+      None => wrong(BadEscape, p.at)
+    }
+    ["\\"] | [] => wrong(BadEscape, p.at)
+    [char, ..rest] => Ok((Single(code_of(char)), advance(p, rest, 1)))
+  }
+}
+
+/// What a `\` before `char` stands for.
+priv fn escape_of(char: String) -> Option<Item> {
+  case char {
+    "d" => Some(Several(digit_ranges))
+    "w" => Some(Several(word_ranges))
+    "s" => Some(Several(space_ranges))
+    "D" => Some(Several(complement(digit_ranges)))
+    "W" => Some(Several(complement(word_ranges)))
+    "S" => Some(Several(complement(space_ranges)))
+    "n" => Some(Single(10))
+    "r" => Some(Single(13))
+    "t" => Some(Single(9))
+    "v" => Some(Single(11))
+    "f" => Some(Single(12))
+    _ => {
+      let code = code_of(char)
+      case code < 128 && (char == "_" || !is_word(char)) {
+        True => Some(Single(code))
+        False => None
+      }
+    }
+  }
+}
+
+/// Reads a character by its number, such as `\x41` or `\u{1F600}`.
+priv fn read_number(open: Parser) -> Result<(Item, Parser), Error> {
+  let (chars, used) = case open.input {
+    [_, _, "\{", ..rest] => {
+      let (inside, after) = list::split_while(rest, is_hex_digit)
+      case after {
+        ["}", ..] => (inside, list::length(inside) + 4)
+        _ => ([], 0)
+      }
+    }
+    [_, "x", ..rest] => (list::take(rest, 2), 4)
+    [_, _, ..rest] => (list::take(rest, 4), 6)
+    _ => ([], 0)
+  }
+  let code = list::fold(chars, 0, fn(value, char) {
+    case hex_digit(char) {
+      Some(n) when value >= 0 && value <= max_point => value * 16 + n
+      _ => -1
+    }
+  })
+  let enough = chars != [] && used <= list::length(open.input)
+  case !enough || code < 0 || code > max_point || (code >= 0xD800 && code <= 0xDFFF) {
+    True => wrong(BadEscape, open.at)
+    False => Ok((Single(code), advance(open, list::drop(open.input, used), used)))
+  }
+}
+
+priv fn is_hex_digit(char: String) -> Bool {
+  hex_digit(char) != None
+}
+
+/// Reads the name behind a `\p` or `\P` that starts at `open`.
+priv fn read_property(open: Parser, p: Parser, negated: Bool) -> Result<(Item, Parser), Error> {
+  let (name, next) = case p.input {
+    ["\{", ..rest] => {
+      let (chars, after) = list::split_while(rest, fn(char) { is_word(char) || char == "=" })
+      case after {
+        ["}", ..tail] => (string::join(chars, ""), advance(p, tail, list::length(chars) + 2))
+        _ => ("", p)
+      }
+    }
+    [char, ..rest] => (char, advance(p, rest, 1))
+    [] => ("", p)
+  }
+  case property(name) {
+    None => wrong(UnknownProperty, open.at)
+    Some(ranges) => {
+      let (own, after) = in_either_case(ranges, negated, next)
+      Ok((Several(own), after))
+    }
+  }
+}
+
+/// `ranges` in either case when the flag `i` is set, and after that what they
+/// leave out when `negated`: `\P{Lu}` matches what `\p{Lu}` does not, with the
+/// flag too (D-3297).
+priv fn in_either_case(
+  ranges: List<(Int, Int)>,
+  negated: Bool,
+  p: Parser,
+) -> (List<(Int, Int)>, Parser) {
+  let (all, next) = case p.flags.ignore_case {
+    True => fold_ranges(ranges, p)
+    False => (ranges, p)
+  }
+  case negated {
+    True => (complement(all), next)
+    False => (all, next)
+  }
+}
+
+/// Reads a class that starts at `open`, from behind its `[` or `[^` on.
+priv fn read_class(
+  open: Parser,
+  inner: Parser,
+  negated: Bool,
+) -> Result<(Option<Node>, Parser), Error> {
+  // A `]` at the start is a character.
+  let start = case inner.input {
+    ["]", ..rest] => (advance(inner, rest, 1), [(93, 93)])
+    _ => (inner, [])
+  }
+  let (from, first) = start
+  case read_items(open, from, first, []) {
+    Err(error) => Err(error)
+    Ok((written, kept, next)) => {
+      let (own, after) = in_either_case(joined(written), False, next)
+      let ranges = joined(list::append(own, kept))
+      case negated {
+        True => Ok(add_class(complement(ranges), after))
+        False => Ok(add_class(ranges, after))
+      }
+    }
+  }
+}
+
+/// Reads the parts of a class up to its `]`: the characters and ranges, which
+/// the flag `i` has yet to change, and the rest.
+priv fn read_items(
+  open: Parser,
+  p: Parser,
+  written: List<(Int, Int)>,
+  kept: List<(Int, Int)>,
+) -> Result<(List<(Int, Int)>, List<(Int, Int)>, Parser), Error> {
+  case p.input {
+    [] => wrong(UnclosedClass, open.at)
+    ["]", ..rest] => Ok((written, kept, advance(p, rest, 1)))
+    ["[", ":", ..rest] => case read_posix(p, advance(p, rest, 2)) {
+      Err(error) => Err(error)
+      Ok((ranges, next)) => read_items(open, next, written, list::append(kept, ranges))
+    }
+    _ => case read_item(p) {
+      Err(error) => Err(error)
+      Ok((item, next)) => case item, starts_range(next.input) {
+        Single(low), False => read_items(open, next, list::push(written, (low, low)), kept)
+        Single(low), True => case read_item(forward(next, 1)) {
+          Ok((Single(high), after)) when low <= high => {
+            read_items(open, after, list::push(written, (low, high)), kept)
+          }
+          Ok(_) => wrong(BadClassRange, p.at)
+          Err(error) => Err(error)
+        }
+        Several(ranges), False => read_items(open, next, written, list::append(kept, ranges))
+        Several(_), True => wrong(BadClassRange, p.at)
+      }
+    }
+  }
+}
+
+/// Whether a `-` and the end of a range come next.
+priv fn starts_range(input: List<String>) -> Bool {
+  case input {
+    ["-", char, ..] => char != "]"
+    _ => False
+  }
+}
+
+/// Reads a POSIX class of ASCII, such as `[:alpha:]` or `[:^alpha:]`, that
+/// starts at `open`, from its name on.
+priv fn read_posix(open: Parser, p: Parser) -> Result<(List<(Int, Int)>, Parser), Error> {
+  let (chars, rest) = list::split_while(p.input, fn(char) { is_word(char) || char == "^" })
+  let (negated, name) = case chars {
+    ["^", ..others] => (True, string::join(others, ""))
+    _ => (False, string::join(chars, ""))
+  }
+  case lookup(posix_classes, name), rest {
+    Some(ranges), [":", "]", ..after] => {
+      let next = advance(p, after, list::length(chars) + 2)
+      Ok(in_either_case(ranges, negated, next))
+    }
+    _, _ => wrong(UnknownProperty, open.at)
+  }
+}
+
+/// The POSIX classes, by name.
+priv const posix_classes: List<(String, List<(Int, Int)>)> = [
+  ("alnum", [(48, 57), (65, 90), (97, 122)]),
+  ("alpha", [(65, 90), (97, 122)]),
+  ("ascii", [(0, 127)]),
+  ("blank", [(9, 9), (32, 32)]),
+  ("cntrl", [(0, 31), (127, 127)]),
+  ("digit", digit_ranges),
+  ("graph", [(33, 126)]),
+  ("lower", [(97, 122)]),
+  ("print", [(32, 126)]),
+  ("punct", [(33, 47), (58, 64), (91, 96), (123, 126)]),
+  ("space", space_ranges),
+  ("upper", [(65, 90)]),
+  ("word", word_ranges),
+  ("xdigit", [(48, 57), (65, 70), (97, 102)]),
+]
+
+/// What stands beside `name` in `pairs`.
+priv fn lookup<T>(pairs: List<(String, T)>, name: String) -> Option<T> {
+  list::find_map(pairs, fn(pair) {
+    let (own, value) = pair
+    case own == name {
+      True => Some(value)
+      False => None
+    }
+  })
+}
+
+// Sets of code points, as ranges with both ends
+
+/// `ranges` sorted, with those that overlap or touch joined.
+priv fn joined(ranges: List<(Int, Int)>) -> List<(Int, Int)> {
+  fn step(left: List<(Int, Int)>, low: Int, high: Int, done: List<(Int, Int)>) -> List<(Int, Int)> {
+    case left {
+      [] => list::push(done, (low, high))
+      [(start, end), ..rest] when start <= high + 1 => step(rest, low, larger(high, end), done)
+      [(start, end), ..rest] => step(rest, start, end, list::push(done, (low, high)))
+    }
+  }
+  let sorted = list::sort_with(ranges, fn(a, b) {
+    let (x, _) = a
+    let (y, _) = b
+    case {
+      x < y => Less
+      x > y => Greater
+      _ => Equal
+    }
+  })
+  case sorted {
+    [] => []
+    [(low, high), ..rest] => step(rest, low, high, [])
+  }
+}
+
+priv fn larger(a: Int, b: Int) -> Int {
+  case a < b {
+    True => b
+    False => a
+  }
+}
+
+/// What `ranges`, sorted and apart, leave out.
+priv fn complement(ranges: List<(Int, Int)>) -> List<(Int, Int)> {
+  fn step(left: List<(Int, Int)>, from: Int, done: List<(Int, Int)>) -> List<(Int, Int)> {
+    case left {
+      [] when from > max_point => done
+      [] => list::push(done, (from, max_point))
+      [(start, end), ..rest] when start > from => {
+        step(rest, end + 1, list::push(done, (from, start - 1)))
+      }
+      [(_, end), ..rest] => step(rest, end + 1, done)
+    }
+  }
+  step(ranges, 0, [])
+}
+
+/// Whether `code` is in `ranges`, sorted and apart.
+priv fn in_ranges(ranges: List<(Int, Int)>, code: Int) -> Bool {
+  fn step(from: Int, to: Int) -> Bool {
+    let middle = (from + to) / 2
+    case list::get(ranges, middle) {
+      Some((low, _)) when from < to && code < low => step(from, middle)
+      Some((_, high)) when from < to && code > high => step(middle + 1, to)
+      Some(_) => from < to
+      None => False
+    }
+  }
+  step(0, list::length(ranges))
+}
+
+/// `ranges`, sorted and apart, with every code point that folds to the same
+/// one as some of them (D-3297).
+priv fn fold_ranges(ranges: List<(Int, Int)>, p: Parser) -> (List<(Int, Int)>, Parser) {
+  case list::last(ranges) {
+    Some((_, high)) when high < 128 => {
+      // Of ASCII, only K and S have a partner outside: U+212A and U+017F.
+      let partners = list::filter_map(list::range(65, 91), fn(code) {
+        case in_ranges(ranges, code) || in_ranges(ranges, code + 32), code {
+          False, _ => None
+          True, 75 => Some([(75, 75), (107, 107), (0x212A, 0x212A)])
+          True, 83 => Some([(83, 83), (115, 115), (0x17F, 0x17F)])
+          True, _ => Some([(code, code), (code + 32, code + 32)])
+        }
+      })
+      (joined(list::append(ranges, list::flatten(partners))), p)
+    }
+    _ => {
+      let folds = case p.seen.folds {
+        [] => fold_pairs(numbers(folding), 0, [])
+        known => known
+      }
+      let targets = list::filter_map(folds, fn(pair) {
+        let (from, to) = pair
+        case in_ranges(ranges, from) {
+          True => Some((to, to))
+          False => None
+        }
+      })
+      let more = joined(list::append(ranges, targets))
+      let sources = list::filter_map(folds, fn(pair) {
+        let (from, to) = pair
+        case in_ranges(more, to) {
+          True => Some((from, from))
+          False => None
+        }
+      })
+      (joined(list::append(more, sources)), Parser { ..p, seen: Seen { ..p.seen, folds } })
+    }
+  }
+}
+
+/// The set that `\p{name}` matches (D-3297).
+priv fn property(name: String) -> Option<List<(Int, Int)>> {
+  case string::split_once(name, "=") {
+    Some(("General_Category" | "gc", value)) => category(value)
+    Some(("Script" | "sc", value)) => entry(scripts, value)
+    Some(_) => None
+    None => case name {
+      "Any" => Some([(0, max_point)])
+      "ASCII" => Some([(0, 127)])
+      "Assigned" => option::map(category("Cn"), complement)
+      _ => category(name)
+        |> option::or(_, entry(properties, name))
+        |> option::or(_, entry(scripts, name))
+    }
+  }
+}
+
+priv const letters: List<String> = ["Lu", "Ll", "Lt", "Lm", "Lo"]
+
+priv const marks: List<String> = ["Mn", "Mc", "Me"]
+
+priv const numerals: List<String> = ["Nd", "Nl", "No"]
+
+priv const punctuation: List<String> = ["Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po"]
+
+priv const symbols: List<String> = ["Sm", "Sc", "Sk", "So"]
+
+priv const separators: List<String> = ["Zs", "Zl", "Zp"]
+
+/// All categories that are no `Other`.
+priv fn visible() -> List<String> {
+  list::flatten([letters, marks, numerals, punctuation, symbols, separators])
+}
+
+/// The groups of general categories, by both names.
+priv const category_groups: List<(String, List<String>)> = [
+  ("L", letters),
+  ("Letter", letters),
+  ("LC", ["Lu", "Ll", "Lt"]),
+  ("Cased_Letter", ["Lu", "Ll", "Lt"]),
+  ("M", marks),
+  ("Mark", marks),
+  ("Combining_Mark", marks),
+  ("N", numerals),
+  ("Number", numerals),
+  ("P", punctuation),
+  ("Punctuation", punctuation),
+  ("punct", punctuation),
+  ("S", symbols),
+  ("Symbol", symbols),
+  ("Z", separators),
+  ("Separator", separators),
+  ("Cs", []),
+  ("Surrogate", []),
+  ("digit", ["Nd"]),
+  ("cntrl", ["Cc"]),
+]
+
+/// The set of a general category or of a group of them. No text holds a
+/// surrogate, so `Cs` is empty, and `Cn` may have them.
+priv fn category(name: String) -> Option<List<(Int, Int)>> {
+  case name {
+    "C" | "Other" => Some(complement(categories_of(visible())))
+    "Cn" | "Unassigned" => {
+      let assigned = list::append(visible(), ["Cc", "Cf", "Co"])
+      Some(complement(categories_of(assigned)))
+    }
+    _ => case lookup(category_groups, name) {
+      Some(group) => Some(categories_of(group))
+      None => entry(categories, name)
+    }
+  }
+}
+
+priv fn categories_of(names: List<String>) -> List<(Int, Int)> {
+  joined(list::flat_map(names, fn(name) { option::unwrap_or(entry(categories, name), []) }))
+}
+
+/// The ranges of `name` in a table of this module.
+priv fn entry(entries: String, name: String) -> Option<List<(Int, Int)>> {
+  case name, string::split_once(entries, "|{name}|") {
+    "", _ => None
+    _, None => None
+    _, Some((_, rest)) => case string::split_once(rest, ":") {
+      None => None
+      Some((_, after)) => Some(read_ranges(numbers(after), 0, []))
+    }
+  }
+}
+
+priv fn read_ranges(input: List<Int>, from: Int, done: List<(Int, Int)>) -> List<(Int, Int)> {
+  case input {
+    [gap, more, ..rest] => {
+      let low = from + gap
+      let high = low + more
+      read_ranges(rest, high, list::push(done, (low, high)))
+    }
+    _ => done
+  }
+}
+
+/// The pairs of a code point and what it folds to, sorted, of the runs of
+/// `folding`.
+priv fn fold_pairs(input: List<Int>, from: Int, done: List<(Int, Int)>) -> List<(Int, Int)> {
+  case input {
+    [gap, more, step, by, ..rest] => {
+      let first = from + gap
+      let distance = case by % 2 {
+        0 => by / 2
+        _ => -(by / 2)
+      }
+      let pairs = list::map(list::range(0, more + 1), fn(k) {
+        let code = first + k * step
+        (code, code + distance)
+      })
+      fold_pairs(rest, first, list::append(done, pairs))
+    }
+    _ => done
+  }
+}
+
+/// The numbers at the start of `data`, up to its `;`. The format is described
+/// in `xtask/src/regex_tables.rs`.
+priv fn numbers(data: String) -> List<Int> {
+  let input = bytes::from_string(data)
+  fn step(at: Int, value: Int, scale: Int, done: List<Int>) -> List<Int> {
+    let byte = case bytes::get(input, at) {
+      Some(b) => sys_from_u8(b)
+      None => 59
+    }
+    let figure = case {
+      byte >= 97 => byte - 71
+      byte >= 65 => byte - 65
+      byte == 59 || byte == 10 => -1
+      byte >= 48 => byte + 4
+      byte == 43 => 62
+      _ => 63
+    }
+    case {
+      byte == 59 => done
+      figure < 0 => step(at + 1, value, scale, done)
+      figure >= 32 => step(at + 1, value + (figure - 32) * scale, scale * 32, done)
+      _ => step(at + 1, 0, 1, list::push(done, value + figure * scale))
+    }
+  }
+  step(0, 0, 1, [])
+}
+
+// Compiling
+//
+// An instruction is three words: what it does, and two operands. Targets are
+// relative to the instruction itself, so code can be copied.
+
+/// The text matches up to here.
+priv const op_match: Int = 0
+
+/// Takes the code point `a`. `b` is 1 to take it backward, in a lookbehind.
+priv const op_char: Int = 1
+
+/// Takes a code point of the class at the word `a` of the classes. `b` as above.
+priv const op_set: Int = 2
+
+/// Takes any code point. `b` as above.
+priv const op_any: Int = 3
+
+/// Takes any code point but `\n`. `b` as above.
+priv const op_not_newline: Int = 4
+
+/// Goes on at `a`, and at `b` when that fails.
+priv const op_split: Int = 5
+
+/// Goes on at `a`.
+priv const op_jump: Int = 6
+
+/// Writes the place into the slot `a`.
+priv const op_save: Int = 7
+
+/// Goes on when the condition `a`, one of `at_…`, holds at the place.
+priv const op_assert: Int = 8
+
+/// Ends a turn of a loop that started at the place in the slot `a`. Goes on at
+/// the next when the turn took something. Else the first turn, which started
+/// where the slot after `a` says, goes on at `b`, and a later one fails.
+priv const op_turn: Int = 9
+
+/// Takes what the group `a` matched. `b` is 1 to take it backward, and 2 more
+/// for either case.
+priv const op_back: Int = 10
+
+/// Runs the code behind it up to an `op_match` from the same place, and goes on
+/// at `b` when it matches, or with `a` 1 when it does not.
+priv const op_look: Int = 11
+
+/// No code.
+priv const no_code: bytes::Bytes = bytes::new()
+
+/// What compiling a node needs to know: the names of the groups, where each
+/// class starts, whether the search will backtrack, whether the code runs
+/// backward, and the next free slot.
+priv type Coder {
+  names: List<Option<String>>,
+  places: List<Int>,
+  special: Bool,
+  back: Bool,
+  slot: Int,
+}
+
+/// `out` with one more word.
+priv fn push_word(out: bytes::Bytes, n: Int) -> bytes::Bytes {
+  case sys_i32(n) {
+    Ok(value) => bytes::push_i32_le(out, value)
+    Err(Nil) => panic as "a word of a regex program is out of range"
+  }
+}
+
+/// `out` with one more instruction.
+priv fn instruction(out: bytes::Bytes, op: Int, a: Int, b: Int) -> bytes::Bytes {
+  push_word(push_word(push_word(out, op), a), b)
+}
+
+/// The number of instructions of `code`.
+priv fn size(code: bytes::Bytes) -> Int {
+  bytes::length(code) / 12
+}
+
+/// The code of `node`, and the next free slot.
+priv fn compile(node: Node, c: Coder) -> Result<(bytes::Bytes, Int), Error> {
+  let back = flag(c.back)
+  case node {
+    Empty => Ok((no_code, c.slot))
+    One(_) | Any | NotNewline | Set(_) | Assert(_) | Back(_, _) => {
+      let (op, a, b) = single(node, c)
+      Ok((instruction(no_code, op, a, b), c.slot))
+    }
+    Capture(number, inner) => case compile(inner, c) {
+      Err(error) => Err(error)
+      Ok((body, slot)) => {
+        // Backward, a group ends before it starts.
+        let code = instruction(no_code, op_save, number * 2 + back, 0)
+          |> bytes::append(_, body)
+          |> instruction(_, op_save, number * 2 + 1 - back, 0)
+        Ok((code, slot))
+      }
+    }
+    Look { node: inner, behind, negative } => case compile(inner, Coder { ..c, back: behind }) {
+      Err(error) => Err(error)
+      Ok((body, slot)) => {
+        let code = instruction(no_code, op_look, flag(negative), size(body) + 2)
+          |> bytes::append(_, body)
+          |> instruction(_, op_match, 0, 0)
+        Ok((code, slot))
+      }
+    }
+    Sequence(nodes) => {
+      let ordered = case c.back {
+        True => list::reverse(nodes)
+        False => nodes
+      }
+      list::try_fold(ordered, (no_code, c.slot), fn(state, part) {
+        let (out, slot) = state
+        case compile(part, Coder { ..c, slot }) {
+          Err(error) => Err(error)
+          Ok((code, next)) => limited(bytes::append(out, code), next)
+        }
+      })
+    }
+    Branches(nodes) => compile_branches(nodes, c)
+    Repeat { node: inner, least, most, lazy } => case compile(inner, c) {
+      Err(error) => Err(error)
+      Ok((body, slot)) => {
+        // Only a backtracking search needs help to leave a loop whose turn
+        // matched the empty text. The others never come to one place twice.
+        let guarded = c.special && can_be_empty(inner)
+        repeated(body, least, most, lazy, guarded, can_be_empty(inner), slot)
+      }
+    }
+  }
+}
+
+/// The instruction of a node that is one.
+priv fn single(node: Node, c: Coder) -> (Int, Int, Int) {
+  let back = flag(c.back)
+  case node {
+    One(code) => (op_char, code, back)
+    Any => (op_any, 0, back)
+    NotNewline => (op_not_newline, 0, back)
+    Set(index) => (op_set, list::get_or(c.places, index, 0), back)
+    Assert(place) => (op_assert, place, 0)
+    Back(target, either) => {
+      let number = case target {
+        Number(n) => n
+        Name(name) => option::unwrap_or(number_of(name, c.names), 0)
+      }
+      (op_back, number, back + 2 * flag(either))
+    }
+    _ => panic as "a part of a pattern is no single instruction"
+  }
+}
+
+priv fn flag(on: Bool) -> Int {
+  case on {
+    True => 1
+    False => 0
+  }
+}
+
+/// `code`, unless it is over the limit (D-3301).
+priv fn limited(code: bytes::Bytes, slot: Int) -> Result<(bytes::Bytes, Int), Error> {
+  case size(code) > max_size {
+    True => Err(too_large)
+    False => Ok((code, slot))
+  }
+}
+
+/// The code of alternatives: a split before each but the last, and a jump to
+/// the end behind it.
+priv fn compile_branches(nodes: List<Node>, c: Coder) -> Result<(bytes::Bytes, Int), Error> {
+  let parts = list::try_fold(nodes, ([], c.slot, 0), fn(state, node) {
+    let (done, slot, total) = state
+    case compile(node, Coder { ..c, slot }) {
+      Err(error) => Err(error)
+      Ok((code, next)) => case total + size(code) + 2 > max_size + 2 {
+        True => Err(too_large)
+        False => Ok((list::push(done, code), next, total + size(code) + 2))
+      }
+    }
+  })
+  fn step(left: List<bytes::Bytes>, behind: Int, out: bytes::Bytes) -> bytes::Bytes {
+    case left {
+      [] => out
+      [last] => bytes::append(out, last)
+      [code, ..rest] => {
+        let after = behind - size(code) - 2
+        let more = instruction(out, op_split, 1, size(code) + 2)
+          |> bytes::append(_, code)
+          |> instruction(_, op_jump, after + 1, 0)
+        step(rest, after, more)
+      }
+    }
+  }
+  case parts {
+    Err(error) => Err(error)
+    Ok((codes, slot, total)) => Ok((step(codes, total - 2, no_code), slot))
+  }
+}
+
+/// The code of a repetition of `body`. With `guarded`, a loop ends after a turn
+/// that matched the empty text.
+priv fn repeated(
+  body: bytes::Bytes,
+  least: Int,
+  most: Option<Int>,
+  lazy: Bool,
+  guarded: Bool,
+  empty: Bool,
+  slot: Int,
+) -> Result<(bytes::Bytes, Int), Error> {
+  let length = size(body)
+  let copies = option::unwrap_or(most, least) + 1
+  let next = slot + 2 * flag(guarded)
+  case most {
+    _ when (length + 1) * copies > max_size => Err(too_large)
+    Some(high) => {
+      let fixed = copied(body, least, no_code)
+      limited(optional(body, high - least, lazy, fixed), next)
+    }
+    None => {
+      // One turn and a way back to it.
+      let turns = case guarded {
+        False => branch(bytes::append(no_code, body), -length, 1, lazy)
+        True => instruction(no_code, op_save, slot + 1, 0)
+          |> instruction(_, op_save, slot, 0)
+          |> bytes::append(_, body)
+          |> instruction(_, op_turn, slot, 2)
+          |> branch(_, -(length + 2), 1, lazy)
+      }
+      let code = case least {
+        // A body that can be empty is entered before the first test, so that
+        // the order of the ways through it is the same in each turn.
+        0 when empty => bytes::append(branch(no_code, 1, size(turns) + 1, lazy), turns)
+        0 => branch(no_code, 1, length + 2, lazy)
+          |> bytes::append(_, body)
+          |> instruction(_, op_jump, -(length + 1), 0)
+        _ => bytes::append(copied(body, least - 1, no_code), turns)
+      }
+      limited(code, next)
+    }
+  }
+}
+
+/// `out` with a split between `once`, which a greedy quantifier prefers, and
+/// `past`.
+priv fn branch(out: bytes::Bytes, once: Int, past: Int, lazy: Bool) -> bytes::Bytes {
+  case lazy {
+    False => instruction(out, op_split, once, past)
+    True => instruction(out, op_split, past, once)
+  }
+}
+
+/// `out` with `count` copies of `body`.
+priv fn copied(body: bytes::Bytes, count: Int, out: bytes::Bytes) -> bytes::Bytes {
+  case count {
+    0 => out
+    _ => copied(body, count - 1, bytes::append(out, body))
+  }
+}
+
+/// `out` with `count` copies of `body`, each of which may be the last.
+priv fn optional(body: bytes::Bytes, count: Int, lazy: Bool, out: bytes::Bytes) -> bytes::Bytes {
+  case count {
+    0 => out
+    _ => {
+      let past = count * (size(body) + 1)
+      optional(body, count - 1, lazy, bytes::append(branch(out, 1, past, lazy), body))
+    }
+  }
+}
+
+/// Whether `node` can match the empty text.
+priv fn can_be_empty(node: Node) -> Bool {
+  case node {
+    One(_) | Any | NotNewline | Set(_) => False
+    Empty | Assert(_) | Back(_, _) | Look { .. } => True
+    Capture(_, inner) => can_be_empty(inner)
+    Sequence(nodes) => list::all(nodes, can_be_empty)
+    Branches(nodes) => list::any(nodes, can_be_empty)
+    Repeat { node: inner, least, .. } => least == 0 || can_be_empty(inner)
+  }
+}
+
+/// What a match can start with: characters of ASCII, whether others too, and
+/// whether it can be empty.
+priv type Start {
+  ascii: List<(Int, Int)>,
+  others: Bool,
+  empty: Bool,
+}
+
+priv const no_start: Start = Start { ascii: [], others: False, empty: False }
+
+priv fn start_of(node: Node, classes: List<List<(Int, Int)>>) -> Start {
+  case node {
+    One(code) when code < 128 => Start { ..no_start, ascii: [(code, code)] }
+    One(_) => Start { ..no_start, others: True }
+    Any | NotNewline => Start { ..no_start, ascii: [(0, 127)], others: True }
+    Set(index) => {
+      let ranges = list::get_or(classes, index, [])
+      let others = case list::last(ranges) {
+        Some((_, high)) => high > 127
+        None => False
+      }
+      Start { ..no_start, ascii: ranges, others }
+    }
+    Empty | Assert(_) | Look { .. } => Start { ..no_start, empty: True }
+    Back(_, _) => Start { ascii: [(0, 127)], others: True, empty: True }
+    Capture(_, inner) => start_of(inner, classes)
+    Repeat { node: inner, least, .. } => {
+      let start = start_of(inner, classes)
+      Start { ..start, empty: start.empty || least == 0 }
+    }
+    Sequence(nodes) => start_of_all(nodes, classes, Start { ..no_start, empty: True })
+    Branches(nodes) => list::fold(nodes, no_start, fn(all, part) {
+      let start = start_of(part, classes)
+      Start {
+        ascii: list::append(all.ascii, start.ascii),
+        others: all.others || start.others,
+        empty: all.empty || start.empty,
+      }
+    })
+  }
+}
+
+/// What a sequence starts with, after parts that can be empty.
+priv fn start_of_all(nodes: List<Node>, classes: List<List<(Int, Int)>>, before: Start) -> Start {
+  case nodes {
+    [first, ..rest] when before.empty => {
+      let start = start_of(first, classes)
+      let ascii = list::append(before.ascii, start.ascii)
+      let others = before.others || start.others
+      start_of_all(rest, classes, Start { ascii, others, empty: start.empty })
+    }
+    _ => before
+  }
+}
+
+/// The text that every match starts with.
+priv fn prefix_of(node: Node) -> String {
+  fn step(nodes: List<Node>, out: List<Int>) -> List<Int> {
+    case nodes {
+      [One(code), ..rest] => step(rest, list::push(out, code))
+      _ => out
+    }
+  }
+  let codes = case node {
+    Sequence(nodes) => step(nodes, [])
+    _ => step([node], [])
+  }
+  case string::from_code_point_values(codes) {
+    Ok(text) => text
+    Err(Nil) => ""
+  }
+}
+
+/// 16 bytes with a bit for each code point of ASCII in `ranges`, behind `out`.
+priv fn bitmap(out: bytes::Bytes, ranges: List<(Int, Int)>) -> bytes::Bytes {
+  list::fold(list::range(0, 16), out, fn(before, index) {
+    let bits = list::fold(list::range(0, 8), 0, fn(sum, bit) {
+      // The highest bit first.
+      let inside = in_ranges(ranges, index * 8 + 7 - bit)
+      sum * 2 + flag(inside)
+    })
+    case sys_u8(bits) {
+      Ok(byte) => bytes::push(before, byte)
+      Err(Nil) => before
+    }
+  })
+}
+
+/// `out` with a class: the bitmap of its ASCII part, the number of its ranges
+/// above, and these.
+priv fn class_code(out: bytes::Bytes, ranges: List<(Int, Int)>) -> bytes::Bytes {
+  let above = high_ranges(ranges)
+  list::fold(above, push_word(bitmap(out, ranges), list::length(above)), fn(before, pair) {
+    let (low, high) = pair
+    push_word(push_word(before, low), high)
+  })
+}
+
+/// The part of `ranges` above ASCII.
+priv fn high_ranges(ranges: List<(Int, Int)>) -> List<(Int, Int)> {
+  list::filter_map(ranges, fn(pair) {
+    let (low, high) = pair
+    case high > 127 {
+      True => Some((larger(low, 128), high))
+      False => None
+    }
+  })
+}
+
+/// The words of a class.
+priv fn class_size(ranges: List<(Int, Int)>) -> Int {
+  5 + 2 * list::length(high_ranges(ranges))
+}
+
+/// The `Regex` of a parsed pattern. Its program starts with eleven words:
+///
+/// - 0: the number of instructions, which follow the header.
+/// - 1: the number of slots: two for the match, two for each group, and two
+///   for each guarded loop.
+/// - 2: the number of groups, the match itself included.
+/// - 3: 1 when the search backtracks, 2 more when a match starts only at the
+///   start of the text, and 4 more when words 4 to 8 hold.
+/// - 4 to 7: a bit for each code point of ASCII that a match can start with.
+/// - 8: 1 when it can start with another.
+/// - 9: where the pairs of case folding start, in words, or 0 when no
+///   backreference needs them: their number, then a code point and what it
+///   folds to, sorted.
+/// - 10: where the classes start, in words.
+priv fn assemble(
+  pattern: String,
+  options: Options,
+  node: Node,
+  seen: Seen,
+) -> Result<Regex, Error> {
+  let (places, class_words) = list::fold(seen.classes, ([], 0), fn(state, ranges) {
+    let (done, next) = state
+    (list::push(done, next), next + class_size(ranges))
+  })
+  let groups = list::length(seen.names) + 1
+  let coder = Coder {
+    names: seen.names,
+    places,
+    special: seen.special,
+    back: False,
+    slot: groups * 2,
+  }
+  case compile(node, coder) {
+    Err(error) => Err(error)
+    Ok((body, slots)) => {
+      let code = instruction(body, op_match, 0, 0)
+      let start = start_of(node, seen.classes)
+      let ends = 11 + 3 * size(code)
+      let folds = case needs_folds(node) {
+        True => fold_pairs(numbers(folding), 0, [])
+        False => []
+      }
+      let (first, folds_at) = case folds {
+        [] => (ends, 0)
+        _ => (ends + 1 + 2 * list::length(folds), ends)
+      }
+      let bits = flag(seen.special) + 2 * flag(starts_text(node)) + 4 * flag(!start.empty)
+      let header = no_code
+        |> instruction(_, size(code), slots, groups)
+        |> push_word(_, bits)
+        |> bitmap(_, joined(start.ascii))
+        |> instruction(_, flag(start.others), folds_at, first)
+      let pairs = case folds {
+        [] => no_code
+        _ => list::fold(folds, push_word(no_code, list::length(folds)), fn(out, pair) {
+          let (from, to) = pair
+          push_word(push_word(out, from), to)
+        })
+      }
+      let classes = list::fold(seen.classes, no_code, class_code)
+      case size(code) > max_size || class_words > 16 * max_size {
+        True => Err(too_large)
+        False => Ok(Regex {
+          pattern,
+          options,
+          prefix: prefix_of(node),
+          program: bytes::concat([header, code, pairs, classes]),
+          names: seen.names,
+        })
+      }
+    }
+  }
+}
+
+/// Whether `node` has a backreference in either case.
+priv fn needs_folds(node: Node) -> Bool {
+  case node {
+    Back(_, either) => either
+    Capture(_, inner) | Repeat { node: inner, .. } | Look { node: inner, .. } => needs_folds(inner)
+    Sequence(nodes) | Branches(nodes) => list::any(nodes, needs_folds)
+    Empty | One(_) | Any | NotNewline | Set(_) | Assert(_) => False
+  }
+}
+
+/// Whether `node` matches only at the start of the text.
+priv fn starts_text(node: Node) -> Bool {
+  case node {
+    Assert(place) => place == at_text_start
+    Sequence([first, ..]) => starts_text(first)
+    Capture(_, inner) => starts_text(inner)
+    _ => False
+  }
+}
+
+// Tests
+
+test "flags in a pattern" {
+  let fox = literal(r"(?i)fox")
+  assert is_match("The Quick Brown FOX", fox)
+  let lines = find_all("a1\nb2", literal(r"(?m)^\w"))
+  assert list::map(lines, fn(m) { m.text }) == ["a", "b"]
+}
+
+test "a pattern with comments" {
+  let time = literal(
+    r"(?x)
+      (\d\d) : (\d\d)  # hours and minutes
+      (?: : (\d\d) )?   # seconds
+    ",
+  )
+  let assert Some(m) = find("at 12:30", time)
+  let assert [Some(hours), Some(minutes), None] = m.groups
+  assert (hours.text, minutes.text) == ("12", "30")
+}
+
+test "properties of Unicode" {
+  let upper = literal(r"\p{Lu}")
+  let found = find_all("Élan Жук x", upper)
+  assert list::map(found, fn(m) { m.text }) == ["É", "Ж"]
+}
+
+test "literal is for a pattern of the program" {
+  assert is_match("room 12", literal(r"-?\d+"))
+}
+
+test "literal_with takes options" {
+  let lines = Options { ..default_options, multi_line: True }
+  let heading = literal_with("^# .*$", lines)
+  let assert [first, second] = find_all("# One\ntext\n# Two", heading)
+  assert (first.text, second.text) == ("# One", "# Two")
+}
+
+test "parse gives an error for a wrong pattern" {
+  let assert Ok(word) = parse(r"\b\w+\b")
+  assert is_match("one two", word)
+  let assert Err(error) = parse("a(b")
+  assert "{error}" == "unclosed group at 1"
+}
+
+test "parse_with allows backreferences" {
+  let options = Options { ..default_options, backtracking: True }
+  let assert Ok(doubled) = parse_with(r"\b(\w+) \1\b", options)
+  assert is_match("it is is here", doubled)
+  assert !is_match("it is here", doubled)
+}
+
+test "default_options is updated" {
+  let options = Options { ..default_options, ignore_case: True }
+  assert is_match("CHEBY", literal_with("cheby", options))
+}
+
+test "escape makes a pattern of a text" {
+  assert escape("1+1") == r"1\+1"
+  let sum = literal(escape("1+1 (one)") + "!")
+  assert is_match("1+1 (one)!", sum)
+}
+
+test "is_match looks anywhere in the text" {
+  let digit = literal(r"\d")
+  assert is_match("room 12", digit)
+  assert !is_match("room", digit)
+}
+
+test "find gives the first match" {
+  let number = literal(r"\d+")
+  assert find("é 12, 345", number) == Some(Match { text: "12", start: 2, end: 4, groups: [] })
+  assert find("none", number) == None
+}
+
+test "match_whole takes the whole text" {
+  let word = literal("a|ab")
+  let assert Some(m) = match_whole("ab", word)
+  assert m.text == "ab"
+  assert match_whole("abc", word) == None
+}
+
+test "find_all gives every match" {
+  let number = literal(r"\d+")
+  let found = find_all("3 of 14", number)
+  assert list::map(found, fn(m) { m.text }) == ["3", "14"]
+  let some_a = find_all("baaa", literal("a*"))
+  assert list::map(some_a, fn(m) { m.text }) == ["", "aaa"]
+}
+
+test "named finds a group by its name" {
+  let pair = literal(r"(?<key>\w+)=(?<value>\w*)")
+  let assert Some(m) = find("size=12", pair)
+  let assert Some(value) = named(m, "value")
+  assert (value.text, value.start) == ("12", 5)
+  assert named(m, "unit") == None
+}
+
+test "split cuts at every match" {
+  let comma = literal(r"\s*,\s*")
+  assert split("a , b,c", comma) == ["a", "b", "c"]
+  assert split(",a", comma) == ["", "a"]
+  assert split("abc", literal("")) == ["a", "b", "c"]
+}
+
+test "split_once cuts once" {
+  let sign = literal(r"\s*[=:]\s*")
+  assert split_once("key = a=b", sign) == Some(("key", "a=b"))
+  assert split_once("key", sign) == None
+}
+
+test "replace inserts a text as it is" {
+  let digits = literal(r"\d+")
+  assert replace("a1b22", digits, "$0") == "a$0b$0"
+  assert replace("abc", literal(""), "-") == "-a-b-c-"
+}
+
+test "replace_first replaces one match" {
+  assert replace_first("a1b22", literal(r"\d+"), "#") == "a#b22"
+  assert replace_first("ab", literal(r"\d+"), "#") == "ab"
+}
+
+test "replace_with calls a function" {
+  let word = literal(r"\b[a-z]")
+  let title = replace_with("war and peace", word, fn(m) { string::uppercase(m.text) })
+  assert title == "War And Peace"
+}
+
+test "replace_template inserts groups" {
+  let date = literal(r"(?<year>\d+)-(?<month>\d+)")
+  assert replace_template("2027-01", date, "$2/$<year>") == "01/2027"
+  assert replace_template("2027-01", date, "$$$<1>0") == "$20270"
+}
+
+test "source gives the pattern back" {
+  assert source(literal("a+")) == "a+"
+}
+
+test "group_names has one element for each group" {
+  let pair = literal(r"(?<key>\w+)=(\w+)")
+  assert group_names(pair) == [Some("key"), None]
+}
+
+test "show names the place" {
+  let assert Err(error) = parse("[a-z")
+  assert "{error}" == "unclosed class at 0"
+}
+
+test "position counts code points" {
+  let assert Err(error) = parse("ab)")
+  assert position(error) == Some(2)
+}
+
+test "is_needs_backtracking tells of the option" {
+  let assert Err(error) = parse(r"(.)\1")
+  assert is_needs_backtracking(error)
+}
+
+test "is_too_large tells of the limits" {
+  let assert Err(error) = parse(r"(a{1000}){1000}")
+  assert is_too_large(error)
+}
+
+/// The texts of the matches of `pattern` in `text`, for tests.
+priv fn texts_of(text: String, pattern: String) -> List<String> {
+  let options = Options { ..default_options, backtracking: True }
+  list::map(find_all(text, literal_with(pattern, options)), fn(m) { m.text })
+}
+
+/// What `parse` says about `pattern`, or `fine`, for tests.
+priv fn complaint(pattern: String) -> String {
+  case parse(pattern) {
+    Ok(_) => "fine"
+    Err(error) => show(error)
+  }
+}
+
+test "a search prefers the first start, then the first alternative" {
+  assert texts_of("xaab", "a|aab") == ["a", "a"]
+  assert texts_of("xaab", "aab|a") == ["aab"]
+  assert texts_of("aa", "a*?") == ["", "", ""]
+  assert texts_of("baaa", "a*") == ["", "aaa"]
+}
+
+test "errors name the place" {
+  assert complaint("a(b") == "unclosed group at 1"
+  assert complaint("é)") == "`)` without a `(` at 1"
+  assert complaint("x[a-") == "unclosed class at 1"
+  assert complaint("[z-a]") == "bad range in a class at 1"
+  assert complaint(r"[a-\d]") == "bad range in a class at 1"
+  assert complaint(r"a\q") == "unknown escape at 1"
+  assert complaint(r"\x{D800}") == "unknown escape at 0"
+  assert complaint(r"\p{Klingon}") == "unknown property at 0"
+  assert complaint("[[:word:][:wrd:]]") == "unknown property at 9"
+  assert complaint("*a") == "nothing to repeat at 0"
+  assert complaint("a**") == "nothing to repeat at 2"
+  assert complaint("a\{x}") == "bad count at 1"
+  assert complaint("a\{3,2}") == "bad count at 1"
+  assert complaint("a\{1001}") == "count above 1000 at 1"
+  assert complaint("(?>a)") == "unknown kind of group at 0"
+  assert complaint("(?<1>a)") == "bad group name at 3"
+  assert complaint("(?<a>.)(?P<a>.)") == "duplicate group name at 11"
+  assert complaint("a(?=b)") == "backreference or lookaround without the option `backtracking` at 1"
+  assert complaint("((a\{1000})\{1000})") == "pattern too large"
+}
+
+test "groups nest at most 250 deep" {
+  let deep = string::repeat("(", 250) + "a" + string::repeat(")", 250)
+  assert complaint(deep) == "fine"
+  assert complaint("({deep})") == "groups nested too deep at 250"
+}
+
+test "a backreference names a group that exists" {
+  let options = Options { ..default_options, backtracking: True }
+  let assert Err(number) = parse_with(r"(a)\10", options)
+  assert show(number) == "reference to an unknown group at 3"
+  let assert Err(name) = parse_with(r"(?<x>a)\k<y>", options)
+  assert position(name) == Some(7)
+  assert !is_needs_backtracking(name)
+  assert !is_too_large(name)
+}
+
+test "backreferences" {
+  assert texts_of("abab aabb", r"(\w)\1") == ["aa", "bb"]
+  assert texts_of("say 'a' or -b-", r"(?<q>['\-]).*?\k<q>") == ["'a'", "-b-"]
+  assert texts_of("Éé σς kK", r"(?i)(\p{L})\1") == ["Éé", "σς", "kK"]
+  assert texts_of("aba", r"(?:(x)|a)\1") == []
+}
+
+test "lookahead and lookbehind" {
+  assert texts_of("price: 10€, 20$", r"\d+(?=€)") == ["10"]
+  assert texts_of("foobar foobaz", r"foo(?!bar)\w+") == ["foobaz"]
+  assert texts_of("a1 b2 c3", r"(?<=b)\d") == ["2"]
+  assert texts_of("a1 b2 c3", r"(?<!b)\d") == ["1", "3"]
+  assert texts_of("1234567", r"\d(?=(?:\d{3})+$)") == ["1", "4"]
+  assert texts_of("€€x", r"(?<=€{2})x") == ["x"]
+  let options = Options { ..default_options, backtracking: True }
+  let assert Some(m) = find("abcd", literal_with(r"(?=(\w+))a(?<=(\w))", options))
+  assert list::map(m.groups, text_of) == ["abcd", "a"]
+  let assert Some(other) = find("ab", literal_with(r"(?!(a)c)ab", options))
+  assert other.groups == [None]
+}
+
+/// The text of a group, for tests.
+priv fn text_of(group: Option<Group>) -> String {
+  case group {
+    Some(g) => g.text
+    None => "none"
+  }
+}
+
+test "a class has its rules" {
+  assert texts_of("a]b^-[", "[]^-]") == ["]", "^", "-"]
+  assert texts_of("a]b", "[^]]") == ["a", "b"]
+  assert texts_of("a-c[", "[a[-]") == ["a", "-", "["]
+  assert texts_of("aé1_ ", r"[\w]") == ["a", "1", "_"]
+  assert texts_of("ab1", "[[:alpha:]]+") == ["ab"]
+  assert texts_of("ab1", "[[:^alpha:]]") == ["1"]
+}
+
+test "escapes" {
+  assert texts_of("a.b\t€", r"\.|\t|\u20AC|\x62") == [".", "b", "\t", "€"]
+  assert texts_of("😀", r"\u{1F600}") == ["😀"]
+  assert texts_of("a\u{B}\u{C}", r"\v|\f") == ["\u{B}", "\u{C}"]
+  let odd = "1+1=2? (a|b) [c] \{d} ^$ #\n-&~"
+  let options = Options { ..default_options, verbose: True }
+  assert is_match(odd, literal_with("^" + escape(odd) + "$", options))
+}
+
+test "flags hold to the end of their group" {
+  assert texts_of("aA bB", "(?i)a") == ["a", "A"]
+  assert texts_of("aB AB", "(?:(?i)a)B") == ["aB", "AB"]
+  assert texts_of("ab AB Ab", "(?i:a)b") == ["ab", "Ab"]
+  assert texts_of("AB Ab aB", "(?i)a(?-i)b") == ["Ab"]
+  assert texts_of("a B", "(a(?i)|b)") == ["a", "B"]
+  assert texts_of("a\nb", "(?m)^.$") == ["a", "b"]
+  assert texts_of("a\nb", "^.$") == []
+  assert texts_of("a\nb", "(?s)a.b") == ["a\nb"]
+  assert texts_of("ab", "(?x) a  # the first\n b") == ["ab"]
+  assert texts_of("a b", r"(?x) a \  b [ ]?") == ["a b"]
+}
+
+test "either case is that of Unicode, but for the short classes" {
+  assert texts_of("ς Σ σ", "(?i)σ") == ["ς", "Σ", "σ"]
+  assert texts_of("K k \u{212A}", "(?i)k") == ["K", "k", "\u{212A}"]
+  assert texts_of("K k \u{212A}", r"(?i)\w") == ["K", "k"]
+  assert texts_of("aA1", r"(?i)\p{Lu}") == ["a", "A"]
+  assert texts_of("aA1", r"(?i)\P{Lu}") == ["1"]
+  assert texts_of("aA1", "(?i)[^a]") == ["1"]
+}
+
+test "categories, scripts and binary properties" {
+  assert texts_of("aЖ1é", r"\p{L}") == ["a", "Ж", "é"]
+  assert texts_of("aЖ1é", r"\p{Script=Cyrillic}|\p{sc=Grek}") == ["Ж"]
+  assert texts_of("a1٣", r"\p{gc=Nd}") == ["1", "٣"]
+  assert texts_of("a_-", r"\p{Pc}|\p{Pd}") == ["_", "-"]
+  assert texts_of("a \u{E000}\u{378}", r"\p{Cn}") == ["\u{378}"]
+  assert texts_of("a \u{E000}\u{378}", r"\p{C}") == ["\u{E000}", "\u{378}"]
+  assert texts_of("aB", r"\pL\p{ASCII}") == ["aB"]
+  assert texts_of("x😀", r"\p{Emoji_Presentation}") == ["😀"]
+}
+
+test "a split by a pattern that can be empty" {
+  assert split("aé😀", literal("")) == ["a", "é", "😀"]
+  assert split("", literal("")) == [""]
+  assert split("", literal("a")) == [""]
+  assert split("axbx", literal("x")) == ["a", "b", ""]
+  assert split("ab12c", literal(r"\d*")) == ["a", "b", "c"]
+}
+
+test "matches after characters of several units have the right places" {
+  let places = list::map(find_all("😀a é b😀c", literal("[a-c]")), fn(m) { (m.start, m.end) })
+  assert places == [(1, 2), (5, 6), (7, 8)]
+}
+
+test "a long text takes linear time" {
+  let text = string::repeat("a", 30_000)
+  assert !is_match(text, literal("(?:a*)*b"))
+  assert is_match(text + "b", literal("(?:a*)*b$"))
+  let assert Some(m) = find(text + "xyz", literal("(x)(y)?(z)"))
+  assert m.start == 30_000
+  assert list::length(find_all(text, literal("a"))) == 30_000
+}
+
+test "equality reads the pattern and the options" {
+  let options = Options { ..default_options, dot_all: True }
+  assert literal("a.") == literal("a.")
+  assert literal("a.") != literal_with("a.", options)
+  assert parse("(") == parse("(")
+  assert parse("(") != parse("a(")
+}
+
+// Tables, written by `cargo xtask regex-tables`; do not edit.
+
+// They have Unicode 18.0.0, the runtime's version (D-310).
+
+/// The general categories, without `Cn` and the groups.
+priv const categories: String = r"
+|Lu|Uppercase_Letter|:hCZmDWCGiBACACACACACACACACACACACACACACACACACACACACACACACACACACACADACACACACACAC
+ACADACACACACACACACACACACACACACACACACACACACACACACACBCACAEBCACBCCDDCBCCEBCBCACACBCADACBCCCACBEAIADADAD
+ACACACACACACACADACACACACACACACACADADACCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACAIBC
+BDACDCACACACAiJACAEAJAHACCCACBCQCIkBADCEACACACACACACACACACACACAGADACBDyBxBACACACACACACACACACACACACAC
+ACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACACADACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACADlBq6ClBCAGAzW1C0kCAHqBDChKAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACAKHJFLHJHJFMACACACAJHpCDNDNDNEMDnIAFAECDCDAEEHACACACDDDL
+BGA+BA9zCvBxBACCDACACACDCADAJCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACAJACAFAuqeACACACACACACACACACACACACACACACACACACACACACACAUACACACACACACACACA
+CACACACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACALACACBCACACAC
+AFACADACAEACACACACACACACACACACECECACACACACACACACDCACBCACACACACACACACBFATA3bB09UZmmBnBpEjB9EKCOCGCBr3
+ByB+EV75CfhsVfhCYoqZZbZbZbACBDADBDDCHbZbBCDDHCGcBCDCECAEGcZbZbZbZbZbZfYiBYiBYiBYiBYiBA27BAIACADAEAXA
+CACACAEACACACACACACAisChB;
+|Ll|Lowercase_Letter|:hDZ7BAqBXCHCACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACAC
+ACACBCACACACACACACACACACACACACACACACACACACACACACACADACACCDACADAEBFADAECDADACACADACBCADAEACADBDCHADAD
+ACACACACACACACACBCACACACACACACACACBDACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACACGD
+ADBCAFACACACACkCDZiGACAEAECTAciBCBECCACACACACACACACACACACACECADADB0BvBCACACACACACACACACACACACACACACA
+CACAKACACACACACACACACACACACACACACACACACACACACACACACACACACADACACACACACACBCACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAxBoBo6CqBDC5XFjkCICA2DrBgCMChBnD
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACICACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACIJFLHJHJFLHJHJNDHJHJHJECBHAECCBJDDBJHLCCBzIAEBEAcAFAFA
+DBJDFA2BAs1CvBCAEBCACACAFACBCFGACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACBIACAFANlBCAGA0oeACACACACACACACACACACACACACACACACACACACACACACAUACACACAC
+ACACACACACACACACACAoEACACACACACACCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACHCA
+CADACACACACAFACADACCCACACACACACACACACACAGAGACACACACACACACAFACADACACACACACACACAbAEA2ZqBGIIvCh6TGNEqhB
+ZumBnBpEjB8EKCOCGCBk4ByB+DV75CfhsVf8BYnqZZbGCRbZbDCACGCKbZbZbZbZbZbZbZbZbccYCFbYCFbYCFbYCFbYCFCA15BJ
+C0BCGCACBCCCVCACACACCCACACACACACACARGssChB;
+|Lt|Titlecase_Letter|:lOADADAnBA2sHHJHJHNAQAwBA;
+|Lm|Modifier_Letter|:wVRFLPEIACAmEAGA+OByBB0FAlFBuIBFAgBAKAEAhFAoFA1mBAgEA2RA72BAsDAkTAxOFvF+BOAjBkB
+yVAOAQQ9+CByHAgGA2OAsBEGAiDB+CC34bAjnBFvIAzDAdB6DIxCAYApDDEB2OAXAqEAtDAWBoDDKAngVAuBBh/BFCpBCNvsBAhB
+A2KA04DAnrTD9PCpBBnRMhCBCAPB9/PDCGCBv+LyBxB9BqGGudA0QAsSA;
+|Lo|Other_Letter|:qFAQAhIAFDxGB7ZaFDuBfCJkBBCiDCAZBLCDARACde4CMAZgBWVrBYIKGXCGRoB8B1BEATAIJROFHDBDVC
+GCAEDEARAOBCCPBLAJFFBDVCGCBCBCBgBDCAUCRICCCVCGCBCEEATAQBYAMHDBDVCGCBCEEAfBCCQASACFECCDEBCACBEBECELXA
+1BHCCCWCPEAbCCBDBfAFHCCCWCJCEEAfCCBQBSICCCoBDARAGCJCZFGREXCICADG7BvBCBNF8BBCACECXCACJCBKADEYDhBAgCHC
+jBcE0DqBVARFFDEAEBICFMNAyDoKCDDGCACDDoBCDDgBCDDGCACDDOC4BCDDiCmBPyDrTDQCZGqCHHIROSPRPMCCQzBpBAkCiBC0
+BIEDhBCAGlCLeyBdDEMrBFZ3BWK0BxFuBSH3BdOBLrBbjBqBCLdyDDCFCBEA7hBD4/C3BZWKGCGCGCGCGCGCGCGoRA2BAF1CJAC5
+CFAGqBC9CSfxBPhQ/tGhC0wUC2jBkCnBJrIFPLBjCAyBlCqFAoDAEGCCCDCWezBPxB/BFEACBMbLWacIuBuBEDILECoBYCCHVPCF
+EAExBCAEBDEDACAZBEKIAPFDFDFKGCGyEiBej9KNWFwBloItLDpDkCACJCMCECACBCBCrDiBqLT/BD1BpBL1DECmEqDJCsBDeEFD
+FDFDCkBLCZCSCBCODNjB6DmMcEwBwBfOTCHHlBLdDjBFHhEtCjDnBJzB9CzBN2JKVLH5EFDACrBCBEADWLWKeiCSCBLVLZHZnB3B
+HBhCAQDCCCcrBcEckBHCbc1BLVLSORvDoC4FjBnBDCAxJpBHBRCCBSVScLAJVrBRvBUcWN0B6BBDAOsBhBYbjBeADAJiBEANvBPD
+WACAkBRCYUBgCGCACDCOCJIuBnBHDBDVCGCBCEEATANEfJCADAClBCAaACAtB0BTDVCfvBVBCA5FuBqBDlBvBVA8BqBOAoCamBG6
+FrB0GHDADHCBCXQACA/CHDmBRACAdALnBIAWAMtBUAToCSA2FgBgBICkBSAyBdxDGCBClBWAaFCBCfPAYoBCBWAvHSQACMChB9DA
+wC5cnHjGtyCgDQvhBSFa68DGmS61Gdj3B4RIeSuCSdTvB0BUGS0NnB2MqCGAwF6mHlBhBgDyDOxcPyBuxHoJKAeCDAPEIrMloCqD
+GMEIIJxzIA2DB/LsBiBAiKdTrBlPamHdDAwGeCCCBCGDEKAiHGCDCBCOCkG8pBDCaCBCADACJCDCACAHAFACACACCCBCADACACAC
+ACACBCADDCGCDCDCACJCQGCCECQlqE/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppIn8mB/hL;
+|Mn|Nonspacing_Mark|:gYvD0IEqIsBCACBCBCCnCKxBURAmDGDFDBCDkBAfa8CK7BIKAZDCICCCEsBC8BIrBXCf4BACAFHFAEG
+LBeA7BAFDJAVBbADB6BAFBFBDCEAfBEAMB6BAFECBFAVBXFCA7BADACDJAGDMBfA+BANAzBAEA4BACCGCCDIBMBeA7BADAHAGBVB
+dB6BBFDJAVBeApCAICCA7CADGNHjDADIMGqCBcACACA4BNCECBGKCjBKAnDDCFCBDBaBFCRDOADBHAQAgWCzdCeBfBfBhCBCGJAD
+KKAuBCCA2DBjBA3DCFBKAHC8GBDA7BACGCACADHHJDAxBNCxBQDxBACECAGApBINBhBDDBCC5BACBEACC7BHDB5ECCMCGFAHAEBn
+G/BxWMFAEL//CCuEAhDfrRDsDB1udAFJhBBxCBxIAEAFAaBGA4EBbROAnBHaKvBCxBADDDBoBAkCFDBDBNAJAwBA0BACCDBGBCAr
+BBJAvHADAFAx5TAiXPRPueAjHA2EEn0BCCBGDpBCFAmFB+RDiCE+JBfEhBPnCKyBD8DA3BOqBADBLCyBDDBIA+BClBECH/BANB1B
+ILDDAgDCDACBHADA+EAEHWB6BBEAmBGEEnCFOACACAPB2CHDCCAYA1CFCAFBCBvHDHBCBcB2CHDACBrDACADFCAmDACADDCEkIIC
+BhIBCAFAxEDDBFAhBJpBFDDJAKFDCvBMCBnGACCCAqGGCFCAzCVDGCBCB7DFEACBCGCApCBEACA5CAjIBMB1BEGACAYAmnFAHOpm
+LLEChuCE8BG5gBAgCDyCA5lTBizEtBDWhPB/BCSHDGfD1ECXBk9B2BFxBJAPAXECOxqBGCQDGCBCElDAhFG4LA+BD9PD/HB0HADA
+IBGA7OGuDG29lYvH;
+|Mc|Spacing_Mark|:joCA4BADCJDCBzBB7BCHBDBLAsBA7BCjCA7BCJACB2BB7BACAHBDBLAnDBCBECCCLAqBC+BD+BB7BACEDB
+CBKBdAPB7BCGCCCLArBBsCCHHTBrKBgCAsFBFAHADBaBLCDGWBDFDALC5zBAfAiEAIHCB7KDDCFBCFhHB7BACAKACBJFyEAxBAGA
+CECB+BAfAFBDA9BADCCAEBxBHJBsFAWA35EB0/dBDA5CBzBPvEBwBAxBBFBDCvDBDBZAuBACAuDADBGAuHBCBCBCA0gZACAgEAuB
+CFB0DAZB8BAxBCKBOA+CCEBCArFCgBB7BBCDDBDCKALB1CCIADACDCBCAmDCJBEArDCHACDDAuHCHDDAyDCJBCAuDACBHAoDACBF
+AmICKA4HFCBFADACAvECJDFA1CAeB/BAqGAEACAoGAPArDAIADA2GEFBCA/KBNAxBBJBCApvQClxD2BpDB0rYBHF+GCNAhBB;
+|Me|Enclosing_Mark|:okBB1xFA/wBDCCsshBC;
+|Nd|Decimal_Number|:wBJnxBJnEJnGJ9MJ3DJ3DJ3DJ3DJ3DJ3DJ3DJ3DJ3DJhDJ3DJnCJ3IJnCJn6BJnBJtJJhEJnFJHJ3FJ3
+CJnEJHJnuiBJnVJnBJnGJXJ3CJ3MJ34UJnsBJnkCJHJ9YJhEJ9BJxEJ3IJ3KJ3DJ3LJnDJHTtCJnNJnDJ3UJ3CJ3HJnCJ3BJnLJ3
+uQJnpCJ3CJnEJ3QJ37XJ12CxBhqCJnNJ3PJ4HJ2aJ30EJ;
+|Nl|Letter_Number|:u3FCwzCiBDD/zDAaIPCs1dJxyW0BtOAJAnEErhIvDGKxG2JurSC;
+|No|Other_Number|:yFBGADC2pCF5LF5DCmEG6GGSIyNJ2hBT0jBJhPA20BAEFHJnGPqBA3W7BvCV3TdqrBA1kBDrEJfHCOhBJo
+BOxrdFymWsBiCDSB2KalBD1pBHaGoBIsCEXFhFBDPDtBhCI1BBfCsCEpDHZHqBGrKFhLe/EJrBDxDGnET8LTmqBBvNIobS0aUn8S
+G/YWqhZTNTtDYvqFIid6BCCCDtCsBCOjeM;
+|Pc|Connector_Punctuation|:/CAg/HBUA/u3BBZCwHA;
+|Pd|Dash_Punctuation|:tBA9qBA0BAiyDAmgBAqgCFiwDADAgBBFAdA/NAUAwDAxszBBmBALAqFAhzDA/JA;
+|Ps|Open_Punctuation|:oBAzBAgBA/1DACA/6BA/rCAEAnBA4BAQA7TACAfA/hBACACACACACACAxCAhBACACACACA1MACACAC
+ACACACACACACACAhCACAiBAmhBACACACAaATACACACAHAmNACACACACAEACACACADAipzBA4GAeACACACACACACACAEASACACArF
+AzBAgBAEADA;
+|Pe|Close_Punctuation|:pBA0BAgBA+1DACA/6BAqtCA4BAQA7TACAfA/hBACACACACACACAxCAhBACACACACA1MACACACACAC
+ACACACACACAhCACAiBAmhBACACACAtBACACACAHAmNACACACACAEACACACADB/ozBA6GAeACACACACACACACAEASACACArFA0BAg
+BADADA;
+|Pi|Initial_Punctuation|:rFAt7HADBDAaApuDACAFADAQAEA;
+|Pf|Final_Punctuation|:7FA+6HAEAdApuDACAFADAQAEA;
+|Po|Other_Punctuation|:hBCCCDACACBLBEBcAlCAGAPBIA/VAJAzOFqBA3BADADAtBBVBCBOACCrCDnDAsBNqHC3BOgBAmIBL
+AtEA5DA6DAnMANAwLA7CALBpFOCAxDArCEFBwDFsFAlTImYA9DCoCB+ECCCmBFCD6JB5GBhEGCFhFBLGdC9DD8BE/BBhCHMAjaBJ
+HJIDDDCEKCACJ7kDDCBxDAwEBFCDADICBCADBLECJDDCACMDCMBgNC6BA+FAjgdBuICkDALA0DF9LD3CBpBCCAyBBwBAiDMRB9DD
+/DBRB6HAlxUGDAXAVBDDECCDICHACB2ECCCDACACBLBEBcAlBADB7MC9UAxBA/MAoXAoGAgBAxIInBAxDGjCG6CD0ZAlEEtBD+FG
+uDBCD/DDxBBwCDFAOACC5CFsDArJBCBzDELBCApDA7HWqDCdMtCAjEC9HApIC8EA9CH0CCCE+CJ4GAgDErBBmUBrCMwFAxjBE97C
+B8zOBmEAiCEJApRCoJDoKA9lTAovHE07CA/aB;
+|Sm|Math_Symbol|:rBARC+BACAuBAFAmBAgBA/XAwQC8xGAOAoBCOCsEAoBEHAlCEGBFADADAIAgBBDACAgBrIhBB7CAfYpBF2O
+AKA3BHwDAxKEDeLPhIiEX+BFfDhIxBUDF9+zBA5ZACClFARC+BACAkEAHDitDBuqwBCRNk+BAaAgBAaAgBAaAgBAaAgBAaA9Zc0+
+EB/uCI;
+|Sc|Currency_Symbol|:kBA+DDqnBA8DAzPBzPBIA2HAoIAmSA8sCAlmCkB07hBAkuVAtDA7EA8GBEB3/HD/4wBAxtCA;
+|Sk|Modifier_Symbol|:+CACAoCAHAFAEAqQDNNGGCACQ2DAPBjoBA15FACCMCOCOCOB9kEBkzdWKBoDBxeAPBniUQ8bACAjFAm
+3DBxp5BE;
+|So|Other_Symbol|:mFADAFACAyeArIBgEBvGALAUB4HAkQA2LAjEFCAlEAwGAqBAoMCQACCDFVACACAmEHCFCBGDmGBxXJ0WAz
+WA+EhBiLJKIksBBCDCBLACBHFCACACAFAMBPACBCA7BBKEDDCBCBCGCeDBCACetIHFTDGDwCCdanBHnCXKyCtCX2FCIC1BJuDC3H
+tBrBhC/HhQvBWBHmBDpEmHFmLBvBZC4CN1GbPFAOBNAWBHBxKBFJhBlBKAReMdJAQfLmBQ/JhuG/Bx0V2BibDLBCA+RCqqUPuLPh
+CB3BHuBClPAEAFBOB6JI6BQDCCMEAwBsB7zBBwSApgBHnjCA2kCHFQr6SDGA3qUAk7DvHLCEzNHWCCMPhDzD9B1HLmBD7BGCXBId
+FzEEAOHDBCfhE2CqlB/P4BDzBHCNCBp2BA96CAiEAyWrBFjDNODOCOCkBYhF4BcOrBFIIBPF7E6HG5WDQEME7GFLFbF3BJJHnBJd
+DLFB/B3KJNDMEmCCAERCMELGyEC7CLA;
+|Zs|Space_Separator|:gBAgEAgvFAgsCKlBAwBAh9DA;
+|Zl|Line_Separator|:ohIA;
+|Zp|Paragraph_Separator|:phIA;
+|Cc|Control|:AfgDgB;
+|Cf|Format|:tFAzqBFXAhGAyBAhMBxCAs5DA9/BEbEyBECJw03BA6HCimEAQAj7IPhjiBDwmFHn0rYAf/C;
+|Co|Private_Use|:gg4B/nGh4hc9//BD9//B;
+"
+
+/// The properties that are not categories or scripts.
+priv const properties: String = r"
+|ASCII_Hex_Digit|AHex|:wBJIFbF;
+|Alphabetic|Alpha|:hCZHZwBALAFAGWCeCpOFLPEIACA3CAeRCBDDCAHACCCACTCyCCqEJlFClBCBHoBDBkBNCACBCBCCHaFDe
+KG3BCGPlDCHFHFCLCDARvBOkDZgBKBFAGXDSUYIKGXCGIAJpBLLEGHrCCPCCFOOSCHDBDVCGCAEDEHDBDBCAJAFBCENBLAFCCFFB
+DVCGCBCBCBFEFBDBFAIDCASFMCCICCCVCGCBCEEICCCBEAQDWDFCCHDBDVCGCBCEEHDBDBKBFBCEOARBCFECCDEBCACBEBECELFE
+ECCCEAHApBMCCCWCPEHCCCCJBCCCBDDdDCHCCCWCJCEEHCCCCJBGCCDOCNMCCCoBDHCCCCCAGDIEXFCCCREXCICADGJFCACHTBO5
+BGGHA0BBCACECXCACSCCDECAHAPDhBAgCHCjBFSFPCjBkC2BCADER/BLDDlBCAGADqBCsKCDDGCACDDoBCDDgBCDDGCACDDOC4BC
+DDiCmBPR1CDFErTDQCZGqCEKITMUNTNMCCCBNzBDSPAFAkC4CIqBGlCLeCLFIYdDEMrBFZ3BbF+BDTzBAYBMCyBzBCOCH0BpBDDL
+rBCKP2BXCLjBDKGqBDCqBDCFCBEAG/FUhBM1IDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCG1DAOAQQjDAFADJCAEEHACACAC
+DCKDDGEFASoBuZzB34BkHHDEBNlBCAGAD3BIARWKGCGCGCGCGCGCGCGCfwBA2OCaIIEDEF1CHCC5CCDGqBC9CSfxBPhQ/tGhCs0V
+kCtBDsIEPLBVuBGHEwDoBIDmDDyCFAPUCgBZzBNjCCAtBFEACCLgBGiBOcEyBCLQARPLEC2BKNTWEkCCACAZCDPDDMFDFDFKGCGC
+qBCNDBD6DWj9KNWFwBloItLDpDnBGNEGLCMCECACBCBCrDiBqLT/BD1BpBL1DECmElBZHZM4CEFDFDFDCkBLCZCSCBCODNjB6DmC
+0BsIcEwBwBfOdGqBGdDjBFHCErB9ETjBFjBFnBJzBNKCOCGCBCKCOCGCBEzBN2JKVLHZFCpBCNhCFDACrBCBEADWLWKeiCSCBLVL
+ZHZnB3BHBhCDCBGHCCCcrBcEckBHCbc1BLVLSORvDoC4ByBOyBOnBjBbEAGW7HpBCBEBRFECMVFACACBCCEcLAJVrBRvBUcWKlCs
+BEL4BKAOYYyBSDJiBEAK/BCDKBLACAkBRChBDAHD/BGCACDCOCJI4BYDCHDBDVCGCBCEEHDBDBEAHAGGdJCADAClBCJCADACDCBE
+ACAtBhCCCCDVCfhCDBCA5F1BDGaFjB+BCAEA8B1BDAoCaDNWG6F4BoD/BgBHDADHCBCdCBDBDD+CHDtBDFCACBcyBDJSnCGAToCS
+A2CH5CgBgBICsBCGCAyBdDVCNqCGCBCrBEACBCCCADBZFCBCkBCBCDCAYrBVBvHWKQCoBECwDAwC5cnDvDGuGN2JqoCgDQvhBSFa
+68DGmS61GuBy2B4RIeSuCSdTvBRDgBUGSxNsB0G/BhBYDYtBqCF4BIQhCBCANGK6mHlBhBgDyDOxcPyB+wHDCGCBCoJKAeCDAPEI
+rMloCqDGMEIIJFAi7F0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCYCYCeCYCeCYCeCYCeCYCH15BhEPG3B5BCQDGCBCE
+G9BiBAxDsBLGRAiKdTrBlPblHdDAwGeCVJBhHGCDCBCOCkG8BjCEAEA1lBDCaCBCADACJCDCACAHAFACACACCCBCADACACACACAC
+BCADDCGCDCDCACJCQGCCECQ1TZHZHZ3zD/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppIn8mB/hL;
+|Bidi_Control|Bidi_C|:8wBAyvGBbE4BD;
+|Bidi_Mirrored|Bidi_M|:oBBTACAdACAeACAuBAQA/zDD+6BB9sCBLB3BBPByFAhGDEFEAEBEDCDCACAFIGACRGDKBCACHCfDD
+GAKBDSGBKEDBFXDPJDVBIB+hBNrCADDCBCCGDGCEN0MVDFCNJAIFEAFECBDEFACCDBLFDBNSCDDACADACDGBHCZBMBFDCBDBFqBD
+HCnBGACAEEGCFAEECAhIAkQDEBCBPBDJsBHGBlNJDH+xzBFGBjFBTACAdACAeACACBCB67zBC8/BA6BA6BA6BA6BAgaGHAHBDA;
+|Case_Ignorable|CI|:nBAHAMAkBACAoCAFACAFADB4P/FFBFAKBCA8HGvGBGAsBBFsBCACBCBCCrBAMFLKCAkBALURAmDHCJCD
+iBACAfa8CK7BKFADAZXsBCtBAIBGIqB5B4BACAFHFAEGLBOAQA7BAFDJAVBbADB6BAFBFBDCEAfBEAMB6BAFECBFAVBXFCA7BADA
+CDJAGDMBfA+BANAzBAEA4BACCGCCDIBMBeA7BADAHAGBVBdB6BBFDJAVBeApCAICCA7CADGMIjDADIKACGqCBcACACA4BNCECBGK
+CjBKAnDDCFCBDBaBFCRDOADBHAQA/CAhTCzdCeBfBfBhCBCGJADKEAGAuBE0BAiCBjBA3DCFBKAHC8GBDA7BACGCACADHHJDAoBA
+JgCQDxBACECAGApBINBhBDDBCC5BACBEACC7BHDBhCFzCCCMCGFAHAEBzB+BOAjBkD+NACCMCOCOCOBNEJBLADADEyBECJCAOAQQ
+xBgBs8CByDC+DAQAhDfwBA2OAlBDEEGA+CF+CC34bAjnBFvIAjDDCJCAdDxCBPhBvCAYCnDDEBJAEAFAaBGA4EBbROAnBHaKvBCx
+BADDDBSAWBjCFDBDBNAJAkBAMA0BACCDBGBCAcAPBGBCAlDEKC6DADAFAx5TA0EQ+RPEANPjBADAqFAIAHAMAkBACAwBAuBBkCAW
+CiQAjHA2EEmgBFCpBCNiSCCBGDpBCFAmFB+RDnBAbECA8JBZAEGhBPnCKyBD8DA3BOqBADBLCyBDDBDAFALAzBClBECH/BANB1BI
+LDDAgDCDACBHADA+EAEHWB6BBEAmBGEEnCFOACACAPB2CHDCCAYA1CFCAFBCBvHDHBCBcB2CHDACBrDACADFCAmDACADDCEkIICB
+hIBCAFAxEDDBFAhBJpBFDDJAKFDCvBMCBnGACCCAqGGCFCAzCVDGCBCB7DFEACBCGCApCBEACAiCAXAjIBMB1BEGACAYA2mFQHOp
+mLLEChuCE8BGKD9PCpBBjPAgCQhCBCBOB9/PDCGCB/kDBCD9yEtBDWhPB/BCKPDGfD1ECXBk9B2BFxBJAPAXECO+oB5BCQDGCBCE
+G9BiBAhFNxLA+BD8PE/HB0HADAIBGAKAxOGuDHw1CEigjYAf/ChEvH;
+|Cased|:hCZHZwBALAFAGWCeCiGCDFvGDiBIBfEhDArBDDBDDCAHACCCACTCyCCqEJlFClBCAIoBDB04ClBCAGADqBCDhV1CDFjk
+CKGqBDChC/FhC1IDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCG1DAOARPjDAFADJCAEEHACACACDCFFADDGEFASfEByZzB34B
+kHHDEBNlBCAGAzoetBTdlElDEDCtCFAPFCC2ZqBCNDBDvCh6TGNEqgBZHZmlBvChDjBFjB1DKCOCGCBCKCOCGCBkOADCCpBCNhmB
+yBOyB+CVLV74C/BhrV/BhBYDYtpZ0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCYCYCeCYCeCYCeCYCeCYCH15BJC0DRG
+3ByBxB9BzkCjCt/BZHZHZ;
+|Changes_When_Casefolded|CWCF|:hCZ7CALWCHhBACACACACACACACACACACACACACACACACACACACACACACACACACACACADA
+CACACACACACACACBCACACACACACACACACACACACACACACACACACACACACACACBCACACACBCACBCCDDCBCCEBCBCACACBCADACBCC
+CACBEAIBCBCBCACACACACACACACADACACACACACACACACADBCACCCACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACAIBCBDACDCACACACA3HArBACAEAJAHACCCACBCQCIXANCEBCACACACACACACACACACACACACBDBCACBDyBxBACACACA
+CACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACACADACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACADlBxBA54Cl
+BCAGArZFjkCJHqBDChKACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAGBDACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAKHJFLHJHJFMACACACAJHRvBDCDFGCDFM
+DNEGCDFqJAEBHAuBPUAzZZx5BvBxBACCDACACACDCADAJCCACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACAJACAFAuqeACACACACACACACACACACACACACACACACACACACACACACAUA
+CACACACACACACACACACACACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACALACACBCACACACAFACADACAEACACACACACACACACACACECECACACACACACACACDCACBCACACACACACACACBFATA3bBDvCh6TGN
+EqgBZmmBnBpEjB9EKCOCGCBr3ByB+EV75CfhsVfhCYokcAIACADAEAXACACACAEACACACACACACAXArrChB;
+|Changes_When_Casemapped|CWCM|:hCZHZ7BALWCeC/BCzCCbDNDBCAF8CCRHaCBCACBEBCDCEDACBDACAFBDACBEFGALBnFAr
+BDDBECCAHACCCACTCuBEgBCECkEJlFClBLmB54ClBCAGADqBDChV1CDFjkCKGqBDC6FAEARAyD7EDAC1DDFDlBDFDHCACACACeD0
+BCGCAECCGEDDFFMGCCGqJAEBHAcASfEByZzB34BwDCBCBIlDIDEBNlBCAGAzoetBTbnEND9BKOECDECYCtBFATB1aBHAZBDvCh6T
+GNEqgBZHZmlBvChDjBFjB1DKCOCGCBCKCOCGCBk2ByBOyB+CVLV74C/BhrV/BhBYDYtjcBHDCBDBWHDNWArrCjC;
+|Changes_When_Lowercased|CWL|:hCZmDWCGiBACACACACACACACACACACACACACACACACACACACACACACACACACACACADACAC
+ACACACACACADACACACACACACACACACACACACACACACACACACACACACACACBCACAEBCACBCCDDCBCCEBCBCACACBCADACBCCCACBE
+AIBCBCBCACACACACACACACADACACACACACACACACADBCACCCACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACAIBCBDACDCACACACAiJACAEAJAHACCCACBCQCIkBAJACACACACACACACACACACACAGADACBDyBxBACACACACACACACACACAC
+ACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACACADACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACADlBq6ClBCAGAzW1C0kCAHqB
+DChKACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACAKHJFLHJHJFMACACACAJHZHJHJHJEMEMDNEMEqJAEBHAuBPUAz
+ZZx5BvBxBACCDACACACDCADAJCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACAJACAFAuqeACACACACACACACACACACACACACACACACACACACACACACAUACACACACACACACACACACA
+CACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACALACACBCACACACAFAC
+ADACAEACACACACACACACACACACECECACACACACACACACDCACBCACACACACACACACBFATA3bB09UZmmBnBpEjB9EKCOCGCBr3ByB+
+EV75CfhsVfhCYokcAIACADAEAXACACACAEACACACACACACAisChB;
+|Changes_When_NFKC_Casefolded|CWKCF|:hCZmCAIACADACADDDCCCCWCHhBACACACACACACACACACACACACACACACACACACA
+CACACACACACACCCADACACACCCACACACBCACACACACACACACACACACACACACACACACACACACACACACBCACACACBCACBCCDDCBCCEB
+CBCACACBCADACBCCCACBEAIJCACACACACACACADACACACACACACACACADDCCCACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACAIBCBDACDCACACACAiDIgBFDE8CBCCKAhBACACACAEAEBFGCACBCQCIXANHCACACACACACACACACACACACA
+CCCBCACBDyBxBACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CBCACACACACACADACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACADlBCAvBAEBwEA5CDgXH9DBCA0CADAjBCDA+HB2WAgEApBBvBA3BAKAFAFAFANAKACEIASAKAFAFAFANAnHlBCAGAvB
+AjDB4UF3dB2CExjBJHqBDCtDCCKCRCbOAjBkBhCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAGBDACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAKHJFLHJHJFMA
+CACACAJHCACACACACACACADvBDCDNDIEAFDCCEAFHDCDHCPCAGANCEFEBCBFACAJCOAISDaCPJA4CDCCCKCBDEDCCACACACDCKCF
+FEHvBEAGAjFBCB5HB2JqEipBAoDCmDAkJvBxBACCDACACACDCADAHECACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACAJACAFA9DAwJA0CAN1GrBA2BACChDBDAgDAyB9CENhDeCnBJu
+BC/LhycACACACACACACACACACACACACACACACACACACACACACACAUACACACACACACACACACACACACACACBlEACACACACACACAEAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAJACACBCACACACAFACADACAEACACACACACACACAC
+ACACECECACACACACACACACDCACBCACACACACACACACBFAPEDBjbDKADBDvChqTtIDACADJCACADBEjCDpDnBGNEGACXCECACBCBC
+rDiBqLT/BD1BpBMEZXUDLCSCDFCCACmEDAC9FEFDFDFDCEGCGCIogBnBpEjB9EKCOCGCBsPECpBCNhmByB+EV75CfhsVfhCYrzQD
+67CDzhEjBljBGPHhCFgS0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCjJDxBh6BAIACADAEAXACACACAEACACACACACAC
+AXA4ByBxB9BzkChB/mBDCaCBCADACJCDCACAHAFACACACCCBCADACACACACACBCADDCGCDCDCACJCQGCCECQlSKGeCfbCkBAwDCO
+rBFIIB/sCJng/B9QjvhW//D;
+|Changes_When_Titlecased|CWT|:hDZ7BAqBXCHCACACACACACACACACACACACACACACACACACACACACACACACACACACACADAC
+ACACACACACACBCACACACACACACACACACACACACACACACACACACACACACACADACACCDACADAEAGADAECDADACACADAFADAEACADAE
+ACAFACBCBCACACACACACACACACBCACACACACACACACACCCACAEACACACACACACACACACACACACACACACACACACACAEACACACACAC
+ACACACAJADBCAFACACACACFCBCACBEBCDCEDACBDACAFBDACBEFGALBnFAsBACAEAECTAciBCBECCACACACACACACACACACACACE
+CADADA1BvBCACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACADA
+CACACACACACBCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACAyBmBxzDFjkCICAvHAEARAzDACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACGGACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACIJFLHJHJFLHJHJNDHJHJHJECB
+HAECCBJDDBJHLCCB3KAiBPFAsaZn6BvBCAEBCACACAHADALACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACAJACAFANlBCAGA0oeACACACACACACACACACACACACACACACACACACAC
+ACACACAUACACACACACACACACACACACACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACALACADACACACACAFAFACBDACACACACACACACACACAMACACACACACACACAFACADACACACACACACACAbA1aBHAdvCh6
+TGNEqhBZumBnBpEjB8EKCOCGCBk4ByB+DV75CfhsVf8BYujcAIACADAEAXACACACAEACACACACACACAWAtsChB;
+|Changes_When_Uppercased|CWU|:hDZ7BAqBXCHCACACACACACACACACACACACACACACACACACACACACACACACACACACACADAC
+ACACACACACACBCACACACACACACACACACACACACACACACACACACACACACACADACACCDACADAEAGADAECDADACACADAFADAEACADAE
+ACAGBCBCBCACACACACACACACBCACACACACACACACACBCBCAEACACACACACACACACACACACACACACACACACACACAEACACACACACAC
+ACACAJADBCAFACACACACFCBCACBEBCDCEDACBDACAFBDACBEFGALBnFAsBACAEAECTAciBCBECCACACACACACACACACACACACECA
+DADA1BvBCACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACADACA
+CACACACACBCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACAyBmBp6CqBDC5XFjkCICAvHAEARAzDACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACGGACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACIJFLHJHJFLHJHJND0BCBF
+ACAECCBFAEDDBJHLCCBFAyKAiBPFAsaZn6BvBCAEBCACACAHADALACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACAJACAFANlBCAGA0oeACACACACACACACACACACACACACACACACA
+CACACACACACAUACACACACACACACACACACACACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACALACADACACACACAFAFACBDACACACACACACACACACAMACACACACACACACAFACADACACACACACACACAbA1aBHA
+dvCh6TGNEqhBZumBnBpEjB8EKCOCGCBk4ByB+DV75CfhsVf8BYujcAIACADAEAXACACACAEACACACACACACAWAtsChB;
+|Dash|:tBA9qBA0BAiyDAmgBAqgCF+BAoBAQAnMAlgDADAgBBFAdA/NAUAwDAxszBBmBALAqFAhzDA/JA;
+|Default_Ignorable_Code_Point|DI|:tFAiVAtWAj6CB0yBB2CE8/BEbEyBP1nEA8kzBPwHAhFAwCIolvBDwmFHm0rY//D;
+|Deprecated|Dep|:pKAqpBAkoCACAqhCBmmCF6VB3m3bA;
+|Diacritic|Dia|:+CACAoCAHAFADB4P+ECHGFSBFAKB+HExGByBBFsBCACBCBCCiEHECnEBCADBECkCa8CK7BKjBB/DHqBKQb+B
+ARAEDdArCARAvDARAvDARAwBC9BARAGC4DAvDARAvDARAuDBRA9DAwDANFCAsDAOEsCBcACACAFBjCCCB/BAxDACBpBBFEaGCALB
+iWC1dBfA1EKKA8KClJAVHDAxBODKEhBkCAQAnBI3BB7BAMBjCBhCFzCYFAHADCzB+BxBjBGLmBK+NACCMCOCOCOBxEAgjDC+JA7P
+FqDDgDAzrdANBCAdBzCBPhBnDCnDAHBNAmBA4EAcR6BDlBAgDANAlBA2ECiCD0BAlDEKChEBx5TAiYPvIACAwBAuBBkCA9XAglBF
+CpBCI+TCFAmFB8RFnBAbE+KEhBHCBDCnCKyBDhGAqBApCB5DB/BAtCAKCpDBzFBxCBRAZGEE6CCCBOBgDAEA8DB8HB/DA3DB0DAu
+IBjIBFA9EA0CATAyCAmNAjIACByCAiCAoLBYAtnFO6mLAhuCE8BG1RBjRQxCB//PDCGCBi4HtBDWhRCEFJHDGfDjFCJBxrDCCuBx
+B9BjGG4LA+BD/XBhXGuDCCC;
+|Emoji|:jBAHAGJwDAFAu8HANA5GAXA7CFQBwLBNAnFAaKFCoGAoHBLAKA7BDCEKADADBDAFADACBDAEAEBJCGACAGLMBDACBCAT
+ADBTFCACBEBGADBFBMBGBDAGBCACBVBGFCDDAFADADFCADACACAHAEAHALBQADAFACAFCCAMBxBCKAPAPA1LBwOCUB0BAFA7mBAN
+A6SACArrvDArGAhFBNBPADJsCZCBYAVADIWBvFhBDvDDBCCDyCDCCmIC+BMFCXIBDHNADDDAFBOBDAJBKAGCNCJCDACAFAHAEAH1
+CxBlCGHDEDJEACBEADJkHLFA8IuBCJC4FxDMEmCCAERCMEL;
+|Emoji_Component|EComp|:jBAHAGJ0+HA2GAsp3BA3+8BZ8PExtBDtzhY/C;
+|Emoji_Modifier|EMod|:7/8DE;
+|Emoji_Modifier_Base|EBase|:9wJA8GARD4jzDA9BCDADC2DBDKWSEAFCCCIACAZAqGBFAWAFBvFCEE0CARCKAMAgSADAJHHA
+KJDC5BA+BBCBCASCCMmHCrBK;
+|Emoji_Presentation|EPres|:64IBuGDEADAqQBWBzBLsBAUAOAJBSBGBJAGAWAIBCAFADAIAFBdAkBACAFCCA+BCZAPA8aB0B
+AFAvlxDArGA/FADJsCZCAZAVADECCWBvFgBNIClCCVNqBFENQEAEmCCAC6FD+BODCXTAbBOA3C0CxBlCHAECDEDDMBIIkHLFA8Iu
+BCJC4FxDMEmCCAERCMEL;
+|Extended_Pictographic|ExtPict|:pFAFAu8HANA5GAXA7CFQBwLBNAnFAaKFCoGAoHBLAKA7BDCEKADADBDAFADACBDAEAEB
+JCGACAGLMBDACBCATADBTFCACBEBGADBFBMBGBDAGBCACBVBGFCDDAFADADFCADACACAHAEAHALBQADAFACAFCCAMBxBCKAPAPA1
+LBwOCUB0BAFA7mBANA6SACArrvDAoBDlDLQBQAPBmBJxDBNBPADJV2BcOLAVADICDKWH7FDvDDBCCDyCDCCDG9HC+BMFCXIBDHNA
+DDDAFBOBDAJBKAGCNCJCDACAFAHAEAH1CxBlCGHDQEACFDM9GUcD5BHLFpBHfBNDDNKmBNuBCJC4F5CHPxEhI9f;
+|Extender|Ext|:3FA5QBvbA6NA3TAqEA5CBxXAgEAkqCA5BAkTAvMAlCAq8EAsBEoDB+CC34bA3vBAjeAXAqEAtDAWB8jVAxgCB
+suBAcAFAomBAmJA1DBzPCwmBAhaAprTB9kBBCAPBpqcBylBA1aC;
+|Grapheme_Base|Gr_Base|:gB+CiBMCxSxDHDFFGCACTC/GIlFClBC3BvBACADADAKaFFSJMACtBWPCkDJAHBDAFfDACde4CMAP
+qBKGEXFAKAEAIOCYGACKGfRpB6B2BCACDJDCCIJDcCBCHDBDVCGCAEDEACBHBDBCAOBCCFXGACFFBDVCGCBCBCBFCZDCAIJDCCAN
+ACICCCVCGCBCEEDJACBEAQBFLIAJBCHDBDVCGCBCEEADAHBDBQBCCFRMACFECCDEBCACBEBECELGACBECCCEAWUHCCHCCCWCPEAE
+DUCCBDBFJIJCKCCCWCJCEEBDACBYCCBFJCCPKCCCoBDACBGCCCCBFCCJFZDBCREXCICADGKBHGIJDCNvBCBMHJMmBBCACECXCACJ
+CBKADECAKJDDhBXDaCACACNCjBTAGADEyBHCFCMmBsBFAHADBDYDDEPFMCBDFCOCnBCAGAD4LCDDGCACDDoBCDDgBCDDGCACDDOC
+4BCDDiCGcEZH1CDFD8UE4CIROSEBKRPMCCQzBDAIHCBMIEJHJHKGJH4CIEDhBCAGlCLeFDDCFBCFIAEpBDEMrBFZHKE4BDBE3BCA
+KACBJFOJHJHN3CvBLDEHCcKLDfFBH3BCADCCAOvBJBGOE9BGqBDKMAOAIDCFCCDAG/FhC1IDFDlBDFDHCACACACeD0BCOCNDFCSD
+CCICKGXIwBRBDwC8BrEF5UXKWz4BD4LEBGsBCAGAD3BIBQWKGCGCGCGCGCGCGCGiB9CDDdZC4CN1Gb5BHPC1CFkDGqBC9CC1CKvB
+CszcE2BK7KVuBFALfDvCDFJ9GFAPQCCCDCYDEFJH3BJjCLLZMClBJYMANdHvBCBFBDBCMCKFGCYCoBHBDBMCCHCADJDfCyBCAEBD
+EDACAZQDHMFDFDFKGCGC9BD0DCBCDEJHj9KNWFwBloItLDpDnBGNEGACXCECACBCBCpUhBPRJXiBCSCDFECmEF8EDeEFDFDFDCEG
+CGOBDLCZCSCBCODNjB6DGCFsBE3CCMEAwBsBkEcEwBRaFjBKdGlBLdCkBFNrB9EDJHjBFjBFnBJzBMLCOCGCBCKCOCGCBEzBN2JK
+VLHZFCpBCNhCFDACrBCBEADWCnCJIxBSCBGgBEaGanB3BFTDuBQDCCCcLIIII/BhBkBHLK1BEcDaGZIDNGxCoC4ByBOyBIpBNJHl
+BJXJBxGeCpBEADBRFCBGeSnBJVMIXRFDnBbVWKAC1BQGFdCBDANwBFBDBCDPYIJKjBGAKRJiBCCMzBKACHFBCPCTMRCbEBFFCBgC
+GCACDCOCKHuBCCOJJBCHDBDVCGCBCEEACACDDBDBEANGdJCADAClBCACBQACBEACCCBoB3BJBEACUCACCfvBCBHACBCADADDJJnF
+uBCBHDDADalByBJBCADDMJHMUqBCACBJBHJHTdaEACBFAKW6FuBKADAlDyCNHDADHCBCXCECBHDCCKJnCHDpBJDCDcALnBHBFHKA
+HBEtBOADIOoCIK3CAEACA5ChBPJHIClBPACFLcEfaAIADAsCGCBClBWAKJHFCBCkBFBCACAIJHrBFJIAvHSDDKOCjBJBEW3CAQxB
+O6cnDjKN2JqoCiDOvhBSFa68DGmS61GdNCEJn2B4RIeCJFwCCJHdIALvBIOLJCGCUGSxN5BnG6CGYDYtBqCG3BMMhCDPEK6mHlBh
+BgDyDOxcPyB+wHDCGCBCoJKAeCDAPEIrMloCqDGMEIIJDADAh7D8HEzNHWCCJgBzCzD9B1HLmBD7BGCXBIdFzEEAOHDBCfhCTNTN
+2CKYoE0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCjJDxR4BDzBHCNCG1DckfhEPG3ByBxB9BzEsBLGDJFBhKdTrBFJGA
+xObFJ3GdDKFAhGeCCCBCGDEKBhHGCDCBCOCkGDIxBjCIAFJFByYjCtC8BjGDCaCBCADACJCDCACAHAFACACACCCBCADACACACACA
+CBCADDCGCDCDCACJCQGCCECQ1BBvIrBFjDNODOCOCkBLuF4BcOrBFIIBPF7E5eDQEME7GFLFbF3BJJHnBJdDLFBPIoB3KJNDMEmC
+CAERCMELGyECmDmgB/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppIn8mB/hL;
+|Grapheme_Extend|Gr_Ext|:gYvD0IGoIsBCACBCBCCnCKxBURAmDGDFDBCDkBAfa8CK7BIKAZDCICCCEsBC8BIrBXCf4BACAFH
+FAEGLBeA7BACADDJAKALBbADB6BAFBFBDCEAfBEAMB6BAFECBFAVBXFCA7BACBCDJAGELBfA8BACANAKApBAEA4BACCGCCDIBMBe
+A7BADBCAECCDIBMBdB6BBCADDJAKALBeApCAFADCCAJAyCADGNHjDADIMGqCBcACACA4BNCECBGKCjBKAnDDCFCBDBaBFCRDOADB
+HAQAgWCzdDdCeBfBhCBCGJADKKAuBCCA2DBjBA3DCFBKAHC8GBDA7BACGCACADHHJDAxBgCQDxBJFCnBINBhBDDF5BACBEACE5BH
+DB5ECCMCGFAHAEBnG/BtQAkGgB//CCuEAhDfrRFqDB1udDCJhBBxCBxIAEAFAaBGA4EBbROAnBHaKCAtBCxBADDDBDAlBAkCFDBD
+BNAJAwBA0BACCDBGBCArBBJAvHADAFAx5TAiXPRPvLB+SAjHA2EEn0BCCBGDpBCFAmFB+RDiCE+JBfEhBPnCKyBD8DA3BOqBADBL
+CyBDDBIA+BClBECH/BANB1BICAJDDAgDCDDHADA+EAEHWB6BBCACANAKAPGEEkCADFCADACCFCCAPB2CHDCCAYAyCADFCADACBCB
+sHADDHBCBcB2CHDACBrDACADHmDACADDCEkIICB2HALDFAxEDDBFAhBJpBFDDJAKFDCvBMCBnGACCCAqGGCFCAzCVDGCBCB7DFEA
+CBCGCApCBEACA5CAjIBMB1BEGCYAmnFAHOpmLLEChuCE8BG5gBAgCDyCAMBslTBizEtBDWhPB9BEEFJHDGfD1ECMCJBDAhBB/7B2
+BFxBJAPAXECOxqBGCQDGCBCElDAhFG4LA+BD9PD/HB0HADAIBGA7OGuDG22lY/ChEvH;
+|Hex_Digit|Hex|:wBJIFbFq1/BJIFbF;
+|IDS_Binary_Operator|IDSB|:w/LBDJyPA;
+|IDS_Trinary_Operator|IDST|:y/LB;
+|ID_Continue|IDC|:wBJIZFACZwBALACADAGWCeCpOFLPEIACAS0DCBDDCAHECACTCyCCqECEDlFClBCBHoBDBFsBCACBCBCCHa
+FDeKGpCFlDCHDJCSDAR6BDkDP1BFADADtBTbFKGXCGIqCCgEDJCSCHDBDVCGCAEDDIDBDDJAFBCEDLLACADCCFFBDVCGCBCBCBDA
+CEFBDCEAIDCAIPMCCICCCVCGCBCEDJCCCCDAQDDJKGCCCHDBDVCGCBCEDIDBDCGEFBCEDJCARBCFECCDEBCACBEBECELFEECCDDA
+HAPJRMCCCWCPDICCCDIBCCCBDDDJRDCHCCCWCJCEDICCCDIBGCCDDJCCNMCCCyBCCCEGDIEDJLFCCCREXCICADGEAFFCACHHJDBO
+5BGOCJoBBCACECXCACWDECACGCJDDhBAYBHJMACACAFJCjBFTCRCjBKA6BpCHtCDlBCAGADqBCsKCDDGCACDDoBCDDgBCDDGCACD
+DOC4BCDDiCDCKIPPR1CDFErTDQCZGqCEKIVKVMTNMCCCBNzCEAFBDJiBCCKH4CIqBGlCLeCLFLLnBDEMrBFZHKmBbF+BCcDKHJOA
+JNCxBQsCEJSINzDN3BJJEwBDKGqBDCRCCmBG1QDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCGQByBBUAdAOAQQxBMFAELSAFA
+DJCADFHACACACPDDGEFASoB4zCkHHINlBCAGAD3BIAQXKGCGCGCGCGCGCGCGCfmQCaOCEDEF1CDGC+CGqBC9CSfxBPhQ/tGhCs0V
+kCtBDsIEbVvBFJCyDmBIDmDDyCFAP2BFAUzBNlCLJHXEACwBDjBNcEgCPKHeC2BKNDJHWEoCZCDPDELFDFDFKGCGCqBCNDBD6DCB
+DJHj9KNWFwBloItLDpDnBGNEGLCMCECACBCBCrDiBqLT/BD1BpBLFPRPEBZChBECmEUJIZFACZL5CEFDFDFDCkBLCZCSCBCODNjB
+6DmC0BpEAjEcEwBQAgBfOdGqBGdDjBFHCErB9EDJHjBFjBFnBJzBNKCOCGCBCKCOCGCBEzBN2JKVLHZFCpBCNhCFDACrBCBEADWL
+WKeiCSCBLVLZHZnB3BHBhCDCBGHCCCcDCFAhBcEckBHCda1BLVLSORvDoC4ByBOyBOnBJJHlBEECW7HpBCBEBRFEEKVCsBLAJgBg
+BVrBUcWKmCgBPK7BIAOYIJH0BCJFDJjBDAKkCFDCMCAkBRCkBHD/BGCACDCOCJI6BGJHDCHDBDVCGCBCECJDBDCDAHAGGDGEEMJC
+ADAClBCJCADACDCHOBeqCGJFDflCCAJJnF1BDIYFjBgCEAMJnB4BIJHTdaDOFJHG6F6BmDpCWHDADHCBCdCBDINJnCHDtBDHCBc+
+BJAJpCEAToCSA2CH5CgBQJHICsBCIQJZdDVCNqCGCBCrBEACBCIJJHFCBCkBCBCFIJHrBFJHBvHWKQCoBEEOK2CAwC5cnDvDGuGN
+2JqoCgDQvhBRVL68DGmS61G5Bn2B4RIeCJHuCCJHdDEM2BKDNJKUGSxNsBEJnG/BhBYDYtBqCF4BIQhCBCBMGK6mHlBhBgDyDOxc
+PyB+wHDCGCBCoJKAeCDAPEIrMloCqDGMEIIJEByiEJnQtBDWhPB9BEEFJHDGfD1ECMCJBDAhBB/L0CCmCCBDADBDDCLCACGCgCCD
+DHCGCbCDCECAEGC0KCYCYCeCYCeCYCeCYCeCYCHDxBhQ2BFxBJAPAXECOxiBhEPG3B5BCQDGCBCEG9BiBAxDsBENDJFAiKeS5B3O
+pB3GqBmGeCVJBhHGCDCBCOCkGMGqBrCFJnlBDCaCBCADACJCDCACAHAFACACACCCBCADACACACACACBCADDCGCDCDCACJCQGCCEC
+Q1pDJngB/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppIn8mB/hLhmhUvH;
+|ID_Start|IDS|:hCZHZwBALAFAGWCeCpOFLPEIACAiEECBDDCAHACCCACTCyCCqEJlFClBCBHoBDBkCaFDuBqBkBBCiDCAQBIBL
+CDARACde4CMAZgBKBFAGVFAKAEAYYIKGXCGRpB7B1BEATAIJQPFHDBDVCGCAEDEARAOBCCPBLAJFFBDVCGCBCBCBgBDCAUCRICCC
+VCGCBCEEATAQBYAMHDBDVCGCBCEEAfBCCQASACFECCDEBCACBEBECELXA1BHCCCWCPEAbCCBDBfAFHCCCWCJCEEAfCCBQBSICCCo
+BDARAGCJCZFGREXCICADG7BvBCBNG7BBCACECXCACJCBKADECAWDhBAgCHCjBcE0DqBVARFFDEAEBICFMNASlBCAGADqBCsKCDDG
+CACDDoBCDDgBCDDGCACDDOC4BCDDiCmBPR1CDFErTDQCZGqCEKIROSPRPMCCQzBkBAFAkC4CIoBCAGlCLeyBdDEMrBFZ3BWK0BzC
+A+CuBSH3BdOBLrBbjBqBCLjBDKGqBDCqBDCFCBEAG/FhC1IDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCG1DAOAQQjDAFADJC
+ADFHACACACPDDGEFASoB4zCkHHDEBNlBCAGAD3BIARWKGCGCGCGCGCGCGCGnRCaIIEDEF1CFEC5CCDGqBC9CSfxBPhQ/tGhCs0Vk
+CtBDsIEPLBVuBReDvCoBIDmDDyCFAPQCCCDCWezBPxB/BFEACBMbLWacIuBdARECJLECoBYCCHVWEAExBCAEBDEDACAZCDKICNFD
+FDFKGCGCqBCNDBDyDej9KNWFwBloItLDpDnBGNEGACJCMCECACBCBCrDiBqLT/BD1BpBL1DECmElBZHZM4CEFDFDFDCkBLCZCSCB
+CODNjB6DmC0BsIcEwBwBfOdGlBLdDjBFHCErB9ETjBFjBFnBJzBNKCOCGCBCKCOCGCBEzBN2JKVLHZFCpBCNhCFDACrBCBEADWLW
+KeiCSCBLVLZHZnB3BHBhCAQDCCCcrBcEckBHCbc1BLVLSORvDoC4ByBOyBOjBnBbKW7HpBHBRFSVScLAJVrBRvBUcWN0B6BBDAOs
+BhBYbjBeADAJiBEANvBPDWACAkBRCYUBgCGCACDCOCJIuBnBHDBDVCGCBCEEATANEfJCADAClBCAaACAtB0BTDVCfvBVBCA5FuBq
+BDlBvBVA8BqBOAoCamBG6FrB1D/BgBHDADHCBCXQACA/CHDmBRACAdALnBIAWAMtBUAToCSA2FgBgBICkBSAyBdxDGCBClBWAaFC
+BCfPAYrBWAvHSQACMChB9DAwC5cnDvDGuGN2JqoCgDQvhBSFa68DGmS61Gdj3B4RIeSuCSdTvBRDgBUGSxNsB0G/BhBYDYtBqCGA
+jCMhCBCAPEK6mHlBhBgDyDOxcPyB+wHDCGCBCoJKAeCDAPEIrMloCqDGMEIIJn7F0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECA
+EGC0KCYCYCeCYCeCYCeCYCeCYCH15BhEPG3ByBxB9BzEsBLGRAiKdTrBlPblHdDAwGeCCCBCGDEKBhHGCDCBCOCkG8BjCIA1lBDC
+aCBCADACJCDCACAHAFACACACCCBCADACACACACACBCADDCGCDCDCACJCQGCCECQlqE/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGpp
+In8mB/hL;
+|Ideographic|Ideo|:mgMBaIPCme/tGhC/vUhoWtLDpDrodAOEK6mHlBhBgDyDOxcPyB+8HrMloT/2pBhB+oECt0FDwpHQtTjtC
+9QjvBq6EGppIn8mB/hL;
+|Join_Control|Join_C|:sgIB;
+|Logical_Order_Exception|LOE|:gyDE8DEx3CCDA7nkBBDACB;
+|Lowercase|Lower|:hDZwBALAFAlBXCHCACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACAC
+ACACBCACACACACACACACACACACACACACACACACACACACACACACADACACCDACADAEBFADAECDADACACADACBCADAEACADBDCHADAD
+ACACACACACACACACBCACACACACACACACACBDACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACACGD
+ADBCAFACACACACkCDiBIBfEhDAsBACAEADDTAciBCBECCACACACACACACACACACACACECADADB0BvBCACACACACACACACACACACA
+CACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACADACACACACACACBCACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACApBAIoBDBk6CqBCD5XFjkCICA
+2D/FiCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACICACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACIJFLHJHJFLHJHJNDHJHJHJECBHAECCBJDDBJHLCCB6DAOARP
+rDAEBEAcAFAFADBJDFAiBPFAsaZn6BvBCAEBCACACAFACBCHEACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACACACACACACACACACACACBIACAFANlBCAGA0oeACACACACACACACACACACACACACACACACACAC
+ACACACACAUACACACACACACACACACACACACACCmEACACACACACACCCACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACJCACADACACACACAFACADACCCACACACACACACACACACAGAGACACACACACACACAFACADACACACACACACACAWDCACC
+2ZqBCNHvCh6TGNEqhBZumBnBpEjB8EKCOCGCBkOADCCpBCNhoByB+DV75CfhsVf8BYnqZZbGCRbZbDCACGCKbZbZbZbZbZbZbZbZ
+bccYCFbYCFbYCFbYCFbYCFCA15BJC0BCGCACBCCCVCACACACCCACACACACACACARG3ByBxB9B1lChB;
+|Math|:rBARCgBAeACAuBAFAmBAgBA5WCDAbBDCwQCuwGAcCMAEAOAPDWEMEiCMFAEBFETAFADJCADFHAEBDBCCCFENCAlCXCFCB
+FBFfCAHBPrIJDVB7CAfaCAZAMG+NBNJFFFBDBEEPACADFMHGB6BACAeDKCxK/BhI/PxBUDF9+zBA4ZFCAjFARCeACAeACAkEAHDi
+tDBuqwBCRNjoB0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCjJDxBhYck3EDCaCBCADACJCDCACAHAFACACACCCBCADAC
+ACACACACBCADDCGCDCDCACJCQGCCECQ1BBqnCAWOxGI;
+|Noncharacter_Code_Point|NChar|:wu/BfvQB///BB///BB///BB///BB///BB///BB///BB///BB///BB///BB///BB///BB
+///BB///BB///BB///BB;
+|Pattern_Syntax|Pat_Syn|:hBOLGbDCAbDjBGCACBCACBFAFAEAYAgBA54HXJODSCJyJvWhF1TfrjBhQ/DiMCFYQAuozBBmIB;
+|Pattern_White_Space|Pat_WS|:JETAlDAp8HBZB;
+|Quotation_Mark|QMark|:iBAFAkEAQA96HHaBowDAqODOCixzBD+FAFA7CB;
+|Radical|:g0LZC4CN1G;
+|Regional_Indicator|RI|:mv8DZ;
+|Sentence_Terminal|STerm|:hBANARAqqBA0EC1FAsBC3HA+BACAEBmJBl3BB3YAFBmYAnGB+EBuBAGA7JBjLDjFBLBDBeC8FB
+iCBldAYBKCwlDCzJAOAXBMBhNA9ndAvIBkHAEA/LB3CBgDA5EB0ECxEB6HAnxUADB8BAEBqFANARAiCA13CB+nBEtBD+FB2DDgEC
+iEBHARB5CBCBtDArJB2DB2LBGOqDB6HCmQACA8HB4CBlNB1VBrCBq5SBmEAiCBMAqRBpJAnwTApvHA;
+|Soft_Dotted|SD|:pDBlGA6IAfA1BAVAhKAjDACAqoGA0BAOAEAlEA+EAmNA3GBz5CAm9pDBzBBzBBzBBzBBzBBzBBzBBzBBzBB
+zBBzBBzBBnkCA1CCoDAzDBbA;
+|Terminal_Punctuation|Term|:hBALACAMBEA/ZAJAiQA6BApCAPACC1FAsBKCAsHB3BFCHgBAmIB1nBBtFAFF4JB2YHmYA9DC
+oCB+ECEAoBDDB7JBjLDjFBLBCCeC8FE/BBldAYBKCwlDCzJAOAFALACBEBMBgNB8ndBuICkHE/LB3CBgDA4EC0ECgEARB6HAnxUA
+DB6BCCDqFALACAMBEAiCADA7hBAxBAnkBAoGA3JB5EFlCF6CD5dEtBD+FGxDDgECiEBHARB5CEtDArJB2DCNBnLDEOqDB6HCmQAC
+A8HB4CBFB/MCuBAmUBrCBspBE6vRBmEAiCCLAqRBoJBnwTAovHD;
+|Unified_Ideograph|UIdeo|:ggN/tGhC/vUvwWBCACBLACACBDC3uhC/2pBhB+oECt0FDwpHQtTjtEq6EGppI;
+|Uppercase|Upper|:hCZmDWCGiBACACACACACACACACACACACACACACACACACACACACACACACACACACACADACACACACACACACAD
+ACACACACACACACACACACACACACACACACACACACACACACACBCACAEBCACBCCDDCBCCEBCBCACACBCADACBCCCACBEAIADADADACAC
+ACACACACACADACACACACACACACACADADACCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACAIBCBDAC
+DCACACACAiJACAEAJAHACCCACBCQCIkBADCEACACACACACACACACACACACAGADACBDyBxBACACACACACACACACACACACACACACAC
+ACAKACACACACACACACACACACACACACACACACACACACACACACACACACACACBCACACACACACADACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACADlBq6ClBCAGAzW1C0kCAHqBDChKACACAC
+ACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACACAKACACACACACACACACACACACACACACACACACACACACACACACACACACACAC
+ACACACACACACACACACACACACACACACACACACACACAKHJFLHJHJFMACACACAJHpCDNDNDNEMDnIAFAECDCDAEEHACACACDDDLBGAb
+PUAzZZx5BvBxBACCDACACACDCADAJCCACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACA
+CACACACACACACACACACACACACACAJACAFAuqeACACACACACACACACACACACACACACACACACACACACACACAUACACACACACACACACA
+CACACACACAoEACACACACACACAEACACACACACACACACACACACACACACACACACACACACACACACACACACACACACACALACACBCACACAC
+AFACADACAEACACACACACACACACACACECECACACACACACACACDCACBCACACACACACACACBFATA3bB09UZmmBnBpEjB9EKCOCGCBr3
+ByB+EV75CfhsVfhCYoqZZbZbZbACBDADBDDCHbZbBCDDHCGcBCDCECAEGcZbZbZbZbZbZfYiBYiBYiBYiBYiBA27BAIACADAEAXA
+CACACAEACACACACACACAisChBvgCZHZHZ;
+|Variation_Selector|VS|:rgGCCAxv5BPx3gavH;
+|White_Space|space|:JETAlDAbAgvFAgsCKeBGAwBAh9DA;
+|XID_Continue|XIDC|:wBJIZFACZwBALACADAGWCeCpOFLPEIACAS0DCBECCAHECACTCyCCqECEDlFClBCBHoBDBFsBCACBCBCC
+HaFDeKGpCFlDCHDJCSDAR6BDkDP1BFADADtBTbFKGXCGIqCCgEDJCSCHDBDVCGCAEDDIDBDDJAFBCEDLLACADCCFFBDVCGCBCBCB
+DACEFBDCEAIDCAIPMCCICCCVCGCBCEDJCCCCDAQDDJKGCCCHDBDVCGCBCEDIDBDCGEFBCEDJCARBCFECCDEBCACBEBECELFEECCD
+DAHAPJRMCCCWCPDICCCDIBCCCBDDDJRDCHCCCWCJCEDICCCDIBGCCDDJCCNMCCCyBCCCEGDIEDJLFCCCREXCICADGEAFFCACHHJD
+BO5BGOCJoBBCACECXCACWDECACGCJDDhBAYBHJMACACAFJCjBFTCRCjBKA6BpCHtCDlBCAGADqBCsKCDDGCACDDoBCDDgBCDDGCA
+CDDOC4BCDDiCDCKIPPR1CDFErTDQCZGqCEKIVKVMTNMCCCBNzCEAFBDJiBCCKH4CIqBGlCLeCLFLLnBDEMrBFZHKmBbF+BCcDKHJ
+OAJNCxBQsCEJSINzDN3BJJEwBDKGqBDCRCCmBG1QDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCGQByBBUAdAOAQQxBMFAELSA
+FADJCADFHACACACPDDGEFASoB4zCkHHINlBCAGAD3BIAQXKGCGCGCGCGCGCGCGCfmQCaOCEDEF1CDBDCC+CGqBC9CSfxBPhQ/tGh
+Cs0VkCtBDsIEbVvBFJCyDmBIDmDDyCFAP2BFAUzBNlCLJHXEACwBDjBNcEgCPKHeC2BKNDJHWEoCZCDPDELFDFDFKGCGCqBCNDBD
+6DCBDJHj9KNWFwBloItLDpDnBGNEGLCMCECACBCBCrDiBqEH5GT/BD1BpBJHPRPEBZCiBACAEACACACAC9DUJIZFACZL5CEFDFDF
+DCkBLCZCSCBCODNjB6DmC0BpEAjEcEwBQAgBfOdGqBGdDjBFHCErB9EDJHjBFjBFnBJzBNKCOCGCBCKCOCGCBEzBN2JKVLHZFCpB
+CNhCFDACrBCBEADWLWKeiCSCBLVLZHZnB3BHBhCDCBGHCCCcDCFAhBcEckBHCda1BLVLSORvDoC4ByBOyBOnBJJHlBEECW7HpBCB
+EBRFEEKVCsBLAJgBgBVrBUcWKmCgBPK7BIAOYIJH0BCJFDJjBDAKkCFDCMCAkBRCkBHD/BGCACDCOCJI6BGJHDCHDBDVCGCBCECJ
+DBDCDAHAGGDGEEMJCADAClBCJCADACDCHOBeqCGJFDflCCAJJnF1BDIYFjBgCEAMJnB4BIJHTdaDOFJHG6F6BmDpCWHDADHCBCdC
+BDINJnCHDtBDHCBc+BJAJpCEAToCSA2CH5CgBQJHICsBCIQJZdDVCNqCGCBCrBEACBCIJJHFCBCkBCBCFIJHrBFJHBvHWKQCoBEE
+OK2CAwC5cnDvDGuGN2JqoCgDQvhBRVL68DGmS61G5Bn2B4RIeCJHuCCJHdDEM2BKDNJKUGSxNsBEJnG/BhBYDYtBqCF4BIQhCBCB
+MGK6mHlBhBgDyDOxcPyB+wHDCGCBCoJKAeCDAPEIrMloCqDGMEIIJEByiEJnQtBDWhPB9BEEFJHDGfD1ECMCJBDAhBB/L0CCmCCB
+DADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCYCYCeCYCeCYCeCYCeCYCHDxBhQ2BFxBJAPAXECOxiBhEPG3B5BCQDGCBCEG9BiBAx
+DsBENDJFAiKeS5B3OpB3GqBmGeCVJBhHGCDCBCOCkGMGqBrCFJnlBDCaCBCADACJCDCACAHAFACACACCCBCADACACACACACBCADD
+CGCDCDCACJCQGCCECQ1pDJngB/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppIn8mB/hLhmhUvH;
+|XID_Start|XIDS|:hCZHZwBALAFAGWCeCpOFLPEIACAiEECBECCAHACCCACTCyCCqEJlFClBCBHoBDBkCaFDuBqBkBBCiDCAQBI
+BLCDARACde4CMAZgBKBFAGVFAKAEAYYIKGXCGRpB7B1BEATAIJQPFHDBDVCGCAEDEARAOBCCPBLAJFFBDVCGCBCBCBgBDCAUCRIC
+CCVCGCBCEEATAQBYAMHDBDVCGCBCEEAfBCCQASACFECCDEBCACBEBECELXA1BHCCCWCPEAbCCBDBfAFHCCCWCJCEEAfCCBQBSICC
+CoBDARAGCJCZFGREXCICADG7BvBCAOG7BBCACECXCACJCALADECAWDhBAgCHCjBcE0DqBVARFFDEAEBICFMNASlBCAGADqBCsKCD
+DGCACDDoBCDDgBCDDGCACDDOC4BCDDiCmBPR1CDFErTDQCZGqCEKIROSPRPMCCQzBkBAFAkC4CIoBCAGlCLeyBdDEMrBFZ3BWK0B
+zCA+CuBSH3BdOBLrBbjBqBCLjBDKGqBDCqBDCFCBEAG/FhC1IDFDlBDFDHCACACACeD0BCGCAECCGEDDFFMGCCG1DAOAQQjDAFAD
+JCADFHACACACPDDGEFASoB4zCkHHDEBNlBCAGAD3BIARWKGCGCGCGCGCGCGCGnRCaIIEDEF1CHCC5CCDGqBC9CSfxBPhQ/tGhCs0
+VkCtBDsIEPLBVuBReDvCoBIDmDDyCFAPQCCCDCWezBPxB/BFEACBMbLWacIuBdARECJLECoBYCCHVWEAExBCAEBDEDACAZCDKICN
+FDFDFKGCGCqBCNDBDyDej9KNWFwBloItLDpDnBGNEGACJCMCECACBCBCrDiBqEH5GT/BD1BpBJ4DACAEACACACAC9DlBZHZM3BDe
+EFDFDFDCkBLCZCSCBCODNjB6DmC0BsIcEwBwBfOdGlBLdDjBFHCErB9ETjBFjBFnBJzBNKCOCGCBCKCOCGCBEzBN2JKVLHZFCpBC
+NhCFDACrBCBEADWLWKeiCSCBLVLZHZnB3BHBhCAQDCCCcrBcEckBHCbc1BLVLSORvDoC4ByBOyBOjBnBbKW7HpBHBRFSVScLAJVr
+BRvBUcWN0B6BBDAOsBhBYbjBeADAJiBEANvBPDWACAkBRCYUBgCGCACDCOCJIuBnBHDBDVCGCBCEEATANEfJCADAClBCAaACAtB0
+BTDVCfvBVBCA5FuBqBDlBvBVA8BqBOAoCamBG6FrB1D/BgBHDADHCBCXQACA/CHDmBRACAdALnBIAWAMtBUAToCSA2FgBgBICkBS
+AyBdxDGCBClBWAaFCBCfPAYrBWAvHSQACMChB9DAwC5cnDvDGuGN2JqoCgDQvhBSFa68DGmS61Gdj3B4RIeSuCSdTvBRDgBUGSxN
+sB0G/BhBYDYtBqCGAjCMhCBCAPEK6mHlBhBgDyDOxcPyB+wHDCGCBCoJKAeCDAPEIrMloCqDGMEIIJn7F0CCmCCBDADBDDCLCACG
+CgCCDDHCGCbCDCECAEGC0KCYCYCeCYCeCYCeCYCeCYCH15BhEPG3ByBxB9BzEsBLGRAiKdTrBlPblHdDAwGeCCCBCGDEKBhHGCDC
+BCOCkG8BjCIA1lBDCaCBCADACJCDCACAHAFACACACCCBCADACACACACACBCADDCGCDCDCACJCQGCCECQlqE/2pBhB+oECt0FDwpH
+QtTjtC9QjvBq6EGppIn8mB/hL;
+"
+
+/// The scripts.
+priv const scripts: String = r"
+|Adlam|Adlm|:go6DrCFJFB;
+|Ahom|:g4lCaDOFW;
+|Anatolian_Hieroglyphs|Hluw|:ggxCmS;
+|Arab|Arabic|:gwBECFCNCCCfCJMZCrDChBxCvBxHhBGqCCcxy8BtPDvEhBPxDECmEk7DekCFClBCPh43BDCaCBCADACJCDCACA
+HAFACACACCCBCADACACACACACBCADDCGCDCDCACJCQGCCECQ1BB;
+|Armenian|Armn|:xpBlBC3Bks9BE;
+|Avestan|Avst|:g4iC1BEG;
+|Bali|Balinese|:g4GsCCxB;
+|Bamu|Bamum|:g1pB3CpowB4R;
+|Bass|Bassa_Vah|:w26CdDF;
+|Batak|Batk|:g+GzBJD;
+|Beng|Bengali|:gsCDCHDBDVCGCAEDDIDBDDJAFBCEDYy/kCB;
+|Berf|Beria_Erfe|:g17CYDY;
+|Bhaiksuki|Bhks|:ggnCICsBCNLc;
+|Bopo|Bopomofo|:qXB6wLqBxDf;
+|Brah|Brahmi|:ggkCtCFjBKA;
+|Brai|Braille|:ggK/H;
+|Bugi|Buginese|:gwGbDB;
+|Buhd|Buhid|:g6FT;
+|Canadian_Aboriginal|Cans|:ggF/TxRlC7tgCP;
+|Cari|Carian|:g1gCwB;
+|Aghb|Caucasian_Albanian|:wphCzBMA;
+|Cakm|Chakma|:gokC0BCR;
+|Cham|:gwqB2BKNDJDD;
+|Cher|Cherokee|:g9E1CDFz7lBvC;
+|Chorasmian|Chrs|:w9jCb;
+|Common|Zyyy|:AgCbFbuBCOCEYAgBAiOmBGEDT1DAKAHACA+TAHAPAEAhBA9EAlQAiEB6mBA2MDjJAwvBCoCBsGBCAumBAOAIDC
+FCCDAmYLD2CCKEKCPRkB8BlBCCDFCaCQqBCF5UXKW/chIzTDpEhQ9CDDtMUCACYQHFD8CBEA7CB0EPhBlBKAxB/BgBwCwBA5CnFh
+uG/BhoWhBnDCmFJ1HAhFAsMAPBzuUBxGJXiBCSCD0EACfbFbKLAuBBhCGCGLEjICFsBEIxCM0BsBlHaltuBD96D8HEzNHWCCJgBz
+CzD9B1HLmBD9BEQJBIdFxCxCKDkB/BTNTN2CKYoE0CCmCCBDADBDDCLCACGCgCCDDHCGCbCDCECAEGC0KCjJDxBhYc1qEjCtC8Bj
+WrBFjDNODOCOCkBLuF4BZCBOrBFIIBPF7E5eDQEME7GFLFbF3BJJHnBJdDLFBPIoB3KJNDMEmCCAERCMELGyECmDnghYAf/C;
+|Copt|Coptic|Qaac|:ifNxkKzDGG;
+|Cuneiform|Xsux|:ggoC5cnDjKN3ClF6B;
+|Cprt|Cypriot|:ggiCFDACrBCBEADA;
+|Cpmn|Cypro_Minoan|:w8rCiD;
+|Cyrillic|Cyrl|:ggBkEDoFx6FKhFAtCAojEfhie/Cv8VBhw4B9BiBA;
+|Deseret|Dsrt|:gghCvC;
+|Deva|Devanagari|:goCwCFODZh7nBfhwcK;
+|Diak|Dives_Akuru|:gomCGDADHCBCdCBDLKJ;
+|Dogr|Dogra|:ggmC7B;
+|Dupl|Duployan|:ggvDqDGMEIIJDD;
+|Egyp|Egyptian_Hieroglyphs|:ggsC1iBL68D;
+|Elba|Elbasan|:gohCnB;
+|Elym|Elymaic|:g/jCW;
+|Ethi|Ethiopic|:gwEoCCDDGCACDDoBCDDgBCDDGCACDDOC4BCDDiCDfEZnvGWKGCGCGCGCGCGCGCGjpfFDFDFKGCGylvCGCDCB
+CO;
+|Gara|Garay|:gqjClBEcJB;
+|Geor|Georgian|:glElBCAGADqBCDx8CqBDChiElBCAGA;
+|Glag|Glagolitic|:ggL/Ch9sDGCQDGCBCE;
+|Goth|Gothic|:w5gCa;
+|Gran|Grantha|:g4kCDCHDBDVCGCBCEDIDBDCDAHAGGDGEE;
+|Greek|Grek|:wbDCCDDCAFACACCCACTC+BPPnpGEzBEFE1CAhKVDFDlBDFDHCACACACeD0BCOCNDFCSDCCIoJA/xiBA7uVuCSAg
+j0BlCutDB;
+|Gujarati|Gujr|:h0CCCICCCVCGCBCEDJCCCCDAQDDLIG;
+|Gong|Gunjala_Gondi|:grnCFCBCkBCBCFIJ;
+|Gurmukhi|Guru|:hwCCCFFBDVCGCBCBCBDACEFBDCEAIDCAIQ;
+|Gukh|Gurung_Khema|:go4C5B;
+|Han|Hani|:g0LZC4CN1GwBACAaIPDle/tGhC/vUhoWtLDpDpodBNGqgkB/2pBhB+oECt0FDwpHQtTjtC9QjvBq6EGppI;
+|Hang|Hangul|:goE/HvxHBiI9CyDeiCei3dckUj9KNWFwBl9JeEFDFDFDC;
+|Hanifi_Rohingya|Rohg|:gojCnBJJ;
+|Hano|Hanunoo|:g5FU;
+|Hatr|Hatran|:gniCSCBGE;
+|Hebr|Hebrew|:xsB4BHaFFpp9BZCECACBCBCJ;
+|Hira|Hiragana|:hiM1CHCi7/C+IEAPAeCulQA;
+|Armi|Imperial_Aramaic|:giiCVCI;
+|Inherited|Qaai|Zinh|:gYvD2IBlOKbAhXD8qEgCgPCCMCGFAHAEBnG/BtQBjGgB65DDsDBmrzBPRNweAjHA7iEAl+uBtBDWhP
+B/BCSHDGfDuFBk1rYvH;
+|Inscriptional_Pahlavi|Phli|:g7iCSGH;
+|Inscriptional_Parthian|Prti|:g6iCVDH;
+|Java|Javanese|:gsqBtCDJFB;
+|Jurc|Jurchen|:gwjDxcPyB;
+|Kaithi|Kthi|:gkkCiCLA;
+|Kannada|Knda|:gkDMCCCWCJCEDICCCDIBGCCDDJCC;
+|Kana|Katakana|:hlM5CDCxHPxGuBC3CvgzBJCsBzisBDCGCBCAgJCCEtBAPE;
+|Kawi|:g4nCQCoBEc;
+|Kali|Kayah_Li|:goqBtBCA;
+|Khar|Kharoshthi|:gwiCDCBGHCCCcDCFJII;
+|Khitan_Small_Script|Kits|:k/7CA84G6OlBA;
+|Khmer|Khmr|:g8F9CDJHJnPf;
+|Khoj|Khojki|:gwkCRCuB;
+|Khudawadi|Sind|:w1kC6BGJ;
+|Kirat_Rai|Krai|:gq7C5B;
+|Lao|Laoo|:h0DBCACECXCACWDECACGCJDD;
+|Latin|Latn|:hCZHZwBAQAGWCeCgOoBE8wGlBHwBGDGMClCiC/HyLAOARPrEBHAcASoB42Cfj1elDEyCFAPOxZqBCICDDBz8TG7
+gBZHZmhCFCpBCNh61BhEPG3BlBDK;
+|Lepc|Lepcha|:ggH3BEOEC;
+|Limb|Limbu|:goGeCLFLFAEL;
+|Lina|Linear_A|:gwhC2JKVLH;
+|Linb|Linear_B|:gggCLCZCSCBCODNjB6D;
+|Lisu|:wmpBvBx1eA;
+|Lyci|Lycian|:g0gCc;
+|Lydi|Lydian|:gpiCZGA;
+|Mahajani|Mahj|:wqkCmB;
+|Maka|Makasar|:g3nCY;
+|Malayalam|Mlym|:goDMCCCyBCCCFFPDZ;
+|Mand|Mandaic|:giCbDA;
+|Mani|Manichaean|:g2iCmBFL;
+|Marc|Marchen|:wjnCfDVCN;
+|Gonm|Masaram_Gondi|:gonCGCBCrBEACBCIJJ;
+|Medefaidrin|Medf|:gy7C6C;
+|Meetei_Mayek|Mtei|:g3qBWqGtBDJ;
+|Mend|Mende_Kikakui|:gg6DkGDP;
+|Merc|Meroitic_Cursive|:gtiCXFTDtB;
+|Mero|Meroitic_Hieroglyphs|:gsiCf;
+|Miao|Plrd|:g47CqCF4BIQ;
+|Modi|:gwlCkCMJ;
+|Mong|Mongolian|:ggGBDACTH4CIqB2t/BM;
+|Mro|Mroo|:gy6CeCJFB;
+|Mult|Multani|:g0kCGCACDCOCK;
+|Myanmar|Mymr|:ggE/EhqmBeiDfxibT;
+|Nabataean|Nbat|:gkiCeJI;
+|Nag_Mundari|Nagm|:wm5DpB;
+|Nand|Nandinagari|:gtmCHDtBDK;
+|New_Tai_Lue|Talu|:gsGrBFZHKEB;
+|Newa|:gglC7CCE;
+|Nko|Nkoo|:g+B6BDC;
+|Nshu|Nushu|:h/7CAvsQrM;
+|Hmnp|Nyiakeng_Puachue_Hmong|:go4DsBENDJFB;
+|Ogam|Ogham|:g0Fc;
+|Ol_Chiki|Olck|:wiHvB;
+|Ol_Onal|Onao|:wu5DqBFA;
+|Hung|Old_Hungarian|:gkjCyBOyBIF;
+|Ital|Old_Italic|:g4gCjBKC;
+|Narb|Old_North_Arabian|:g0iCf;
+|Old_Permic|Perm|:w6gCqB;
+|Old_Persian|Xpeo|:g9gCjBFN;
+|Old_Sogdian|Sogo|:g4jCnB;
+|Old_South_Arabian|Sarb|:gziCf;
+|Old_Turkic|Orkh|:ggjCoC;
+|Old_Uyghur|Ougr|:w7jCZ;
+|Oriya|Orya|:h4CCCHDBDVCGCBCEDIDBDCGEFBCEDR;
+|Osage|Osge|:wlhCjBFjB;
+|Osma|Osmanya|:gkhCdDJ;
+|Hmng|Pahawh_Hmong|:g46ClCLJCGCUGS;
+|Palm|Palmyrene|:gjiCf;
+|Pau_Cin_Hau|Pauc|:g2mC4B;
+|Phag|Phags_Pa|:giqB3B;
+|Phnx|Phoenician|:goiCbEA;
+|Pcun|Proto_Cuneiform|:otpCjF;
+|Phlp|Psalter_Pahlavi|:g8iCRIDNG;
+|Rejang|Rjng|:wpqBjBMA;
+|Runic|Runr|:g1FqCEK;
+|Samaritan|Samr|:ggCtBDO;
+|Saur|Saurashtra|:gkqBlCJL;
+|Seal|:gg0H/hL;
+|Sharada|Shrd|:gskC/ChsCH;
+|Shavian|Shaw|:wihCvB;
+|Sidd|Siddham|:gslC1BDlB;
+|Sidetic|Sidt|:gqiCZ;
+|Sgnw|SignWriting|:gg2DrUQECO;
+|Sinh|Sinhala|:hsDCCREXCICADGEAFFCACHHJDCt/gCT;
+|Sogd|Sogdian|:w5jCpB;
+|Sora|Sora_Sompeng|:wmkCYIJ;
+|Soyo|Soyombo|:wymCyC;
+|Sund|Sundanese|:g8G/BhIH;
+|Sunu|Sunuwar|:g+mChBPJ;
+|Sylo|Syloti_Nagri|:ggqBsB;
+|Syrc|Syriac|:g4BNC7BDCxIK;
+|Tagalog|Tglg|:g4FVKA;
+|Tagb|Tagbanwa|:g7FMCCCB;
+|Tai_Le|Tale|:wqGdDE;
+|Lana|Tai_Tham|:gxG+BCcDKHJHN;
+|Tai_Viet|Tavt|:g0qBiCZE;
+|Tai_Yo|Tayo|:g25DeCVJB;
+|Takr|Takri|:g0lC5BHJ;
+|Tamil|Taml|:i8CBCFECCDEBCACBEBECELFEECCDDAHAPUm+kCxBOA;
+|Tangsa|Tnsa|:wz6CuCCJ;
+|Tang|Tangut|:g/7CAgB/3GhQgBgDyD;
+|Telu|Telugu|:ggDMCCCWCPDICCCDIBCCCBDDDJII;
+|Thaa|Thaana|:g8BxB;
+|Thai|:hwD5BGb;
+|Tibetan|Tibt|:g4DnCCjBFmBCjBCOCGFB;
+|Tfng|Tifinagh|:wpL3BIBPA;
+|Tirh|Tirhuta|:gklCnCJJ;
+|Todhri|Todr|:guhCzB;
+|Tolong_Siki|Tols|:wtnCrBFJ;
+|Toto|:w04De;
+|Tulu_Tigalari|Tutg|:g8kCJCADAClBCJCADACDCJCBJB;
+|Ugar|Ugaritic|:g8gCdCA;
+|Vai|Vaii|:gopBrJ;
+|Vith|Vithkuqi|:wrhCKCOCGCBCKCOCGCB;
+|Wancho|Wcho|:g24D5BGA;
+|Wara|Warang_Citi|:glmCyCNA;
+|Yezi|Yezidi|:g0jCpBCCDB;
+|Yi|Yiii|:ggoBskBE2B;
+|Zanabazar_Square|Zanb|:gwmCnC;
+"
+
+/// Simple case folding, the statuses `C` and `S` of `CaseFolding.txt`.
+priv const folding: String = r"
+hCZBgC0DABuwBLWBgCYGBgCoBXCCyBCCCHHCCRWCCuBABzHBCCCGAB5QCABkNBBCCEAB8MBABCCBB6MCABCDAB+EBAB0MBAB2MBA
+BCCAB6MBAB+MCABmNBABiNBABCEABmNBABqNCABsNBCCCGAB0NBABCCAB0NDABCCAB0NBABCCBByNCBCCEAB2NBABCEABCIABEBA
+BCCABEBABCCABEBICCTICCTABEBBCCEABjGBABxDBTCCoBABlICICCYAB2iVBABCCABnKBABwiVDABCCABnMBABqEBABuEBECC/H
+ABoHrBBCCGABCJABoHHABsCCCBqCEABgECBB+DDQBgCSIBgCfABCNABQBAB9BBABzBEABfBABtBCLCCYABtDBABhDDAB5DBABhEC
+ABCCABPBABCDCBlIDPBgFQfBgCwCQCCqBaCC2BABeBGCCPvBCChDlBBgDv7ClBBgmOnBABgmOGABgmOrZFBRokCAB9kMBAB7kMBA
+BpkMBBBlkMCABnkMBAB5jMBABpiMBABm8kCBABCHqBBh8FtBCBh8FjKqCCC7EAB1DDAB/7OCvBCCoDHBRQFBRQHBRQHBRQFBRRDC
+RPHBRgBHBRQHBRQHBRQBBRCBB1ECABTCABrgOKDBtFEABTHABnkOFBBRCBBpGJABnjOFBBRCBBhHCABPMBBhICBB9HCABTqJAB71
+OEAB/rQBABtkQHAB4BuBPBgBjBABCzZZB0Bq6BvBBgDgDABCCABv/UBABtuHBABv+UDCCCGAB5hVBAB7/UBAB/hVBAB9hVCABCDA
+BCJBB/jVCxBCCrDBCCHABCuqeWCCgCNCCiFGCCQeCCnCBCCEABpglCBECCNABCCABxyyCDBCCGJCCUABp0yCBAB/0yCBAB30yCBA
+Bj0yCBABp0yCCABlxyCBAB1yyCBABrxyCBABg6BBHCCQABhDBABn0yCBABxjlCBBCCEABv2yCBHCCQABjkzCBABt2yCFABt2yCTA
+BC3bBBjCEvCBh9rC18TABC8gBZBgC/mBnBBwCwFjBBwCgGKBuCMOBuCQGBuCIBBuCs3ByBBgEwGVBgCw6CfBgCgtVfBgCgDYB2Bg
+lcABCIBCCFABCEABCXDCCKGCCjBABtrvHrrChBBkC;
+"

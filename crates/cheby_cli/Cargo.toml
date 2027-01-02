@@ -56,6 +56,8 @@ libtest-mimic.workspace = true
 # `tests/build.rs` compares the load commands of two executables (D-934,
 # D-1036).
 object.workspace = true
+# `tests/regex_differential.rs` compares `std::regex` with it (D-3294).
+regex.workspace = true
 # `tests/tls.rs`'s server on loopback (D-1011).
 rustls.workspace = true
 # `tests/format.rs` parses the lines of `--format json` (D-1944).

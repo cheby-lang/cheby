@@ -94,6 +94,7 @@ mod process_tests;
 pub mod property;
 mod random;
 pub mod rc;
+mod regex;
 pub mod reuse;
 #[cfg(any(unix, windows))]
 pub mod rt_main;
