@@ -47,6 +47,8 @@
 //! - `cheby verify [module_path…] [--check] [--mutate]` reads `[verify]`,
 //!   checks the package and readies Z3 from its mirror; the prover comes
 //!   later in M6 (§13.14, D-2709, [`mod@verify`]).
+//! - `--watch` on `check`, `run` and `test` runs the command again after
+//!   each change of its sources, until Ctrl-C (D-3289, [`mod@watch`]).
 //! - `cheby --version` prints the version that the build script stamped:
 //!   with the commit and its date in a release, `(dev)` otherwise
 //!   (D-2117). With the feature `bundled-runtime`, the runtime archive is
@@ -73,6 +75,7 @@ mod new;
 mod self_update;
 mod single;
 mod verify;
+mod watch;
 
 use std::io::{IsTerminal as _, Write as _};
 use std::num::NonZeroUsize;
@@ -224,6 +227,9 @@ enum Command {
         /// (D-1945)
         #[arg(long)]
         fix: bool,
+        /// Check again after each change of the sources, until Ctrl-C (D-3289)
+        #[arg(long, conflicts_with = "fix")]
+        watch: bool,
     },
     /// Compile a module's `main` into an executable for `native` (AOT) or `js` (D-006, D-937)
     Build {
@@ -287,6 +293,10 @@ enum Command {
         /// Compile with the release profile, which optimizes the program as a whole
         #[arg(long)]
         release: bool,
+        /// Run again after each change of the sources, until Ctrl-C; a program that still runs is
+        /// stopped first (D-3289)
+        #[arg(long)]
+        watch: bool,
         /// Arguments passed to the program, after `--`
         #[arg(last = true)]
         args: Vec<String>,
@@ -361,6 +371,9 @@ enum Command {
         /// JavaScript host of `--target js`, found on `PATH`; `node` without it (D-2260)
         #[arg(long)]
         host: Option<Host>,
+        /// Run the tests again after each change of the sources, until Ctrl-C (D-3289)
+        #[arg(long)]
+        watch: bool,
     },
     /// Format source files (§13.7, D-1031)
     Fmt {
@@ -676,6 +689,9 @@ fn run_command() -> ExitCode {
         colors,
         format: cli.format,
     };
+    if let Some((command, file)) = watch::asked(&cli.command) {
+        return watch::watch(out, command, file);
+    }
     // The commands that build start the worker pool first (D-551), and so
     // does the language server, whose analysis runs the front end on it.
     // `-j` is global, and the commands that build nothing ignore it (D-622).
@@ -717,6 +733,7 @@ fn run_command() -> ExitCode {
             target,
             deny_warnings,
             fix,
+            ..
         } => check(
             out,
             file.as_deref(),
@@ -762,6 +779,7 @@ fn run_command() -> ExitCode {
             reuse_report,
             release,
             args,
+            ..
         } => {
             // A file stands where the module path does (D-1949).
             let (file, module_path) = match module_path {
@@ -800,6 +818,7 @@ fn run_command() -> ExitCode {
             prune_failures,
             target,
             host,
+            ..
         } => {
             // A file stands where the filter does, and the filter after it
             // (D-1949).
@@ -2225,6 +2244,7 @@ mod tests {
                 target: Some(Target::Js),
                 deny_warnings: true,
                 fix: false,
+                watch: false,
             }
         ));
         assert_eq!(cli.jobs, None);

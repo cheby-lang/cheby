@@ -72,6 +72,8 @@ memchr = "2.8.3"
 # (D-3131); `object` and `flate2` already lock it.
 miniz_oxide = "0.9.1"
 mio = { version = "1", features = ["os-poll"] }
+# Tells `--watch` of changed files (D-3292).
+notify = "9.0"
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # The JS parser and minifier of `--bundle` and `--minify` (D-2257). Their
 # versions are exact, since a release may change the minified text or the

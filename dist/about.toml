@@ -17,3 +17,7 @@ ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # The workspace's own crates are under LICENSE-MIT and LICENSE-APACHE.
 private = { ignore = true }
+
+# As in deny.toml, for this crate alone (D-3292).
+[notify]
+accepted = ["CC0-1.0"]
